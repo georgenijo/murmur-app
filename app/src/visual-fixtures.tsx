@@ -616,6 +616,7 @@ const fixtureSettings = {
   dailyWordGoal: requestedState === 'insights-goal' ? 1000 : requestedState === 'insights-goal-met' ? 500 : 0,
   showPersonalBests: requestedState === 'insights-bests',
   showDictationHours: requestedState === 'insights-hours' || requestedState === 'insights-hours-empty',
+  showPaceTrend: requestedState === 'insights-pace' || requestedState === 'insights-pace-empty',
   vocabularyEntries: [{
     id: 'fixture-term',
     written: 'Murmur',
@@ -663,7 +664,17 @@ const dictationHoursEntries: HistoryEntry[] = [
   duration: 8,
   source: 'recording',
 })));
-const insightsEmpty = requestedState === 'insights-empty';
+const insightsEmpty = requestedState === 'insights-empty' || requestedState === 'insights-pace-empty';
+if (requestedState === 'insights-pace') {
+  // Synthetic weekly pace for the opt-in Pace trend card: one five-minute day per
+  // earlier week, slowly speeding up, with one week left empty to show a gap.
+  [118, 122, 121, 127, 0, 131, 134, 133, 139, 142, 146].forEach((wpm, index) => {
+    if (wpm === 0) return;
+    const date = new Date();
+    date.setDate(date.getDate() - (80 - index * 7));
+    fixtureBuckets[dayKey(date)] = { words: Math.round(wpm * 5), recordings: 3, recordingSeconds: 300 };
+  });
+}
 if (requestedState === 'insights-gap') {
   const missingDay = Object.keys(fixtureBuckets)[3];
   fixtureBuckets[missingDay] = { words: 0, recordings: 0, recordingSeconds: 0 };
@@ -849,6 +860,8 @@ function VisualFixture() {
                 historyEntries={requestedState === 'insights-hours-empty' ? [] : requestedState === 'insights-hours' ? dictationHoursEntries : historyEntries}
                 showDictationHours={settings.showDictationHours}
                 onShowDictationHoursChange={(showDictationHours) => setSettings((current) => ({ ...current, showDictationHours }))}
+                showPaceTrend={settings.showPaceTrend}
+                onShowPaceTrendChange={(showPaceTrend) => setSettings((current) => ({ ...current, showPaceTrend }))}
                 onBackToHome={backToHome}
               />
             ) : destination === 'meetings' ? (
