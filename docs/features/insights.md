@@ -118,9 +118,10 @@ shows:
 - a line of weekly pace with the value range on the left and the first week
   and "This week" below. A week with less than a minute of recorded audio, or
   no words, is a gap that splits the line; a week between two gaps is a dot.
-  The fastest week's dot is slightly larger. Each week's tooltip gives its
-  pace, and a visually hidden table gives every week's pace and dictation
-  count to assistive technology;
+  The fastest week's dot is slightly larger. Every week is a focusable target:
+  hover, focus or click shows its pace and dictation count in a visible
+  readout below the line, and Escape clears it. A visually hidden table gives
+  every week's pace and dictation count to assistive technology;
 - the four weeks before, the fastest week and the slowest week, each with its
   week start. Ties keep the earliest week.
 
@@ -130,8 +131,14 @@ one-minute minimum applies to windows as well, and recorded seconds from a gap
 week still count toward its window. The axis runs from the multiple of 20
 strictly below the slowest week (never below zero) to the multiple of 20
 strictly above the fastest. Recorded time includes pauses, so pace matches the
-Speed chart rather than pure speaking rate. With no week above the minimum the
-card says it appears after a minute of dictation in a week.
+Speed chart rather than pure speaking rate. Days after today never count, so a
+clock correction cannot inflate the current week. Word and dictation counts
+must be safe whole numbers and a day's recorded seconds are capped at 24 hours,
+so a corrupt statistics blob cannot produce an infinite pace or axis. When the
+windows have a pace but no single week does, the summary and comparison show
+without the line. With no pace at all the card says it appears after a minute
+of dictation in a week. While the card is on, "This week" follows the local
+date: it rechecks every minute and when the window regains focus.
 
 Like the other cards it is display only: it reads the same buckets as the
 charts and never changes recording, transcription, delivery, history or

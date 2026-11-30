@@ -51,29 +51,36 @@ export interface PaceScale {
   max: number;
 }
 
-function amount(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+/** Word and recording counts: positive safe integers only, so a corrupt huge value cannot overflow a sum. */
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
-function paceOf(words: number, seconds: number): number | null {
-  if (seconds < MIN_PACE_SECONDS || words <= 0) return null;
-  return Math.round(words / (seconds / 60));
+/** Recorded seconds: positive and finite, capped at one day so a corrupt value cannot overflow a sum. */
+function seconds(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.min(value, 86_400) : 0;
 }
 
-function totals(words: number, seconds: number, recordings: number): PaceTotals {
-  return { words, seconds, recordings, wpm: paceOf(words, seconds) };
+function paceOf(words: number, recorded: number): number | null {
+  if (recorded < MIN_PACE_SECONDS || words <= 0) return null;
+  const wpm = Math.round(words / (recorded / 60));
+  return Number.isSafeInteger(wpm) ? wpm : null;
+}
+
+function totals(words: number, recorded: number, recordings: number): PaceTotals {
+  return { words, seconds: recorded, recordings, wpm: paceOf(words, recorded) };
 }
 
 function pool(weeks: readonly PaceWeek[]): PaceTotals {
   let words = 0;
-  let seconds = 0;
+  let recorded = 0;
   let recordings = 0;
   for (const week of weeks) {
     words += week.words;
-    seconds += week.seconds;
+    recorded += week.seconds;
     recordings += week.recordings;
   }
-  return totals(words, seconds, recordings);
+  return totals(words, recorded, recordings);
 }
 
 export function getPaceTrend(buckets: DailyBuckets, now: Date = new Date()): PaceTrend {
@@ -86,20 +93,22 @@ export function getPaceTrend(buckets: DailyBuckets, now: Date = new Date()): Pac
   const weeks: PaceWeek[] = [];
   for (let week = 0; week < PACE_TREND_WEEKS; week += 1) {
     let words = 0;
-    let seconds = 0;
+    let recorded = 0;
     let recordings = 0;
     for (let day = 0; day < 7; day += 1) {
       // Construct each day from its calendar parts so DST changes never skip or repeat a day.
       const date = new Date(firstSunday.getFullYear(), firstSunday.getMonth(), firstSunday.getDate() + week * 7 + day);
+      // Days after today (possible after a clock correction) never count toward the current week.
+      if (date > today) break;
       const key = dayKey(date);
       const bucket = Object.prototype.hasOwnProperty.call(buckets, key) ? buckets[key] : undefined;
       if (!bucket) continue;
-      words += amount(bucket.words);
-      seconds += amount(bucket.recordingSeconds);
-      recordings += amount(bucket.recordings);
+      words += count(bucket.words);
+      recorded += seconds(bucket.recordingSeconds);
+      recordings += count(bucket.recordings);
     }
     const start = new Date(firstSunday.getFullYear(), firstSunday.getMonth(), firstSunday.getDate() + week * 7);
-    weeks.push({ startKey: dayKey(start), ...totals(words, seconds, recordings) });
+    weeks.push({ startKey: dayKey(start), ...totals(words, recorded, recordings) });
   }
   const recent = pool(weeks.slice(-PACE_WINDOW_WEEKS));
   const previous = pool(weeks.slice(-2 * PACE_WINDOW_WEEKS, -PACE_WINDOW_WEEKS));
@@ -114,7 +123,13 @@ export function getPaceTrend(buckets: DailyBuckets, now: Date = new Date()): Pac
   return { weeks, recent, previous, change, fastestWeek, slowestWeek };
 }
 
+/** True when there is anything to show: a week with a pace, or a pooled window with one. */
 export function hasPaceTrend(trend: PaceTrend): boolean {
+  return trend.fastestWeek !== null || trend.recent.wpm !== null || trend.previous.wpm !== null;
+}
+
+/** True when at least one week has a pace, so the weekly line has something to plot. */
+export function hasWeeklyPace(trend: PaceTrend): boolean {
   return trend.fastestWeek !== null;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { describePaceChange, getPaceTrend, hasPaceTrend, MIN_PACE_SECONDS, paceScale, paceY, PACE_TREND_WEEKS } from './paceTrend';
+import { afterEach } from 'vitest';
+import { describePaceChange, getPaceTrend, hasPaceTrend, hasWeeklyPace, MIN_PACE_SECONDS, paceScale, paceY, PACE_TREND_WEEKS } from './paceTrend';
 import type { DailyBuckets } from './stats';
 
 // Wednesday 2026-11-25, local time. Its week starts Sunday 2026-11-22; twelve
@@ -53,14 +54,27 @@ describe('getPaceTrend', () => {
     expect(trend.weeks[0].wpm).toBe(150);
   });
 
+  it('skips days after today inside the current week', () => {
+    // NOW is Wednesday; a Saturday bucket (e.g. after a clock correction) must not count yet.
+    const trend = getPaceTrend({
+      '2026-11-25': day(120, 60),
+      '2026-11-28': day(480, 60),
+    }, NOW);
+    expect(trend.weeks[11]).toMatchObject({ words: 120, seconds: 60, recordings: 1, wpm: 120 });
+    expect(trend.recent.wpm).toBe(120);
+  });
+
   it('leaves a gap below the audio minimum or without words', () => {
     const trend = getPaceTrend({
       '2026-11-23': day(200, MIN_PACE_SECONDS - 1),
       '2026-11-16': day(0, 600, 4),
     }, NOW);
+    expect(hasWeeklyPace(trend)).toBe(false);
     expect(trend.weeks[11]).toMatchObject({ words: 200, wpm: null });
     expect(trend.weeks[10]).toMatchObject({ recordings: 4, wpm: null });
-    expect(hasPaceTrend(trend)).toBe(false);
+    // No single week qualifies, but the recent window pools 200 words over 659 s.
+    expect(trend.recent).toMatchObject({ seconds: 659, wpm: 18 });
+    expect(hasPaceTrend(trend)).toBe(true);
   });
 
   it('compares the newest four weeks with the four before, each pooled', () => {
@@ -108,17 +122,44 @@ describe('getPaceTrend', () => {
     expect(trend.weeks[11]).toMatchObject({ words: 120, seconds: 60, recordings: 1, wpm: 120 });
   });
 
+  it('rejects huge finite counts so a corrupt blob cannot produce an infinite pace or axis', () => {
+    const trend = getPaceTrend({
+      '2026-11-23': day(1e308, 60),
+      '2026-11-24': day(1e308, 60),
+      '2026-11-25': { words: 120, recordings: 1, recordingSeconds: 1e308 },
+    } as DailyBuckets, NOW);
+    const week = trend.weeks[11];
+    expect(week.words).toBe(120);
+    expect(week.seconds).toBe(86_520);
+    expect(Number.isFinite(week.seconds)).toBe(true);
+    expect(week.wpm === null || Number.isSafeInteger(week.wpm)).toBe(true);
+    const scale = paceScale(trend);
+    expect(Number.isFinite(scale.min) && Number.isFinite(scale.max)).toBe(true);
+  });
+
   it('does not read inherited keys from the bucket object', () => {
     const buckets = Object.create({ '2026-11-23': day(5000, 60) }) as DailyBuckets;
     expect(getPaceTrend(buckets, NOW).weeks[11].words).toBe(0);
   });
 
-  it('walks calendar days across a daylight-saving change', () => {
-    // US DST ends Nov 1 2026; every day of that week still counts once.
-    const buckets: DailyBuckets = {};
-    for (let date = 1; date <= 7; date += 1) buckets[`2026-11-0${date}`] = day(10, 60);
-    const trend = getPaceTrend(buckets, NOW);
-    expect(trend.weeks[8]).toMatchObject({ startKey: '2026-11-01', words: 70, seconds: 420, recordings: 7 });
+  describe('across a daylight-saving change', () => {
+    const originalTz = process.env.TZ;
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it('counts every calendar day of the week exactly once', () => {
+      // US DST ends Sunday Nov 1 2026, a 25-hour day. Stepping by fixed 24 hours
+      // would visit Nov 1 twice and skip Saturday Nov 7; distinct values catch that.
+      process.env.TZ = 'America/New_York';
+      const buckets: DailyBuckets = { '2026-11-01': day(1, 60) };
+      for (let date = 2; date <= 6; date += 1) buckets[`2026-11-0${date}`] = day(10, 60);
+      buckets['2026-11-07'] = day(100, 60);
+      const trend = getPaceTrend(buckets, new Date(2026, 10, 25, 15, 30));
+      expect(new Date(2026, 9, 31, 12).getTimezoneOffset()).not.toBe(new Date(2026, 10, 1, 12).getTimezoneOffset());
+      expect(trend.weeks[8]).toMatchObject({ startKey: '2026-11-01', words: 151, seconds: 420, recordings: 7 });
+    });
   });
 });
 

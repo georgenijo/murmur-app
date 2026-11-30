@@ -72,7 +72,7 @@ describe('PaceTrendCard', () => {
     expect(summary.querySelector('[data-pace-change]')?.getAttribute('data-pace-change')).toBe('faster');
     expect(summary.textContent).toContain('20 wpm faster than the 4 weeks before');
 
-    const slots = card.querySelectorAll('.insights-pace-points > span');
+    const slots = card.querySelectorAll('.insights-pace-points > button');
     expect(slots).toHaveLength(12);
     expect(card.querySelectorAll('.insights-pace-points i')).toHaveLength(5);
     expect(card.querySelector('[data-week="2026-11-08"] i')).toBeNull();
@@ -83,7 +83,7 @@ describe('PaceTrendCard', () => {
     const plot = card.querySelector('.insights-pace-plot')!;
     expect(plot.getAttribute('data-axis-min')).toBe('100');
     expect(plot.getAttribute('data-axis-max')).toBe('160');
-    expect(card.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('pace axis 100 to 160 words per minute');
+    expect(card.querySelector('.insights-pace-chart[role="group"]')?.getAttribute('aria-label')).toContain('pace axis 100 to 160 words per minute');
 
     const rows = card.querySelectorAll('table tbody tr');
     expect(rows).toHaveLength(12);
@@ -112,6 +112,73 @@ describe('PaceTrendCard', () => {
     await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={onEnabledChange} now={NOW} />);
     await act(async () => (container.querySelector('[role="switch"]') as HTMLButtonElement).click());
     expect(onEnabledChange).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('PaceTrendCard week readout', () => {
+  it('lets a keyboard user reach every week and read its exact pace', async () => {
+    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    const readout = card.querySelector('.insights-pace-readout')!;
+    expect(readout.getAttribute('role')).toBe('status');
+    expect(readout.getAttribute('data-pace-readout')).toBe('hint');
+    const targets = Array.from(card.querySelectorAll<HTMLButtonElement>('.insights-pace-points > button'));
+    expect(targets).toHaveLength(12);
+    expect(targets.every((target) => target.tabIndex === 0 && target.getAttribute('aria-describedby') === readout.id)).toBe(true);
+
+    const fastest = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
+    expect(fastest.getAttribute('aria-label')).toBe(`Week of ${new Date(2026, 10, 1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: 156 wpm`);
+    await act(async () => fastest.focus());
+    expect(fastest.getAttribute('data-active')).toBe('true');
+    expect(readout.getAttribute('data-pace-readout')).toBe('week');
+    expect(readout.textContent).toContain('156 wpm');
+    expect(readout.textContent).toContain('1 dictation');
+
+    const gap = card.querySelector<HTMLButtonElement>('[data-week="2026-11-08"]')!;
+    await act(async () => gap.focus());
+    expect(readout.textContent).toContain('not enough dictation');
+
+    await act(async () => gap.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(readout.getAttribute('data-pace-readout')).toBe('hint');
+    expect(card.querySelector('[data-active]')).toBeNull();
+  });
+});
+
+describe('PaceTrendCard edge states', () => {
+  it('keeps a pooled comparison when no single week has a minute of audio', async () => {
+    // 30 s weeks: no week qualifies, but each four-week window pools 60 s.
+    const pooledOnly = stats({
+      '2026-10-05': day(30, 30), '2026-10-12': day(30, 30), // previous: 60 words / 1 min
+      '2026-11-17': day(40, 30), '2026-11-24': day(35, 30), // recent: 75 words / 1 min
+    });
+    await render(<PaceTrendCard stats={pooledOnly} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    expect(card.getAttribute('data-pace-state')).toBe('on');
+    expect(card.querySelector('.insights-pace-summary strong')?.textContent).toBe('75 wpm');
+    expect(card.textContent).toContain('15 wpm faster than the 4 weeks before');
+    expect(card.querySelector('.insights-pace-plot')).toBeNull();
+    expect(card.querySelector('[data-pace-no-weeks]')).not.toBeNull();
+    expect(card.querySelector('[data-pace-fact="previous"] dd')?.textContent).toBe('60 wpm');
+    expect(card.querySelector('[data-pace-fact="fastest"]')).toBeNull();
+  });
+
+  it('moves "This week" forward when the local day rolls over to Sunday', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 28, 23, 59, 30)); // Saturday
+      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} />);
+      const lastWeek = () => container.querySelector('.insights-pace-points > button:last-child')?.getAttribute('data-week');
+      expect(lastWeek()).toBe('2026-11-22');
+      await act(async () => { vi.advanceTimersByTime(60_000); }); // now Sunday 00:00:30
+      expect(lastWeek()).toBe('2026-11-29');
+      await act(async () => {
+        vi.setSystemTime(new Date(2026, 11, 6, 9));
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(lastWeek()).toBe('2026-12-06');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

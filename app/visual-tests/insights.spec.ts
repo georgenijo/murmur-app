@@ -275,7 +275,7 @@ for (const appearance of ['light', 'dark'] as const) {
       await expect(card).toHaveAttribute('data-pace-state', 'on');
       await card.scrollIntoViewIfNeeded();
       await expect(card.locator('.insights-pace-summary strong')).toHaveText(/^\d+ wpm$/);
-      await expect(card.locator('.insights-pace-points > span')).toHaveCount(12);
+      await expect(card.locator('.insights-pace-points > button')).toHaveCount(12);
       const layout = await view.evaluate(element => {
         const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
         const headline = rect('[data-stats="headline"]');
@@ -284,7 +284,7 @@ for (const appearance of ['light', 'dark'] as const) {
         const hours = rect('.insights-hours');
         const plot = rect('.insights-pace-plot');
         const lines = Array.from(element.querySelectorAll('.insights-pace-plot polyline')).map(line => line.getBoundingClientRect());
-        const slots = Array.from(element.querySelectorAll('.insights-pace-points > span')).map(slot => slot.getBoundingClientRect());
+        const slots = Array.from(element.querySelectorAll('.insights-pace-points > button')).map(slot => slot.getBoundingClientRect());
         const dots = Array.from(element.querySelectorAll('.insights-pace-points i')).map(dot => dot.getBoundingClientRect());
         const values = Array.from(element.querySelectorAll('.insights-pace-axis-values > span')).map(label => label.getBoundingClientRect());
         const axis = Array.from(element.querySelectorAll('.insights-pace-axis > span')).map(label => label.getBoundingClientRect());
@@ -337,6 +337,20 @@ for (const appearance of ['light', 'dark'] as const) {
         expect(cell.dtRight).toBeLessThanOrEqual(cell.ddLeft);
         expect(cell.ddRight).toBeLessThanOrEqual(cell.right + 0.5);
       }
+
+      // Keyboard: Tab reaches a week target, which shows its value in the visible readout.
+      const readout = card.locator('.insights-pace-readout');
+      await expect(readout).toHaveAttribute('data-pace-readout', 'hint');
+      await card.locator('.insights-pace-points > button').last().focus();
+      await expect(readout).toHaveAttribute('data-pace-readout', 'week');
+      await expect(readout).toContainText('wpm');
+      const readoutBox = await readout.boundingBox();
+      const axisBox = await card.locator('.insights-pace-axis').boundingBox();
+      const factsBox = await card.locator('.insights-pace-facts').boundingBox();
+      expect(readoutBox!.y).toBeGreaterThanOrEqual(axisBox!.y + axisBox!.height);
+      expect(readoutBox!.y + readoutBox!.height).toBeLessThanOrEqual(factsBox!.y);
+      await page.keyboard.press('Escape');
+      await expect(readout).toHaveAttribute('data-pace-readout', 'hint');
 
       await card.getByRole('switch', { name: 'Show pace trend' }).click();
       await expect(card).toHaveAttribute('data-pace-state', 'off');
