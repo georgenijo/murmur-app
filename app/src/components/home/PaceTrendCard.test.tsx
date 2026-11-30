@@ -120,14 +120,15 @@ describe('PaceTrendCard week readout', () => {
     await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     const readout = card.querySelector('.insights-pace-readout')!;
-    expect(readout.getAttribute('role')).toBe('status');
+    expect(readout.getAttribute('aria-hidden')).toBe('true');
     expect(readout.getAttribute('data-pace-readout')).toBe('hint');
     const targets = Array.from(card.querySelectorAll<HTMLButtonElement>('.insights-pace-points > button'));
     expect(targets).toHaveLength(12);
-    expect(targets.every((target) => target.tabIndex === 0 && target.getAttribute('aria-describedby') === readout.id)).toBe(true);
+    // Each target names its own week; no shared description can point at another week.
+    expect(targets.every((target) => target.tabIndex === 0 && !target.hasAttribute('aria-describedby'))).toBe(true);
 
     const fastest = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
-    expect(fastest.getAttribute('aria-label')).toBe(`Week of ${new Date(2026, 10, 1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: 156 wpm`);
+    expect(fastest.getAttribute('aria-label')).toBe(`Week of ${new Date(2026, 10, 1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: 156 wpm, 1 dictation`);
     await act(async () => fastest.focus());
     expect(fastest.getAttribute('data-active')).toBe('true');
     expect(readout.getAttribute('data-pace-readout')).toBe('week');
@@ -141,6 +142,31 @@ describe('PaceTrendCard week readout', () => {
     await act(async () => gap.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(readout.getAttribute('data-pace-readout')).toBe('hint');
     expect(card.querySelector('[data-active]')).toBeNull();
+  });
+
+  it('keeps the focused week when the pointer leaves, and Escape clears a hover-only readout', async () => {
+    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    const readout = card.querySelector('.insights-pace-readout')!;
+    const focused = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
+    const hovered = card.querySelector<HTMLButtonElement>('[data-week="2026-11-22"]')!;
+    await act(async () => focused.focus());
+    await act(async () => hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
+    expect(readout.textContent).toContain('145 wpm');
+    // The focused target's accessible name is unchanged by the hover.
+    expect(focused.getAttribute('aria-label')).toContain('156 wpm');
+    await act(async () => hovered.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+    expect(readout.textContent).toContain('156 wpm');
+    expect(document.activeElement).toBe(focused);
+
+    // Hover only, with focus on the switch: Escape anywhere still dismisses it.
+    const toggle = card.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => toggle.focus());
+    expect(readout.getAttribute('data-pace-readout')).toBe('hint');
+    await act(async () => hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
+    expect(readout.getAttribute('data-pace-readout')).toBe('week');
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(readout.getAttribute('data-pace-readout')).toBe('hint');
   });
 });
 

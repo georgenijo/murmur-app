@@ -27,8 +27,44 @@ function weekValue(week: PaceWeek): string {
   return week.wpm === null ? 'not enough dictation' : `${week.wpm.toLocaleString()} wpm`;
 }
 
+function dictations(value: number): string {
+  return `${value.toLocaleString()} ${value === 1 ? 'dictation' : 'dictations'}`;
+}
+
+/** Self-contained accessible name for one week's target. */
 function weekTitle(week: PaceWeek): string {
-  return `Week of ${weekLabel(week.startKey)}: ${weekValue(week)}`;
+  return `Week of ${weekLabel(week.startKey)}: ${weekValue(week)}${week.recordings > 0 ? `, ${dictations(week.recordings)}` : ''}`;
+}
+
+/** Hover, focus and click tracked separately (as in DayChart) so one never clears another. */
+function useActiveWeek() {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const active = hovered ?? focused ?? selected;
+  useEffect(() => {
+    if (active === null) return undefined;
+    // Escape dismisses the readout wherever focus is, including a hover-only readout.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setHovered(null);
+      setFocused(null);
+      setSelected(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [active]);
+  const events = (key: string) => ({
+    onMouseEnter: () => setHovered(key),
+    onMouseLeave: () => setHovered((current) => (current === key ? null : current)),
+    onFocus: () => setFocused(key),
+    onBlur: () => {
+      setFocused((current) => (current === key ? null : current));
+      setSelected((current) => (current === key ? null : current));
+    },
+    onClick: () => setSelected(key),
+  });
+  return { active, events };
 }
 
 /**
@@ -56,14 +92,13 @@ function useLocalDay(active: boolean): string {
 
 export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTrendCardProps) {
   const titleId = useId();
-  const readoutId = useId();
   const localDay = useLocalDay(enabled && now === undefined);
   const trend = useMemo(
     () => (enabled ? getPaceTrend(stats.dailyBuckets, now ?? new Date()) : null),
     // localDay invalidates the trend when the calendar day changes.
     [stats, enabled, now, localDay],
   );
-  const [activeWeek, setActiveWeek] = useState<string | null>(null);
+  const { active: activeWeek, events: weekEvents } = useActiveWeek();
   const state = !enabled ? 'off' : trend && hasPaceTrend(trend) ? 'on' : 'empty';
   const weekly = trend !== null && hasWeeklyPace(trend);
   const scale = trend && weekly ? paceScale(trend) : null;
@@ -111,12 +146,6 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
                 className="insights-pace-chart"
                 role="group"
                 aria-label={`Weekly speaking pace over the last 12 weeks; pace axis ${scale.min} to ${scale.max} words per minute; weeks with less than a minute of dictation are gaps.`}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape' && activeWeek !== null) {
-                    event.stopPropagation();
-                    setActiveWeek(null);
-                  }
-                }}
               >
                 <div className="insights-pace-axis-values" aria-hidden="true">
                   <span>{scale.max}</span>
@@ -128,7 +157,7 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
                       <polyline key={index} vectorEffect="non-scaling-stroke" points={line.map(({ x, y }) => `${x},${y}`).join(' ')} />
                     ))}
                   </svg>
-                  <div className="insights-pace-points" onMouseLeave={() => setActiveWeek(null)}>
+                  <div className="insights-pace-points">
                     {points.map(({ week, y }) => (
                       <button
                         key={week.startKey}
@@ -137,11 +166,7 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
                         data-active={activeWeek === week.startKey || undefined}
                         data-fastest={trend.fastestWeek?.startKey === week.startKey || undefined}
                         aria-label={weekTitle(week)}
-                        aria-describedby={readoutId}
-                        onFocus={() => setActiveWeek(week.startKey)}
-                        onBlur={() => setActiveWeek((current) => (current === week.startKey ? null : current))}
-                        onMouseEnter={() => setActiveWeek(week.startKey)}
-                        onClick={() => setActiveWeek(week.startKey)}
+                        {...weekEvents(week.startKey)}
                       >
                         {y !== null && <i style={{ '--pace-point': `${y}%` } as CSSProperties} />}
                       </button>
@@ -153,9 +178,10 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
                   <span>This week</span>
                 </div>
               </div>
-              <p className="insights-pace-readout" id={readoutId} role="status" data-pace-readout={active ? 'week' : 'hint'}>
+              {/* Visual readout only: each target's accessible name already carries the same values. */}
+              <p className="insights-pace-readout" aria-hidden="true" data-pace-readout={active ? 'week' : 'hint'}>
                 {active ? (
-                  <><strong>{weekValue(active)}</strong> · Week of {weekLabel(active.startKey)}{active.recordings > 0 ? ` · ${active.recordings.toLocaleString()} ${active.recordings === 1 ? 'dictation' : 'dictations'}` : ''}</>
+                  <><strong>{weekValue(active)}</strong> · Week of {weekLabel(active.startKey)}{active.recordings > 0 ? ` · ${dictations(active.recordings)}` : ''}</>
                 ) : 'Hover or focus a week for its pace.'}
               </p>
               <table className="ui-visually-hidden">
