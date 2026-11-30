@@ -170,6 +170,44 @@ describe('PaceTrendCard week readout', () => {
   });
 });
 
+describe('PaceTrendCard readout dismissal', () => {
+  it('clears a clicked week on an outside pointer-down even when the button never took focus', async () => {
+    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    const readout = card.querySelector('.insights-pace-readout')!;
+    const week = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
+    // WebKit may not focus a clicked button: click without focusing it.
+    await act(async () => week.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(document.activeElement).not.toBe(week);
+    expect(readout.getAttribute('data-pace-readout')).toBe('week');
+    // A pointer-down on another week keeps the readout open.
+    const other = card.querySelector<HTMLButtonElement>('[data-week="2026-11-22"]')!;
+    await act(async () => other.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(readout.getAttribute('data-pace-readout')).toBe('week');
+    await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(readout.getAttribute('data-pace-readout')).toBe('hint');
+  });
+
+  it('drops a hover readout and its listeners when the card is switched off and on again', async () => {
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    try {
+      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+      const hovered = container.querySelector<HTMLButtonElement>('[data-week="2026-11-22"]')!;
+      await act(async () => hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
+      expect(container.querySelector('.insights-pace-readout')?.getAttribute('data-pace-readout')).toBe('week');
+      // Off from the keyboard: the plot unmounts without any mouseleave.
+      await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={() => {}} now={NOW} />);
+      expect(removeSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(true);
+      expect(removeSpy.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
+      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+      expect(container.querySelector('.insights-pace-readout')?.getAttribute('data-pace-readout')).toBe('hint');
+      expect(container.querySelector('[data-active]')).toBeNull();
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
+});
+
 describe('PaceTrendCard edge states', () => {
   it('keeps a pooled comparison when no single week has a minute of audio', async () => {
     // 30 s weeks: no week qualifies, but each four-week window pools 60 s.
