@@ -227,6 +227,8 @@ export interface Settings {
   showPersonalBests: boolean;
   /** Insights "When you dictate" time-of-day card; off by default. Display only. */
   showDictationHours: boolean;
+  /** Insights weekly "Pace trend" card; off by default. Display only. */
+  showPaceTrend: boolean;
   /** Play local output-only feedback for dictation lifecycle transitions. */
   soundCuesEnabled: boolean;
   /** Cue output volume as an integer percentage. */
@@ -521,6 +523,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyWordGoal: 0,
   showPersonalBests: false,
   showDictationHours: false,
+  showPaceTrend: false,
   soundCuesEnabled: true,
   soundCueVolume: 45,
   meetingSoundCuesEnabled: false,
@@ -1112,6 +1115,7 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       // Only an explicit `true` opts in.
       parsed.showPersonalBests = parsed.showPersonalBests === true;
       parsed.showDictationHours = parsed.showDictationHours === true;
+      parsed.showPaceTrend = parsed.showPaceTrend === true;
 
       if (typeof parsed.soundCuesEnabled !== 'boolean') {
         parsed.soundCuesEnabled = DEFAULT_SETTINGS.soundCuesEnabled;

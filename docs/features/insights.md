@@ -105,6 +105,39 @@ stores and never changes recording, transcription, delivery, history or
 statistics. Source: `app/src/lib/dictationHours.ts` and
 `app/src/components/home/DictationHoursCard.tsx`.
 
+## Pace trend
+
+An opt-in **Pace trend** card sits below When you dictate. It is off by
+default (`showPaceTrend: false`); off shows only its switch and a one-line
+explanation. On, it reads the local daily buckets for the last twelve
+Sunday-to-Saturday calendar weeks (this week included, even when partial) and
+shows:
+
+- the pace of the last four weeks and, when the four weeks before also have a
+  pace, how many wpm faster or slower that is ("Same pace" for no change);
+- a line of weekly pace with the value range on the left and the first week
+  and "This week" below. A week with less than a minute of recorded audio, or
+  no words, is a gap that splits the line; a week between two gaps is a dot.
+  The fastest week's dot is slightly larger. Each week's tooltip gives its
+  pace, and a visually hidden table gives every week's pace and dictation
+  count to assistive technology;
+- the four weeks before, the fastest week and the slowest week, each with its
+  week start. Ties keep the earliest week.
+
+Pace is pooled: a week's (or window's) total words divided by its total
+recorded minutes, rounded, so one short dictation cannot swing a busy week. The
+one-minute minimum applies to windows as well, and recorded seconds from a gap
+week still count toward its window. The axis runs from the multiple of 20
+strictly below the slowest week (never below zero) to the multiple of 20
+strictly above the fastest. Recorded time includes pauses, so pace matches the
+Speed chart rather than pure speaking rate. With no week above the minimum the
+card says it appears after a minute of dictation in a week.
+
+Like the other cards it is display only: it reads the same buckets as the
+charts and never changes recording, transcription, delivery, history or
+statistics. Reset statistics clears it. Source: `app/src/lib/paceTrend.ts` and
+`app/src/components/home/PaceTrendCard.tsx`.
+
 ## Fixtures
 
 `visual-fixtures.html?state=insights` shows real populated components. Additional
@@ -113,8 +146,10 @@ fixture statistics), `insights-gap` (fourth recent day absent), and
 `insights-no-speed` (recordings without transcribed words), `insights-goal`
 (a 1,000-word goal in progress), `insights-goal-met` (a 500-word goal met), and
 `insights-bests` (personal bests on), `insights-hours` (time-of-day card on,
-32 synthetic spoken dictations peaking at 9 AM) and `insights-hours-empty`
-(the card on with no History). Append
+32 synthetic spoken dictations peaking at 9 AM), `insights-hours-empty`
+(the card on with no History), `insights-pace` (pace trend on, ten synthetic
+earlier weeks speeding up with one empty week) and `insights-pace-empty` (the
+card on with zero statistics). Append
 `appearance=light` or `appearance=dark`; use 1100×780 or 840×620 and scroll the
 compact content to its bottom. Screenshot capture requires no CSS/JS layer.
 Fixture lifetime totals and daily buckets are independently seeded synthetic

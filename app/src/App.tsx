@@ -840,6 +840,8 @@ function App() {
                   historyEntries={historyEntries}
                   showDictationHours={settings.showDictationHours}
                   onShowDictationHoursChange={(showDictationHours) => updateSettings({ showDictationHours })}
+                  showPaceTrend={settings.showPaceTrend}
+                  onShowPaceTrendChange={(showPaceTrend) => updateSettings({ showPaceTrend })}
                   onBackToHome={backToHome}
                 />
               )}

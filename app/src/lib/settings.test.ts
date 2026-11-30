@@ -641,6 +641,17 @@ describe('loadSettings', () => {
     expect(loadSettings().showDictationHours).toBe(false);
   });
 
+  it('keeps the pace trend card off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showPaceTrend).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showPaceTrend: stored }));
+      expect(loadSettings().showPaceTrend).toBe(expected);
+    }
+    const { showPaceTrend: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showPaceTrend).toBe(false);
+  });
+
   it('validates the opt-in hotkey timing feedback setting', () => {
     localStorage.setItem('dictation-settings', JSON.stringify({
       ...DEFAULT_SETTINGS,

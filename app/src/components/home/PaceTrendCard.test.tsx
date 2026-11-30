@@ -1,0 +1,125 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PaceTrendCard } from './PaceTrendCard';
+import { InsightsView } from './InsightsView';
+import { loadStats, type DailyBuckets, type DictationStats } from '../../lib/stats';
+
+let container: HTMLDivElement;
+let root: Root;
+
+// Wednesday 2026-11-25; the twelve visible weeks start Sunday 2026-09-06.
+const NOW = new Date(2026, 10, 25, 12);
+
+function stats(dailyBuckets: DailyBuckets): DictationStats {
+  return { ...loadStats(), dailyBuckets };
+}
+
+const day = (words: number, recordingSeconds: number, recordings = 1) => ({ words, recordings, recordingSeconds });
+
+const populated = stats({
+  '2026-10-05': day(600, 300), // previous window, 120 wpm
+  '2026-10-12': day(625, 300), // previous window, 125 wpm
+  '2026-11-02': day(780, 300), // recent window, 156 wpm (fastest)
+  '2026-11-10': day(10, 30),   // under a minute of audio: a gap
+  '2026-11-17': day(700, 300), // recent window, 140 wpm
+  '2026-11-24': day(725, 300), // recent window, 145 wpm
+});
+
+async function render(node: React.ReactNode) {
+  await act(async () => root.render(node));
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+describe('PaceTrendCard', () => {
+  it('shows only the switch and an explanation while off', async () => {
+    await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    expect(card.getAttribute('data-pace-state')).toBe('off');
+    expect(card.querySelector('.insights-pace-plot')).toBeNull();
+    expect(card.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(card.textContent).toContain('Dictation itself is unchanged');
+  });
+
+  it('invites more dictation when no week has a minute of audio', async () => {
+    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(40, 20) })} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    expect(card.getAttribute('data-pace-state')).toBe('empty');
+    expect(card.textContent).toContain('after a minute of dictation');
+  });
+
+  it('plots twelve weeks with gaps, compares windows and marks the fastest week', async () => {
+    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    expect(card.getAttribute('data-pace-state')).toBe('on');
+
+    // The recent window pools every recorded second, the gap week's too: 2,215 words over
+    // 15.5 minutes = 143. The previous window is 1,225 / 10 = 123 (122.5 rounded).
+    const summary = card.querySelector('.insights-pace-summary')!;
+    expect(summary.querySelector('strong')?.textContent).toBe('143 wpm');
+    expect(summary.querySelector('[data-pace-change]')?.getAttribute('data-pace-change')).toBe('faster');
+    expect(summary.textContent).toContain('20 wpm faster than the 4 weeks before');
+
+    const slots = card.querySelectorAll('.insights-pace-points > span');
+    expect(slots).toHaveLength(12);
+    expect(card.querySelectorAll('.insights-pace-points i')).toHaveLength(5);
+    expect(card.querySelector('[data-week="2026-11-08"] i')).toBeNull();
+    expect(card.querySelector('[data-fastest]')?.getAttribute('data-week')).toBe('2026-11-01');
+    // The gap at Nov 8 splits the line: Oct 4–11 and Nov 15–22 are segments; Nov 1 stands alone.
+    expect(card.querySelectorAll('polyline')).toHaveLength(2);
+
+    const plot = card.querySelector('.insights-pace-plot')!;
+    expect(plot.getAttribute('data-axis-min')).toBe('100');
+    expect(plot.getAttribute('data-axis-max')).toBe('160');
+    expect(card.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('pace axis 100 to 160 words per minute');
+
+    const rows = card.querySelectorAll('table tbody tr');
+    expect(rows).toHaveLength(12);
+    expect(rows[9].querySelectorAll('td')[0].textContent).toBe('Not enough dictation');
+
+    const facts = Object.fromEntries(Array.from(card.querySelectorAll('.insights-pace-facts > div')).map((cell) => [
+      cell.getAttribute('data-pace-fact'), cell.querySelector('dd')?.textContent,
+    ]));
+    expect(Object.keys(facts)).toEqual(['previous', 'fastest', 'slowest']);
+    expect(facts.previous).toBe('123 wpm');
+    expect(facts.fastest).toMatch(/^156 wpm/);
+    expect(facts.slowest).toMatch(/^120 wpm/);
+  });
+
+  it('omits the comparison when the earlier window has no pace', async () => {
+    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(300, 120) })} enabled onEnabledChange={() => {}} now={NOW} />);
+    const card = container.querySelector('.insights-pace')!;
+    expect(card.querySelector('[data-pace-change]')).toBeNull();
+    expect(card.querySelector('[data-pace-fact="previous"] dd')?.textContent).toBe('–');
+    expect(card.querySelectorAll('polyline')).toHaveLength(0);
+    expect(card.querySelectorAll('.insights-pace-points i')).toHaveLength(1);
+  });
+
+  it('reports the switch change', async () => {
+    const onEnabledChange = vi.fn();
+    await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={onEnabledChange} now={NOW} />);
+    await act(async () => (container.querySelector('[role="switch"]') as HTMLButtonElement).click());
+    expect(onEnabledChange).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('InsightsView pace trend card', () => {
+  it('renders the card only when a change handler is wired', async () => {
+    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} />);
+    expect(container.querySelector('.insights-pace')).toBeNull();
+    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} showPaceTrend={false} onShowPaceTrendChange={() => {}} />);
+    expect(container.querySelector('.insights-pace')?.getAttribute('data-pace-state')).toBe('off');
+  });
+});
