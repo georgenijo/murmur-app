@@ -100,7 +100,7 @@ Lookup accepts session windows up to seven days and gives the worker fifteen
 seconds to respond. A timed-out worker retains the single Calendar operation
 slot until it returns. Titles and participant names allow 200 characters each,
 with at most 100 participants per event. Oversized results fail instead of
-silently selecting or truncating details. See [Calendar naming](../features/meeting-calendar.md).
+silently selecting or truncating details.
 
 ## Retained meeting audio (`meeting_audio.rs`)
 
@@ -121,7 +121,7 @@ or `{kind: available, sessionId, durationMs, chunks, nextCursor}`. Each chunk ha
 `segmentId`, canonical `channel`, `startMs`, and `endMs`. An empty selected channel
 returns an available manifest with no chunks if another channel has retained audio.
 Manifest and range calls share two admitted workers; extra concurrent requests fail
-instead of forming an unbounded queue. See [Meeting audio playback](../features/meeting-audio-playback.md).
+instead of forming an unbounded queue.
 
 ## Meeting suggestions (`meeting_suggestions.rs`)
 
@@ -136,7 +136,6 @@ and available only to the main window and overlay.
 | `dismiss_meeting_suggestion` | `token: String` | `Result<(), String>` | Main/overlay-only dismissal of the exact prompt. An already dismissed or stale token does nothing. This occurrence stays suppressed for the app runtime, including off/on toggles. |
 
 Accept routes through `start_meeting`; there is no separate capture entry point.
-See [Meeting suggestions](../features/meeting-suggestions.md) for deadlines and eligibility.
 
 ## Microphone input test (`commands/microphone_preview.rs`)
 

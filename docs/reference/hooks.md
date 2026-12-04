@@ -33,8 +33,7 @@ Imported-file transcription: file selection, `transcribe_file`, and the `file-tr
 Transcription history with a Rust-owned `history.json` source of truth and a
 synchronous `dictation-history` localStorage cache (rolling 200-entry cap).
 Owns add / update / clear; `retainHistory=false` rejects new content before
-either store. Search, filtering, and export live in `lib/history.ts`; see
-[features/history-workspace.md](../features/history-workspace.md).
+either store. Search, filtering, and export live in `lib/history.ts`.
 
 ### `useMeetings`
 Owns the durable Meetings tab: hydrates runtime/permission/store state, listens
@@ -43,7 +42,7 @@ segments, and invokes start/stop/search/detail/copy/export/delete operations.
 Meeting history comes from SQLite and never enters transcript localStorage.
 
 ### `useSilenceAutoStop`
-Ends a hands-free recording after a run of trailing silence — any recording **not started by holding the trigger key**. Folds the existing `audio-level` samples through the pure `reduceSilenceSample` detector, resets per recording, ignores samples while the origin is `'hold'`, and calls `onAutoStop` at most once. Inert unless `enabled` and `silenceMs > 0`. See [features/silence-auto-stop.md](../features/silence-auto-stop.md).
+Ends a hands-free recording after a run of trailing silence — any recording **not started by holding the trigger key**. Folds the existing `audio-level` samples through the pure `reduceSilenceSample` detector, resets per recording, ignores samples while the origin is `'hold'`, and calls `onAutoStop` at most once. Inert unless `enabled` and `silenceMs > 0`.
 
 ### `useRecordingOrigin`
 Tracks how the in-flight recording started. Returns `{ getOrigin, resetOrigin }` over `'hold' | 'toggle'`: `hold-down-start` marks it `'hold'`; `hold-down-stop` and `double-tap-toggle` reset to `'toggle'`, the default — button, overlay, and locked-mode starts emit no keyboard event at all (`hold-down-cancel` is handled defensively but never emitted by the current backend). `useSilenceAutoStop` calls `resetOrigin` when status leaves `'recording'`, so a `'hold'` whose stop event was lost (Escape cancel, dead rdev thread) cannot outlive its recording.

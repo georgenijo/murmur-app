@@ -21,8 +21,8 @@
 //! * `status_events_are_emitted_only_by_the_allowlisted_functions`: every call that can
 //!   carry `recording-status-changed` is pinned per enclosing function, and an event
 //!   name that is not a literal, a `concat!` of literals or a full `crate::events::NAME`
-//!   path is allowed only inside a hash-pinned wrapper (D-S2b-14;
-//!   `README.md` in this directory states what the scan proves and its threat model).
+//!   path is allowed only inside a hash-pinned wrapper (D-S2b-14). A shape the scan
+//!   cannot prove is a failure, never a pass.
 //!
 //! The scan sees **production code only**, and fails closed (D-S2-17, D-S2b-10 d). It
 //! walks every `.rs` file under `src/` and skips a whole file only when it starts with
@@ -1208,8 +1208,7 @@ fn terminal_emit_callers_are_exactly_the_allowlisted_functions() {
 
 // ------------------------------------------------ SP5: status events (D-S2b-14)
 //
-// The ratchet proves syntactically what it accepts and rejects everything else
-// (see `README.md` in this directory for the threat model).
+// The ratchet proves syntactically what it accepts and rejects everything else.
 //
 // (a) An emitter (`emit`, `emit_to`, `emit_filter`, `emit_json`, `emit_event`, ..)
 //     appears only as the callee of a direct call. Binding it to a value, passing it

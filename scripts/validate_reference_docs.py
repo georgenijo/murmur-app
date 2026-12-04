@@ -12,7 +12,6 @@ LIB_RS = ROOT / "app/src-tauri/src/lib.rs"
 SHADOW_COMMANDS_RS = ROOT / "app/src-tauri/src/commands/recording/shadow_commands.rs"
 COMMANDS_DOC = ROOT / "docs/reference/commands.md"
 COUNT_DOCS = (
-    ROOT / "CLAUDE.md",
     COMMANDS_DOC,
     ROOT / "docs/ARCHITECTURE.md",
     ROOT / "docs/FEATURES.md",

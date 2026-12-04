@@ -350,7 +350,7 @@ export function assertDesignBaseline(actual: DesignViolation[], baseline: Design
     `  ${entry.file} [${entry.rule}] ${entry.pattern} (occurrence ${entry.occurrence}; ${entry.context})`).join('\n');
   if (added.length || (!shrink && stale.length)) {
     throw new Error([
-      'UI design ratchet failed. See docs/features/ui-design-system.md.',
+      'UI design ratchet failed. See the rules in app/src/test-utils/designLint.ts.',
       added.length ? `New violations (fix these; regeneration cannot add them):\n${format(added)}` : '',
       stale.length ? `Stale baseline entries (remove with npm run design-lint:shrink):\n${format(stale)}` : '',
     ].filter(Boolean).join('\n'));

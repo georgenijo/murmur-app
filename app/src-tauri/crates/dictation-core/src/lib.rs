@@ -14,8 +14,8 @@
 //! values and every fact enters as a plain field. The shell (`ui_lib`) owns the
 //! locks and the executor that runs the effects this crate decides.
 //!
-//! See `README.md` for the module → appendix C map, the C6.4 claim protocols
-//! and the places the code overrides the appendix.
+//! The rows, their expected effects and the places the code overrides the
+//! appendix are pinned by `rows.rs`, `property/c3_fixture.txt` and the tests.
 
 #![forbid(unsafe_code)]
 

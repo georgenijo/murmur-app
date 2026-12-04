@@ -6,8 +6,7 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
 });
 
-// Resolved OpenCode roles after the mutable-palette contrast repair
-// (docs/features/appearance.md, "OpenCode built-in theme").
+// Resolved OpenCode roles after the mutable-palette contrast repair.
 const resolved = {
   light: {
     background: '#f8f8f8',

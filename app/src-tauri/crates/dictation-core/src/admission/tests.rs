@@ -1105,7 +1105,7 @@ const MATRIX: [(&str, &str); 11] = [
 ];
 
 /// Cells where the code refuses although C6.3 prints `–` or says otherwise,
-/// found by reading the code (see the README "Contradictions"). The code wins.
+/// found by reading the code. The code wins.
 const CODE_WINS: [(&str, usize, char, &str); 4] = [
     (
         "FileTranscription",
@@ -1222,7 +1222,7 @@ fn matrix_refusal_codes_match_the_literals_where_the_matrix_names_them() {
 }
 
 /// Where C6.3 names a refusal string that the code does not produce, the code
-/// wins (README "Contradictions"): `cleanup_pending` and `busy_restarting` are
+/// wins: `cleanup_pending` and `busy_restarting` are
 /// printed for the retiring-capture and relaunch cells of prepare / key-down /
 /// relaunch, but `dictation_refusal` returns `microphone_busy` (a retiring
 /// capture is `audio_active`, checked first) and `dictation_busy` (every

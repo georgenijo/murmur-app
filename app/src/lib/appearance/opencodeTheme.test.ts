@@ -45,8 +45,8 @@ class MemoryStorage implements ThemeLibraryStorageLike {
 }
 
 // The exact `--murmur-*` values OpenCode renders with after the mutable-palette
-// resolver. Differences from OPENCODE_LIGHT/OPENCODE_DARK are the documented
-// contrast repairs in docs/features/appearance.md.
+// resolver. Differences from OPENCODE_LIGHT/OPENCODE_DARK are the resolver's
+// contrast repairs.
 const RESOLVED_LIGHT: MurmurTokens = {
   background: '#f8f8f8',
   surface: '#f8f8f8',
