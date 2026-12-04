@@ -3027,7 +3027,7 @@ fn the_competition_is_deterministic_per_seed() {
 }
 
 /// Mutation check on the harness's own scheduler: a blocked step must change
-/// nothing in the world (the README's "poll once, do not follow the self-wake").
+/// nothing in the world (poll once, do not follow the self-wake).
 #[test]
 fn a_blocked_step_changes_nothing() {
     for seed in 0..300u64 {

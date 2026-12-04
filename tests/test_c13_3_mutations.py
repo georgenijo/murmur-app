@@ -2,7 +2,7 @@
 
 Argument parsing, row selection and the row-file schema only. Nothing here runs
 cargo or edits a source file: the rows themselves are re-run by hand in a scratch
-worktree (docs/testing/c13-3-mutations.md).
+worktree with scripts/c13_3_mutations.py.
 """
 
 import contextlib

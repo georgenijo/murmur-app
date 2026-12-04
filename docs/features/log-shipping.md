@@ -1,7 +1,7 @@
 # Diagnostic Log Shipping
 
 Zero-config telemetry upload for production builds. A production install tails
-its structured event log (`events.jsonl`, see [log-viewer.md](log-viewer.md))
+its structured event log (`events.jsonl`)
 and ships new lines to a central ingest endpoint. Normal development builds do
 not ship or persist server-side history; old `X-Dev: 1` batches are
 acknowledged and discarded. No user setup, UI, or permissions prompt is added.

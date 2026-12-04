@@ -1032,7 +1032,7 @@ fn shipped_aec3_ducks_near_end_during_double_talk() {
     // The no-go finding, pinned so a configuration change that fixes it is
     // noticed: once converged, the shipped suppressor pushes a large share of
     // overlapped near-end frames more than 10 dB down. If this starts failing,
-    // re-run the report and update docs/features/aec-offline-evaluation.md.
+    // re-run the report: the no-go finding may no longer hold.
     let s = Scenario {
         seconds: 8.0,
         ..quick(Talk::Double)

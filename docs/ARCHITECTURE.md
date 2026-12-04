@@ -2,8 +2,7 @@
 
 > Production microphone ownership is process-isolated. The Tauri process owns
 > policy and retained PCM; `murmur-capture-worker` exclusively owns CPAL/AUHAL
-> objects and is killable as an exact managed process group. See
-> [the capture-helper ADR](decisions/2026-08-01-production-capture-helper.md).
+> objects and is killable as an exact managed process group.
 
 ## Overview
 
@@ -120,7 +119,7 @@ store and enumerates overlapping events off the main thread. Apply repeats the
 query and matches a digest of the displayed occurrence and metadata before the
 shared metadata transaction writes a title, attendees, and `calendar` source.
 No event objects or lookup cache survive the operation. Calendar identifiers,
-notes, and URLs never enter the meeting database. See [Calendar naming](features/meeting-calendar.md).
+notes, and URLs never enter the meeting database.
 
 The separate `meeting_suggestions.rs` coordinator stays dormant until explicitly
 enabled. It keeps a bounded, in-memory snapshot of video-call events and wakes
@@ -130,7 +129,6 @@ scoped to their query. The overlay presents a suggestion without claiming audio
 or preparing a model. Accept sends an opaque token to the main window's normal
 `start_meeting` call, which rechecks the native frontmost bundle ID and all busy
 owners under `recording_transition` before consuming it and saving the title.
-See [Meeting suggestions](features/meeting-suggestions.md).
 
 Retained-audio playback uses `meeting_audio.rs` and two bounded data commands:
 a paginated timeline manifest and a binary WAV range reader. Both resolve the
@@ -138,7 +136,7 @@ session and segment in SQLite; the frontend supplies no filesystem path. A
 separate busy command hydrates playback admission from the native recording
 owners. The main webview schedules small decoded chunks on their saved Me/Them
 timeline, preserving overlapping speech and silent gaps. Deletion invalidates
-pending reads and notifies only the main window. See [Meeting audio playback](features/meeting-audio-playback.md).
+pending reads and notifies only the main window.
 
 `meeting_bundle.rs` exports a with-audio `.zip` (review document, retained WAVs,
 manifest). It lists segments from the playback manifest and reads each WAV through
@@ -146,8 +144,7 @@ the same validated `meeting_audio` open path, so no second path resolver exists.
 Entries are stored, and the archive streams to a unique exclusive temp file that is
 renamed only after a final revocation and capture check. One checked database
 connection serves the whole operation, and a separate single-slot permit keeps
-playback's two-slot pool free. See
-[Meeting review workspace](features/meeting-review-workspace.md#export-with-audio).
+playback's two-slot pool free.
 
 ## Five-window architecture
 
@@ -197,8 +194,7 @@ reaper service, then performs a bounded exit drain; the worker parent watchdog
 remains the final boundary if the host exits first. If that reaper service
 cannot start, inventory stays unavailable and no inventory helper is launched.
 The earlier health probe
-remains available for packaging and callback-boundary validation. See the
-[capture-helper ADR](decisions/2026-08-01-production-capture-helper.md).
+remains available for packaging and callback-boundary validation.
 
 An explicit pinned input that resolves as unavailable in both AUHAL and CPAL
 may run at most two additional complete primary-to-fallback resolution passes
@@ -214,8 +210,7 @@ directory, loaded once during setup and republished atomically on a detached
 writer thread after each change, so a relaunch keeps the shrunken retry budgets
 an affected machine already earned. It is fail-open and never blocks capture
 start; device keys
-stay local and never reach logs or telemetry. See
-[transcription.md](features/transcription.md).
+stay local and never reach logs or telemetry.
 
 ### Module map
 
@@ -320,7 +315,7 @@ struct AppState {
 }
 ```
 
-Lock order and every wait under `recording_transition` or `dictation`: [Dictation lock order](architecture/dictation-lock-order.md).
+Lock order: `recording_transition` before `dictation`, and `dictation` before any leaf lock.
 
 Two patterns do most of the concurrency work:
 
@@ -461,7 +456,7 @@ Native stores also remain synchronous: diagnostics and meeting recovery currentl
 assume initialization before their commands run. No webview declarations change.
 
 Content-free `system.launch_*` events carry `launch_elapsed_ms` in the structured
-log/event ring; see [Performance diagnostics](features/performance-diagnostics.md#launch-milestones).
+log/event ring.
 
 ## Frontend (`app/src/`)
 

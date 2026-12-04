@@ -374,8 +374,8 @@ pub struct AppState {
     /// but a start does hold this lock across a blocking wait on the
     /// supervisor's start acknowledgement: up to 2 s, or up to 17 s through
     /// `spawn_blocking` when a kept microphone test must exit first. Stop and
-    /// cancel release it before their supervisor waits. See
-    /// `docs/architecture/dictation-lock-order.md`.
+    /// cancel release it before their supervisor waits. Lock order: this lock
+    /// before `dictation`, and `dictation` before any leaf lock.
     pub recording_transition: tokio::sync::Mutex<()>,
     pub model_runtime: ModelRuntimeManager,
     pub last_transcription_at: Mutex<Option<Instant>>,

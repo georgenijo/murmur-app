@@ -48,7 +48,7 @@ export const DEFAULT_THEME: ThemeConfigV1 = {
 // themes/opencode/assets/theme.json), mapped onto Murmur roles. Translucent
 // borders are composited over `v2-background-bg-base`, matching Rune's sRGB
 // blend. These are stored inputs: the mutable-palette resolver still repairs
-// them against the semantic contrast matrix (docs/features/appearance.md).
+// them against the semantic contrast matrix.
 export const OPENCODE_LIGHT: MurmurTokens = {
   background: '#f8f8f8',
   surface: '#f8f8f8',

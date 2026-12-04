@@ -13,7 +13,6 @@ from scripts.validate_reference_docs import (
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_FILES = (
-    "CLAUDE.md",
     "app/src-tauri/src/lib.rs",
     "app/src-tauri/src/commands/recording/shadow_commands.rs",
     "docs/reference/commands.md",
@@ -34,7 +33,6 @@ class ReferenceDocsTests(unittest.TestCase):
         commands = registered_commands((ROOT / "app/src-tauri/src/lib.rs").read_text())
         self.assertEqual(validate_reference_docs(), len(commands))
         for relative in (
-            "CLAUDE.md",
             "docs/reference/commands.md",
             "docs/ARCHITECTURE.md",
             "docs/FEATURES.md",
@@ -112,7 +110,6 @@ class ReferenceDocsTests(unittest.TestCase):
 
     def test_stale_human_facing_count_fails(self) -> None:
         for relative in (
-            "CLAUDE.md",
             "docs/reference/commands.md",
             "docs/ARCHITECTURE.md",
             "docs/FEATURES.md",

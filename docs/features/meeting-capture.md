@@ -10,19 +10,18 @@ review the durable transcript and speaker labels.
 
 Notetaker lists saved sessions with their durable transcripts and speaker labels.
 Users can rename a meeting, name it from Calendar, change per-session speaker
-display labels, copy or export the transcript, and play retained audio. See
-[Meeting transcript workspace](meeting-review-workspace.md).
+display labels, copy or export the transcript, and play retained audio.
 
 ## User contract
 
 - Start or stop from **Notetaker**, or with the command palette.
 - **Me** is microphone audio. **Them** is system playback. Optional
-  [local remote-speaker labels](meeting-diarization.md) can refine unambiguous
+  local remote-speaker labels can refine unambiguous
   Them passages after transcription. Experimental speaker-echo reduction is off by
   default. When enabled, it removes the System reference only from Me and
   bypasses to the original microphone stream if processing fails. This opt-in
   AEC3 path has no recorded acceptance gate for enabling it by default. The
-  [offline evaluation](aec-offline-evaluation.md) found that it ducks the user
+  offline evaluation found that it ducks the user
   during double-talk, so the shipped configuration should not be enabled by default.
 - The overlay shows a persistent two-dot meeting state from accepted start
   through capture stop. A spinner remains while final durable chunks transcribe.
@@ -195,7 +194,7 @@ System-channel diarization is a separate optional phase-2 feature. Auto-start,
 cloud sync, translation, and caption overlays are not
 part of meeting capture. Action items are derived
 text only; Murmur does not execute, send, or sync them.
-An explicit [Calendar naming](meeting-calendar.md) action is available in the
+An explicit Calendar naming action is available in the
 review workspace after capture; it does not touch the capture pipeline.
-Optional [meeting suggestions](meeting-suggestions.md) can offer Start Notetaker
+Optional meeting suggestions can offer Start Notetaker
 for an in-progress Calendar call. Only accepting that prompt starts capture.

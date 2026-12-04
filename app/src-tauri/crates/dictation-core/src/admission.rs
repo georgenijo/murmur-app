@@ -160,7 +160,7 @@ pub enum ModelPrepVariant {
 /// (C6.1). `Default` is a quiet app: status Idle, nothing occupied.
 ///
 /// Fields marked *(added)* are not in the C6.1 sketch; they are facts a C6.2
-/// check reads that the sketch left out (see the README "Deviations").
+/// check reads that the sketch left out.
 ///
 /// Invariant at the call sites (not enforced here): a running microphone
 /// startup check holds the coordinator's `Benchmark` activity, so

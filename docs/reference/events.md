@@ -108,7 +108,7 @@ the `useMeetings` subscription to this emitted contract.
 
 | Event | Payload | Source | When it fires | Listeners |
 |-------|---------|--------|---------------|-----------|
-| `app-event` | `AppEvent` | `telemetry.rs` (`TauriEmitterLayer`) | For **every** `tracing` event in the Rust backend. | Log viewer (`useEventStore`). Release `pipeline` strings are stripped; `transform`, `meeting`, and `keyboard` strings are restricted by key **and** value to explicit stable vocabularies in all builds. Keyboard events never carry the identity of a non-hotkey key, only a bounded `key_class`, and every stream redacts any other key name to `[key]` (see [log-viewer.md](../features/log-viewer.md#privacy-stripping)). |
+| `app-event` | `AppEvent` | `telemetry.rs` (`TauriEmitterLayer`) | For **every** `tracing` event in the Rust backend. | Log viewer (`useEventStore`). Release `pipeline` strings are stripped; `transform`, `meeting`, and `keyboard` strings are restricted by key **and** value to explicit stable vocabularies in all builds. Keyboard events never carry the identity of a non-hotkey key, only a bounded `key_class`, and every stream redacts any other key name to `[key]`. |
 
 Transcript stage telemetry uses the versioned stage vocabulary from
 `PerformanceStageV1`, including `spokenStructure`. It carries only stage
@@ -122,9 +122,7 @@ Live dictation lifecycle telemetry is separately correlated by a positive
 stages must also carry `owner_kind: "dictation"`. The terminal event contains
 only an allowlisted `outcome`, an allowlisted `error_code`, numeric
 `char_count`, and the correlation ID. Release stripping preserves those exact
-vocabularies while dropping arbitrary string values. See
-[Transcription Pipeline](../features/transcription.md#per-recording-lifecycle-telemetry)
-for stage denominators and terminal semantics.
+vocabularies while dropping arbitrary string values.
 
 `pipeline.dictation_deferred_finish_panicked` (always on, `error`) reports that
 a queued idle-guard finish panicked while the outermost core entry drained the
@@ -140,8 +138,7 @@ stream: `audio.speculative_capture_refused`, `audio.speculative_capture_flowing`
 `reason` label, `flowing`, and millisecond timings such as `open_ms` and
 `teardown_ms`; adoption also carries the `recording_id`. A speculative capture
 logs `owner_kind: "speculative"` until adoption, so dictation denominators
-count only confirmed recordings. See
-[Recording modes](../features/recording-modes.md#fn-and-globe-key-down-capture).
+count only confirmed recordings.
 
 `pipeline.dictation_preview_presentation` records the native live-preview
 window lifecycle. It carries a positive `recording_id` and an `outcome` of
@@ -183,8 +180,7 @@ in-app log buffer or a window. The registry arm and exact schema are compiled
 and sanitized in every build, and the sanitizer drops a record whole when any of
 the three numbers is missing or out of range (site not in the C0.3 set,
 `input_kind` above 9999, `diff_kind` outside 1-9). Counters are in
-`dictation-shadow-summary.json` (see
-[log-viewer.md](../features/log-viewer.md#dictation-shadow-mismatches)). Removal
+`dictation-shadow-summary.json`. Removal
 is tracked in issue #1154.
 
 The weekly reliability contract is opt-in per request through numeric
@@ -385,5 +381,4 @@ The optional `production` field on `performance-run-completed` is a versioned,
 content-free companion for native dictation version comparisons. It contains
 only opaque local installation identity, bounded OS/configuration/device
 classes and capture measurements. It never contains raw device IDs, paths,
-transcripts, prompts, or vocabulary. Older records omit the field. See
-[production comparisons](../features/performance-diagnostics.md#production-app-version-comparisons).
+transcripts, prompts, or vocabulary. Older records omit the field.
