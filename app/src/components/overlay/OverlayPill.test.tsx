@@ -333,13 +333,15 @@ describe('OverlayPill transient cues', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  const recordingPill = (liveWords: string | null, fitW?: number, onFrontWidth?: (w: number | null) => void) => (
+  const recordingPill = (liveWords: string | null, fitW?: number, onFrontWidth?: (w: number | null) => void,
+    liveWordsClipped?: boolean) => (
     <OverlayPill
       geometry={geometryFixture.pillWords as OverlayGeometry}
       barRefs={barRefs}
       visual={{ indicator: { kind: 'recording' }, showTapMissedLabel: false, waveformVisible: true }}
       status="recording"
       liveWords={liveWords}
+      liveWordsClipped={liveWordsClipped}
       fitW={fitW}
       onFrontWidth={onFrontWidth}
     />
@@ -414,6 +416,39 @@ describe('OverlayPill transient cues', () => {
     const announced = container.querySelector('.bezel-wheel [role="status"]')!.textContent!;
     expect(announced.length).toBeLessThanOrEqual(160);
     expect(announced).not.toMatch(/\s{2}/);
+  });
+
+  it('keeps the front line through a pause once the decode window has slid past the start', async () => {
+    // Past 20s each partial is only the trailing window. When the speaker
+    // pauses, the window drains: the partials lose their first words while no
+    // new ones arrive. The wheel must not read that as a shorter transcript.
+    vi.useFakeTimers();
+    try {
+      const said = Array.from({ length: 48 }, (_, i) => `w${i}`);
+      const widths: (number | null)[] = [];
+      const report = (w: number | null) => widths.push(w);
+      for (let n = 1; n <= 40; n++) {
+        await act(async () => root.render(recordingPill(said.slice(0, n).join(' '), 200, report)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+      }
+      // The window slides on as the speaker keeps going...
+      for (let n = 41; n <= said.length; n++) {
+        await act(async () => root.render(recordingPill(said.slice(n - 40, n).join(' '), 200, report, true)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+      }
+      const front = () => container.querySelector('.bezel-wheel-line:last-child')?.textContent ?? '';
+      const before = front();
+      expect(before).toMatch(/w47$/);
+      // ...then drains while they pause.
+      for (let drop = 1; drop <= 36; drop++) {
+        await act(async () => root.render(recordingPill(said.slice(8 + drop).join(' '), 200, report, true)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+        expect(front()).toBe(before);
+        expect(widths[widths.length - 1]).not.toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('mirrors the model problem in the notch left wing without a waveform', async () => {

@@ -23,6 +23,9 @@ interface OverlayPillProps {
    * wheel. `null` when Live Words is off (the pill is then just the dot and
    * the waveform). */
   liveWords?: string | null;
+  /** The live words came from a decode window that has slid past the start
+   * of the recording (see `stitchWheelTokens`). */
+  liveWordsClipped?: boolean;
   /** The capsule's drawn width when it hugs the words (see overlayPillFit);
    * undefined keeps the size's own width. */
   fitW?: number;
@@ -62,6 +65,7 @@ export function OverlayPill({
   deliveryCue = null,
   done = false,
   liveWords = null,
+  liveWordsClipped = false,
   fitW,
   onFrontWidth,
   onFinishedLines,
@@ -94,7 +98,7 @@ export function OverlayPill({
             {/* Alongside words the waveform folds to four bars. */}
             <Waveform barRefs={barRefs} count={PILL_BAR_COUNT} status={status} visible={visual.waveformVisible} height={16}
               shown={liveWords?.trim() ? PILL_WAVE_BARS_MINI : PILL_WAVE_BARS_FULL} />
-            {liveWords !== null && <LiveWordsWheel text={liveWords} onFrontWidth={onFrontWidth}
+            {liveWords !== null && <LiveWordsWheel text={liveWords} clipped={liveWordsClipped} onFrontWidth={onFrontWidth}
               onFinishedLines={onFinishedLines} maxWidth={pillWordsMaxText(geometry.island.pillW)} hint={fitW === undefined} />}
           </>
         ) : cue.retry ? (

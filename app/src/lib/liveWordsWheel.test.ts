@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   WHEEL_BLUR_PER_LINE, WHEEL_COMMIT_MS, advanceWheel, newWheelCommitState, stepWheelSpring,
-  wheelLineWidth, wheelPose, wheelTokens,
+  stitchWheelTokens, wheelLineWidth, wheelPose, wheelTokens,
 } from './liveWordsWheel';
 
 // 10px per code point keeps the arithmetic readable.
@@ -85,6 +85,135 @@ describe('advanceWheel', () => {
   it('measures a line with one space between words', () => {
     expect(wheelLineWidth(['aaa', 'bb'], measure)).toBe(60);
     expect(wheelLineWidth([], measure)).toBe(0);
+  });
+});
+
+describe('stitchWheelTokens', () => {
+  const words = (text: string) => text.split(' ');
+  const stitch = (state: ReturnType<typeof newWheelCommitState>, text: string, clipped: boolean) =>
+    stitchWheelTokens(state, text ? words(text) : [], clipped).join(' ');
+
+  it('takes an unclipped partial as the whole transcript, revisions and all', () => {
+    const state = newWheelCommitState();
+    expect(stitch(state, 'so I think', false)).toBe('so I think');
+    expect(stitch(state, 'So, I think we', false)).toBe('So, I think we');
+    expect(stitch(state, 'So I', false)).toBe('So I');
+  });
+
+  it('lays a clipped partial over the words it overlaps and keeps the ones that slid out', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'one two three four five six', false);
+    // The window moved on two words and two new ones arrived.
+    expect(stitch(state, 'three four five six seven eight', true)).toBe('one two three four five six seven eight');
+    // A pause: the window drains and no words arrive. Nothing is lost.
+    expect(stitch(state, 'five six seven eight', true)).toBe('one two three four five six seven eight');
+    expect(stitch(state, 'seven eight', true)).toBe('one two three four five six seven eight');
+    expect(stitch(state, 'eight', true)).toBe('one two three four five six seven eight');
+    // Speech resumes.
+    expect(stitch(state, 'eight nine ten', true)).toBe('one two three four five six seven eight nine ten');
+  });
+
+  it('matches across case and punctuation, and takes the partial\'s revision of its overlap', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'and then we can make it', false);
+    expect(stitch(state, 'We can make it more. Minimal', true)).toBe('and then We can make it more. Minimal');
+    // A re-guessed word inside the overlap follows the newest partial.
+    expect(stitch(state, 'we can bake it more minimal', true)).toBe('and then we can bake it more minimal');
+  });
+
+  it('skips a word the cut at the window start garbled', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'tell me about the weather today', false);
+    expect(stitch(state, 'bout the weather today please', true)).toBe('tell me about the weather today please');
+  });
+
+  it('lets the model drop a re-guessed tail word or two, no more', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'a b c d e f g h', false);
+    expect(stitch(state, 'd e f g', true)).toBe('a b c d e f g');
+    // Two matching words anywhere earlier do not cut the line back further
+    // than the slack allows.
+    stitch(state, 'a b c d e f g h i j k l', false);
+    expect(stitch(state, 'b c', true)).toBe('a b c d e f g h i j k l b c');
+  });
+
+  it('appends new speech after a silence longer than the window, never latching onto a common word', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'I think I nailed it', false);
+    expect(stitch(state, 'I', true)).toBe('I think I nailed it I');
+    expect(stitch(state, 'I want to try', true)).toBe('I think I nailed it I want to try');
+  });
+
+  it('is unchanged by the same partial twice', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'tell me about the weather today', false);
+    const once = stitch(state, 'bout the weather today please', true);
+    expect(stitch(state, 'bout the weather today please', true)).toBe(once);
+  });
+
+  // A dictation replayed through the backend's trailing window: words at
+  // 2.5 per second, a partial every 700ms that decodes only the last 20s, the
+  // first word of a window that starts mid-word garbled by the cut, the last
+  // word sometimes not yet recognised. The speaker pauses twice, once for less than
+  // the window and once for longer.
+  it('keeps every word and a non-empty front line through a long dictation with pauses', () => {
+    const spoken = ('so the live transcription thing after a certain threshold it blanks out and it does '
+      + 'this short thing and then it just does not keep it there I do not know if that is only on certain '
+      + 'things but right now I am continuously talking and it continues to pick up but then if I stop talking '
+      + 'and then I continue I do not really know how to recreate this but I have seen it happen a couple of '
+      + 'times it seems like it is when I go quiet yes so when I stop talking for a little bit it does that '
+      + 'okay I think I nailed it and now I keep going after the long pause to see what the wheel does next').split(' ');
+    const WINDOW_MS = 20_000;
+    const at: number[] = [];
+    let t = 0;
+    for (let i = 0; i < spoken.length; i++) {
+      if (i === 60) t += 8_000; // a pause shorter than the window
+      if (i === 110) t += 26_000; // and one longer than it
+      at.push(t);
+      t += 400;
+    }
+    const MEASURED = 200;
+    const state = newWheelCommitState();
+    let tick = 0;
+    for (let now = 800; now <= t + 2_000; now += 700, tick++) {
+      const heard = spoken.filter((_, i) => at[i] <= now);
+      const inWindow = spoken.filter((_, i) => at[i] <= now && at[i] > now - WINDOW_MS);
+      if (!inWindow.length) continue; // an empty decode is never sent
+      const clipped = now >= WINDOW_MS;
+      const window = inWindow.slice();
+      // The cut lands inside the word before the window (each word takes 400ms).
+      const cutWord = heard.length - inWindow.length - 1;
+      const garbled = cutWord >= 0 && at[cutWord] > now - WINDOW_MS - 400 && tick % 3 === 0;
+      if (garbled) window[0] = window[0].slice(-2) + 'x';
+      const unsure = tick % 4 === 1 && window.length > 2;
+      if (unsure) window.pop();
+      const stitched = stitchWheelTokens(state, window, clipped);
+      expect(stitched).toEqual(heard.slice(0, unsure ? -1 : undefined));
+      const view = advanceWheel(state, stitched, now, measure, MEASURED);
+      expect(view.lines[view.lines.length - 1].length).toBeGreaterThan(0);
+      expect(view.lines.flat()).toEqual(stitched.slice(0, stitched.length - view.held));
+    }
+    // A last, settled partial: every word said, in order, once.
+    const end = t + 2_000;
+    expect(stitchWheelTokens(state, spoken.filter((_, i) => at[i] > end - WINDOW_MS), true)).toEqual(spoken);
+  });
+
+  it('before the fix: reading clipped partials as whole transcripts blanks the front line on a pause', () => {
+    // The same index-based layout fed the raw trailing window, as the wheel
+    // used to be: once the window drains past the committed line ends, the
+    // front line is empty.
+    const state = newWheelCommitState();
+    const sentence = 'one two three four five six seven eight nine ten eleven twelve'.split(' ');
+    for (let n = 1; n <= sentence.length; n++) advanceWheel(state, sentence.slice(0, n), n * 1000, measure, MAX);
+    const drained = advanceWheel(state, sentence.slice(-3), 20_000, measure, MAX);
+    expect(drained.lines[drained.lines.length - 1]).toEqual([]);
+    // Stitched, the same partial keeps the words.
+    const fixed = newWheelCommitState();
+    for (let n = 1; n <= sentence.length; n++) {
+      advanceWheel(fixed, stitchWheelTokens(fixed, sentence.slice(0, n), false), n * 1000, measure, MAX);
+    }
+    const kept = advanceWheel(fixed, stitchWheelTokens(fixed, sentence.slice(-3), true), 20_000, measure, MAX);
+    expect(kept.lines[kept.lines.length - 1].length).toBeGreaterThan(0);
   });
 });
 

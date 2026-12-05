@@ -351,6 +351,15 @@ impl<R: tauri::Runtime> Drop for DictationPartialLease<R> {
     }
 }
 
+/// Whether a partial decoded from `sample_count` trailing samples no longer
+/// starts at the beginning of the recording: the peek returned a full window,
+/// so earlier speech has slid out of it. The pill's word wheel stitches such a
+/// partial onto the words it already has instead of reading it as the whole
+/// transcript.
+fn dictation_partial_clipped(sample_count: usize, window_limit: usize) -> bool {
+    sample_count >= window_limit
+}
+
 fn dictation_partial_window(samples: &[f32]) -> &[f32] {
     if samples.len() > PARTIAL_WINDOW_SAMPLES {
         &samples[samples.len() - PARTIAL_WINDOW_SAMPLES..]
@@ -933,7 +942,11 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
             let outcome = match app.emit_to(
                 "dictation-preview",
                 "dictation-partial",
-                serde_json::json!({ "recordingId": recording_id, "text": text }),
+                serde_json::json!({
+                    "recordingId": recording_id,
+                    "text": text,
+                    "clipped": dictation_partial_clipped(sample_count, window_limit),
+                }),
             ) {
                 Ok(()) => "emitted",
                 Err(_) => "emit_failed",
@@ -10866,6 +10879,15 @@ pub(crate) mod tests {
         assert_eq!(window[0], 37.0);
         let short = vec![0.0; PARTIAL_MIN_SAMPLES];
         assert_eq!(dictation_partial_window(&short).len(), short.len());
+    }
+
+    #[test]
+    fn dictation_partial_is_clipped_once_the_window_is_full() {
+        for limit in [PARTIAL_WINDOW_SAMPLES, WHISPER_PARTIAL_WINDOW_SAMPLES] {
+            assert!(!dictation_partial_clipped(PARTIAL_MIN_SAMPLES, limit));
+            assert!(!dictation_partial_clipped(limit - 1, limit));
+            assert!(dictation_partial_clipped(limit, limit));
+        }
     }
 
     #[test]

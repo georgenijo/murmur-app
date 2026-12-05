@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
-import { useDictationPartial } from './useDictationPartial';
+import { useDictationPartial, useDictationPartialState } from './useDictationPartial';
 
 function useDictationPartialNoWindow() {
   return useDictationPartial(true, { presentNatively: false });
@@ -74,6 +74,28 @@ describe('useDictationPartial', () => {
     });
     expect(container.textContent).toBe('on the pill');
     expect(mocks.invoke).not.toHaveBeenCalledWith('show_dictation_preview', expect.anything());
+  });
+
+  it('reports whether a partial is a clipped trailing window, and drops a malformed flag', async () => {
+    function StateHarness() {
+      const { text, clipped } = useDictationPartialState(true, { presentNatively: false });
+      return <span data-clipped={String(clipped)}>{text}</span>;
+    }
+    await act(async () => root.render(<StateHarness />));
+    const span = () => container.querySelector('span')!;
+    await act(async () => {
+      mocks.listeners.get('dictation-generation-started')?.({ payload: { recordingId: 11 } });
+      mocks.listeners.get('dictation-partial')?.({ payload: { recordingId: 11, text: 'from the start' } });
+    });
+    expect([span().textContent, span().dataset.clipped]).toEqual(['from the start', 'false']);
+    await act(async () => {
+      mocks.listeners.get('dictation-partial')?.({ payload: { recordingId: 11, text: 'the start and on', clipped: true } });
+    });
+    expect([span().textContent, span().dataset.clipped]).toEqual(['the start and on', 'true']);
+    await act(async () => {
+      mocks.listeners.get('dictation-partial')?.({ payload: { recordingId: 11, text: 'ignored', clipped: 'yes' } });
+    });
+    expect(span().textContent).toBe('the start and on');
   });
 
   it('clears the card when a new recording starts', async () => {

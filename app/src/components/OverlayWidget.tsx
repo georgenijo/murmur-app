@@ -22,7 +22,7 @@ import { OverlayMeetingSuggestion } from './overlay/OverlayMeetingSuggestion';
 import { overlayPillSize } from '../lib/overlayGeometry';
 import { overlayPillFitWidth } from '../lib/overlayPillFit';
 import type { OverlayContent } from '../lib/overlayGeometry';
-import { useDictationPartial } from '../lib/hooks/useDictationPartial';
+import { useDictationPartialState } from '../lib/hooks/useDictationPartial';
 import { useApplySavedOverlayOffset } from '../lib/hooks/useApplySavedOverlayOffset';
 import { useWaveform } from '../lib/hooks/useWaveform';
 import { useLiveWordsLift } from '../lib/hooks/useLiveWordsLift';
@@ -117,7 +117,7 @@ export function OverlayWidget() {
   const pillSize = overlayPillSize(
     settingsMirror.overlayPlacement, modelCueActive, settingsMirror.overlayLiveWords);
   // The floating pill carries the words itself; the notch keeps its own window.
-  const liveWordsText = useDictationPartial(floatingPill && settingsMirror.overlayLiveWords,
+  const liveWordsPartial = useDictationPartialState(floatingPill && settingsMirror.overlayLiveWords,
     { presentNatively: false });
   // Hovering the pill while dictating unrolls the wheel: once a line has
   // rolled away, the card shows the lines already said instead of the controls.
@@ -277,7 +277,8 @@ export function OverlayWidget() {
           smartAutoSummary={smartAutoSummary}
           deliveryCue={runtime.deliveryCue}
           done={showDone}
-          liveWords={floatingPill && settingsMirror.overlayLiveWords ? liveWordsText : null}
+          liveWords={floatingPill && settingsMirror.overlayLiveWords ? liveWordsPartial.text : null}
+          liveWordsClipped={liveWordsPartial.clipped}
           // Unrolled, the row spans the card so the front line keeps the x of
           // the lines above it.
           fitW={expanded && showTranscript ? geometry.island.pillW : fitW}
