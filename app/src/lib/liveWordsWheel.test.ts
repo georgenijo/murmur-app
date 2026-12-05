@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import pausePartials from './__fixtures__/live-words-pause-partials.json';
 import {
   WHEEL_BLUR_PER_LINE, WHEEL_COMMIT_MS, advanceWheel, newWheelCommitState, stepWheelSpring,
   stitchWheelTokens, wheelLineWidth, wheelPose, wheelTokens,
@@ -57,18 +58,32 @@ describe('advanceWheel', () => {
       const view = lay(state, i % 2 ? 'aaa bbb you' : 'aaa bbb', now);
       expect(view.lines).toEqual([['aaa', 'bbb']]);
     }
-    // Once committed, dropping the word that started the line, or every
-    // word, keeps the line count and the finished line.
+    // Once committed, a re-guess that keeps a word on the new line keeps the
+    // line count and the finished line.
     let count = lay(state, 'aaa bbb ccc', now).lines.length;
     now += WHEEL_COMMIT_MS;
-    const sequence = ['aaa bbb ccc', 'aaa bbb', 'aaa bbb cc', 'aaa', '', 'aaa bbb ccc ddd eee fff', 'aaa bbb ccc'];
-    for (const text of sequence) {
+    for (const text of ['aaa bbb ccc', 'aaa bbb cc', 'aaa bbb ccc ddd eee fff', 'aaa bbb ccc']) {
       const view = lay(state, text, now);
       expect(view.lines.length).toBeGreaterThanOrEqual(count);
-      expect(view.lines[0]).toEqual(text.startsWith('aaa bbb') ? ['aaa', 'bbb'] : view.lines[0]);
+      expect(view.lines[0]).toEqual(['aaa', 'bbb']);
       count = view.lines.length;
       now += 300;
     }
+  });
+
+  it('rolls back to the last line with words when the model takes the new line back', () => {
+    // On silence the model can add a phrase that is not there, long enough to
+    // start a line, then drop it. The front line never goes empty.
+    const state = newWheelCommitState();
+    lay(state, 'aaa bbb', 0);
+    lay(state, 'aaa bbb ccc', 100);
+    expect(lay(state, 'aaa bbb ccc', 100 + WHEEL_COMMIT_MS).lines).toEqual([['aaa', 'bbb'], ['ccc']]);
+    expect(lay(state, 'aaa bbb', 1000).lines).toEqual([['aaa', 'bbb']]);
+    // Back again, the word is new: it waits the commit time before it rolls.
+    expect(lay(state, 'aaa bbb ccc', 1100)).toMatchObject({ lines: [['aaa', 'bbb']], held: 1 });
+    expect(lay(state, 'aaa bbb ccc', 1100 + WHEEL_COMMIT_MS).lines).toEqual([['aaa', 'bbb'], ['ccc']]);
+    // Every word taken back leaves one empty line, not a stack of them.
+    expect(lay(state, '', 2000).lines).toEqual([[]]);
   });
 
   it('lets a word already on the front line run a few px past the edge', () => {
@@ -127,14 +142,27 @@ describe('stitchWheelTokens', () => {
     expect(stitch(state, 'bout the weather today please', true)).toBe('tell me about the weather today please');
   });
 
-  it('lets the model drop a re-guessed tail word or two, no more', () => {
+  it('takes back a made-up tail when the partial matches enough words to vouch for it', () => {
     const state = newWheelCommitState();
-    stitch(state, 'a b c d e f g h', false);
-    expect(stitch(state, 'd e f g', true)).toBe('a b c d e f g');
-    // Two matching words anywhere earlier do not cut the line back further
-    // than the slack allows.
+    stitch(state, 'a b c d e f g h i j', false);
+    // On silence the model adds a phrase, then drops it a partial later.
+    expect(stitch(state, 'e f g h i j so they have really hard', true)).toBe('a b c d e f g h i j so they have really hard');
+    expect(stitch(state, 'f g h i j', true)).toBe('a b c d e f g h i j');
+    // A re-guessed last word goes the same way.
+    expect(stitch(state, 'g h i', true)).toBe('a b c d e f g h i');
+    // Two matching words do not vouch for cutting six: that partial is new.
     stitch(state, 'a b c d e f g h i j k l', false);
-    expect(stitch(state, 'b c', true)).toBe('a b c d e f g h i j k l b c');
+    expect(stitch(state, 'e f', true)).toBe('a b c d e f g h i j k l e f');
+  });
+
+  it('survives a re-decode that splits one word in two', () => {
+    const state = newWheelCommitState();
+    stitch(state, 'longer than the 20-second window that the preview decodes every partial', false);
+    // "20-second" becomes "20 second": every later word moves one place. The
+    // partial joins where most of it matches, after the split, so nothing is
+    // repeated or lost.
+    expect(stitch(state, 'than the 20 second window that the preview decodes every partial after', true))
+      .toBe('longer than the 20-second window that the preview decodes every partial after');
   });
 
   it('appends new speech after a silence longer than the window, never latching onto a common word', () => {
@@ -197,23 +225,27 @@ describe('stitchWheelTokens', () => {
     const end = t + 2_000;
     expect(stitchWheelTokens(state, spoken.filter((_, i) => at[i] > end - WINDOW_MS), true)).toEqual(spoken);
   });
+});
 
-  it('before the fix: reading clipped partials as whole transcripts blanks the front line on a pause', () => {
-    // The same index-based layout fed the raw trailing window, as the wheel
-    // used to be: once the window drains past the committed line ends, the
-    // front line is empty.
+describe('stitchWheelTokens on real partials', () => {
+  it('keeps the last words through a silence the model fills with invented phrases', () => {
+    // Logged from the app: 20s-window partials while the speaker finishes,
+    // falls silent for 12s (the model adds phrases and takes them back) and
+    // starts again. The first row stands in for the words so far.
+    const rows = pausePartials.partials;
+    const measure = (s: string) => Array.from(s).length * 6;
+    const MAX = 168;
     const state = newWheelCommitState();
-    const sentence = 'one two three four five six seven eight nine ten eleven twelve'.split(' ');
-    for (let n = 1; n <= sentence.length; n++) advanceWheel(state, sentence.slice(0, n), n * 1000, measure, MAX);
-    const drained = advanceWheel(state, sentence.slice(-3), 20_000, measure, MAX);
-    expect(drained.lines[drained.lines.length - 1]).toEqual([]);
-    // Stitched, the same partial keeps the words.
-    const fixed = newWheelCommitState();
-    for (let n = 1; n <= sentence.length; n++) {
-      advanceWheel(fixed, stitchWheelTokens(fixed, sentence.slice(0, n), false), n * 1000, measure, MAX);
+    for (const [i, row] of rows.entries()) {
+      const words = stitchWheelTokens(state, wheelTokens(row.text, measure, MAX), i > 0 && row.clipped);
+      const view = advanceWheel(state, words, row.ms, measure, MAX);
+      expect(view.lines[view.lines.length - 1].length, `front line at ${row.ms}ms`).toBeGreaterThan(0);
     }
-    const kept = advanceWheel(fixed, stitchWheelTokens(fixed, sentence.slice(-3), true), 20_000, measure, MAX);
-    expect(kept.lines[kept.lines.length - 1].length).toBeGreaterThan(0);
+    const said = state.words.join(' ').toLowerCase().replace(/[^a-z0-9 ]/g, '');
+    const count = (phrase: string) => said.split(phrase).length - 1;
+    expect(count('the interesting part comes when i stop')).toBe(1);
+    expect(count('slide out of view')).toBe(1);
+    expect(count('i am back after a short')).toBe(1);
   });
 });
 

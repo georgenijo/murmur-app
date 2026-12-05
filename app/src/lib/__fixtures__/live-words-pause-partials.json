@@ -1,0 +1,140 @@
+{
+ "_about": "Live preview partials logged from a native dictation of a synthetic `say` clip (Parakeet v3 Core ML, 20s window): the last seconds of speech, 12s of silence in which the model invents phrases and takes them back, then speech again. Times are ms from the first row.",
+ "partials": [
+  {
+   "ms": 0,
+   "clipped": true,
+   "text": "grows to fit them, I want to see what happens once the recording is longer than the 20 second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end that should be fine while i keep talking but the interesting part comes when i stop"
+  },
+  {
+   "ms": 706,
+   "clipped": true,
+   "text": "them, I want to see what happens once the recording is longer than the 20-second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 1416,
+   "clipped": true,
+   "text": "I want to see what happens once the recording is longer than the 20 second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 2116,
+   "clipped": true,
+   "text": "What happens once the recording is longer than the 20 second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 2816,
+   "clipped": true,
+   "text": "Once the recording is longer than the 20-second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 3512,
+   "clipped": true,
+   "text": "Is longer than the 20-second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 4203,
+   "clipped": true,
+   "text": "The 20-second window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end. That should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 4894,
+   "clipped": true,
+   "text": "window that the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 5623,
+   "clipped": true,
+   "text": "the preview decodes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 6304,
+   "clipped": true,
+   "text": "codes, every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 7027,
+   "clipped": true,
+   "text": "Every partial after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop. So they have really hard."
+  },
+  {
+   "ms": 7727,
+   "clipped": true,
+   "text": "after that point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 8427,
+   "clipped": true,
+   "text": "point only covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 9135,
+   "clipped": true,
+   "text": "Covers the last 20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 9814,
+   "clipped": true,
+   "text": "20 seconds of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop. Maybe now you have really now really hard to have you."
+  },
+  {
+   "ms": 10523,
+   "clipped": true,
+   "text": "of audio, so the first words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop. Very now, very far."
+  },
+  {
+   "ms": 11223,
+   "clipped": true,
+   "text": "So the first words slide out of view while new ones come in at the end. That should be fine while I keep talking. But the interesting part comes when I stop."
+  },
+  {
+   "ms": 11930,
+   "clipped": true,
+   "text": "First words slide out of view while new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 12637,
+   "clipped": true,
+   "text": "out of view while new ones come in at the end that should be fine while I keep talking but the interesting part comes when I stop"
+  },
+  {
+   "ms": 13326,
+   "clipped": true,
+   "text": "While new ones come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 14027,
+   "clipped": true,
+   "text": "come in at the end, that should be fine while I keep talking, but the interesting part comes when I stop."
+  },
+  {
+   "ms": 14737,
+   "clipped": true,
+   "text": "And that should be fine while I keep talking, but the interesting part comes when I stop. I don't think you look like that."
+  },
+  {
+   "ms": 16118,
+   "clipped": true,
+   "text": "So like that."
+  },
+  {
+   "ms": 16832,
+   "clipped": true,
+   "text": "Okay."
+  },
+  {
+   "ms": 17517,
+   "clipped": true,
+   "text": "Okay, I am back."
+  },
+  {
+   "ms": 18227,
+   "clipped": true,
+   "text": "Okay, I am back after a short."
+  },
+  {
+   "ms": 18946,
+   "clipped": true,
+   "text": "When I start, maybe how you have to have you stuck like that. Okay, I am back after a short pause."
+  }
+ ]
+}
