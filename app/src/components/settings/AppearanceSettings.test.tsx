@@ -295,6 +295,12 @@ describe("AppearanceSettings", () => {
       "six-digit hex",
     );
     expect(mocks.controller!.updateTheme).not.toHaveBeenCalled();
+    const done = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Done",
+    )!;
+    await act(async () => done.click());
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.activeElement).toBe(accent);
 
     await act(async () => {
       setInputValue.call(accent, "#123456");

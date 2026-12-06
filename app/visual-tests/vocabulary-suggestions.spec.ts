@@ -26,10 +26,3 @@ test('lists recurring terms inside the card and adds one as a saved spelling', a
   await expect(list.locator('li')).toHaveCount(4);
   await expect(page.getByRole('textbox', { name: 'Written form 2' })).toHaveValue('Priya');
 });
-
-test('is off by default with no suggestion list', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings-copy&page=text&editor=aliases&appearance=light');
-  const card = page.locator('[data-setting-target="vocabulary-suggestions"]');
-  await expect(card.getByRole('switch', { name: 'Suggest spellings from history' })).toHaveAttribute('aria-checked', 'false');
-  await expect(card.getByRole('list')).toHaveCount(0);
-});

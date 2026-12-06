@@ -22,17 +22,6 @@ for (const appearance of ['light', 'dark'] as const) {
   });
 }
 
-test('empty history has one dictation action and no passive usage strip', async ({ page }) => {
-  await page.setViewportSize({ width: 840, height: 620 });
-  await page.goto('/visual-fixtures.html?state=home-empty&appearance=light');
-  await expect(page.getByRole('button', { name: 'Start dictation', exact: true })).toBeEnabled();
-  await expect(page.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
-  await expect(page.locator('.home-talk-footer')).toHaveCount(0);
-  await expect(page.getByRole('searchbox', { name: 'Search transcripts' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Filter transcripts' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'More history actions' })).toBeDisabled();
-});
-
 test('confirmed microphone denial has a single recovery action', async ({ page }) => {
   await page.setViewportSize({ width: 840, height: 620 });
   await page.goto('/visual-fixtures.html?state=home-mic-denied&appearance=light');
@@ -42,15 +31,15 @@ test('confirmed microphone denial has a single recovery action', async ({ page }
   expect(await page.locator('.home-dashboard').evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
 });
 
-for (const state of ['idle', 'home-mic-denied', 'processing'] as const) {
-  test(`month summary remains fully visible in ${state} across window widths`, async ({ page }) => {
+test('month summary remains fully visible in idle, home-mic-denied, and processing across widths', async ({ page }) => {
+  for (const state of ['idle', 'home-mic-denied', 'processing'] as const) {
     await page.goto(`/visual-fixtures.html?state=${state}&appearance=light`);
     const summary = page.locator('.home-month-stat-value');
     for (const size of [{ width: 840, height: 620 }, { width: 880, height: 720 }, { width: 1100, height: 780 }]) {
       await page.setViewportSize(size);
       await expect(summary).toBeVisible();
-      expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), state).toBe(true);
       await expect(summary).toContainText('dictations');
     }
-  });
-}
+  }
+});

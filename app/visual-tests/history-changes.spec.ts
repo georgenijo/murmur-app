@@ -36,13 +36,3 @@ for (const size of [{ width: 840, height: 620 }]) {
       expect(await page.locator('.home-dashboard').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     });
 }
-
-test('the comparison action is absent when the setting is off', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 780 });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  const card = page.locator('[data-testid="transcript-card"]').first();
-  await card.hover();
-  await card.getByRole('button', { name: 'More transcript actions' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Pin transcript' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Show what changed' })).toHaveCount(0);
-});

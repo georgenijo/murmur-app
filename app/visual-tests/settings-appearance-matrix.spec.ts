@@ -1,35 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { compact } from './surface-matrix';
 
-// Theme editor validation and pinned footer visibility are theme-independent;
+// Theme editor pinned footer visibility is theme-independent;
 // verify pinned actions at the tighter compact viewport height.
 test.use({ viewport: compact, colorScheme: 'light' });
-
-test('Invalid theme colors block Return and Done; valid Return commits', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('/visual-fixtures.html?state=settings-copy&page=appearance&appearance=light');
-  await page.getByRole('button', { name: 'Create theme', exact: true }).click();
-  const dialog = page.locator('[role="dialog"]:not(.settings-editor-sheet)');
-  const accent = dialog.getByLabel('Accent', { exact: true });
-  await accent.fill('not-a-color');
-  await page.keyboard.press('Enter');
-  await expect(dialog).toBeVisible();
-  await expect(accent).toHaveAttribute('aria-invalid', 'true');
-  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(dialog).toBeVisible();
-  await expect(accent).toBeFocused();
-  await accent.fill('#123abc');
-  await page.keyboard.press('Enter');
-  await expect(dialog).toHaveCount(0);
-  await page.getByRole('button', { name: 'Create theme', exact: true }).click();
-  await expect(dialog.getByLabel('Accent', { exact: true })).toHaveValue('#123abc');
-  // Pending invalid fields also block Done when Return starts elsewhere.
-  await dialog.getByLabel('Background', { exact: true }).fill('invalid');
-  await dialog.getByLabel('Foreground', { exact: true }).focus();
-  await page.keyboard.press('Enter');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('Background', { exact: true })).toBeFocused();
-});
 
 test('Live theme editor pins real actions and restores Create theme focus', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=settings-appearance&appearance=light');

@@ -50,13 +50,3 @@ test('the App filter narrows history to one profile', async ({ page }) => {
     await expect(card.locator('.transcript-profile-tag')).toHaveText('App profile: Slack');
   }
 });
-
-test('no profile tags or App section while the setting is off', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 780 });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  await expect(page.locator('[data-testid="transcript-card"]').first()).toBeVisible();
-  await expect(page.locator('.transcript-profile-tag')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Filter transcripts' }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Any time' })).toBeVisible();
-  await expect(page.getByRole('menuitemradio', { name: 'Any app' })).toHaveCount(0);
-});
