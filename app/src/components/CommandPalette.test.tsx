@@ -67,6 +67,16 @@ describe('CommandPalette', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('only mentions transcripts when transcript rows can appear', async () => {
+    await act(async () => {
+      root.render(<CommandPalette isOpen onClose={onClose} commands={commands} extraResults={() => []} searchesTranscripts={false} />);
+    });
+    expect(input().placeholder).toBe('Type a command…');
+    await type('zzzz');
+    expect(container.textContent).toContain('No matching command');
+    expect(container.textContent).not.toContain('transcript');
+  });
+
   it('turns macOS autocorrect and capitalization off in the search field', async () => {
     await render();
     expectNoTextAssist(input());

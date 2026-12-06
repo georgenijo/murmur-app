@@ -15,6 +15,8 @@ interface CommandPaletteProps {
   extraResults?: (query: string) => PaletteCommand[];
   /** Query to open with; only visual fixtures set it. */
   initialQuery?: string;
+  /** Whether `extraResults` includes saved transcripts, which the placeholder and empty state mention. Defaults to whether `extraResults` is set. */
+  searchesTranscripts?: boolean;
 }
 
 /**
@@ -24,7 +26,7 @@ interface CommandPaletteProps {
  * callback — so it stays a pure navigation surface and the caller keeps one
  * source of truth for what each command means.
  */
-export function CommandPalette({ isOpen, onClose, commands, extraResults, initialQuery = '' }: CommandPaletteProps) {
+export function CommandPalette({ isOpen, onClose, commands, extraResults, initialQuery = '', searchesTranscripts = extraResults !== undefined }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -129,7 +131,7 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
               {...NO_TEXT_ASSIST}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={extraResults ? 'Type a command or search transcripts…' : 'Type a command…'}
+              placeholder={searchesTranscripts ? 'Type a command or search transcripts…' : 'Type a command…'}
               aria-label="Command"
               role="combobox"
               aria-expanded="true"
@@ -150,7 +152,7 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
           className="max-h-[min(28rem,60vh)] overflow-y-auto px-3 pb-2"
         >
           {results.length === 0 && (
-            <li className="px-3.5 py-6 text-center text-on-surface-variant">{extraResults ? 'No matching command or transcript' : 'No matching command'}</li>
+            <li className="px-3.5 py-6 text-center text-on-surface-variant">{searchesTranscripts ? 'No matching command or transcript' : 'No matching command'}</li>
           )}
           {results.map((command, index) => (
             <li key={command.id} role="none">
