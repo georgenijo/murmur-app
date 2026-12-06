@@ -35,7 +35,14 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
             &FormatOptions::default(),
             &MetadataOptions::default(),
         )
-        .map_err(|e| format!("Unsupported or corrupt media file: {}", e))?;
+        .map_err(|e| {
+            tracing::warn!(
+                target: "pipeline",
+                error = %e,
+                "audio_decode: media probe failed"
+            );
+            "Unsupported or corrupt media file. Use a WAV, MP3, M4A, MP4, or MOV file.".to_string()
+        })?;
     let mut format = probed.format;
 
     // The bundled registry contains only audio decoders. Missing sample-rate
@@ -74,7 +81,17 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
                 break
             }
             Err(SymphoniaError::ResetRequired) => break,
-            Err(e) => return Err(format!("Error reading audio packet: {}", e)),
+            Err(e) => {
+                tracing::warn!(
+                    target: "pipeline",
+                    error = %e,
+                    "audio_decode: packet read failed"
+                );
+                return Err(
+                    "The audio track appears corrupt or incomplete and could not be read."
+                        .to_string(),
+                );
+            }
         };
 
         if packet.track_id() != track_id {
@@ -97,7 +114,17 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
                 tracing::warn!(target: "pipeline", error = %e, "audio_decode: skipping bad packet");
                 continue;
             }
-            Err(e) => return Err(format!("Audio decode failed: {}", e)),
+            Err(e) => {
+                tracing::warn!(
+                    target: "pipeline",
+                    error = %e,
+                    "audio_decode: decode failed"
+                );
+                return Err(
+                    "The audio track could not be decoded. Try re-exporting it as WAV, MP3, or M4A."
+                        .to_string(),
+                );
+            }
         }
     }
 
@@ -197,6 +224,22 @@ mod tests {
     fn errors_on_missing_file() {
         let err = decode_to_mono_16k("/nonexistent/murmur/file.wav").unwrap_err();
         assert!(err.contains("Failed to open file"), "got {err}");
+    }
+
+    #[test]
+    fn corrupt_media_returns_user_facing_error_without_probe_internals() {
+        let path = std::env::temp_dir().join(format!(
+            "murmur_decode_corrupt_{}.wav",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"not a valid media container").unwrap();
+        let err = decode_to_mono_16k(path.to_str().unwrap()).unwrap_err();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            err,
+            "Unsupported or corrupt media file. Use a WAV, MP3, M4A, MP4, or MOV file."
+        );
+        assert!(!err.contains("core (probe)"), "got {err}");
     }
 
     fn fixture(name: &str) -> String {

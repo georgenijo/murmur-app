@@ -178,6 +178,7 @@ fn replace_markers(input: &str, policy: SpokenStructurePolicy) -> String {
     let mut index = 0;
     let mut changed = false;
     let mut used_extended_semantics = false;
+    let mut capitalize_next = false;
 
     while index < input.len() {
         let Some((_, character)) = input[index..].char_indices().next() else {
@@ -187,22 +188,58 @@ fn replace_markers(input: &str, policy: SpokenStructurePolicy) -> String {
         if let Some((length, marker, extended_semantics)) = matched {
             changed = true;
             used_extended_semantics |= extended_semantics;
+            capitalize_next = false;
             remove_auto_punctuation_before_marker(
                 &mut output,
                 &input[..index],
                 marker,
                 extended_semantics,
             );
-            apply_marker(&mut output, marker, extended_semantics);
-            index += length;
-            index += auto_punctuation_suffix_len(&input[index..], marker);
-            if consumes_following_space(marker, extended_semantics)
-                && input[index..].starts_with(' ')
-            {
-                index += 1;
+            if matches!(marker, Marker::ScratchThat) {
+                trim_inline_space(&mut output, extended_semantics);
+                let deleted_started_uppercase = delete_previous_sentence(&mut output);
+                index += length;
+                index += scratch_that_suffix_len(&input[index..]);
+                let has_following_text = input[index..]
+                    .chars()
+                    .next()
+                    .is_some_and(|next| next != '\n' && next != '\r');
+                if has_following_text {
+                    if !output.is_empty() && !output.ends_with([' ', '\n']) {
+                        output.push(' ');
+                    }
+                    capitalize_next = deleted_started_uppercase
+                        && (output.is_empty()
+                            || output
+                                .trim_end_matches(' ')
+                                .ends_with(['.', '!', '?', '\n']));
+                }
+            } else {
+                apply_marker(&mut output, marker, extended_semantics);
+                index += length;
+                index += auto_punctuation_suffix_len(&input[index..], marker);
+                if consumes_following_space(marker, extended_semantics)
+                    && input[index..].starts_with(' ')
+                {
+                    index += 1;
+                }
             }
         } else {
-            output.push(character);
+            if capitalize_next {
+                if character.is_alphabetic() {
+                    for upper in character.to_uppercase() {
+                        output.push(upper);
+                    }
+                    capitalize_next = false;
+                } else {
+                    output.push(character);
+                    if !matches!(character, '"' | '\'' | '(' | '[' | '“' | '‘') {
+                        capitalize_next = false;
+                    }
+                }
+            } else {
+                output.push(character);
+            }
             index += character.len_utf8();
         }
     }
@@ -274,7 +311,9 @@ fn apply_marker(output: &mut String, marker: Marker, extended_semantics: bool) {
             output.push_str(value);
         }
         Marker::CloseBracket(value) => output.push_str(value),
-        Marker::ScratchThat => delete_previous_sentence(output),
+        Marker::ScratchThat => {
+            let _ = delete_previous_sentence(output);
+        }
     }
 }
 
@@ -359,7 +398,33 @@ fn marker_allowed(input_lower: &str, start: usize, phrase: &str) -> bool {
             .is_none_or(|character| !character.is_alphanumeric()))
 }
 
-fn delete_previous_sentence(output: &mut String) {
+/// Consume ASR pause punctuation and horizontal spaces immediately following
+/// `scratch that` (for example `, ` in `"Order apples, scratch that, order oranges."`).
+fn scratch_that_suffix_len(suffix: &str) -> usize {
+    let mut consumed = 0;
+    for character in suffix.chars() {
+        if matches!(
+            character,
+            ',' | '.' | ';' | ':' | '!' | '?' | '—' | '–' | '-' | '…'
+        ) {
+            consumed += character.len_utf8();
+        } else {
+            break;
+        }
+    }
+    for character in suffix[consumed..].chars() {
+        if character == ' ' {
+            consumed += 1;
+        } else {
+            break;
+        }
+    }
+    consumed
+}
+
+/// Delete back to the previous sentence boundary and report whether the removed
+/// sentence began with an uppercase letter.
+fn delete_previous_sentence(output: &mut String) -> bool {
     while output.ends_with(|character: char| character.is_whitespace()) {
         output.pop();
     }
@@ -367,14 +432,17 @@ fn delete_previous_sentence(output: &mut String) {
         .char_indices()
         .rev()
         .find(|(_, character)| matches!(character, '.' | '!' | '?' | '\n'))
-        .map(|(index, character)| index + character.len_utf8());
-    match boundary {
-        Some(boundary) => output.truncate(boundary),
-        None => output.clear(),
-    }
+        .map(|(index, character)| index + character.len_utf8())
+        .unwrap_or(0);
+    let deleted_started_uppercase = output[boundary..]
+        .chars()
+        .find(|character| character.is_alphabetic())
+        .is_some_and(char::is_uppercase);
+    output.truncate(boundary);
     while output.ends_with(' ') {
         output.pop();
     }
+    deleted_started_uppercase
 }
 
 fn is_terminal_punctuation(character: char) -> bool {
@@ -647,6 +715,59 @@ mod tests {
             basic("line one new line line two scratch that"),
             "line one\n"
         );
+    }
+
+    #[test]
+    fn scratch_that_consumes_asr_pause_punctuation_and_restores_sentence_start() {
+        for policy in [SpokenStructurePolicy::Basic, SpokenStructurePolicy::Union] {
+            assert_eq!(
+                apply_spoken_structure(
+                    "Order three apples, scratch that, order five oranges.",
+                    policy,
+                ),
+                "Order five oranges."
+            );
+            assert_eq!(
+                apply_spoken_structure(
+                    "First sentence. Second sentence, scratch that, third sentence.",
+                    policy,
+                ),
+                "First sentence. Third sentence."
+            );
+            assert_eq!(
+                apply_spoken_structure(
+                    "First sentence. Second sentence, scratch that.",
+                    policy,
+                ),
+                "First sentence."
+            );
+            assert_eq!(
+                apply_spoken_structure("Order three apples, scratch that.", policy),
+                ""
+            );
+            assert_eq!(
+                apply_spoken_structure(
+                    "First sentence. Second, scratch that. Third sentence.",
+                    policy,
+                ),
+                "First sentence. Third sentence."
+            );
+            assert_eq!(
+                apply_spoken_structure(
+                    "First sentence. Second, scratch that, third, scratch that, fourth.",
+                    policy,
+                ),
+                "First sentence. Fourth."
+            );
+            assert_eq!(
+                apply_spoken_structure("line one\nLine two, scratch that, line three.", policy),
+                "line one\nLine three."
+            );
+            assert_eq!(
+                apply_spoken_structure("just one line, scratch that, another line", policy),
+                "another line"
+            );
+        }
     }
 
     #[test]
