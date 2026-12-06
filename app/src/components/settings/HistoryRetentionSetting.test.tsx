@@ -40,17 +40,17 @@ function button(label: string): HTMLButtonElement {
   return [...container.querySelectorAll('button')].find((b) => b.textContent === label)!;
 }
 
-async function mount(value: HistoryRetentionDays, counts: Partial<Record<HistoryRetentionDays, number>>) {
+async function mount(value: HistoryRetentionDays, counts: Partial<Record<HistoryRetentionDays, number>>, retainHistory = true) {
   const onChange = vi.fn();
   const countExpired = vi.fn((days: HistoryRetentionDays) => counts[days] ?? 0);
-  await act(async () => root.render(<HistoryRetentionSetting value={value} onChange={onChange} countExpired={countExpired} />));
+  await act(async () => root.render(<HistoryRetentionSetting value={value} onChange={onChange} countExpired={countExpired} retainHistory={retainHistory} />));
   return { onChange, countExpired };
 }
 
-it('defaults to Never and explains that nothing is deleted', async () => {
+it('defaults to Never and explains that age-based removal is off', async () => {
   await mount(0, {});
   expect(select().value).toBe('0');
-  expect(container.textContent).toContain('Keep transcripts until you delete them');
+  expect(container.textContent).toContain('Don’t remove transcripts by age.');
   expect(container.querySelector('[data-testid="history-retention-confirm"]')).toBeNull();
 });
 
@@ -90,4 +90,16 @@ it('turning it off never prompts', async () => {
   await choose('0');
   expect(countExpired).not.toHaveBeenCalled();
   expect(onChange).toHaveBeenCalledWith(0);
+});
+
+it('warns that age-based removals are permanent when saving History is off', async () => {
+  const { onChange } = await mount(7, { 1: 1 }, false);
+  expect(container.textContent).toContain('Transcripts older than 7 days are permanently deleted.');
+  await choose('1');
+  const confirm = container.querySelector('[data-testid="history-retention-confirm"]')!;
+  expect(confirm.textContent).toContain('This permanently deletes 1 transcript older than 1 day.');
+  expect(confirm.textContent).not.toContain('Trash');
+  expect(onChange).not.toHaveBeenCalled();
+  await act(async () => button('Delete 1 transcript').click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(1);
 });
