@@ -5,7 +5,8 @@ import { ADVANCED_TARGETS, visibleSettingsTarget } from './settingsDisclosureRou
 import { SettingsChevron } from './SettingsChevron';
 import { SettingsDisclosureContext } from './SettingsLayout';
 import { SettingsRow } from './SettingsRow';
-import { Button, Input } from '../ui/FormControls';
+import { Button } from '../ui/FormControls';
+import { NumberField } from '../ui/NumberField';
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
@@ -54,9 +55,9 @@ import { UpdateIndicator } from '../UpdateIndicator';
 import type { UpdateStatus } from '../../lib/updater';
 import {
   downloadModel as downloadModelCommand,
-  isNotchPillInstalled,
   requestAccessibilityPermission,
 } from '../../lib/dictation';
+import { useNotchPillInstalled } from '../../lib/hooks/useNotchPillInstalled';
 import { accessibilityOutcomeMessage, permissionErrorMessage } from '../../lib/permissionOutcome';
 import { beginCurrentUiTransition, useUiLatencyDestination } from '../../lib/uiLatency';
 import { Select } from '../ui/Select';
@@ -84,6 +85,7 @@ import {
   resolvePage,
   searchPageLabel,
   searchSettingsItems,
+  settingsSearchTokens,
   settingsLatencyView,
   type SettingsPageRequest,
 } from './settingsPages';
@@ -252,16 +254,6 @@ function settingTargetRequest(id: string | undefined): SettingTargetRequest | nu
   return id === undefined ? null : { id };
 }
 
-function customizationDestinationForRequest(
-  request: Pick<SettingsPageRequest, 'page' | 'editorTab' | 'target'> | null | undefined,
-): CustomizationDestination | null {
-  if (!request) return null;
-  if (request.page === 'text' && request.editorTab === 'aliases') return 'text';
-  if (request.page === 'text' && !request.editorTab) return 'text';
-  if (request.page === 'delivery' && request.target === 'app-overrides') return 'styles';
-  return null;
-}
-
 function customizationRoute(destination: CustomizationDestination): {
   page: string;
   editorTab?: SettingsEditorTab;
@@ -314,18 +306,26 @@ export function fileOutputDeliveryDescription(settings: Pick<Settings, 'autoPast
     : 'Auto-paste stays off.';
 }
 
+/** Marks each query word, since search matches words in any order. */
 function highlightSettingsMatch(text: string, query: string) {
-  const term = query.trim().toLocaleLowerCase();
-  if (!term) return text;
+  const tokens = settingsSearchTokens(query);
+  if (tokens.length === 0) return text;
+  const lower = text.toLocaleLowerCase();
+  const marked = new Array<boolean>(text.length).fill(false);
+  for (const token of tokens) {
+    for (let next = lower.indexOf(token); next >= 0; next = lower.indexOf(token, next + token.length)) {
+      marked.fill(true, next, next + token.length);
+    }
+  }
   const parts = [];
   let offset = 0;
-  let next = text.toLocaleLowerCase().indexOf(term);
-  while (next >= 0) {
-    parts.push(text.slice(offset, next), <mark key={next} className="settings-search-match">{text.slice(next, next + term.length)}</mark>);
-    offset = next + term.length;
-    next = text.toLocaleLowerCase().indexOf(term, offset);
+  while (offset < text.length) {
+    let end = offset;
+    while (end < text.length && marked[end] === marked[offset]) end++;
+    const chunk = text.slice(offset, end);
+    parts.push(marked[offset] ? <mark key={offset} className="settings-search-match">{chunk}</mark> : chunk);
+    offset = end;
   }
-  parts.push(text.slice(offset));
   return parts;
 }
 
@@ -365,12 +365,10 @@ export const SettingsPanel = memo(function SettingsPanel({
   const [targetRequest, setTargetRequest] = useState<SettingTargetRequest | null>(() => (
     settingTargetRequest(pageRequest?.target)
   ));
-  const [customizationDetail, setCustomizationDetail] = useState<CustomizationDestination | null>(() => (
-    customizationDestinationForRequest(pageRequest)
-  ));
-  const [customizationReturnFocus, setCustomizationReturnFocus] = useState<CustomizationDestination | null>(() => (
-    customizationDestinationForRequest(pageRequest)
-  ));
+  // Only the Customize hub sets these. A page request (⌘K, settings search, a
+  // deep link) never came from the hub, so it opens without a back button.
+  const [customizationDetail, setCustomizationDetail] = useState<CustomizationDestination | null>(null);
+  const [customizationReturnFocus, setCustomizationReturnFocus] = useState<CustomizationDestination | null>(null);
   const [shortcutReturnFocus, setShortcutReturnFocus] = useState<GlobalShortcutId | null>(null);
   const latencyView = editorTab
     ? `settings.${activeCat}.editor.${editorTab}`
@@ -379,9 +377,10 @@ export const SettingsPanel = memo(function SettingsPanel({
   useLayoutEffect(() => {
     onLatencyViewChange?.(latencyView);
   }, [latencyView, onLatencyViewChange]);
+  const notchPillInstalled = useNotchPillInstalled(true, activeRef);
   const searchResults = useMemo(
-    () => searchSettingsItems(searchQuery, macOSSettingsPlatform),
-    [macOSSettingsPlatform, searchQuery],
+    () => searchSettingsItems(searchQuery, macOSSettingsPlatform, notchPillInstalled),
+    [macOSSettingsPlatform, notchPillInstalled, searchQuery],
   );
   useEffect(() => {
     if (!pageRequest || pageRequest.token === appliedRequestToken) return;
@@ -390,9 +389,8 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(pageRequest.editorTab ?? null);
     setSearchQuery('');
     setTargetRequest(settingTargetRequest(pageRequest.target));
-    const destination = customizationDestinationForRequest(pageRequest);
-    setCustomizationDetail(destination);
-    setCustomizationReturnFocus(destination);
+    setCustomizationDetail(null);
+    setCustomizationReturnFocus(null);
     setShortcutReturnFocus(null);
   }, [pageRequest, appliedRequestToken]);
   const [version, setVersion] = useState('');
@@ -642,29 +640,6 @@ export const SettingsPanel = memo(function SettingsPanel({
   const [previewVadSensitivity, setPreviewVadSensitivity] = useState(settings.vadSensitivity);
   useEffect(() => setPreviewVadSensitivity(settings.vadSensitivity), [settings.vadSensitivity]);
 
-  const [notchPillInstalled, setNotchPillInstalled] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      isNotchPillInstalled()
-        .then((installed) => {
-          if (!cancelled) setNotchPillInstalled(installed);
-        })
-        .catch(() => {
-          if (!cancelled) setNotchPillInstalled(false);
-        });
-    };
-    refresh();
-    const onFocus = () => {
-      if (activeRef && !activeRef.current) return;
-      refresh();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [activeRef]);
 
   const [pasteLastShortcutError, setPasteLastShortcutError] = useState<string | null>(null);
   const [pasteLastShortcutBusy, setPasteLastShortcutBusy] = useState(false);
@@ -1097,7 +1072,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                     onChange={(event) => onUpdateSettings({ soundCueVolume: Number(event.target.value) })}
                   />}
                 />
-                <SettingsRow title="Preview" description="Play each local cue">
+                <SettingsRow targetId="sound-preview" title="Preview" description="Play each local cue">
                   <div className="mt-2 flex flex-wrap gap-2" aria-label="Preview sound cues">
                     {(['start', 'stop', 'success', 'failure'] as const).map((cue: SoundCue) => (
                       <Button
@@ -1320,7 +1295,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             </SettingsGroup>
             <SettingsGroup title="Files">
               <SettingToggle targetId="file-output" title="Save transcript to file" description="Write each completed transcription to a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
-              <SettingToggle title="Save audio to file" description="Write each recording to a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
+              <SettingToggle targetId="save-audio" title="Save audio to file" description="Write each recording to a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
               <SettingsBranch open={saveToFile}>
                 <div className="settings-field">
                   <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">Shared output folder</p>
@@ -1364,7 +1339,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               checked={settings.paletteTranscriptSearch} defaultChecked={DEFAULT_SETTINGS.paletteTranscriptSearch}
               onChange={() => onUpdateSettings({ paletteTranscriptSearch: !settings.paletteTranscriptSearch })}
             />
-            {notchPillInstalled && <SettingToggle title="Mirror captions to NotchPill" description="Show your latest dictation in NotchPill" checked={settings.mirrorToNotchPill} defaultChecked={DEFAULT_SETTINGS.mirrorToNotchPill} onChange={() => onUpdateSettings({ mirrorToNotchPill: !settings.mirrorToNotchPill })} />}
+            {notchPillInstalled && <SettingToggle targetId="notchpill-mirror" title="Mirror captions to NotchPill" description="Show your latest dictation in NotchPill" checked={settings.mirrorToNotchPill} defaultChecked={DEFAULT_SETTINGS.mirrorToNotchPill} onChange={() => onUpdateSettings({ mirrorToNotchPill: !settings.mirrorToNotchPill })} />}
             </SettingsGroup>
             <SettingsGroup>
             <SettingsDisclosure title="Advanced" description="Per-app delivery and writing" layout="rows" targetId="app-overrides">
@@ -1440,8 +1415,9 @@ export const SettingsPanel = memo(function SettingsPanel({
                   ]} />}
                 />
                 <SettingsRow
+                  targetId="meeting-session-limit"
                   title="Session limit"
-                  control={<Input aria-label="Session limit" type="number" min={1} max={10000} value={settings.meetingMaxSessions} onChange={(event) => onUpdateSettings({ meetingMaxSessions: Math.max(1, Math.min(10000, Number(event.target.value) || 1)) })} />}
+                  control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
               </SettingsDisclosure>
               </SettingsGroup>

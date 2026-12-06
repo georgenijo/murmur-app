@@ -1,4 +1,7 @@
-.meetings-panel { container-type: inline-size; }
+.meetings-panel { position: relative; container-type: inline-size; }
+/* A toast over the bottom of the panel: it takes no layout space, so nothing moves when it appears or clears, and it never intercepts a click. */
+.meetings-notice { position: absolute; bottom: var(--ui-space-5); left: 50%; z-index: 30; max-width: min(32rem, calc(100% - 32px)); transform: translateX(-50%); pointer-events: none; border: 1px solid color-mix(in srgb, var(--murmur-success) 30%, transparent); border-radius: var(--ui-radius-control); background: var(--murmur-surface-container-lowest); padding: 6px 12px; color: var(--murmur-success); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); box-shadow: var(--ui-shadow-3); }
+
 /* Notetaker owns its title and capture action so empty and denied states share one source of state. */
 .meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; }
 .meetings-page-header h1 { flex: 1; color: var(--murmur-on-surface); font-size: var(--ui-font-notetaker-title); line-height: var(--ui-leading-notetaker-title); font-weight: 600; }
@@ -45,7 +48,10 @@
 .meeting-audio input[type='range']::-moz-range-track { height: 4px; border-radius: 2px; background: var(--meeting-player-track); }
 .meeting-audio input[type='range']::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--murmur-primary); }
 .meeting-audio input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; border: 0; background: var(--murmur-primary); }
-.meeting-transcript-count::before { content: '· '; }
+.meeting-echo-toggle { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); text-decoration: underline; text-underline-offset: 2px; }
+.meeting-echo-toggle:hover { color: var(--murmur-on-surface); }
+.meeting-transcript-row[data-echo] { opacity: 0.6; }
+.meeting-echo-tag { margin-right: 6px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-weight: 600; }
 .meeting-segment-play { position: absolute; left: 0; top: 0; visibility: hidden; color: var(--murmur-primary); }
 .meeting-transcript-row:is(:hover, :focus-within) .meeting-transcript-time:not(:disabled) .meeting-segment-play { visibility: visible; }
 .meeting-listening { padding-top: 8px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }

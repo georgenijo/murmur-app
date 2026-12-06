@@ -73,6 +73,8 @@ export interface MeetingSegment {
   text: string;
   audioAvailable: boolean;
   errorCode: string | null;
+  /** The Them segment this Me segment re-recorded through the speakers. */
+  echoOfSegmentId?: number | null;
 }
 
 export interface MeetingDetail {
@@ -283,13 +285,20 @@ export async function copyMeeting(id: string, format: MeetingReviewExportFormat)
   await navigator.clipboard.writeText(text);
 }
 
+/** The meeting's local calendar date (YYYY-MM-DD), matching the date its header shows. */
+export function meetingLocalDateStamp(startedAtMs: number): string {
+  const date = new Date(startedAtMs);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export async function saveMeetingExport(
   id: string,
   startedAtMs: number,
   format: MeetingReviewExportFormat,
 ): Promise<string | null> {
   const extension = format === 'markdown' ? 'md' : format === 'text' ? 'txt' : format;
-  const stamp = new Date(startedAtMs).toISOString().slice(0, 10);
+  const stamp = meetingLocalDateStamp(startedAtMs);
   const path = await save({
     defaultPath: `Murmur Meeting ${stamp}.${extension}`,
     filters: [{ name: `Murmur meeting ${format}`, extensions: [extension] }],
@@ -318,7 +327,7 @@ export async function saveMeetingBundle(
   startedAtMs: number,
   format: MeetingReviewExportFormat,
 ): Promise<{ path: string; receipt: MeetingBundleReceipt } | null> {
-  const stamp = new Date(startedAtMs).toISOString().slice(0, 10);
+  const stamp = meetingLocalDateStamp(startedAtMs);
   const path = await save({
     defaultPath: `Murmur Meeting ${stamp}.zip`,
     filters: [{ name: 'Murmur meeting with audio', extensions: ['zip'] }],
@@ -416,7 +425,7 @@ export function meetingErrorMessage(code: string | null): string | null {
     system_audio_unavailable: 'System Audio capture is unavailable.',
     system_audio_callback_stalled: 'System Audio stopped delivering audio.',
     microphone_callback_stalled: 'The microphone stopped delivering audio.',
-    permission_prompt_timeout: 'The permission request timed out.',
+    permission_prompt_timeout: "The macOS System Audio prompt wasn't answered in time. Start the meeting again and choose Allow.",
     capture_setup_timeout: 'Core Audio stalled while starting capture. Quit other audio capture apps and try again.',
     capture_backlog: 'Audio processing could not keep up safely.',
     capture_stop_timeout: 'The capture worker did not stop cleanly. Murmur forced it to exit.',

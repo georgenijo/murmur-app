@@ -25,6 +25,9 @@ export interface PaletteCommand {
   actionVerb?: string;
   /** Highlight the query's words in the title, as History search does. */
   highlightMatches?: boolean;
+  /** An extra row whose name is the query or starts with it. It is listed
+   *  above commands that match only through subsequence fuzz. */
+  strongMatch?: boolean;
   run: () => void | Promise<void>;
 }
 
@@ -99,6 +102,30 @@ export function filterCommands(commands: PaletteCommand[], query: string): Palet
       candidate.score !== null)
     .sort((a, b) => (b.score - a.score) || (a.index - b.index))
     .map(({ command }) => command);
+}
+
+/** True when some query word matches the title only as scattered letters. */
+export function needsSubsequenceMatch(command: PaletteCommand, query: string): boolean {
+  return paletteTokens(query).some((token) => tokenScore(command, token) === TITLE_SUBSEQUENCE);
+}
+
+/**
+ * Matching commands, then extra rows (settings, transcripts) in their own
+ * order. A `strongMatch` extra row moves above commands that needed
+ * subsequence fuzz, so typing a setting's label selects that setting rather
+ * than a command that only happens to contain its letters.
+ */
+export function paletteResults(commands: PaletteCommand[], query: string, extras: PaletteCommand[]): PaletteCommand[] {
+  const matched = filterCommands(commands, query);
+  const strong = extras.filter((row) => row.strongMatch);
+  if (strong.length === 0 || paletteTokens(query).length === 0) return [...matched, ...extras];
+  const fuzzy = matched.filter((command) => needsSubsequenceMatch(command, query));
+  return [
+    ...matched.filter((command) => !fuzzy.includes(command)),
+    ...strong,
+    ...fuzzy,
+    ...extras.filter((row) => !row.strongMatch),
+  ];
 }
 
 /** Move the highlighted row, wrapping at both ends. */

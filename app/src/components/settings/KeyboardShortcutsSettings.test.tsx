@@ -43,12 +43,24 @@ describe('KeyboardShortcutsSettings', () => {
   it('keeps Hold outside the keycap and routes Configure to its owner', async () => {
     await render({ ...DEFAULT_SETTINGS, recordingMode: 'hold_down', doubleTapKey: 'shift_l' });
     const row = container.querySelector('[data-shortcut-id="recording"]')!;
-    expect(row.querySelector('.settings-shortcut-hold')?.textContent).toBe('Hold');
+    expect(row.querySelector('.settings-shortcut-gesture')?.textContent).toBe('Hold');
     expect(row.querySelector('kbd')?.textContent).toBe('⇧ Left Shift');
     const button = row.querySelector('button')!;
     expect(button.getAttribute('aria-label')).toBe('Configure in Recording');
     await act(async () => button.click());
     expect(onOpenOwner).toHaveBeenCalledWith({ shortcutId: 'recording', page: 'recording', target: 'trigger-key' });
+  });
+
+  it.each([
+    ['hold_down', 'Hold'],
+    ['double_tap', 'Double-tap'],
+    ['both', 'Hold or double-tap'],
+  ] as const)('draws only the key inside the keycap in %s mode', async (recordingMode, gesture) => {
+    await render({ ...DEFAULT_SETTINGS, recordingMode, doubleTapKey: 'fn' });
+    const binding = container.querySelector('[data-shortcut-id="recording"] .settings-shortcut-binding')!;
+    expect(binding.querySelector('kbd')?.textContent).toBe('🌐 Fn / Globe');
+    expect(binding.querySelector('.settings-shortcut-gesture')?.textContent).toBe(gesture);
+    expect(binding.textContent).toBe(`${gesture}🌐 Fn / Globe`);
   });
 
   it('keeps paused and unassigned shortcuts explicit without redundant On badges', async () => {

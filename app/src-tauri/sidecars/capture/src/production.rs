@@ -61,6 +61,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const RING_CAPACITY: usize = 48_000 * 8;
 const STOP_DEADLINE: Duration = Duration::from_secs(2);
+/// A meeting's system tap gets this long to deliver audio on its own before the
+/// loop runs a silent output kick (see `system_audio::OutputKick`).
+const SYSTEM_KICK_DELAY: Duration = Duration::from_millis(150);
+/// The kick stops at the first system buffer or after this long, whichever
+/// comes first. Bluetooth outputs can take over a second to start.
+const SYSTEM_KICK_MAX: Duration = Duration::from_secs(3);
+/// The first system buffer deadline covers the kick delay and the kick itself.
+const SYSTEM_FIRST_BUFFER_DEADLINE: Duration = Duration::from_secs(4);
 const AEC_MAX_RENDER_LEAD_MS: u64 = 250;
 const AEC_MAX_RENDER_LAG_MS: u64 = 20;
 const AEC_MAX_CLOCK_DRIFT_MS: u64 = 40;
@@ -1922,6 +1930,54 @@ fn spawn_parent_watchdog() -> Result<(), ()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SystemKickAction {
+    None,
+    Start,
+    Stop,
+}
+
+/// When the meeting loop runs `system_audio::OutputKick`: once, only if the tap
+/// stays silent past `SYSTEM_KICK_DELAY`, until the first system buffer or
+/// `SYSTEM_KICK_MAX`.
+#[derive(Default)]
+struct SystemKickSchedule {
+    started_at: Option<Instant>,
+    done: bool,
+}
+
+impl SystemKickSchedule {
+    fn next(
+        &mut self,
+        loop_started_at: Instant,
+        now: Instant,
+        system_flowing: bool,
+    ) -> SystemKickAction {
+        if self.done {
+            return SystemKickAction::None;
+        }
+        match self.started_at {
+            None if system_flowing => {
+                self.done = true;
+                SystemKickAction::None
+            }
+            None if now.saturating_duration_since(loop_started_at) >= SYSTEM_KICK_DELAY => {
+                self.started_at = Some(now);
+                SystemKickAction::Start
+            }
+            None => SystemKickAction::None,
+            Some(started_at)
+                if system_flowing
+                    || now.saturating_duration_since(started_at) >= SYSTEM_KICK_MAX =>
+            {
+                self.done = true;
+                SystemKickAction::Stop
+            }
+            Some(_) => SystemKickAction::None,
+        }
+    }
+}
+
 fn run_meeting(
     stdout: &mut impl Write,
     capture_id: u64,
@@ -2118,8 +2174,12 @@ fn run_meeting(
     let mut system_active = false;
     let mut last_microphone_position = microphone_ring.producer_position();
     let mut last_system_position = system_ring.producer_position();
-    let mut last_microphone_progress = Instant::now();
-    let mut last_system_progress = Instant::now();
+    let loop_started_at = Instant::now();
+    let mut last_microphone_progress = loop_started_at;
+    let mut last_system_progress = loop_started_at;
+    let initial_system_position = last_system_position;
+    let mut system_kick_schedule = SystemKickSchedule::default();
+    let mut _system_kick = None;
 
     loop {
         if microphone_failed.load(Ordering::Acquire) {
@@ -2306,6 +2366,15 @@ fn run_meeting(
             last_system_position = system_position;
             last_system_progress = now;
         }
+        match system_kick_schedule.next(
+            loop_started_at,
+            now,
+            system_position != initial_system_position,
+        ) {
+            SystemKickAction::Start => _system_kick = crate::system_audio::OutputKick::start(),
+            SystemKickAction::Stop => _system_kick = None,
+            SystemKickAction::None => {}
+        }
 
         for (channel, active, last_progress) in [
             (
@@ -2315,10 +2384,10 @@ fn run_meeting(
             ),
             (CaptureChannel::System, system_active, last_system_progress),
         ] {
-            let deadline = if active {
-                Duration::from_secs(2)
-            } else {
-                STOP_DEADLINE
+            let deadline = match (channel, active) {
+                (_, true) => Duration::from_secs(2),
+                (CaptureChannel::System, false) => SYSTEM_FIRST_BUFFER_DEADLINE,
+                (_, false) => STOP_DEADLINE,
             };
             if last_progress.elapsed() >= deadline {
                 return write_meeting_failure(
@@ -2512,6 +2581,64 @@ fn run_meeting(
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[test]
+    fn a_silent_system_tap_gets_one_bounded_output_kick() {
+        use super::*;
+        let start = Instant::now();
+        let mut schedule = SystemKickSchedule::default();
+        assert_eq!(schedule.next(start, start, false), SystemKickAction::None);
+        let kick_at = start + SYSTEM_KICK_DELAY;
+        assert_eq!(
+            schedule.next(start, kick_at, false),
+            SystemKickAction::Start
+        );
+        assert_eq!(
+            schedule.next(start, kick_at + Duration::from_millis(100), false),
+            SystemKickAction::None
+        );
+        assert_eq!(
+            schedule.next(start, kick_at + Duration::from_millis(340), true),
+            SystemKickAction::Stop
+        );
+        assert_eq!(
+            schedule.next(start, kick_at + Duration::from_secs(60), false),
+            SystemKickAction::None,
+            "a kick never restarts once it has stopped"
+        );
+    }
+
+    #[test]
+    fn a_flowing_system_tap_is_never_kicked() {
+        use super::*;
+        let start = Instant::now();
+        let mut schedule = SystemKickSchedule::default();
+        assert_eq!(
+            schedule.next(start, start + Duration::from_millis(20), true),
+            SystemKickAction::None
+        );
+        assert_eq!(
+            schedule.next(start, start + SYSTEM_KICK_DELAY * 4, false),
+            SystemKickAction::None
+        );
+    }
+
+    #[test]
+    fn an_output_kick_that_never_wakes_the_tap_stops_at_its_bound() {
+        use super::*;
+        let start = Instant::now();
+        let mut schedule = SystemKickSchedule::default();
+        let kick_at = start + SYSTEM_KICK_DELAY;
+        assert_eq!(
+            schedule.next(start, kick_at, false),
+            SystemKickAction::Start
+        );
+        assert_eq!(
+            schedule.next(start, kick_at + SYSTEM_KICK_MAX, false),
+            SystemKickAction::Stop
+        );
+        assert!(SYSTEM_KICK_DELAY + SYSTEM_KICK_MAX <= SYSTEM_FIRST_BUFFER_DEADLINE);
+    }
+
     #[test]
     fn automatic_probe_watchdog_exits_even_when_worker_thread_is_blocked() {
         use super::*;

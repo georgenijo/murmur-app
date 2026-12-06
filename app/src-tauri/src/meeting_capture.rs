@@ -1158,9 +1158,19 @@ impl SetupWatchdog {
         }
     }
 
+    /// The System Audio steps that wait on the macOS permission prompt are
+    /// exempt; the callers' `START_PERMISSION_DEADLINE` bounds them instead.
+    /// The first tap a process opens blocks inside Core Audio until the user
+    /// answers the prompt, and the blocking call varies by macOS release: tap
+    /// creation on earlier releases, IO proc creation on current ones.
     fn expired(&self) -> bool {
-        self.pending.is_some_and(|(_, step, entered_at)| {
-            step != CaptureSetupStep::SystemTapCreate && entered_at.elapsed() >= SETUP_STEP_DEADLINE
+        self.pending.is_some_and(|(channel, step, entered_at)| {
+            let waits_on_permission_prompt = channel == CaptureChannel::System
+                && matches!(
+                    step,
+                    CaptureSetupStep::SystemTapCreate | CaptureSetupStep::IoProcCreate
+                );
+            !waits_on_permission_prompt && entered_at.elapsed() >= SETUP_STEP_DEADLINE
         })
     }
 }
@@ -2137,9 +2147,12 @@ fn process_pending_segment(
                     text,
                     audio_available: pending.retain_audio,
                     error_code: None,
+                    echo_of_segment_id: None,
                 };
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.emit("meeting-segment-finalized", segment);
+                    for update in finalized_segment_updates(repository, segment) {
+                        let _ = main.emit("meeting-segment-finalized", update);
+                    }
                 }
             }
         }
@@ -2157,6 +2170,56 @@ fn process_pending_segment(
             }
         }
     }
+}
+
+/// The finalized segment with its speaker-echo mark, followed by any earlier
+/// Me segment that a newly finalized Them segment shows to be an echo. The
+/// frontend replaces segments by id, so a repeated Me segment updates in place.
+/// A store read failure keeps the plain segment so the transcript still grows.
+fn finalized_segment_updates(
+    repository: &MeetingRepository,
+    segment: MeetingSegment,
+) -> Vec<MeetingSegment> {
+    let Ok(context) =
+        repository.echo_context(&segment.session_id, segment.start_ms, segment.end_ms)
+    else {
+        return vec![segment];
+    };
+    echo_updates_from_context(segment, context)
+}
+
+fn echo_updates_from_context(
+    segment: MeetingSegment,
+    context: Vec<MeetingSegment>,
+) -> Vec<MeetingSegment> {
+    let finalized = context
+        .iter()
+        .find(|candidate| candidate.id == segment.id)
+        .map(|candidate| candidate.echo_of_segment_id);
+    let mut updates = vec![MeetingSegment {
+        echo_of_segment_id: finalized.flatten(),
+        ..segment
+    }];
+    if updates[0].speaker == MeetingSpeaker::Them {
+        let remote = &updates[0];
+        let window_start = remote
+            .start_ms
+            .saturating_sub(crate::meeting_echo::ECHO_TIME_TOLERANCE_MS);
+        let window_end = remote
+            .end_ms
+            .saturating_add(crate::meeting_echo::ECHO_TIME_TOLERANCE_MS);
+        let echoes: Vec<MeetingSegment> = context
+            .into_iter()
+            .filter(|candidate| {
+                candidate.speaker == MeetingSpeaker::Me
+                    && candidate.echo_of_segment_id.is_some()
+                    && candidate.start_ms <= window_end
+                    && candidate.end_ms >= window_start
+            })
+            .collect();
+        updates.extend(echoes);
+    }
+    updates
 }
 
 fn normalize_transcript(text: &str) -> String {
@@ -2384,6 +2447,22 @@ mod tests {
         };
         assert!(!watchdog.expired());
 
+        // Current macOS holds IO proc creation until the permission prompt is
+        // answered; a slow answer must not read as a Core Audio stall.
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::IoProcCreate,
+            stale,
+        ));
+        assert!(!watchdog.expired());
+
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::AggregateDeviceCreate,
+            stale,
+        ));
+        assert!(watchdog.expired());
+
         watchdog.pending = Some((CaptureChannel::System, CaptureSetupStep::IoProcStart, stale));
         assert!(watchdog.expired());
         watchdog.observe(
@@ -2569,7 +2648,59 @@ mod tests {
             text: "hello".into(),
             audio_available: false,
             error_code: None,
+            echo_of_segment_id: None,
         }];
         assert_eq!(render_meeting_text(&segments), "[01:02] Them: hello\n");
+    }
+
+    #[test]
+    fn live_updates_mark_an_echo_whichever_channel_finalizes_first() {
+        let segment = |id: i64, speaker: MeetingSpeaker, text: &str| MeetingSegment {
+            id,
+            session_id: "s".into(),
+            speaker,
+            remote_speaker_id: None,
+            sequence: id as u64,
+            start_ms: 1_000,
+            end_ms: 3_000,
+            status: MeetingSegmentStatus::Final,
+            text: text.into(),
+            audio_available: false,
+            error_code: None,
+            echo_of_segment_id: None,
+        };
+        let marked = |mut context: Vec<MeetingSegment>| {
+            crate::meeting_echo::mark_speaker_echoes(&mut context);
+            context
+        };
+        let me = segment(1, MeetingSpeaker::Me, "next item is the launch checklist");
+        let them = segment(
+            2,
+            MeetingSpeaker::Them,
+            "Next item is the launch checklist.",
+        );
+        let genuine = segment(3, MeetingSpeaker::Me, "I can take the budget question");
+
+        // The Me copy finalizes before its source: nothing to hide yet.
+        let updates = echo_updates_from_context(me.clone(), marked(vec![me.clone()]));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].echo_of_segment_id, None);
+
+        // The Them source then re-sends the Me copy marked, and leaves genuine
+        // overlapping speech alone.
+        let updates = echo_updates_from_context(
+            them.clone(),
+            marked(vec![me.clone(), them.clone(), genuine.clone()]),
+        );
+        let summary: Vec<_> = updates
+            .iter()
+            .map(|update| (update.id, update.echo_of_segment_id))
+            .collect();
+        assert_eq!(summary, vec![(2, None), (1, Some(2))]);
+
+        // Finalizing the Me copy after its source marks it directly.
+        let updates = echo_updates_from_context(me.clone(), marked(vec![them, me]));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].echo_of_segment_id, Some(2));
     }
 }

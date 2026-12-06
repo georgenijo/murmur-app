@@ -69,8 +69,13 @@ fn clamp_retention_days(retention_days: Option<u32>) -> Option<u32> {
 }
 
 /// Clamp a caller-supplied session cap to `[MIN_KEPT_SESSIONS,
-/// MAX_KEPT_SESSIONS]`.
+/// MAX_KEPT_SESSIONS]`. Zero is not a cap anyone chose (the settings field
+/// never commits it), so it falls back to the default instead of the most
+/// destructive cap, which would prune every meeting but the newest.
 fn clamp_max_sessions(max_sessions: u32) -> u32 {
+    if max_sessions == 0 {
+        return default_max_sessions();
+    }
     max_sessions.clamp(MIN_KEPT_SESSIONS, MAX_KEPT_SESSIONS)
 }
 
@@ -643,8 +648,8 @@ mod tests {
     #[test]
     fn clamp_max_sessions_table() {
         let cases: &[(u32, u32)] = &[
-            (0, MIN_KEPT_SESSIONS),
-            (1, 1),
+            (0, default_max_sessions()),
+            (1, MIN_KEPT_SESSIONS),
             (100, 100),
             (10_000, 10_000),
             (10_001, MAX_KEPT_SESSIONS),

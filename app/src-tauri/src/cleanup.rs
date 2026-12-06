@@ -177,7 +177,8 @@ fn capitalize_sentences(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut at_sentence_start = true;
 
-    for ch in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
         if at_sentence_start && ch.is_alphabetic() {
             for upper in ch.to_uppercase() {
                 result.push(upper);
@@ -188,7 +189,14 @@ fn capitalize_sentences(text: &str) -> String {
 
         result.push(ch);
 
-        if matches!(ch, '.' | '!' | '?') {
+        if ch == '.'
+            && (chars.peek().is_some_and(|next| next.is_alphabetic())
+                || ends_with_dotted_abbreviation(&result))
+        {
+            // "p.m. on Tuesday" continues the sentence: a period glued to the
+            // next letter ("p.m") or closing a dotted abbreviation is not an end.
+            at_sentence_start = false;
+        } else if matches!(ch, '.' | '!' | '?') {
             at_sentence_start = true;
         } else if !ch.is_whitespace() {
             // A non-terminal, non-space char means we're inside a sentence.
@@ -199,6 +207,20 @@ fn capitalize_sentences(text: &str) -> String {
     }
 
     result
+}
+
+/// True when `text` ends in a dotted abbreviation such as "p.m.", "e.g." or
+/// "U.S.": two single letters, each followed by a period, standing alone.
+fn ends_with_dotted_abbreviation(text: &str) -> bool {
+    let mut tail = text.chars().rev();
+    let (Some('.'), Some(second), Some('.'), Some(first)) =
+        (tail.next(), tail.next(), tail.next(), tail.next())
+    else {
+        return false;
+    };
+    second.is_alphabetic()
+        && first.is_alphabetic()
+        && tail.next().is_none_or(|before| !before.is_alphanumeric())
 }
 
 #[cfg(test)]
@@ -216,6 +238,23 @@ mod tests {
     fn empty_input_returns_empty() {
         assert_eq!(clean_transcript("", full()), "");
         assert_eq!(clean_transcript("   ", full()), "");
+    }
+
+    #[test]
+    fn a_dotted_abbreviation_does_not_start_a_new_sentence() {
+        assert_eq!(
+            clean_transcript("meet at 4:30 p.m. on tuesday. then leave", full()),
+            "Meet at 4:30 p.m. on tuesday. Then leave"
+        );
+        assert_eq!(
+            clean_transcript("use e.g. rust. ok", full()),
+            "Use e.g. rust. Ok"
+        );
+        // A one-letter word before a period still ends the sentence.
+        assert_eq!(
+            clean_transcript("i said a. then left", full()),
+            "I said a. Then left"
+        );
     }
 
     #[test]

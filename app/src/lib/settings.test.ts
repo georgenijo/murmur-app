@@ -1505,3 +1505,17 @@ describe('Modes retirement migration', () => {
     } finally { writes.mockRestore(); }
   });
 });
+
+describe('meeting session limit loading', () => {
+  it.each([
+    [0, 100],
+    [-5, 100],
+    [0.5, 100],
+    [1, 1],
+    [50.9, 50],
+    [20_000, 10_000],
+  ])('loads a saved limit of %s as %s', (saved, expected) => {
+    const parsed = parseSettingsBlob(JSON.stringify({ ...DEFAULT_SETTINGS, meetingMaxSessions: saved }));
+    expect(parsed.meetingMaxSessions).toBe(expected);
+  });
+});

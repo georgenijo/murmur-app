@@ -356,6 +356,10 @@ mockIPC((command, payload) => {
       const id = payload && typeof payload === 'object' && 'id' in payload ? String(payload.id) : 'meeting-0';
       return manyMeetingDetail(id);
     }
+    if (command === 'save_meeting_review') {
+      const request = payload && typeof payload === 'object' && 'request' in payload ? payload.request as { sessionId?: string } : null;
+      return manyMeetingDetail(request?.sessionId ?? 'meeting-0');
+    }
     if (command === 'get_meeting_audio_manifest') {
       if (meetingCapturing) return { kind: 'unavailable', reason: 'notFinished' };
       return {
@@ -387,6 +391,7 @@ mockIPC((command, payload) => {
     }
   }
   if (command === 'configure_smart_auto_probe' || command === 'retry_smart_auto_probe') return 1;
+  if (command === 'preview_vocabulary_aliases') return (payload as { text: string }).text;
   if (command === 'get_meeting_status') {
     return {
       phase: meetingCapturePhase,
@@ -600,8 +605,15 @@ const entries: HistoryEntry[] = [
 const shortcutFixtureEnabled = requestedState === 'settings-shortcuts';
 const fixturePasteLastShortcut: Settings['pasteLastShortcut'] = shortcutFixtureEnabled ? 'command_option_v' : null;
 
+const fixtureRecordingMode = (['hold_down', 'double_tap', 'both'] as const)
+  .find((mode) => mode === query.get('trigger')) ?? DEFAULT_SETTINGS.recordingMode;
+const fixtureTriggerKey = (['fn', 'shift_l', 'alt_l', 'ctrl_r'] as const)
+  .find((key) => key === query.get('key')) ?? DEFAULT_SETTINGS.doubleTapKey;
+
 const fixtureSettings = {
   ...DEFAULT_SETTINGS,
+  recordingMode: fixtureRecordingMode,
+  doubleTapKey: fixtureTriggerKey,
   historyShowRecognition: requestedState === 'home-history-changes',
   historyShowProfile: requestedState === 'home-history-profile',
   smartAutoMicrophoneEnabled: requestedState.startsWith('settings-smart-auto'),
