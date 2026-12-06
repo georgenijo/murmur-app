@@ -46,31 +46,60 @@ only where it means something.
 
 ## Components
 
-- **Primary button:** the app's talk key, with an accent fill, a 1 px inner
-  top highlight and an accent glow. It darkens to `#84cdef` on hover and
-  scales to 0.97 on press.
-- **Outline button:** a 30 % hairline border that fills with `#1e2529` on hover.
-- **Card:** card fill, hairline, radius 12, and 22 px padding.
-- **Keycap and HUD pill:** taken from the overlay (`app/src/styles/overlay.css`).
-  The pill is `rgb(28 28 30)` with a 16 % white border, and its red dot is the
-  only colour in it.
+The first version used a generic kit of icon cards, a table and a CTA card. It
+was reworked after one design round with Sol (`gpt-6.2-sol`) and Neon
+(`gemini-4-neon`). Each component now shows the product instead of describing it.
+
+- **Resident HUD.** A dark island hangs from the top of the viewport, the way
+  Murmur's notch overlay does. While idle it names the current section. During
+  the hero sample it listens with a red dot, live words and a waveform, then
+  shows Transcribing and Copied. The capability pane can switch it to the
+  floating pill, which uses the Bezel material above the "Dock" at the bottom
+  of the viewport.
+- **Release Line (hero).** The spoken phrase sits above a rule and the typed
+  result below it, with a tactile keycap seated on the rule. You can press and
+  hold the keycap, hold Space while it has focus, or hold the real ⌥ key on a
+  Mac. A "Play sample" button covers anyone who can't hold a key. The sample
+  follows the real rules:
+  - A press shorter than 0.3 s is discarded as a phantom trigger.
+  - A chord during the hold cancels it.
+  - Double-tap is two taps of up to 200 ms each, within 400 ms of each other.
+  - "Both" promotes a press to a hold after 200 ms.
+- **Rule inspector.** Native radios list the README's six utterances. The
+  inspector shows the spoken text, the seven text-rule stages in pipeline order
+  with the deciding stage lit, and the typed result with the changed spans
+  marked.
+- **Capability pane.** A 1 px hairline grid that reads like a Settings window.
+  It holds the trigger keycaps, the recording mode, the overlay (with a
+  miniature screen), auto-paste (off by default, like the app), and "Teach it
+  your words". Its controls drive the hero sample and the HUD.
+- **App stage.** One tablist (Home, Notetaker, Insights) over full-width real
+  renders, stacked so switching tabs never shifts the layout. Notetaker adds a
+  Me/Them transcript on two coloured rails.
+- **On your Mac.** A dashed boundary holds the six-stop route, with a
+  "the model loads while you talk" track alongside. The network ledger sits
+  outside the boundary and lists all three network uses and the opt-out. The
+  model list filters by hardware and draws each size as a bar.
+- **Install band.** A full-bleed rail band with the drag-to-Applications cue,
+  the three setup steps and the Download button. There is no centred gradient
+  card.
 
 ## Layout
 
 - One column up to 1120 px, with a 16 px gutter on phones and 32 px from 720 px.
-- Copy and media are split 5:6, or 4:8 when a screenshot needs room to be read.
-- Sections are 72 px apart on phones and 112 px on desktop.
+- Sections are separated by hairlines, 72 px apart on phones and 104 px on
+  desktop.
 
 ## Motion
 
+- Nothing moves until you interact. There is no autoplay and no scroll
+  reveal.
 - Hover is a colour change at 120 ms. Layout moves at 200 ms on
-  `cubic-bezier(.2,.86,.24,1)`.
-- Sections reveal once with an opacity change and a 4 px rise.
-- The hero loops through one dictation: key down, the pill listens with
-  waveform bars, Transcribing, Pasted, then the text lands. It pauses off
-  screen and has a Pause control.
+  `cubic-bezier(.2,.86,.24,1)`. The key goes down 4 px in 90 ms.
+- Words stream in at 260 ms each with a 3 px rise. Changed text flashes the
+  accent wash for 520 ms when it lands.
 - `prefers-reduced-motion: reduce` turns off every animation and transition.
-  The hero then rests on its finished “Pasted” frame.
+  The words appear all at once and every state change is instant.
 
 ## Screenshots
 
