@@ -3201,6 +3201,12 @@ def llm_event_record(event):
         r"\s+", " ", str(event.get("stream", "technical"))
     ).strip()[:40] or "technical"
     code = event_code(event)
+    data = event.get("data")
+    # Archives can predate the client sanitizer. Do not copy their arbitrary
+    # summaries, nested values, or string fields into the shareable report.
+    content_path = stream in {"pipeline", "recording", "transform", "meeting"}
+    if content_path and not classified:
+        code = None  # The legacy field has not been through the event-code allowlist.
     if classified:
         record = {
             "time": str(event.get("timestamp", ""))[:40],
@@ -3229,7 +3235,7 @@ def llm_event_record(event):
             source_summary = re.sub(
                 r"\s+", " ", str(event.get("summary", ""))
             ).strip()[:240]
-            if source_summary != source_prefix:
+            if not content_path and source_summary != source_prefix:
                 record["technical_summary"] = source_summary
         else:
             summary = re.sub(
@@ -3244,13 +3250,21 @@ def llm_event_record(event):
                 "explanation": (
                     "Murmur has no safe plain-English interpretation for this event."
                 ),
-                "source_summary": summary or "Unlabeled technical event",
                 "event_code": code or "unmapped",
             }
-    data = event.get("data")
+            if not content_path:
+                record["source_summary"] = summary or "Unlabeled technical event"
     if isinstance(data, dict):
-        details = dict(data)
-        details.pop("event_code", None)
+        details = {
+            key: value for key, value in data.items()
+            if key != "event_code" and (
+                not content_path
+                or (
+                    type(value) in (bool, int, float)
+                    and re.fullmatch(r"[a-z][a-z0-9_]{0,62}_(?:ms|us|id|count|bytes|secs)", key)
+                )
+            )
+        }
         details = bounded_llm_value(details)
         if details:
             record["details"] = details
