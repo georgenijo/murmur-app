@@ -144,7 +144,7 @@ pub struct MeetingSession {
     pub error_code: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrashedMeeting {
     pub id: String,
@@ -152,6 +152,34 @@ pub struct TrashedMeeting {
     pub deleted_at_ms: u64,
     pub title: Option<String>,
     pub preview: String,
+}
+
+// The title and preview are meeting content, so Debug shows only their sizes.
+impl std::fmt::Debug for TrashedMeeting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrashedMeeting")
+            .field("started_at_ms", &self.started_at_ms)
+            .field("deleted_at_ms", &self.deleted_at_ms)
+            .field("has_title", &self.title.is_some())
+            .field("preview_bytes", &self.preview.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn trashed_meeting_debug_is_metadata_only() {
+    const MARKER: &str = "synthetic-trash-text-582017";
+    let trashed = TrashedMeeting {
+        id: "trashed-meeting".into(),
+        started_at_ms: 1,
+        deleted_at_ms: 2,
+        title: Some(MARKER.into()),
+        preview: MARKER.into(),
+    };
+    let debug = format!("{trashed:?}");
+    assert!(!debug.contains(MARKER), "{debug}");
+    assert!(debug.contains("preview_bytes: 27"), "{debug}");
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
