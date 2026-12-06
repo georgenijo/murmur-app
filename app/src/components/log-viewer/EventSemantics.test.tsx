@@ -90,4 +90,28 @@ describe('log viewer event semantics', () => {
     expect(errorRow.querySelector('.text-on-surface-variant')).not.toBeNull();
     expect(errorRow.querySelector('.bg-error\\/10')).toBeNull();
   });
+
+  it('wraps event summaries at word boundaries instead of splitting ordinary words mid-word', async () => {
+    await act(async () => {
+      root.render(
+        <EventRow
+          event={{
+            timestamp: '2026-07-28T12:34:56Z',
+            stream: 'system',
+            level: 'info',
+            summary: 'Audio input classification updated for microphone',
+            data: {},
+          }}
+        />,
+      );
+    });
+
+    const summary = Array.from(container.querySelectorAll('span'))
+      .find((element) => element.childElementCount === 0
+        && element.textContent === 'Audio input classification updated for microphone');
+    expect(summary).not.toBeUndefined();
+    expect(summary!.classList).toContain('break-words');
+    expect(summary!.classList).not.toContain('break-all');
+    expect(container.querySelector('.break-all')).toBeNull();
+  });
 });

@@ -433,4 +433,48 @@ mod tests {
             2
         );
     }
+
+    #[test]
+    fn calendar_permission_request_errors_when_ungranted_and_still_not_determined() {
+        assert_eq!(
+            native::resolve_request_permission_result(
+                true,
+                false,
+                CalendarPermissionStatus::Granted,
+            ),
+            Ok(CalendarPermissionStatus::Granted)
+        );
+        assert_eq!(
+            native::resolve_request_permission_result(
+                false,
+                false,
+                CalendarPermissionStatus::Denied,
+            ),
+            Ok(CalendarPermissionStatus::Denied)
+        );
+        assert_eq!(
+            native::resolve_request_permission_result(
+                false,
+                false,
+                CalendarPermissionStatus::Restricted,
+            ),
+            Ok(CalendarPermissionStatus::Restricted)
+        );
+        assert_eq!(
+            native::resolve_request_permission_result(
+                false,
+                false,
+                CalendarPermissionStatus::NotDetermined,
+            ),
+            Err(UNAVAILABLE.to_string())
+        );
+        assert_eq!(
+            native::resolve_request_permission_result(
+                true,
+                true,
+                CalendarPermissionStatus::Granted,
+            ),
+            Err(UNAVAILABLE.to_string())
+        );
+    }
 }
