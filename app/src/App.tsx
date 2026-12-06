@@ -46,6 +46,7 @@ import { useShowAboutListener } from './lib/hooks/useShowAboutListener';
 import { useOverlaySettingsSync } from './lib/hooks/useOverlaySettingsSync';
 import { useOpenSettingsListener } from './lib/hooks/useOpenSettingsListener';
 import { useEscapeCancel } from './lib/hooks/useEscapeCancel';
+import { useSettingsEscape } from './lib/hooks/useSettingsEscape';
 import { useSilenceAutoStop } from './lib/hooks/useSilenceAutoStop';
 import { useSoundCues } from './lib/hooks/useSoundCues';
 import { useAutoUpdater } from './lib/hooks/useAutoUpdater';
@@ -452,6 +453,8 @@ function App() {
 
   // ---- Command palette (⌘K) ----------------------------------------------
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const closeSettingsFromKeyboard = useCallback(() => closeSettings('keyboard'), [closeSettings]);
+  useSettingsEscape(isSettingsOpen && !isPaletteOpen, closeSettingsFromKeyboard);
   const openSettingsTarget = useCallback((target: Omit<SettingsPageRequest, 'token'>) => {
     if (!mainAppReady) return;
     beginCurrentUiTransition(settingsLatencyView(target.page), 'programmatic');
