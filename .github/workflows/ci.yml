@@ -313,6 +313,14 @@ jobs:
 
       - name: Set up offline native build
         run: |
+          # rust-cache prunes non-crate files from the sparse index. Cargo also
+          # needs the public crates.io configuration to read cached entries offline.
+          for index in "${CARGO_HOME:-$HOME/.cargo}"/registry/index/index.crates.io-*; do
+            test -d "$index/.cache"
+            if [ ! -f "$index/config.json" ]; then
+              printf '%s\n' '{"dl":"https://static.crates.io/crates","api":"https://crates.io"}' > "$index/config.json"
+            fi
+          done
           for tool in ninja pkg-config meson; do
             command -v "$tool"
           done

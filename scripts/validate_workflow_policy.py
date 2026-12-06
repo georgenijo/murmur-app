@@ -481,6 +481,8 @@ def validate_native_ci(job: str) -> None:
     assert "run: python3 scripts/ci_macos_inputs.py prepare" in named_step_block(job, "Fetch native build inputs", 6)
     setup = step_fields(named_step_block(job, "Set up offline native build", 6), 6)
     assert set(setup) == {"run"}, "offline setup must apply on both cache paths"
+    assert 'test -d "$index/.cache"' in setup["run"]
+    assert "https://static.crates.io/crates" in setup["run"] and '> "$index/config.json"' in setup["run"]
     assert "CARGO_NET_OFFLINE=true" in setup["run"]
     assert "GIT_ALLOW_PROTOCOL=file" in setup["run"]
     assert ".ci-macos/sherpa.tar.bz2" in setup["run"]
