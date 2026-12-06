@@ -1,6 +1,6 @@
 use crate::performance_metrics::{delivery as dt, MeasurementV1 as M};
 pub(crate) mod authority;
-use crate::insertion_spacing::{CaretContext, SpacingPolicy};
+use crate::insertion_spacing::{CaretContext, InsertionPolicy, SpacingPolicy};
 use arboard::Clipboard;
 use authority::{AttemptStop, PasteAttempt, PostDecision};
 #[cfg(target_os = "macos")]
@@ -100,6 +100,22 @@ enum FirstPastePreflight {
 enum ClipboardWrite {
     Refusal,
     Paste,
+}
+
+/// The clipboard text for one preflight write: the joined text (leading space,
+/// lowercased continuation) only for the write that precedes the key post;
+/// a refusal leaves the bare transcript.
+fn clipboard_text<'a>(
+    write: ClipboardWrite,
+    spacing: SpacingPolicy,
+    protected: &crate::insertion_spacing::ProtectedWords,
+    caret: CaretContext,
+    text: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    match write {
+        ClipboardWrite::Refusal => std::borrow::Cow::Borrowed(text),
+        ClipboardWrite::Paste => crate::insertion_spacing::joined(spacing, protected, caret, text),
+    }
 }
 
 fn refuse_after_clipboard_write<W, C>(
@@ -506,11 +522,11 @@ pub(crate) fn inject_with_destination_authorized(
     delay_ms: u64,
     target: &crate::frontmost::DeliveryTargetSnapshot,
     smart: &crate::smart_destination::Snapshot,
-    spacing: SpacingPolicy,
+    insertion: &InsertionPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, String> {
     let result = resolved_injection(inject_with_destination(
-        text, auto_paste, delay_ms, target, smart, spacing, authority,
+        text, auto_paste, delay_ms, target, smart, insertion, authority,
     ));
     if let Ok(InjectionResult {
         outcome: InjectionOutcome::Stopped(reason),
@@ -529,7 +545,7 @@ fn inject_with_destination(
     delay_ms: u64,
     target: &crate::frontmost::DeliveryTargetSnapshot,
     smart: &crate::smart_destination::Snapshot,
-    spacing: SpacingPolicy,
+    insertion: &InsertionPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, InjectionError> {
     if let Some(reason) = authority.and_then(PasteAttempt::stop_reason) {
@@ -537,14 +553,14 @@ fn inject_with_destination(
     }
     if matches!(smart, crate::smart_destination::Snapshot::Disabled) || !auto_paste {
         return inject_text_with_policy(
-            text, auto_paste, delay_ms, target, false, spacing, authority,
+            text, auto_paste, delay_ms, target, false, insertion, authority,
         );
     }
     if smart.uses_normal_paste() {
         // Unverified: Smart destination proved no field, so use normal paste,
         // but keep its secure-field promise against the field focused now.
         return inject_text_with_policy(
-            text, auto_paste, delay_ms, target, true, spacing, authority,
+            text, auto_paste, delay_ms, target, true, insertion, authority,
         );
     }
     if text.trim().is_empty() {
@@ -554,7 +570,7 @@ fn inject_with_destination(
         });
     }
     // Smart destination inserts into a retained field it does not read, so it
-    // keeps exact insertion; `spacing` applies to the normal paste route only.
+    // keeps exact insertion; `insertion` applies to the normal paste route only.
     let pasteboard_change = authorized_clipboard_write(text, authority)?;
     let accessible = is_accessibility_enabled();
     dt::record(|r| r.accessibility = M::measured(accessible));
@@ -593,15 +609,16 @@ fn inject_with_destination(
 /// focused-field query and before either key post, closing focus changes during
 /// those potentially blocking operations.
 /// `refuse_secure` keeps a positively secure focused field clipboard-only.
-/// `spacing` allows one leading space when the character before the caret,
-/// read in the same focus query, ends a word (see `insertion_spacing`).
+/// `insertion` allows one leading space when the character before the caret,
+/// read in the same focus query, ends a word, and lowercases a common first
+/// word when that character continues a sentence (see `insertion_spacing`).
 fn inject_text_with_policy(
     text: &str,
     auto_paste: bool,
     delay_ms: u64,
     delivery_target: &crate::frontmost::DeliveryTargetSnapshot,
     refuse_secure: bool,
-    spacing: SpacingPolicy,
+    insertion: &InsertionPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, InjectionError> {
     let inject_started = Instant::now();
@@ -664,7 +681,9 @@ fn inject_text_with_policy(
         let mut focus_ms = 0_u64;
         let mut clipboard_ms = 0_u64;
         let target_is_finder = delivery_target_is_finder(delivery_target);
-        let spacing = spacing.for_bundle(delivery_target_bundle_id(delivery_target));
+        let spacing = insertion
+            .spacing
+            .for_bundle(delivery_target_bundle_id(delivery_target));
         let caret = std::cell::Cell::new(CaretContext::Unavailable);
         let preflight = first_paste_preflight(
             || crate::frontmost::verify_delivery_target(delivery_target, true),
@@ -685,14 +704,10 @@ fn inject_text_with_policy(
             },
             |write| {
                 let started = Instant::now();
-                let delivered = match write {
-                    ClipboardWrite::Refusal => std::borrow::Cow::Borrowed(text),
-                    ClipboardWrite::Paste => {
-                        crate::insertion_spacing::joined(spacing, caret.get(), text)
-                    }
-                };
-                // Content-free: whether a separator was added, never the text.
-                tracing::debug!(target: "pipeline", leading_separator = delivered.len() != text.len(), "inject_text: insertion spacing");
+                let delivered =
+                    clipboard_text(write, spacing, &insertion.protected, caret.get(), text);
+                // Content-free: whether the text was adjusted, never the text.
+                tracing::debug!(target: "pipeline", joined = matches!(delivered, std::borrow::Cow::Owned(_)), "inject_text: insertion spacing");
                 let result = authorized_clipboard_write(&delivered, authority);
                 clipboard_ms = started.elapsed().as_millis() as u64;
                 result
@@ -1878,7 +1893,7 @@ mod focus_tests {
                 0,
                 &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
                 &crate::smart_destination::Snapshot::Disabled,
-                SpacingPolicy::Prose,
+                &InsertionPolicy::new(SpacingPolicy::Prose, None),
                 Some(&attempt),
             )
             .unwrap();
@@ -2126,6 +2141,70 @@ mod focus_tests {
         assert_eq!(
             run(vec![Ok_, Ok_], FocusedFieldState::NonEditable),
             (false, vec![ClipboardWrite::Refusal])
+        );
+    }
+
+    #[test]
+    fn paste_write_joins_and_lowercases_while_refusal_stays_bare() {
+        use crate::insertion_spacing::ProtectedWords;
+        let none = ProtectedWords::default();
+        let after_comma = CaretContext::After(',');
+        let text = "We will move the picnic indoors.";
+        assert_eq!(
+            clipboard_text(
+                ClipboardWrite::Paste,
+                SpacingPolicy::Prose,
+                &none,
+                after_comma,
+                text
+            ),
+            " we will move the picnic indoors."
+        );
+        assert_eq!(
+            clipboard_text(
+                ClipboardWrite::Refusal,
+                SpacingPolicy::Prose,
+                &none,
+                after_comma,
+                text
+            ),
+            text
+        );
+        assert_eq!(
+            clipboard_text(
+                ClipboardWrite::Paste,
+                SpacingPolicy::Off,
+                &none,
+                after_comma,
+                text
+            ),
+            text
+        );
+        assert_eq!(
+            clipboard_text(
+                ClipboardWrite::Paste,
+                SpacingPolicy::Prose,
+                &none,
+                CaretContext::Unavailable,
+                text
+            ),
+            text
+        );
+        let protected = ProtectedWords::from_vocabulary(Some("We"));
+        assert_eq!(
+            clipboard_text(
+                ClipboardWrite::Paste,
+                SpacingPolicy::Prose,
+                &protected,
+                after_comma,
+                text
+            ),
+            format!(" {text}")
+        );
+        // A terminal delivery target turns the whole join off.
+        assert_eq!(
+            SpacingPolicy::Prose.for_bundle(Some("com.apple.Terminal")),
+            SpacingPolicy::Off
         );
     }
 

@@ -169,17 +169,391 @@ pub(crate) fn leading_separator(
     ends_a_word(before) && starts_a_word(first)
 }
 
-/// The text to place on the clipboard for a paste at `before`.
+/// Words from the user's vocabulary (and code vocabulary) for this recording,
+/// lowercased. A transcript whose first word is one of them keeps its case.
+/// No `Debug`: it holds user vocabulary and must stay out of logs.
+#[derive(Clone, Default)]
+pub(crate) struct ProtectedWords(std::sync::Arc<std::collections::HashSet<String>>);
+
+impl ProtectedWords {
+    /// Tokenize the frozen vocabulary prompt (comma-joined written forms).
+    /// Any extra prose in the prompt only widens protection.
+    pub(crate) fn from_vocabulary(prompt: Option<&str>) -> Self {
+        let words = prompt
+            .unwrap_or_default()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        Self(std::sync::Arc::new(words))
+    }
+
+    fn contains(&self, lowercase_word: &str) -> bool {
+        self.0.contains(lowercase_word)
+    }
+}
+
+/// The joining decision for one recording: whether to join at all, plus the
+/// vocabulary that must keep its capital. Paste Last retains this, never text.
+#[derive(Clone)]
+pub(crate) struct InsertionPolicy {
+    pub(crate) spacing: SpacingPolicy,
+    pub(crate) protected: ProtectedWords,
+}
+
+impl InsertionPolicy {
+    pub(crate) fn new(spacing: SpacingPolicy, vocabulary_prompt: Option<&str>) -> Self {
+        Self {
+            spacing,
+            protected: ProtectedWords::from_vocabulary(vocabulary_prompt),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn off() -> Self {
+        Self::new(SpacingPolicy::Off, None)
+    }
+}
+
+/// The character before the caret shows the insertion continues a sentence:
+/// a word, a comma, or a semicolon. Sentence ends, closing brackets and quotes,
+/// and `:` (whose following capital is often deliberate) keep the capital.
+fn continues_sentence(before: char) -> bool {
+    is_word_char(before) || matches!(before, ',' | ';')
+}
+
+/// Common English words that start a dictated clause and are rarely names or
+/// acronyms. Words that double as common names, months, places, or languages
+/// (will, may, mark, bill, rose, june, august, nice, china, turkey, go, …) are
+/// deliberately absent, as is the pronoun "I" in every form.
+const CONTINUATION_WORDS: &[&str] = &[
+    "a",
+    "about",
+    "above",
+    "actually",
+    "after",
+    "afterwards",
+    "again",
+    "against",
+    "all",
+    "almost",
+    "along",
+    "already",
+    "also",
+    "although",
+    "always",
+    "am",
+    "among",
+    "an",
+    "and",
+    "another",
+    "any",
+    "anyone",
+    "anything",
+    "anyway",
+    "anywhere",
+    "are",
+    "around",
+    "as",
+    "ask",
+    "at",
+    "away",
+    "back",
+    "basically",
+    "be",
+    "because",
+    "been",
+    "before",
+    "being",
+    "below",
+    "best",
+    "better",
+    "between",
+    "both",
+    "bring",
+    "but",
+    "buy",
+    "by",
+    "call",
+    "came",
+    "can",
+    "cannot",
+    "check",
+    "come",
+    "could",
+    "definitely",
+    "did",
+    "do",
+    "does",
+    "doing",
+    "done",
+    "down",
+    "during",
+    "each",
+    "either",
+    "else",
+    "especially",
+    "even",
+    "eventually",
+    "ever",
+    "every",
+    "everyone",
+    "everything",
+    "everywhere",
+    "except",
+    "few",
+    "finally",
+    "find",
+    "first",
+    "for",
+    "from",
+    "get",
+    "gets",
+    "getting",
+    "give",
+    "going",
+    "gone",
+    "got",
+    "had",
+    "has",
+    "have",
+    "having",
+    "he",
+    "her",
+    "here",
+    "hers",
+    "herself",
+    "him",
+    "himself",
+    "his",
+    "how",
+    "however",
+    "if",
+    "in",
+    "including",
+    "instead",
+    "into",
+    "is",
+    "it",
+    "its",
+    "itself",
+    "just",
+    "keep",
+    "kind",
+    "know",
+    "last",
+    "later",
+    "least",
+    "less",
+    "let",
+    "like",
+    "likely",
+    "look",
+    "lot",
+    "lots",
+    "made",
+    "make",
+    "many",
+    "maybe",
+    "me",
+    "meanwhile",
+    "might",
+    "mine",
+    "more",
+    "most",
+    "much",
+    "must",
+    "my",
+    "myself",
+    "need",
+    "needs",
+    "neither",
+    "never",
+    "next",
+    "no",
+    "nobody",
+    "none",
+    "nor",
+    "not",
+    "nothing",
+    "now",
+    "of",
+    "off",
+    "often",
+    "on",
+    "once",
+    "one",
+    "only",
+    "onto",
+    "or",
+    "other",
+    "others",
+    "otherwise",
+    "our",
+    "ours",
+    "ourselves",
+    "out",
+    "over",
+    "perhaps",
+    "please",
+    "probably",
+    "put",
+    "quite",
+    "rather",
+    "really",
+    "remember",
+    "right",
+    "said",
+    "same",
+    "say",
+    "see",
+    "send",
+    "she",
+    "should",
+    "since",
+    "so",
+    "some",
+    "somebody",
+    "someone",
+    "something",
+    "sometimes",
+    "somewhere",
+    "soon",
+    "still",
+    "such",
+    "sure",
+    "take",
+    "tell",
+    "than",
+    "that",
+    "the",
+    "their",
+    "theirs",
+    "them",
+    "themselves",
+    "then",
+    "there",
+    "therefore",
+    "these",
+    "they",
+    "thing",
+    "things",
+    "think",
+    "this",
+    "those",
+    "though",
+    "through",
+    "thus",
+    "to",
+    "today",
+    "together",
+    "tomorrow",
+    "tonight",
+    "too",
+    "toward",
+    "towards",
+    "try",
+    "two",
+    "under",
+    "unless",
+    "until",
+    "up",
+    "upon",
+    "us",
+    "use",
+    "usually",
+    "very",
+    "via",
+    "want",
+    "was",
+    "way",
+    "we",
+    "well",
+    "went",
+    "were",
+    "what",
+    "whatever",
+    "when",
+    "whenever",
+    "where",
+    "whereas",
+    "wherever",
+    "whether",
+    "which",
+    "while",
+    "who",
+    "whoever",
+    "whole",
+    "whom",
+    "whose",
+    "why",
+    "with",
+    "within",
+    "without",
+    "would",
+    "yes",
+    "yesterday",
+    "yet",
+    "you",
+    "your",
+    "yours",
+    "yourself",
+];
+
+/// The transcript with its first letter lowercased, when that is safe for a
+/// continuation. Returns `None` to keep the transcript as delivered.
+///
+/// Conservative by construction: the first word must be title case (an
+/// uppercase letter followed only by lowercase letters, at least two letters,
+/// so "I", "A", acronyms, and camel-case brands are excluded), must be a
+/// common clause-starting word from [`CONTINUATION_WORDS`], and must not be in
+/// the user's vocabulary. A common noun such as "Bananas" therefore keeps its
+/// capital: missing a lowercase is today's behaviour, while lowercasing a name
+/// would be a new error.
+fn lowercased_continuation(transcript: &str, protected: &ProtectedWords) -> Option<String> {
+    let word_len = transcript
+        .char_indices()
+        .find(|(_, c)| !c.is_alphabetic())
+        .map_or(transcript.len(), |(index, _)| index);
+    let word = &transcript[..word_len];
+    let mut letters = word.chars();
+    let first = letters.next()?;
+    let rest = letters.as_str();
+    if !first.is_uppercase() || rest.is_empty() || !rest.chars().all(char::is_lowercase) {
+        return None;
+    }
+    let mut lower_first = first.to_lowercase();
+    let lower = lower_first.next()?;
+    if lower_first.next().is_some() {
+        return None;
+    }
+    let lowercase_word = format!("{lower}{rest}");
+    if !CONTINUATION_WORDS.contains(&lowercase_word.as_str()) || protected.contains(&lowercase_word)
+    {
+        return None;
+    }
+    Some(format!("{lowercase_word}{}", &transcript[word_len..]))
+}
+
+/// The text to place on the clipboard for a paste at `before`: one leading
+/// space when the insertion joins existing text, and a lowercased first word
+/// when it also continues a sentence.
 pub(crate) fn joined<'a>(
-    policy: SpacingPolicy,
+    spacing: SpacingPolicy,
+    protected: &ProtectedWords,
     before: CaretContext,
     transcript: &'a str,
 ) -> std::borrow::Cow<'a, str> {
-    if leading_separator(policy, before, transcript) {
-        std::borrow::Cow::Owned(format!(" {transcript}"))
-    } else {
-        std::borrow::Cow::Borrowed(transcript)
+    if !leading_separator(spacing, before, transcript) {
+        return std::borrow::Cow::Borrowed(transcript);
     }
+    let continued = match before {
+        CaretContext::After(before) if continues_sentence(before) => {
+            lowercased_continuation(transcript, protected)
+        }
+        _ => None,
+    };
+    std::borrow::Cow::Owned(format!(" {}", continued.as_deref().unwrap_or(transcript)))
 }
 
 #[cfg(test)]
@@ -309,15 +683,139 @@ mod tests {
 
     #[test]
     fn joined_prefixes_exactly_one_space_or_borrows() {
-        assert_eq!(joined(SpacingPolicy::Prose, After('.'), "Next."), " Next.");
+        let none = ProtectedWords::default();
+        assert_eq!(
+            joined(SpacingPolicy::Prose, &none, After('.'), "Next."),
+            " Next."
+        );
         assert!(matches!(
-            joined(SpacingPolicy::Prose, After(' '), "Next."),
+            joined(SpacingPolicy::Prose, &none, After(' '), "Next."),
             std::borrow::Cow::Borrowed("Next.")
         ));
         assert!(matches!(
-            joined(SpacingPolicy::Off, After('.'), "Next."),
-            std::borrow::Cow::Borrowed("Next.")
+            joined(SpacingPolicy::Off, &none, After(','), "The"),
+            std::borrow::Cow::Borrowed("The")
         ));
+    }
+
+    fn continue_at(before: CaretContext, transcript: &str) -> String {
+        joined(
+            SpacingPolicy::Prose,
+            &ProtectedWords::default(),
+            before,
+            transcript,
+        )
+        .into_owned()
+    }
+
+    #[test]
+    fn round_three_repros_lowercase_common_continuations() {
+        assert_eq!(
+            continue_at(After('r'), "The dentist appointment next week."),
+            " the dentist appointment next week."
+        );
+        assert_eq!(
+            continue_at(After(','), "We will move the picnic indoors."),
+            " we will move the picnic indoors."
+        );
+        assert_eq!(continue_at(After(';'), "Then we left."), " then we left.");
+        assert_eq!(continue_at(After('3'), "Of them"), " of them");
+        assert_eq!(continue_at(After('d'), "It's fine."), " it's fine.");
+        assert_eq!(continue_at(After('d'), "Also—maybe"), " also—maybe");
+        // A common noun is not on the allowlist: the capital stays (today's
+        // behaviour) rather than risking a lowercased name.
+        assert_eq!(
+            continue_at(After('d'), "Bananas at the market."),
+            " Bananas at the market."
+        );
+    }
+
+    #[test]
+    fn sentence_boundaries_keep_the_capital() {
+        for before in ['.', '!', '?', ':', ')', '\u{201D}', '\u{2026}'] {
+            assert_eq!(
+                continue_at(After(before), "The end"),
+                " The end",
+                "{before:?}"
+            );
+        }
+        // No separator: the transcript is untouched, capital included.
+        for before in [After(' '), After('\n'), StartOfField, Unavailable] {
+            assert_eq!(continue_at(before, "The end"), "The end", "{before:?}");
+        }
+    }
+
+    #[test]
+    fn names_acronyms_and_the_pronoun_i_keep_their_case() {
+        for transcript in [
+            "John called.",
+            "Paris in spring.",
+            "Monday works.",
+            "Will you come?",
+            "May I?",
+            "Mark it done.",
+            "Nice is lovely.",
+            "Go is fast.",
+            "NASA launched.",
+            "USA today",
+            "IT fixed it.",
+            "OK then",
+            "THE END",
+            "TheBrand rocks",
+            "McDonald's",
+            "I think so.",
+            "I'm late.",
+            "I'll go.",
+            "I've seen it.",
+            "I'd say no.",
+            "A dozen eggs",
+            "\u{00C9}cole",
+            "12 apples",
+            "\"Quoted\"",
+        ] {
+            assert_eq!(
+                continue_at(After('d'), transcript),
+                format!(" {transcript}"),
+                "{transcript}"
+            );
+        }
+    }
+
+    #[test]
+    fn user_vocabulary_keeps_its_capital() {
+        let protected = ProtectedWords::from_vocabulary(Some("Murmur, The Verge, Tauri"));
+        assert_eq!(
+            joined(
+                SpacingPolicy::Prose,
+                &protected,
+                After('d'),
+                "The Verge said"
+            )
+            .into_owned(),
+            " The Verge said"
+        );
+        assert_eq!(
+            joined(SpacingPolicy::Prose, &protected, After('d'), "We use Tauri").into_owned(),
+            " we use Tauri"
+        );
+        assert_eq!(
+            joined(
+                SpacingPolicy::Prose,
+                &ProtectedWords::from_vocabulary(None),
+                After('d'),
+                "The end"
+            )
+            .into_owned(),
+            " the end"
+        );
+    }
+
+    #[test]
+    fn insertion_policy_carries_spacing_and_vocabulary() {
+        let policy = InsertionPolicy::new(SpacingPolicy::Prose, Some("These"));
+        assert_eq!(policy.spacing, SpacingPolicy::Prose);
+        assert!(policy.protected.contains("these"));
+        assert_eq!(InsertionPolicy::off().spacing, SpacingPolicy::Off);
     }
 
     #[test]

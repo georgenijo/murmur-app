@@ -16,7 +16,7 @@ pub(crate) struct LastDelivery {
     delay_ms: u64,
     /// Frozen with the original recording's context; Paste Last re-reads the
     /// caret at retry time, so only the policy is retained, never field text.
-    spacing: crate::insertion_spacing::SpacingPolicy,
+    insertion: crate::insertion_spacing::InsertionPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +98,7 @@ impl DeliveryRecoveryState {
         target: DeliveryTargetSnapshot,
         smart_destination: crate::smart_destination::Snapshot,
         delay_ms: u64,
-        spacing: crate::insertion_spacing::SpacingPolicy,
+        insertion: crate::insertion_spacing::InsertionPolicy,
     ) {
         if text.trim().is_empty() {
             return;
@@ -109,7 +109,7 @@ impl DeliveryRecoveryState {
             target,
             smart_destination,
             delay_ms: delay_ms.min(500),
-            spacing,
+            insertion,
         });
     }
 
@@ -317,7 +317,7 @@ pub(crate) async fn retry_last_delivery(
                     latest.delay_ms,
                     &latest.target,
                     &latest.smart_destination,
-                    latest.spacing,
+                    &latest.insertion,
                     Some(worker.attempt()),
                 );
                 crate::smart_destination::abort(&latest.smart_destination, None);
@@ -460,7 +460,7 @@ mod tests {
             DeliveryTargetSnapshot::Incomplete,
             crate::smart_destination::Snapshot::Disabled,
             900,
-            crate::insertion_spacing::SpacingPolicy::Off,
+            crate::insertion_spacing::InsertionPolicy::off(),
         );
         state.remember(
             2,
@@ -468,12 +468,18 @@ mod tests {
             DeliveryTargetSnapshot::SelfTarget,
             crate::smart_destination::Snapshot::Unavailable,
             0,
-            crate::insertion_spacing::SpacingPolicy::Prose,
+            crate::insertion_spacing::InsertionPolicy::new(
+                crate::insertion_spacing::SpacingPolicy::Prose,
+                None,
+            ),
         );
         let latest = state.latest().expect("delivery retained");
         assert_eq!(latest.text, "hello");
         assert_eq!(latest.delay_ms, 500);
-        assert_eq!(latest.spacing, crate::insertion_spacing::SpacingPolicy::Off);
+        assert_eq!(
+            latest.insertion.spacing,
+            crate::insertion_spacing::SpacingPolicy::Off
+        );
         assert!(matches!(latest.target, DeliveryTargetSnapshot::Incomplete));
     }
 
@@ -487,7 +493,7 @@ mod tests {
                 DeliveryTargetSnapshot::Incomplete,
                 crate::smart_destination::Snapshot::Disabled,
                 0,
-                crate::insertion_spacing::SpacingPolicy::Prose,
+                crate::insertion_spacing::InsertionPolicy::off(),
             )
         };
         remember(1);

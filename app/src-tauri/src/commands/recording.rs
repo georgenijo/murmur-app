@@ -4923,10 +4923,13 @@ async fn run_transcription_pipeline(
     if !text.is_empty() {
         let text_to_inject = text.clone();
         let paste_delay_ms = delivery.paste_delay_ms;
-        let spacing = crate::insertion_spacing::SpacingPolicy::for_context(
-            transformations.text_register,
-            transformations.ide_context_enabled,
-            transformations.cli_formatting_mode,
+        let insertion = crate::insertion_spacing::InsertionPolicy::new(
+            crate::insertion_spacing::SpacingPolicy::for_context(
+                transformations.text_register,
+                transformations.ide_context_enabled,
+                transformations.cli_formatting_mode,
+            ),
+            transcription.prompt.as_deref(),
         );
         let (anchored_target, delivery_anchor) = crate::frontmost::select_delivery_anchor(
             &context.app.delivery_target,
@@ -5085,6 +5088,7 @@ async fn run_transcription_pipeline(
         ));
         let _cancel_injection = injector::authority::CancelOnDrop(&injection_authority);
         let worker_authority = injection_authority.clone();
+        let injection_insertion = insertion.clone();
         let inject_timing = delivery_timing.clone();
         let inject_queue = delivery_timing.timer(|r| &mut r.inject_queue_us);
         // Joins this paste's main-thread wait to what occupied the thread;
@@ -5115,7 +5119,7 @@ async fn run_transcription_pipeline(
                                         paste_delay_ms,
                                         &delivery_target,
                                         &smart_destination,
-                                        spacing,
+                                        &injection_insertion,
                                         Some(&worker_authority),
                                     )
                                 },
@@ -5183,7 +5187,7 @@ async fn run_transcription_pipeline(
                         recovery_target,
                         recovery_smart_destination,
                         paste_delay_ms,
-                        spacing,
+                        insertion,
                     );
                 }
                 if let injector::InjectionOutcome::ClipboardOnly(reason) = result.outcome {
