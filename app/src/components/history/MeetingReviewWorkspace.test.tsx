@@ -113,15 +113,23 @@ describe('MeetingReviewWorkspace', () => {
   };
   const openExport = () => click('Export');
 
-  it('exports captions from the menu and copies Markdown with the primary Copy action', async () => {
+  it('keeps captions guidance in the menu even when the save dialog is cancelled', async () => {
     const meetings = controller();
     const onNotice = vi.fn();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy={false} onNotice={onNotice} />));
     await openExport();
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('One caption per recorded speech segment');
     await click('WebVTT (.vtt)');
     expect(meetings.exportReview).toHaveBeenCalledWith('meeting', 1, 'vtt');
     expect(onNotice).toHaveBeenCalledWith('Meeting captions exported as vtt.');
-    expect(container.textContent).toContain('One caption per recorded speech segment');
+    expect(container.textContent).not.toContain('One caption per recorded speech segment');
+
+    vi.mocked(meetings.exportReview).mockResolvedValueOnce(null);
+    onNotice.mockClear();
+    await openExport();
+    await click('SubRip (.srt)');
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('One caption per recorded speech segment');
     await click('Copy transcript');
     expect(meetings.copy).not.toHaveBeenCalled();
     expect(meetings.copyTranscript).toHaveBeenCalledWith(
@@ -227,6 +235,8 @@ describe('MeetingReviewWorkspace', () => {
     const captions = [...document.querySelectorAll('[role="menuitem"]')].filter((item) => ['SubRip (.srt)', 'WebVTT (.vtt)'].includes(item.textContent ?? ''));
     expect(captions).toHaveLength(2);
     expect(captions.every((item) => item.getAttribute('aria-disabled') === 'true')).toBe(true);
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Captions are available when this meeting finishes.');
+    expect(container.textContent).not.toContain('Captions are available');
     await click('Plain text');
     expect(meetings.exportReview).toHaveBeenCalledWith('meeting', 1, 'text');
   });

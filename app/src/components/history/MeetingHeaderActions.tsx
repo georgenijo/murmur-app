@@ -67,6 +67,11 @@ export function MeetingHeaderActions(props: MeetingHeaderActionsProps) {
     <Menu.Root>
       <Menu.Trigger className="ui-form-button meeting-header-action">Export <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" /></Menu.Trigger>
       <Popup>{formats(props.onExport)}
+        <p className="ui-menu-label whitespace-normal">
+          {props.active
+            ? 'Captions are available when this meeting finishes.'
+            : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked.'}
+        </p>
         {props.retainedAudio && <><Menu.Separator className="ui-menu-separator" />
           <Menu.Item className="ui-menu-item" disabled={props.active || props.busy || props.bundleBusy} onClick={props.onBundle}>Export with audio…</Menu.Item>
         </>}

@@ -99,9 +99,9 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
   const [labelDrafts, setLabelDrafts] = useState<Partial<MeetingSpeakerLabels>>({});
   const [remoteSpeakerDrafts, setRemoteSpeakerDrafts] = useState<Partial<Record<number, string>>>({});
   const speakersRef = useRef<HTMLDetailsElement>(null);
-  const [format, setFormat] = useState<MeetingReviewExportFormat>('markdown');
+  const [bundlePlan, setBundlePlan] = useState<{ sessionId: string; preview: MeetingBundlePreview; format: MeetingReviewExportFormat } | null>(null);
+  const format = bundlePlan?.format ?? 'markdown';
   const captions = format === 'srt' || format === 'vtt';
-  const [bundlePlan, setBundlePlan] = useState<{ sessionId: string; preview: MeetingBundlePreview } | null>(null);
   const [bundleBusy, setBundleBusy] = useState(false);
   const { labels, remoteSpeakers } = detail;
   const draftLabels = {
@@ -212,7 +212,6 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
   };
 
   const exportReview = async (selectedFormat: MeetingReviewExportFormat) => {
-    setFormat(selectedFormat);
     const activation = activeWorkspace.current;
     const sessionId = detail.session.id;
     const path = await meetings.exportReview(sessionId, detail.session.startedAtMs, selectedFormat);
@@ -225,7 +224,7 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
     setBundleBusy(true);
     const preview = await meetings.previewBundle(sessionId);
     setBundleBusy(false);
-    if (preview && isCurrentWorkspace(activation)) setBundlePlan({ sessionId, preview });
+    if (preview && isCurrentWorkspace(activation)) setBundlePlan({ sessionId, preview, format: 'markdown' });
   };
 
   const exportBundle = async () => {
@@ -278,7 +277,7 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
           <label className="meeting-export-format">Format
             <select aria-label="Meeting audio bundle format" value={format} disabled={bundleBusy} onChange={(event) => {
               const option = MEETING_EXPORT_FORMATS.find((candidate) => candidate.value === event.target.value);
-              if (option) setFormat(option.value);
+              if (option) setBundlePlan({ ...bundlePlan, format: option.value });
             }}>
               {MEETING_EXPORT_FORMATS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
@@ -312,9 +311,6 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
           <h3 id="meeting-transcript-title">Transcript</h3>
           <span className="meeting-transcript-count">{segments.length} {segments.length === 1 ? 'segment' : 'segments'}</span>
           {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-hint">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
-          {captions && <span className="meeting-transcript-hint">{detail.session.status === 'active'
-            ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
-            : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
           {echoCount > 0 && <button
             type="button"
             className="meeting-echo-toggle"
