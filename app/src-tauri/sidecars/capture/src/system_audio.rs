@@ -12,13 +12,14 @@ use objc2_core_audio::{
     kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceIsStackedKey,
     kAudioAggregateDeviceNameKey, kAudioAggregateDeviceTapAutoStartKey,
     kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioDevicePermissionsError,
-    kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey,
-    AudioDeviceCreateIOProcIDWithBlock, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID,
-    AudioDeviceStart, AudioDeviceStop, AudioHardwareCreateAggregateDevice,
-    AudioHardwareCreateProcessTap, AudioHardwareDestroyAggregateDevice,
-    AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData, AudioObjectID,
-    AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
+    kAudioDevicePropertyNominalSampleRate, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
+    kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, AudioDeviceCreateIOProcIDWithBlock,
+    AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop,
+    AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap,
+    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap,
+    AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress, CATapDescription,
+    CATapMuteBehavior,
 };
 use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
 use objc2_core_foundation::{
@@ -394,6 +395,82 @@ impl Drop for SystemAudioStream {
             let _ = AudioDeviceDestroyIOProcID(self.aggregate_id, self.io_proc_id);
             let _ = AudioHardwareDestroyAggregateDevice(self.aggregate_id);
             let _ = AudioHardwareDestroyProcessTap(self.tap_id);
+        }
+    }
+}
+
+/// A silent IO proc on the default output device.
+///
+/// A tap-only aggregate device receives no IO callbacks until some process
+/// output stream runs. On a silent Mac nothing runs, so a meeting started
+/// before any app plays audio would never see its first system buffer. Running
+/// the output device once is enough: the tap keeps delivering (silent) buffers
+/// after the kick stops. The IO proc writes nothing, so Core Audio's zeroed
+/// output buffers play silence.
+pub(super) struct OutputKick {
+    device_id: AudioObjectID,
+    io_proc_id: AudioDeviceIOProcID,
+    started: bool,
+}
+
+impl OutputKick {
+    pub(super) fn start() -> Option<Self> {
+        let mut device_id: AudioObjectID = 0;
+        let mut size = std::mem::size_of::<AudioObjectID>() as u32;
+        let address = AudioObjectPropertyAddress {
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                kAudioObjectSystemObject as AudioObjectID,
+                NonNull::from(&address),
+                0,
+                std::ptr::null(),
+                NonNull::from(&mut size),
+                NonNull::from(&mut device_id).cast(),
+            )
+        };
+        if status != 0 || device_id == 0 {
+            return None;
+        }
+        let io_block = block2::RcBlock::new(
+            |_now: NonNull<AudioTimeStamp>,
+             _input_data: NonNull<AudioBufferList>,
+             _input_time: NonNull<AudioTimeStamp>,
+             _output_data: NonNull<AudioBufferList>,
+             _output_time: NonNull<AudioTimeStamp>| {},
+        );
+        let mut io_proc_id: AudioDeviceIOProcID = None;
+        let status = unsafe {
+            AudioDeviceCreateIOProcIDWithBlock(
+                NonNull::from(&mut io_proc_id),
+                device_id,
+                None,
+                block2::RcBlock::as_ptr(&io_block),
+            )
+        };
+        if status != 0 || io_proc_id.is_none() {
+            return None;
+        }
+        let mut kick = Self {
+            device_id,
+            io_proc_id,
+            started: false,
+        };
+        kick.started = unsafe { AudioDeviceStart(device_id, io_proc_id) } == 0;
+        kick.started.then_some(kick)
+    }
+}
+
+impl Drop for OutputKick {
+    fn drop(&mut self) {
+        unsafe {
+            if self.started {
+                let _ = AudioDeviceStop(self.device_id, self.io_proc_id);
+            }
+            let _ = AudioDeviceDestroyIOProcID(self.device_id, self.io_proc_id);
         }
     }
 }

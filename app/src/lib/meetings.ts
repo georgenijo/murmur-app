@@ -416,7 +416,7 @@ export function meetingErrorMessage(code: string | null): string | null {
     system_audio_unavailable: 'System Audio capture is unavailable.',
     system_audio_callback_stalled: 'System Audio stopped delivering audio.',
     microphone_callback_stalled: 'The microphone stopped delivering audio.',
-    permission_prompt_timeout: 'The permission request timed out.',
+    permission_prompt_timeout: "The macOS System Audio prompt wasn't answered in time. Start the meeting again and choose Allow.",
     capture_setup_timeout: 'Core Audio stalled while starting capture. Quit other audio capture apps and try again.',
     capture_backlog: 'Audio processing could not keep up safely.',
     capture_stop_timeout: 'The capture worker did not stop cleanly. Murmur forced it to exit.',
