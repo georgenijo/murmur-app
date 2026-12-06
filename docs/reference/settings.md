@@ -383,7 +383,7 @@ retired: the field is dropped when settings load and nothing reads it.
 | `launchAtLogin` | `boolean` | `false` | `true` / `false` | Whether the app starts automatically on macOS login. Uses `@tauri-apps/plugin-autostart` with `MacosLauncher::LaunchAgent`. On mount, the hook checks the actual OS autostart state and reconciles with the stored setting (handles the case where the user removed the login item from System Settings). |
 | `overlayVerticalOffset` | `number` | `0` | Integer `-12` through `12` | Confirmed native overlay fine-tuning in logical points. Settings previews the real window; Cancel restores the baseline, Preview default is transient, and Save or inactive Reset persists. Schema v2 resets offsets from the former broken drag flow once. |
 | `overlayPlacement` | `string` | `'notch'` | `'notch'`, `'floating_pill'` | Chooses the Notch island or Floating pill. The floating pill is hidden when idle. |
-| `overlayLiveWords` | `boolean` | `true` | `true` / `false` | Shows provisional words in the Floating pill during dictation when partial text is available. The Notch island does not show Live words. |
+| `overlayLiveWords` | `boolean` | `true` | `true` / `false` | Shows provisional words during dictation on models that provide partials. The Floating pill displays them inside the pill; the Notch island uses a separate preview. |
 
 ---
 
@@ -402,9 +402,14 @@ these retired fields still load; active dictation and meeting preferences surviv
 
 - **Durable copy:** `settings.json` in the per-bundle app data directory, owned by `commands/settings_store.rs`. This is the source of truth: it survives a manual reinstall and WebKit storage eviction, which `localStorage` does not.
 - **Cache:** `localStorage` under the key `dictation-settings`, written through on every save so `loadSettings()` stays synchronous — its callers (overlay hooks in particular) read settings during render.
-- **Format:** Full `Settings` object serialized as JSON, plus `settingsVersion`. The same string is written to both places.
+- **Format:** A JSON settings object with `settingsVersion` and, on writes from
+  Settings, `launchOnboardingComplete`. The settings write publishes the same
+  snapshot to both stores.
 
-The blob is opaque to Rust. The host validates only the container — at most 1 MiB, and it must parse as a JSON object — so every schema, default, and migration rule stays in `lib/settings.ts` and a settings change never requires a Rust change.
+Rust bounds the file to 1 MiB and requires a JSON object. The frontend owns
+full validation, defaults, and migrations in `lib/settings.ts`. Rust also
+reads selected fields for launch and Live words, and can patch individual
+fields from overlay quick controls.
 
 ### Boot Hydration
 
@@ -412,7 +417,7 @@ Each window entry (`main.tsx`, `overlay.tsx`, `diagnostics.tsx`) awaits `hydrate
 
 1. Outside Tauri (plain browser, tests) it is a no-op and `localStorage` remains the only store.
 2. `load_settings_blob` returns a blob → it is written into `localStorage` verbatim. Disk wins; the cache may be stale or evicted.
-3. `load_settings_blob` returns `null` → first run, or an existing install whose settings only ever lived in `localStorage`. A non-null cached blob is migrated to disk once via `save_settings_blob`.
+3. `load_settings_blob` returns `null` → first run, or an existing install whose settings only ever lived in `localStorage`. A non-null cached blob is migrated to disk via `save_settings_blob`; if neither store has a snapshot, the main window seeds the defaults.
 4. Any failure is logged and swallowed. Boot never blocks on the settings store, and `localStorage` stays the fallback for the session.
 
 On the first v2 load, Murmur resets any pre-v2 overlay calibration to zero and
@@ -428,17 +433,18 @@ On the first v6 load, Murmur adds the `smartDestinationEnabled` opt-in as
 `false`. Missing and malformed values also fail closed to `false`; only an
 explicit persisted boolean `true` enables the feature.
 
-Hydration is idempotent, so every window can run it regardless of creation order; concurrent first-run writes are serialized in Rust and write identical content.
+Hydration is idempotent, so each window can run it. The main window alone seeds
+fresh defaults and persists migrations of an existing settings snapshot.
 
 ### Modes retirement
 
 Murmur used to store reusable Modes (`modes`, `activeModeId`,
 `siteModeLookupEnabled`, `browserSiteRules`, and `appProfiles[].modeId`). The
-feature is gone. The first load that finds any of those keys folds each Mode's
-values into the settings that remain, once, in `lib/legacyModes.ts`, and the
-keys leave storage when the whole migrated document is saved. A failed save
-keeps the keys, and the next load derives the same result. A document without
-those keys is untouched.
+feature is gone. When those keys are present, `lib/legacyModes.ts` folds their
+values into the settings that remain. The main window saves the migrated
+snapshot without the old keys. If the durable write fails and the older disk
+copy is read on a later launch, migration runs again. A document without those
+keys is untouched by this migration.
 
 - A profile's mode is its `modeId`, else the global `activeModeId`. An unknown or
   disabled `modeId` folds nothing and does not fall back to the global mode.

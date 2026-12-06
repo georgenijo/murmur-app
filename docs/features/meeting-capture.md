@@ -18,8 +18,9 @@ display labels, copy or export the transcript, and play retained audio.
 - **Me** is microphone audio. **Them** is system playback. Optional
   local remote-speaker labels can refine unambiguous
   Them passages after transcription. Experimental speaker-echo reduction is off by
-  default. When enabled, it removes the System reference only from Me and
-  bypasses to the original microphone stream if processing fails. This opt-in
+  default. When enabled, it uses system playback as a reference to reduce
+  speaker bleed in Me. It passes through the original microphone stream if
+  processing fails and leaves Them unchanged. This opt-in
   AEC3 path has no recorded acceptance gate for enabling it by default. The
   offline evaluation found that it ducks the user
   during double-talk, so the shipped configuration should not be enabled by default.

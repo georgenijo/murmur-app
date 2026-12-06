@@ -242,8 +242,9 @@ Display-only.
 Choose Notch island or Floating pill in Settings → General. The notch island
 shows a small mic tab while idle, expands with a red dot and waveform during
 recording, and shows a spinner while processing. Hovering over the island for
-150ms opens quick settings. The floating pill stays hidden when idle and can
-show provisional Live words while dictating. The overlay does not activate the
+150ms opens quick settings. The floating pill stays hidden when idle. On
+supported models, Live words appear in the floating pill or in a separate
+preview with the notch island. The overlay does not activate the
 app when clicked. Settings provides a native live calibration preview with
 one-point controls, explicit Save/Cancel, Reset, and a bounded ±12pt durable offset.
 

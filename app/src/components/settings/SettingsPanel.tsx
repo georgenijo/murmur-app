@@ -1493,7 +1493,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                   control={<Select aria-label="Recording overlay placement" value={settings.overlayPlacement}
                     onChange={(overlayPlacement) => onUpdateSettings({ overlayPlacement })}
                     items={[{ value: 'notch', label: 'Notch island' }, { value: 'floating_pill', label: 'Floating pill' }]} />} />
-                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak in the floating pill" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
+                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak on supported models" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
               </SettingsGroup>
               <SettingsGroup title="Maintenance">
                 <SettingsRow targetId="setup" title="Setup assistant" description="Re-check permissions and models"
