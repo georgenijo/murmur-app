@@ -217,3 +217,4 @@ promotion failure; it applies the same commit, build, version, artifact, and
 signature gates. Re-running promotion for an already-published tag at the same
 commit exits successfully without replacing the release, while a tag that points
 to a different commit fails closed.
+<!-- train demo 3 -->
