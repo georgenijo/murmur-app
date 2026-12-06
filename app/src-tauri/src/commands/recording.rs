@@ -10539,7 +10539,12 @@ pub async fn transcribe_file(
     let samples =
         tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
             .await
-            .map_err(|e| crate::telemetry::task_failure_kind(&e).to_owned())??;
+            .map_err(|e| {
+                format!(
+                    "File audio decoding: {}",
+                    crate::telemetry::task_failure_kind(&e)
+                )
+            })??;
     if samples.is_empty() {
         return Err("No audio samples decoded from file".to_string());
     }
