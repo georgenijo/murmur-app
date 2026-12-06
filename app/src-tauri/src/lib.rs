@@ -6,6 +6,19 @@
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+#[cfg(all(test, target_os = "macos"))]
+mod alloc_watch;
+
+/// `main` hands the process to the file importer's decode worker when it was
+/// started as one (`audio_decode/worker.rs`).
+#[cfg(target_os = "macos")]
+pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_audio_decode_worker_if_requested() -> Option<i32> {
+    None
+}
+
 mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;

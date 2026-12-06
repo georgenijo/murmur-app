@@ -1654,7 +1654,7 @@ const KNOWN_CRATE_ROOTS: [&str; 2] = ["lib.rs", "main.rs"];
 /// D-S2b-18 (a): `src/main.rs` is pinned whole by its normalized token hash (the wrapper
 /// pins' normalization). Any edit fails until it is re-reviewed (it may only call into
 /// `ui_lib::..`) and re-pinned. The token checks below stay as diagnostics.
-const MAIN_RS_HASH: u64 = 0xca0b8d635cac3929;
+const MAIN_RS_HASH: u64 = 0x4426a8516e2b7d61;
 
 /// Token diagnostics for a crate root other than `lib.rs`: no `mod` item, no
 /// `macro_rules!`, no `include`, no emitter identifier and no `crate::events` path,
