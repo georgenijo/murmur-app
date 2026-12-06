@@ -2210,6 +2210,54 @@ pub(super) fn run_sub_run(sub_run: &SubRun) -> Vec<String> {
     run_sub_run_observed(sub_run, &|_| {})
 }
 
+#[cfg(feature = "dictation-shadow")]
+fn install_site_probe(app: MockHandle) -> shadow_replay::SiteProbe {
+    shadow_replay::SiteProbe::install(move || {
+        !app.state::<State>()
+            .app_state
+            .dictation
+            .held_by_current_thread()
+    })
+}
+
+#[cfg(feature = "dictation-shadow")]
+#[test]
+fn headers_leave_d_on_the_submitting_thread() {
+    let _serial = locked(&GOLDEN_LOCK);
+    let app = tauri::test::mock_builder()
+        .manage(test_state(AppState::default()))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build mock Tauri app");
+    let state = app.state::<State>();
+    let before = shadow_replay::site_totals();
+
+    let held = state.app_state.dictation.lock_or_recover();
+    let worker = app.handle().clone();
+    std::thread::spawn(move || {
+        let _probe = install_site_probe(worker);
+        crate::barrier_hook::at("shadow.submit");
+    })
+    .join()
+    .expect("probe on a thread that does not own D");
+    let other_thread = shadow_replay::site_totals();
+
+    let _probe = install_site_probe(app.handle().clone());
+    crate::barrier_hook::at("shadow.submit");
+    let this_thread = shadow_replay::site_totals();
+    drop(held);
+    crate::barrier_hook::at("shadow.submit");
+
+    let after = shadow_replay::site_totals();
+    shadow_replay::reset_site_totals();
+    assert_eq!(after.submits - before.submits, 3);
+    assert_eq!(other_thread.violations, before.violations);
+    assert_eq!(
+        &this_thread.violations[before.violations.len()..],
+        ["a header was submitted while D was held"]
+    );
+    assert_eq!(after.violations, this_thread.violations);
+}
+
 /// [`run_sub_run`], then `observe` runs on the finished world (the trace is already
 /// taken; `observe` adds no line). Additive: the Stage 4 replays read test-only
 /// observers (the successful terminal claims) that the trace does not carry.
@@ -2250,18 +2298,10 @@ pub(super) fn run_sub_run_observed(sub_run: &SubRun, observe: &dyn Fn(&Arc<World
         seen.status = Some(sub_run.setup.status);
         seen.id = state.app_state.recording_id.load(Ordering::SeqCst);
     }
-    // C8.7 at the site: every header is submitted with D free, and a blocking effect
-    // runs only after its header was compared.
+    // C8.7 at the site: the submitter must release its D guard before submitting,
+    // and a blocking effect runs only after its header was compared.
     #[cfg(feature = "dictation-shadow")]
-    let probe = armed.then(|| {
-        let probed = Arc::clone(&world);
-        shadow_replay::SiteProbe::install(move || {
-            !matches!(
-                probed.state().app_state.dictation.try_lock(),
-                Err(std::sync::TryLockError::WouldBlock)
-            )
-        })
-    });
+    let probe = armed.then(|| install_site_probe(world.app_handle()));
     (sub_run.body)(&world);
     let lines = world.finish();
     observe(&world);
