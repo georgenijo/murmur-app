@@ -1,5 +1,6 @@
 use crate::performance_metrics::{delivery as dt, MeasurementV1 as M};
 pub(crate) mod authority;
+use crate::insertion_spacing::{CaretContext, SpacingPolicy};
 use arboard::Clipboard;
 use authority::{AttemptStop, PasteAttempt, PostDecision};
 #[cfg(target_os = "macos")]
@@ -92,6 +93,15 @@ enum FirstPastePreflight {
     },
 }
 
+/// Which clipboard write the preflight is making. Only the write that precedes
+/// the key post may carry the insertion separator; a refusal leaves the bare
+/// transcript for the user to paste wherever they choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClipboardWrite {
+    Refusal,
+    Paste,
+}
+
 fn refuse_after_clipboard_write<W, C>(
     reason: ClipboardOnlyReason,
     verification: crate::frontmost::VerificationEvidence,
@@ -99,10 +109,10 @@ fn refuse_after_clipboard_write<W, C>(
     pasteboard_unchanged: &mut C,
 ) -> Result<FirstPastePreflight, InjectionError>
 where
-    W: FnMut() -> Result<Option<i64>, InjectionError>,
+    W: FnMut(ClipboardWrite) -> Result<Option<i64>, InjectionError>,
     C: FnMut(PasteboardChangeToken) -> bool,
 {
-    let pasteboard_change = write_clipboard()?.map(PasteboardChangeToken);
+    let pasteboard_change = write_clipboard(ClipboardWrite::Refusal)?.map(PasteboardChangeToken);
     let reason = match pasteboard_change {
         Some(token) if pasteboard_unchanged(token) => reason,
         _ => ClipboardOnlyReason::ClipboardChanged,
@@ -122,7 +132,7 @@ fn first_paste_preflight<V, F, W, C>(
 where
     V: FnMut() -> crate::frontmost::VerificationEvidence,
     F: FnMut() -> FocusedFieldState,
-    W: FnMut() -> Result<Option<i64>, InjectionError>,
+    W: FnMut(ClipboardWrite) -> Result<Option<i64>, InjectionError>,
     C: FnMut(PasteboardChangeToken) -> bool,
 {
     let initial_verification = timed_verification(0, &mut verify);
@@ -156,7 +166,7 @@ where
         );
     }
 
-    let pasteboard_change = write_clipboard()?.map(PasteboardChangeToken);
+    let pasteboard_change = write_clipboard(ClipboardWrite::Paste)?.map(PasteboardChangeToken);
     let post_clipboard_verification = timed_verification(2, &mut verify);
     // Inspect only the content-free change token, and do so before returning a
     // target result: an external clipboard write during verification means the
@@ -496,10 +506,11 @@ pub(crate) fn inject_with_destination_authorized(
     delay_ms: u64,
     target: &crate::frontmost::DeliveryTargetSnapshot,
     smart: &crate::smart_destination::Snapshot,
+    spacing: SpacingPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, String> {
     let result = resolved_injection(inject_with_destination(
-        text, auto_paste, delay_ms, target, smart, authority,
+        text, auto_paste, delay_ms, target, smart, spacing, authority,
     ));
     if let Ok(InjectionResult {
         outcome: InjectionOutcome::Stopped(reason),
@@ -518,18 +529,23 @@ fn inject_with_destination(
     delay_ms: u64,
     target: &crate::frontmost::DeliveryTargetSnapshot,
     smart: &crate::smart_destination::Snapshot,
+    spacing: SpacingPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, InjectionError> {
     if let Some(reason) = authority.and_then(PasteAttempt::stop_reason) {
         return Err(InjectionError::Stopped(reason));
     }
     if matches!(smart, crate::smart_destination::Snapshot::Disabled) || !auto_paste {
-        return inject_text_with_policy(text, auto_paste, delay_ms, target, false, authority);
+        return inject_text_with_policy(
+            text, auto_paste, delay_ms, target, false, spacing, authority,
+        );
     }
     if smart.uses_normal_paste() {
         // Unverified: Smart destination proved no field, so use normal paste,
         // but keep its secure-field promise against the field focused now.
-        return inject_text_with_policy(text, auto_paste, delay_ms, target, true, authority);
+        return inject_text_with_policy(
+            text, auto_paste, delay_ms, target, true, spacing, authority,
+        );
     }
     if text.trim().is_empty() {
         return Ok(InjectionResult {
@@ -537,6 +553,8 @@ fn inject_with_destination(
             verification: None,
         });
     }
+    // Smart destination inserts into a retained field it does not read, so it
+    // keeps exact insertion; `spacing` applies to the normal paste route only.
     let pasteboard_change = authorized_clipboard_write(text, authority)?;
     let accessible = is_accessibility_enabled();
     dt::record(|r| r.accessibility = M::measured(accessible));
@@ -575,12 +593,15 @@ fn inject_with_destination(
 /// focused-field query and before either key post, closing focus changes during
 /// those potentially blocking operations.
 /// `refuse_secure` keeps a positively secure focused field clipboard-only.
+/// `spacing` allows one leading space when the character before the caret,
+/// read in the same focus query, ends a word (see `insertion_spacing`).
 fn inject_text_with_policy(
     text: &str,
     auto_paste: bool,
     delay_ms: u64,
     delivery_target: &crate::frontmost::DeliveryTargetSnapshot,
     refuse_secure: bool,
+    spacing: SpacingPolicy,
     authority: Option<&PasteAttempt>,
 ) -> Result<InjectionResult, InjectionError> {
     let inject_started = Instant::now();
@@ -643,20 +664,36 @@ fn inject_text_with_policy(
         let mut focus_ms = 0_u64;
         let mut clipboard_ms = 0_u64;
         let target_is_finder = delivery_target_is_finder(delivery_target);
+        let spacing = spacing.for_bundle(delivery_target_bundle_id(delivery_target));
+        let caret = std::cell::Cell::new(CaretContext::Unavailable);
         let preflight = first_paste_preflight(
             || crate::frontmost::verify_delivery_target(delivery_target, true),
             || {
                 let started = Instant::now();
+                let mut observed = CaretContext::Unavailable;
+                let reading = (spacing == SpacingPolicy::Prose).then_some(&mut observed);
                 let state = secure_field_policy(
-                    scope_non_editable_to_finder(focused_field_state(), target_is_finder),
+                    scope_non_editable_to_finder(
+                        focused_field_state_reading(reading),
+                        target_is_finder,
+                    ),
                     refuse_secure,
                 );
+                caret.set(observed);
                 focus_ms = started.elapsed().as_millis() as u64;
                 state
             },
-            || {
+            |write| {
                 let started = Instant::now();
-                let result = authorized_clipboard_write(text, authority);
+                let delivered = match write {
+                    ClipboardWrite::Refusal => std::borrow::Cow::Borrowed(text),
+                    ClipboardWrite::Paste => {
+                        crate::insertion_spacing::joined(spacing, caret.get(), text)
+                    }
+                };
+                // Content-free: whether a separator was added, never the text.
+                tracing::debug!(target: "pipeline", leading_separator = delivered.len() != text.len(), "inject_text: insertion spacing");
+                let result = authorized_clipboard_write(&delivered, authority);
                 clipboard_ms = started.elapsed().as_millis() as u64;
                 result
             },
@@ -1076,8 +1113,15 @@ fn is_non_editable_desktop_role(role: &str) -> bool {
 /// If that native query fails, the previous System Events implementation is
 /// retained as a compatibility fallback. Any complete failure or unrecognised
 /// role yields `Unknown`, so the caller defaults to allowing the paste.
-#[cfg(target_os = "macos")]
 fn focused_field_state() -> FocusedFieldState {
+    focused_field_state_reading(None)
+}
+
+/// `caret`, when given, receives the character before the insertion point for
+/// a plain (non-secure) text control answered by the native query. It stays
+/// `Unavailable` for every other role, failure, timeout, or fallback.
+#[cfg(target_os = "macos")]
+fn focused_field_state_reading(caret: Option<&mut CaretContext>) -> FocusedFieldState {
     let retry = dt::is_retry();
     let _timer = dt::Timer::new(if retry {
         |r| &mut r.retry_focus_query_us
@@ -1093,7 +1137,7 @@ fn focused_field_state() -> FocusedFieldState {
         q.transport = M::measured(dt::Transport::Native);
     });
     let mut subrole = FocusSubroleDiagnostics::default();
-    let state = focused_field_state_unmeasured(&mut subrole);
+    let state = focused_field_state_unmeasured(&mut subrole, caret);
     record_focus_query_completion(retry, state, &subrole);
     state
 }
@@ -1140,8 +1184,11 @@ fn record_focus_query_completion(
 }
 
 #[cfg(target_os = "macos")]
-fn focused_field_state_unmeasured(subrole: &mut FocusSubroleDiagnostics) -> FocusedFieldState {
-    let role = match focused_role_native(subrole) {
+fn focused_field_state_unmeasured(
+    subrole: &mut FocusSubroleDiagnostics,
+    caret: Option<&mut CaretContext>,
+) -> FocusedFieldState {
+    let role = match focused_role_native(subrole, caret) {
         Ok(role) => {
             tracing::info!(target: "pipeline", "focused_field_state: native AX query completed");
             role
@@ -1191,6 +1238,16 @@ fn focused_field_state_unmeasured(subrole: &mut FocusSubroleDiagnostics) -> Focu
 }
 
 const FINDER_BUNDLE_ID: &str = "com.apple.finder";
+
+/// Bundle id of a complete frozen delivery target; `None` otherwise.
+fn delivery_target_bundle_id(target: &crate::frontmost::DeliveryTargetSnapshot) -> Option<&str> {
+    match target {
+        crate::frontmost::DeliveryTargetSnapshot::Complete(identity) => {
+            Some(identity.bundle_id.as_str())
+        }
+        _ => None,
+    }
+}
 
 /// Whether the recording's frozen delivery target is Finder. Cmd+V is posted
 /// only after the preflight re-verifies this exact target, so the paste policy
@@ -1272,6 +1329,7 @@ fn record_focus_ax_status(status: i32) {
 #[cfg(target_os = "macos")]
 fn focused_role_native(
     subrole_diagnostics: &mut FocusSubroleDiagnostics,
+    caret: Option<&mut CaretContext>,
 ) -> Result<String, String> {
     autoreleasepool(|_| {
         use objc2_app_kit::NSWorkspace;
@@ -1408,8 +1466,8 @@ fn focused_role_native(
                 }
             }
         }
-        unsafe { CFRelease(focused) };
         if role_status != AX_SUCCESS || role.is_null() {
+            unsafe { CFRelease(focused) };
             if !role.is_null() {
                 unsafe { CFRelease(role) };
             }
@@ -1427,16 +1485,149 @@ fn focused_role_native(
         };
         unsafe { CFRelease(role) };
         if !converted {
+            unsafe { CFRelease(focused) };
             return Err("could not convert AX role to UTF-8".to_string());
         }
+        let role = unsafe { CStr::from_ptr(buffer.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
+        if let Some(caret) = caret {
+            // Same element and messaging timeout as the role query; only
+            // plain text controls are read, never a secure field.
+            if !secure_subrole && is_caret_readable_role(&role) {
+                *caret = unsafe { caret_context_native(focused) };
+            }
+        }
+        unsafe { CFRelease(focused) };
         if secure_subrole {
             return Ok("AXSecureTextField".to_string());
         }
 
-        Ok(unsafe { CStr::from_ptr(buffer.as_ptr()) }
-            .to_string_lossy()
-            .into_owned())
+        Ok(role)
     })
+}
+
+/// Text controls whose selection range and string-for-range answers are
+/// trusted for insertion spacing. Token fields and secure fields are excluded.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_caret_readable_role(role: &str) -> bool {
+    matches!(
+        role.trim(),
+        "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField"
+    )
+}
+
+/// Read the one UTF-16 unit before the insertion point (or before the
+/// selection a paste replaces). Any failure, unexpected type, surrogate, or
+/// multi-unit answer is `Unavailable`. `focused` must be a live AX element.
+#[cfg(target_os = "macos")]
+unsafe fn caret_context_native(focused: *const std::ffi::c_void) -> CaretContext {
+    use std::ffi::{c_char, c_void};
+
+    type CFTypeRef = *const c_void;
+
+    #[repr(C)]
+    struct CFRange {
+        location: isize,
+        length: isize,
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXUIElementCopyAttributeValue(
+            element: CFTypeRef,
+            attribute: CFTypeRef,
+            value: *mut CFTypeRef,
+        ) -> i32;
+        fn AXUIElementCopyParameterizedAttributeValue(
+            element: CFTypeRef,
+            attribute: CFTypeRef,
+            parameter: CFTypeRef,
+            value: *mut CFTypeRef,
+        ) -> i32;
+        fn AXValueCreate(value_type: u32, value: *const c_void) -> CFTypeRef;
+        fn AXValueGetTypeID() -> usize;
+        fn AXValueGetType(value: CFTypeRef) -> u32;
+        fn AXValueGetValue(value: CFTypeRef, value_type: u32, out: *mut c_void) -> bool;
+        fn CFGetTypeID(value: CFTypeRef) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringGetLength(string: CFTypeRef) -> isize;
+        fn CFStringGetCharacterAtIndex(string: CFTypeRef, index: isize) -> u16;
+        fn CFStringCreateWithCString(
+            allocator: CFTypeRef,
+            string: *const c_char,
+            encoding: u32,
+        ) -> CFTypeRef;
+        fn CFRelease(value: CFTypeRef);
+    }
+
+    const AX_SUCCESS: i32 = 0;
+    const AX_VALUE_CF_RANGE: u32 = 4;
+    const UTF8_ENCODING: u32 = 0x0800_0100;
+
+    let copy = |name: &std::ffi::CStr, parameter: CFTypeRef| -> Option<CFTypeRef> {
+        let attribute = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8_ENCODING);
+        if attribute.is_null() {
+            return None;
+        }
+        let mut value: CFTypeRef = std::ptr::null();
+        let status = if parameter.is_null() {
+            AXUIElementCopyAttributeValue(focused, attribute, &mut value)
+        } else {
+            AXUIElementCopyParameterizedAttributeValue(focused, attribute, parameter, &mut value)
+        };
+        CFRelease(attribute);
+        if status != AX_SUCCESS || value.is_null() {
+            if !value.is_null() {
+                CFRelease(value);
+            }
+            return None;
+        }
+        Some(value)
+    };
+
+    let Some(range_value) = copy(c"AXSelectedTextRange", std::ptr::null()) else {
+        return CaretContext::Unavailable;
+    };
+    let mut range = CFRange {
+        location: -1,
+        length: -1,
+    };
+    let read = CFGetTypeID(range_value) == AXValueGetTypeID()
+        && AXValueGetType(range_value) == AX_VALUE_CF_RANGE
+        && AXValueGetValue(
+            range_value,
+            AX_VALUE_CF_RANGE,
+            (&mut range as *mut CFRange).cast(),
+        );
+    CFRelease(range_value);
+    if !read || range.location < 0 || range.length < 0 {
+        return CaretContext::Unavailable;
+    }
+    if range.location == 0 {
+        return CaretContext::StartOfField;
+    }
+
+    let before = CFRange {
+        location: range.location - 1,
+        length: 1,
+    };
+    let parameter = AXValueCreate(AX_VALUE_CF_RANGE, (&before as *const CFRange).cast());
+    if parameter.is_null() {
+        return CaretContext::Unavailable;
+    }
+    let string = copy(c"AXStringForRange", parameter);
+    CFRelease(parameter);
+    let Some(string) = string else {
+        return CaretContext::Unavailable;
+    };
+    let unit = (CFGetTypeID(string) == CFStringGetTypeID() && CFStringGetLength(string) == 1)
+        .then(|| CFStringGetCharacterAtIndex(string, 0));
+    CFRelease(string);
+    match unit.and_then(|unit| char::from_u32(u32::from(unit))) {
+        Some(c) => CaretContext::After(c),
+        None => CaretContext::Unavailable,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1465,7 +1656,7 @@ end tell"#;
 
 /// Non-macOS platforms have no AX focus concept; never skip the paste here.
 #[cfg(not(target_os = "macos"))]
-fn focused_field_state() -> FocusedFieldState {
+fn focused_field_state_reading(_caret: Option<&mut CaretContext>) -> FocusedFieldState {
     FocusedFieldState::Unknown
 }
 
@@ -1600,7 +1791,7 @@ mod focus_tests {
                     e
                 },
                 || FocusedFieldState::Editable,
-                || Ok(Some(7)),
+                |_| Ok(Some(7)),
                 |_| true,
             )
             .unwrap();
@@ -1687,6 +1878,7 @@ mod focus_tests {
                 0,
                 &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
                 &crate::smart_destination::Snapshot::Disabled,
+                SpacingPolicy::Prose,
                 Some(&attempt),
             )
             .unwrap();
@@ -1723,7 +1915,7 @@ mod focus_tests {
                 attempt.cancel();
                 FocusedFieldState::Editable
             },
-            || {
+            |_| {
                 attempt
                     .mutate(|| {
                         writes.set(writes.get() + 1);
@@ -1763,7 +1955,7 @@ mod focus_tests {
         let result = first_paste_preflight(
             || verifications.pop_front().expect("bounded verification"),
             || FocusedFieldState::NonEditable,
-            || {
+            |_| {
                 writes.set(writes.get() + 1);
                 Ok(Some(7))
             },
@@ -1794,7 +1986,7 @@ mod focus_tests {
         let result = first_paste_preflight(
             || verification(VerificationOutcome::DifferentApplication),
             || panic!("initial target refusal must not query focused state"),
-            || {
+            |_| {
                 writes.set(writes.get() + 1);
                 Ok(Some(13))
             },
@@ -1824,7 +2016,7 @@ mod focus_tests {
                 evidence
             },
             || FocusedFieldState::Editable,
-            || {
+            |_| {
                 writes.set(writes.get() + 1);
                 Ok(Some(7))
             },
@@ -1859,7 +2051,7 @@ mod focus_tests {
         let result = first_paste_preflight(
             || verifications.pop_front().expect("bounded verification"),
             || FocusedFieldState::Editable,
-            || Ok(Some(9)),
+            |_| Ok(Some(9)),
             |token| token == PasteboardChangeToken(9),
         )
         .expect("preflight result");
@@ -1884,7 +2076,7 @@ mod focus_tests {
         let result = first_paste_preflight(
             || verifications.pop_front().expect("bounded verification"),
             || FocusedFieldState::Editable,
-            || Ok(Some(11)),
+            |_| Ok(Some(11)),
             |_| false,
         )
         .expect("preflight result");
@@ -1896,6 +2088,45 @@ mod focus_tests {
                 ..
             }
         ));
+    }
+
+    /// Only the write that precedes the key post may carry the insertion
+    /// separator; every refusal leaves the bare transcript on the clipboard.
+    #[test]
+    fn only_the_ready_write_is_a_paste_write() {
+        let run = |verifications: Vec<VerificationOutcome>, focus: FocusedFieldState| {
+            let mut verifications = std::collections::VecDeque::from(verifications);
+            let mut writes = Vec::new();
+            let result = first_paste_preflight(
+                || verification(verifications.pop_front().expect("bounded verification")),
+                || focus,
+                |write| {
+                    writes.push(write);
+                    Ok(Some(5))
+                },
+                |token| token == PasteboardChangeToken(5),
+            )
+            .expect("preflight result");
+            (matches!(result, FirstPastePreflight::Ready { .. }), writes)
+        };
+        use VerificationOutcome::{DifferentApplication as Moved, Verified as Ok_};
+
+        assert_eq!(
+            run(vec![Ok_, Ok_, Ok_], FocusedFieldState::Editable),
+            (true, vec![ClipboardWrite::Paste])
+        );
+        assert_eq!(
+            run(vec![Moved], FocusedFieldState::Editable),
+            (false, vec![ClipboardWrite::Refusal])
+        );
+        assert_eq!(
+            run(vec![Ok_, Moved], FocusedFieldState::Editable),
+            (false, vec![ClipboardWrite::Refusal])
+        );
+        assert_eq!(
+            run(vec![Ok_, Ok_], FocusedFieldState::NonEditable),
+            (false, vec![ClipboardWrite::Refusal])
+        );
     }
 
     #[test]
@@ -2034,6 +2265,23 @@ mod focus_tests {
                 "{} should not be editable",
                 role
             );
+        }
+    }
+
+    #[test]
+    fn caret_is_read_only_for_plain_text_controls() {
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
+            assert!(is_caret_readable_role(role), "{role}");
+        }
+        for role in [
+            "AXSecureTextField",
+            "AXTokenField",
+            "AXWebArea",
+            "AXGroup",
+            "AXButton",
+            "",
+        ] {
+            assert!(!is_caret_readable_role(role), "{role}");
         }
     }
 
@@ -2260,7 +2508,7 @@ mod focus_tests {
             return;
         }
 
-        if let Ok(role) = focused_role_native(&mut FocusSubroleDiagnostics::default()) {
+        if let Ok(role) = focused_role_native(&mut FocusSubroleDiagnostics::default(), None) {
             assert!(role.starts_with("AX"), "unexpected AX role: {}", role);
         }
     }

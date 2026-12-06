@@ -4923,6 +4923,11 @@ async fn run_transcription_pipeline(
     if !text.is_empty() {
         let text_to_inject = text.clone();
         let paste_delay_ms = delivery.paste_delay_ms;
+        let spacing = crate::insertion_spacing::SpacingPolicy::for_context(
+            transformations.text_register,
+            transformations.ide_context_enabled,
+            transformations.cli_formatting_mode,
+        );
         let (anchored_target, delivery_anchor) = crate::frontmost::select_delivery_anchor(
             &context.app.delivery_target,
             stop_delivery_target.as_ref(),
@@ -5110,6 +5115,7 @@ async fn run_transcription_pipeline(
                                         paste_delay_ms,
                                         &delivery_target,
                                         &smart_destination,
+                                        spacing,
                                         Some(&worker_authority),
                                     )
                                 },
@@ -5177,6 +5183,7 @@ async fn run_transcription_pipeline(
                         recovery_target,
                         recovery_smart_destination,
                         paste_delay_ms,
+                        spacing,
                     );
                 }
                 if let injector::InjectionOutcome::ClipboardOnly(reason) = result.outcome {
