@@ -43,7 +43,8 @@ use objc2_core_audio::{
     kAudioDeviceTransportTypeUSB,
 };
 use std::ffi::c_void;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{
     AtomicBool as ProcessAtomicBool, AtomicU64 as ProcessAtomicU64, Ordering as ProcessOrdering,
 };
@@ -1908,18 +1909,107 @@ fn parent_is_gone(original_parent: u32, current_parent: u32) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+struct ProcessExitWatch(OwnedFd);
+
+#[cfg(target_os = "macos")]
+impl ProcessExitWatch {
+    fn new(pid: u32) -> io::Result<Self> {
+        let fd = unsafe { libc::kqueue() };
+        if fd == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // A successful kqueue call returned a new descriptor owned by this watch.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let change = libc::kevent {
+            ident: pid as libc::uintptr_t,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_EXIT,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        // With no event buffer this only registers the filter; it cannot block.
+        let result = unsafe {
+            libc::kevent(
+                fd.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        if result == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(fd))
+    }
+
+    fn wait(&self) -> io::Result<()> {
+        loop {
+            let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+            let result = unsafe {
+                libc::kevent(
+                    self.0.as_raw_fd(),
+                    std::ptr::null(),
+                    0,
+                    event.as_mut_ptr(),
+                    1,
+                    std::ptr::null(),
+                )
+            };
+            if result == -1 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if result == 1 {
+                // This private queue has exactly one registration.
+                let libc::kevent { flags, fflags, .. } = unsafe { event.assume_init() };
+                if flags & libc::EV_ERROR == 0 && fflags & libc::NOTE_EXIT != 0 {
+                    return Ok(());
+                }
+            }
+            return Err(io::Error::other("unexpected process exit event"));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn exit_orphaned_worker() -> ! {
+    // A Core Audio entry point can block forever on another thread, so normal
+    // Rust unwinding is not dependable after the host disappears.
+    unsafe { libc::_exit(0) }
+}
+
+#[cfg(target_os = "macos")]
 fn spawn_parent_watchdog() -> Result<(), ()> {
-    let original_parent = unsafe { libc::getppid() as u32 };
+    let parent_pid = || unsafe { libc::getppid() as u32 };
+    let original_parent = parent_pid();
+    if parent_is_gone(original_parent, original_parent) {
+        exit_orphaned_worker();
+    }
     std::thread::Builder::new()
         .name("murmur-capture-parent-watchdog".to_string())
-        .spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(100));
-            let current_parent = unsafe { libc::getppid() as u32 };
-            if parent_is_gone(original_parent, current_parent) {
-                // A Core Audio entry point can block forever, so normal Rust
-                // unwinding is not dependable after the host disappears.
-                unsafe { libc::_exit(0) }
+        .spawn(move || {
+            let watch = ProcessExitWatch::new(original_parent);
+            // ESRCH can mean the parent exited before registration. Recheck
+            // after any result: even success could have bound to a reused PID.
+            if parent_is_gone(original_parent, parent_pid()) {
+                exit_orphaned_worker();
             }
+            if let Ok(watch) = watch {
+                if watch.wait().is_ok() {
+                    exit_orphaned_worker();
+                }
+            }
+            // If kqueue is unavailable or fails, keep the old guarantee.
+            while !parent_is_gone(original_parent, parent_pid()) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            exit_orphaned_worker();
         })
         .map(|_| ())
         .map_err(|_| ())
@@ -3486,6 +3576,44 @@ mod tests {
         assert!(!parent_is_gone(42, 42));
         assert!(parent_is_gone(42, 1));
         assert!(parent_is_gone(42, 43));
+    }
+
+    #[test]
+    fn process_exit_watch_reports_a_child_exit() {
+        use std::process::{Command, Stdio};
+
+        // Hold the child alive until the watch is installed, without guessing
+        // how long it takes to register it on a loaded machine.
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let watch = ProcessExitWatch::new(child.id()).unwrap();
+        let (send, receive) = mpsc::channel();
+        let waiter = std::thread::spawn(move || send.send(watch.wait()).unwrap());
+
+        assert!(receive.try_recv().is_err());
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        receive
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        waiter.join().unwrap();
+    }
+
+    #[test]
+    fn process_exit_watch_registration_reports_an_already_reaped_child() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        let result = ProcessExitWatch::new(child.id());
+        assert_eq!(
+            result.err().and_then(|error| error.raw_os_error()),
+            Some(libc::ESRCH)
+        );
     }
 
     #[test]
