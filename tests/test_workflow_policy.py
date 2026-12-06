@@ -381,6 +381,23 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
 
+    def test_macos_prepares_network_dependencies_only_on_a_cache_miss(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        prefix, native_and_rest = workflow.split("  rust-macos:\n", 1)
+        native, rest = native_and_rest.split("  rust-linux:\n", 1)
+        for original, replacement in (
+            ("add-rust-environment-hash-key: false", "add-rust-environment-hash-key: true"),
+            ("save-if: ${{ github.ref == 'refs/heads/main' }}", 'save-if: "true"'),
+            ("steps.rust-cache.outputs.cache-hit != 'true'", "always()"),
+            ('> "$index/config.json"', '> "$index/index-config.json"'),
+            ("CARGO_NET_OFFLINE=true", "CARGO_NET_OFFLINE=false"),
+            ("GIT_ALLOW_PROTOCOL=file", "GIT_ALLOW_PROTOCOL=https"),
+            ("SHERPA_ONNX_LIB_DIR", "SHERPA_ONNX_ARCHIVE_DIR"),
+        ):
+            with self.subTest(original=original), self.assertRaises(AssertionError):
+                self.assertIn(original, native)
+                validate_ci(prefix + "  rust-macos:\n" + native.replace(original, replacement, 1) + "  rust-linux:\n" + rest)
+
     def test_ci_builds_lints_and_tests_the_dictation_shadow_feature(self) -> None:
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

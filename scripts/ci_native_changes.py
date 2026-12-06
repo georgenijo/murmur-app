@@ -13,6 +13,7 @@ NATIVE_DIRS = {
     for name in ("sidecars", "macos", "capabilities", "icons")
 }
 NATIVE_FILES = {
+    "scripts/ci_macos_inputs.py",
     "app/src-tauri/build.rs",
     "app/src-tauri/Cargo.toml",
     "app/src-tauri/Cargo.lock",

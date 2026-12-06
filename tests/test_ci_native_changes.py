@@ -11,6 +11,7 @@ from scripts.ci_native_changes import native_changed, native_path
     "path",
     [
         ".github/workflows/ci.yml",
+        "scripts/ci_macos_inputs.py",
         "app/src-tauri/build.rs",
         "app/src-tauri/Cargo.toml",
         "app/src-tauri/Cargo.lock",
