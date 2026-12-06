@@ -117,6 +117,32 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
     setRemoteSpeakerDrafts({});
   }, [detail.session.id]);
 
+  // The Speakers panel is a popover: Escape, a press outside it, or a saved label closes it.
+  const closeSpeakers = (restoreFocus: boolean) => {
+    const details = speakersRef.current;
+    if (!details?.open) return;
+    const hadFocus = details.contains(document.activeElement);
+    details.open = false;
+    if (restoreFocus || hadFocus) details.querySelector('summary')?.focus();
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && speakersRef.current?.open) {
+        closeSpeakers(true);
+      }
+    };
+    const onPointerDown = (event: Event) => {
+      const details = speakersRef.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) details.open = false;
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const activation: WorkspaceActivation = { sessionId: detail.session.id };
     activeWorkspace.current = activation;
@@ -147,6 +173,7 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
         if (current.them === submitted.them) delete next.them;
         return next;
       });
+      closeSpeakers(true);
       onNotice('Speaker labels saved on this Mac.');
     }
   };
@@ -282,8 +309,8 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
         <div className="meeting-transcript-header">
           <h3 id="meeting-transcript-title">Transcript</h3>
           <span className="meeting-transcript-count">{segments.length} {segments.length === 1 ? 'segment' : 'segments'}</span>
-          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
-          {captions && <span className="meeting-transcript-count">{detail.session.status === 'active'
+          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-hint">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
+          {captions && <span className="meeting-transcript-hint">{detail.session.status === 'active'
             ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
             : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
           {echoCount > 0 && <button

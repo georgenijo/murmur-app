@@ -356,6 +356,10 @@ mockIPC((command, payload) => {
       const id = payload && typeof payload === 'object' && 'id' in payload ? String(payload.id) : 'meeting-0';
       return manyMeetingDetail(id);
     }
+    if (command === 'save_meeting_review') {
+      const request = payload && typeof payload === 'object' && 'request' in payload ? payload.request as { sessionId?: string } : null;
+      return manyMeetingDetail(request?.sessionId ?? 'meeting-0');
+    }
     if (command === 'get_meeting_audio_manifest') {
       if (meetingCapturing) return { kind: 'unavailable', reason: 'notFinished' };
       return {
