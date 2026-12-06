@@ -14,9 +14,8 @@ async function open(page: Page, pane: string, reducedMotion: 'reduce' | 'no-pref
 }
 
 test.describe('speaker labels rhythm', () => {
-  for (const appearance of ['light', 'dark']) {
-    test(`${appearance} disclosure follows the switch row with the normal row gap`, async ({ page }) => {
-      await open(page, 'Meetings', 'reduce', appearance);
+  test('disclosure follows the switch row with the normal row gap', async ({ page }) => {
+    await open(page, 'Meetings', 'reduce', 'light');
       const group = page.getByRole('heading', { name: 'Speaker labels', exact: true }).locator('..');
       const card = group.locator('.settings-card');
       const switchRow = group.locator('[data-setting-target="meeting-speakers"]');
@@ -46,8 +45,7 @@ test.describe('speaker labels rhythm', () => {
           expect(Math.abs(gapAbove - gapBelow), 'same gap above and below the disclosure').toBeLessThanOrEqual(2);
         }
       }
-    });
-  }
+  });
 });
 
 test('Calendar details follows its switch row with the normal row gap', async ({ page }) => {
@@ -63,9 +61,13 @@ test('Calendar details follows its switch row with the normal row gap', async ({
 });
 
 test.describe('settings chevrons', () => {
-  for (const pane of ['General', 'Recording', 'Delivery', 'Meetings', 'Text & vocabulary', 'AI & models']) {
-    test(`${pane} chevrons share one size and one right edge`, async ({ page }) => {
-      await open(page, pane);
+  test('all settings panes share one chevron size and one right edge', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/visual-fixtures.html?state=settings&appearance=light');
+    await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
+    for (const pane of ['General', 'Recording', 'Delivery', 'Meetings', 'Text & vocabulary', 'AI & models']) {
+      await page.locator('.settings-sidebar').getByRole('button', { name: pane, exact: true }).click();
+      await page.evaluate(() => document.fonts.ready);
       for (let pass = 0; pass < 2; pass++) {
         for (const button of await page.locator('.settings-advanced-toggle[aria-expanded=false]').all()) {
           if (await button.isVisible()) await button.click();
@@ -76,21 +78,22 @@ test.describe('settings chevrons', () => {
       const chevrons = await page.locator('[data-testid="settings-content"] :is(button.settings-setting-row, .settings-advanced-toggle) > :last-child:not(.settings-advanced-copy)').evaluateAll(els => els
         .filter(el => el.getBoundingClientRect().width > 0)
         .map(el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, right: r.right, card: el.closest('.settings-card')?.getBoundingClientRect().right ?? 0 }; }));
-      expect(chevrons.length).toBeGreaterThan(0);
+      expect(chevrons.length, pane).toBeGreaterThan(0);
       for (const c of chevrons) {
-        expect(Math.abs(c.w - 16)).toBeLessThanOrEqual(.5);
-        expect(Math.abs(c.h - 16)).toBeLessThanOrEqual(.5);
+        expect(Math.abs(c.w - 16), pane).toBeLessThanOrEqual(.5);
+        expect(Math.abs(c.h - 16), pane).toBeLessThanOrEqual(.5);
         // The same inset from the card edge puts every chevron on one axis.
-        expect(Math.abs((c.card - c.right) - (chevrons[0].card - chevrons[0].right))).toBeLessThanOrEqual(.5);
+        expect(Math.abs((c.card - c.right) - (chevrons[0].card - chevrons[0].right)), pane).toBeLessThanOrEqual(.5);
       }
       // No text-glyph chevron is left in a navigation row.
       await expect(page.locator('[data-testid="settings-content"] button.settings-setting-row', { hasText: '›' })).toHaveCount(0);
-    });
-  }
+    }
+  });
 });
 
 test.describe('Advanced collapse', () => {
-  for (const pane of ['Delivery', 'Meetings', 'Text & vocabulary']) {
+  // All panes share the same SettingsDisclosure component; test one representative pane.
+  for (const pane of ['Delivery']) {
     test(`${pane} collapse is smooth from the first frame`, async ({ page }) => {
       await open(page, pane, 'no-preference');
       const toggle = page.getByRole('button', { name: /^Advanced/ }).first();

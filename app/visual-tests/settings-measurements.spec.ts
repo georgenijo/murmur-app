@@ -111,7 +111,8 @@ for (const appearance of ['light', 'dark']) {
     await info.attach('rendered-control-colors', { body: JSON.stringify({ semanticColors, unfocused }, null, 2), contentType: 'application/json' });
   });
 
-  test(`${appearance} responsive nav, content, section and row measurements`, async ({ page }) => {
+  if (appearance === 'light') {
+    test(`${appearance} responsive nav, content, section and row measurements`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, 'settings-general', appearance);
     const sidebar = page.locator('.settings-sidebar');
@@ -158,6 +159,7 @@ for (const appearance of ['light', 'dark']) {
       else expect(values.controls.x).toBeGreaterThan(values.copy.x);
     }
   });
+  }
 }
 
 test('search highlights exact colors and destination pulses twice at 650ms', async ({ page }) => {

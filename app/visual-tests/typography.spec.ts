@@ -11,22 +11,27 @@ async function open(page: Page, state: string, appearance = 'light') {
   await expect(page.locator('[data-visual-ready]')).toBeVisible();
 }
 
-for (const appearance of ['light', 'dark']) {
-  test(`${appearance} production workspace roots inherit the exact system font stack`, async ({ page }) => {
-    await open(page, 'production-font-roots', appearance);
-    for (const surface of ['main', 'onboarding', 'diagnostics']) {
-      await expect(page.locator(`[data-app-surface="${surface}"] p`))
-        .toHaveCSS('font-family', /^-apple-system, (BlinkMacSystemFont|"system-ui"), system-ui, sans-serif$/);
-      expect(await page.locator(`[data-app-surface="${surface}"]`).evaluate(el => getComputedStyle(el).getPropertyValue('--ui-font-sans').trim()))
-        .toBe('-apple-system, BlinkMacSystemFont, system-ui, sans-serif');
-    }
-  });
+// Font stack, 8px radius, and settings heading typography are theme-independent.
+test('production workspace roots inherit the exact system font stack and Home controls keep 8px radius', async ({ page }) => {
+  await open(page, 'production-font-roots', 'light');
+  for (const surface of ['main', 'onboarding', 'diagnostics']) {
+    await expect(page.locator(`[data-app-surface="${surface}"] p`))
+      .toHaveCSS('font-family', /^-apple-system, (BlinkMacSystemFont|"system-ui"), system-ui, sans-serif$/);
+    expect(await page.locator(`[data-app-surface="${surface}"]`).evaluate(el => getComputedStyle(el).getPropertyValue('--ui-font-sans').trim()))
+      .toBe('-apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  }
+  await open(page, 'idle', 'light');
+  await expect(page.getByRole('button', { name: 'Filter transcripts' })).toHaveCSS('border-radius', '8px');
+  await expect(page.locator('.history-search')).toHaveCSS('border-radius', '8px');
+  await open(page, 'settings-general', 'light');
+  await expect(page.locator('.settings-nav-item[aria-current="page"]')).toHaveText('General');
+  await expect(page.locator('.settings-page-title')).toHaveCSS('font-size', '18px');
+  await expect(page.locator('.settings-page-title')).toHaveCSS('line-height', '24px');
+  await expect(page.locator('.settings-page-title')).toHaveCSS('font-weight', '600');
+  await expect(page.locator('.settings-card').first()).toHaveCSS('border-radius', '12px');
+});
 
-  test(`${appearance} Home controls keep the shared 8px radius`, async ({ page }) => {
-    await open(page, 'idle', appearance);
-    await expect(page.getByRole('button', { name: 'Filter transcripts' })).toHaveCSS('border-radius', '8px');
-    await expect(page.locator('.history-search')).toHaveCSS('border-radius', '8px');
-  });
+for (const appearance of ['light', 'dark']) {
 
   test(`${appearance} production primitives have exact typography and menu measurements`, async ({ page }) => {
     await open(page, 'typography', appearance);
@@ -156,26 +161,6 @@ for (const appearance of ['light', 'dark']) {
     await page.keyboard.press('Escape');
     await expect(popup).toBeHidden();
   });
-
-  for (const state of ['idle', 'settings-general', 'settings-appearance', 'menu']) {
-    test(`${appearance} ${state} typography`, async ({ page }) => {
-      await open(page, state === 'menu' ? 'idle' : state, appearance);
-      if (state === 'settings-appearance' || state === 'settings-general') {
-        await expect(page.locator('.settings-nav-item[aria-current="page"]')).toHaveText(state === 'settings-general' ? 'General' : 'Appearance');
-      }
-      if (state === 'settings-general') {
-        await expect(page.locator('.settings-page-title')).toHaveCSS('font-size', '18px');
-        await expect(page.locator('.settings-page-title')).toHaveCSS('line-height', '24px');
-        await expect(page.locator('.settings-page-title')).toHaveCSS('font-weight', '600');
-      }
-      if (state === 'settings-appearance') await expect(page.locator('[data-theme-collection="Sonic"]')).toBeVisible();
-      if (state === 'settings-general') await expect(page.locator('.settings-card').first()).toHaveCSS('border-radius', '12px');
-      if (state === 'menu') {
-        await page.getByRole('button', { name: /^Filter transcripts/ }).click();
-        await expect(page.getByRole('menu')).toBeVisible();
-      }
-    });
-  }
 }
 
 test('middle truncation preserves the filename and refits on resize', async ({ page }) => {

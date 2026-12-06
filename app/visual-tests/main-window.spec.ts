@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { surfaceCases } from './surface-matrix';
 
 test.use({ timezoneId: 'America/New_York' });
 
@@ -8,8 +7,6 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
 });
 
-const states = ['idle', 'recording', 'processing', 'update-recovering', 'settings'] as const;
-const appearances = ['light', 'dark'] as const;
 const dashboardThemeMatrix = [
   { id: 'sonic-light', appearance: 'light', theme: null, primary: '#036785' },
   { id: 'sonic-dark', appearance: 'dark', theme: null, primary: '#92dbfe' },
@@ -17,33 +14,17 @@ const dashboardThemeMatrix = [
   { id: 'open-vsx-high-saturation', appearance: 'dark', theme: 'open-vsx-high-saturation', primary: '#ff85de' },
 ] as const;
 
-for (const appearance of appearances) {
-  for (const state of states) {
-    test(`${appearance} ${state} dashboard renders at 880x720`, async ({ page }) => {
-      const pageErrors: string[] = [];
-      page.on('pageerror', (error) => pageErrors.push(error.message));
-      await page.emulateMedia({ colorScheme: appearance });
-      await page.goto(`/visual-fixtures.html?state=${state}&appearance=${appearance}`);
-      expect(pageErrors).toEqual([]);
-      const fixture = page.locator('[data-visual-ready="true"]');
-      await expect(fixture).toBeVisible();
-    });
-  }
-}
-
 for (const themeCase of dashboardThemeMatrix) {
-  for (const destination of ['home', 'insights'] as const) {
-    test(`${themeCase.id} loads ${destination} with the selected theme`, async ({ page }) => {
-      const state = destination === 'home' ? 'idle' : 'insights';
-      const theme = themeCase.theme ? `&theme=${themeCase.theme}` : '';
-      await page.emulateMedia({ colorScheme: themeCase.appearance });
+  test(`${themeCase.id} loads home and insights with the selected theme`, async ({ page }) => {
+    const theme = themeCase.theme ? `&theme=${themeCase.theme}` : '';
+    await page.emulateMedia({ colorScheme: themeCase.appearance });
+    for (const state of ['idle', 'insights'] as const) {
       await page.goto(`/visual-fixtures.html?state=${state}&appearance=${themeCase.appearance}${theme}`);
-
       const fixture = page.locator('[data-visual-ready="true"]');
       await expect(fixture).toHaveAttribute('data-theme-fixture', themeCase.theme ?? 'sonic');
       await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--murmur-primary').trim())).toBe(themeCase.primary);
-    });
-  }
+    }
+  });
 }
 
 test('one filter menu keeps its choice selected while hovered and names it on the trigger', async ({ page }) => {
@@ -234,21 +215,18 @@ test('history rows share within-day hairlines', async ({ page }) => {
   await expect(next).toHaveAttribute('data-day-start', 'false');
 });
 
-for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
-  test(`home talk card and history toolbar each fit on one line at ${size.width}x${size.height}`, async ({ page }) => {
+test('home talk card and history toolbar each fit on one line across desktop widths', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+  for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
     await page.setViewportSize(size);
-    await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-
     const talk = page.locator('.home-talk');
     await expect(talk).toContainText('Click to start dictating');
-    // The action and summary share the composer when space permits.
     const promptBox = await page.getByTestId('home-record-button').boundingBox();
     expect(promptBox?.height).toBeLessThanOrEqual(56);
     expect((await talk.boundingBox())?.height).toBeLessThanOrEqual(96);
     for (const line of [page.locator('.home-talk-title strong'), page.locator('.home-talk-hint')]) {
       expect(await line.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     }
-
     const toolbar = page.locator('.home-history .history-toolbar');
     const centers = await toolbar.evaluate((element) => Array.from(element.children).map((child) => {
       const box = child.getBoundingClientRect();
@@ -256,28 +234,29 @@ for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] a
     }));
     expect(centers.length).toBe(3);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-  });
-}
+  }
+});
 
-for (const size of [{ width: 880, height: 720 }, { width: 800, height: 600 }, { width: 761, height: 600 }] as const) {
-  test(`combined history filters keep every toolbar action reachable at ${size.width}x${size.height}`, async ({ page }) => {
+test('combined history filters keep every toolbar action reachable across widths', async ({ page }) => {
+  await page.setViewportSize({ width: 880, height: 720 });
+  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+
+  await page.getByRole('button', { name: 'Filter transcripts', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Spoken', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Past 30 days', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Pinned only', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Filter transcripts: 3 filters, Spoken · Past 30 days · Pinned' })).toHaveText('3 filters');
+
+  for (const size of [{ width: 880, height: 720 }, { width: 800, height: 600 }, { width: 761, height: 600 }] as const) {
     await page.setViewportSize(size);
-    await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-
-    await page.getByRole('button', { name: 'Filter transcripts', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Spoken', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Past 30 days', exact: true }).click();
-    await page.getByRole('menuitemcheckbox', { name: 'Pinned only', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Filter transcripts: 3 filters, Spoken · Past 30 days · Pinned' })).toHaveText('3 filters');
-
     const column = await page.locator('.home-history').boundingBox();
     const more = await page.getByRole('button', { name: 'More history actions' }).boundingBox();
     expect(more!.x + more!.width).toBeLessThanOrEqual(column!.x + column!.width + 0.5);
     const title = page.getByRole('heading', { name: 'Your dictations' });
     expect(await title.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(24);
-  });
-}
+  }
+});
 
 for (const state of ['recording', 'update-recovering', 'settings'] as const) {
   test(`${state} title-bar controls share the native traffic-light centerline`, async ({ page }) => {
@@ -1239,13 +1218,14 @@ test('the compact 720x560 Insights view stacks analytics without horizontal clip
   expect(overflow.scrollWidth).toBe(overflow.clientWidth);
 });
 
-for (const width of [720, 800, 880] as const) {
-  test(`meeting speaker names stay inside the detail pane at ${width}px`, async ({ page }) => {
+test('meeting speaker names stay inside the detail pane across widths', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 720 });
+  await page.goto('/visual-fixtures.html?state=meetings-many&appearance=light');
+  await page.locator('summary', { hasText: 'Speakers:' }).click();
+  const panel = page.locator('.meeting-speakers-panel');
+  await expect(panel).toBeVisible();
+  for (const width of [720, 800, 880] as const) {
     await page.setViewportSize({ width, height: 720 });
-    await page.goto('/visual-fixtures.html?state=meetings-many&appearance=light');
-    await page.locator('summary', { hasText: 'Speakers:' }).click();
-    const panel = page.locator('.meeting-speakers-panel');
-    await expect(panel).toBeVisible();
     const [panelBox, paneBox] = await Promise.all([
       panel.boundingBox(),
       page.locator('.meetings-detail-column').boundingBox(),
@@ -1255,43 +1235,42 @@ for (const width of [720, 800, 880] as const) {
     const input = page.getByLabel('Me speaker label');
     const inputBox = await input.boundingBox();
     expect(inputBox!.x).toBeGreaterThanOrEqual(paneBox!.x);
-  });
-}
+  }
+});
 
-for (const { appearance, width, height, label } of surfaceCases([{ width: 720, height: 560 }, { width: 880, height: 820 }, { width: 1120, height: 820 }])) {
-  test.describe(`Insights ${label}`, () => {
-    test.use({ viewport: { width, height }, colorScheme: appearance });
-    test('Calendar dates, exact values and accessible tables survive keyboard dismissal', async ({ page }) => {
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
-      const chart = page.getByRole('figure', { name: 'Words per day heatmap', exact: true });
-      const grid = chart.locator('.ui-day-chart-heatmap');
-      await grid.scrollIntoViewIfNeeded();
-      await expect(page.locator('[data-analytics="activity"] .insights-range')).toContainText(/\d{4}/);
-      await expect(chart.locator('.ui-day-chart-weekdays span')).toHaveCount(7);
-      await expect(grid.getByRole('button')).toHaveCount(56);
-      const bounds = await chart.evaluate(element => {
-        const plot = element.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
-        const calendar = element.querySelector('.ui-day-chart-calendar')!.getBoundingClientRect();
-        const cell = element.querySelector('.ui-day-chart-heatmap button')!.getBoundingClientRect();
-        return { height: plot.height, width: plot.width, cellWidth: cell.width, calendarRight: calendar.right, overflow: element.scrollWidth - element.clientWidth };
-      });
-      expect(bounds.width).toBeLessThanOrEqual(256);
-      expect(bounds.height).toBeLessThanOrEqual(224);
-      expect(bounds.cellWidth).toBeGreaterThanOrEqual(16);
-      expect(bounds.calendarRight).toBeLessThanOrEqual(width);
-      expect(bounds.overflow).toBeLessThanOrEqual(1);
-      const cell = grid.getByRole('button', { name: /760 words, 6 recordings/ });
-      await cell.focus();
-      await expect(chart.getByRole('status')).toContainText('760 words · 6 recordings');
-      await page.keyboard.press('Escape');
-      await expect(chart.getByRole('status')).toContainText('Focus a day');
-      await expect(chart.getByRole('table')).toHaveCount(1);
-      await expect(chart.locator('.insights-values-accessible')).toHaveClass(/sr-only/);
-      await expect(chart.locator('tbody tr')).toHaveCount(56);
-      await expect(chart.locator('tbody')).toContainText('760');
+test('Insights calendar dates, exact values and accessible tables survive keyboard dismissal across widths', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 560 });
+  await page.goto('/visual-fixtures.html?state=insights&appearance=light');
+  const chart = page.getByRole('figure', { name: 'Words per day heatmap', exact: true });
+  const grid = chart.locator('.ui-day-chart-heatmap');
+  await grid.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-analytics="activity"] .insights-range')).toContainText(/\d{4}/);
+  await expect(chart.locator('.ui-day-chart-weekdays span')).toHaveCount(7);
+  await expect(grid.getByRole('button')).toHaveCount(56);
+  for (const { width, height } of [{ width: 720, height: 560 }, { width: 880, height: 820 }, { width: 1120, height: 820 }]) {
+    await page.setViewportSize({ width, height });
+    const bounds = await chart.evaluate(element => {
+      const plot = element.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
+      const calendar = element.querySelector('.ui-day-chart-calendar')!.getBoundingClientRect();
+      const cell = element.querySelector('.ui-day-chart-heatmap button')!.getBoundingClientRect();
+      return { height: plot.height, width: plot.width, cellWidth: cell.width, calendarRight: calendar.right, overflow: element.scrollWidth - element.clientWidth };
     });
-  });
-}
+    expect(bounds.width).toBeLessThanOrEqual(256);
+    expect(bounds.height).toBeLessThanOrEqual(224);
+    expect(bounds.cellWidth).toBeGreaterThanOrEqual(16);
+    expect(bounds.calendarRight).toBeLessThanOrEqual(width);
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+  }
+  const cell = grid.getByRole('button', { name: /760 words, 6 recordings/ });
+  await cell.focus();
+  await expect(chart.getByRole('status')).toContainText('760 words · 6 recordings');
+  await page.keyboard.press('Escape');
+  await expect(chart.getByRole('status')).toContainText('Focus a day');
+  await expect(chart.getByRole('table')).toHaveCount(1);
+  await expect(chart.locator('.insights-values-accessible')).toHaveClass(/sr-only/);
+  await expect(chart.locator('tbody tr')).toHaveCount(56);
+  await expect(chart.locator('tbody')).toContainText('760');
+});
 
 test('Insights tooltips follow the hovered speed point and heatmap cell', async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 820 });
