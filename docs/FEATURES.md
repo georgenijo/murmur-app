@@ -66,6 +66,9 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 - VAD-sized chunks transcribe incrementally through the selected shared model,
   with a distinct meeting overlay and mutual exclusion from dictation,
   imported files, corpus capture, and benchmarks.
+- On laptop speakers, a Me line that repeats overlapping Them speech is
+  hidden as a speaker echo behind a Show toggle. Readable exports leave it out;
+  the stored segment, its audio, and the JSON export keep it.
 - Searchable sessions and segments are durable in SQLite. Chunk WAVs are
   fsynced before pending rows and deleted only after transcript commit unless
   audio retention is enabled.

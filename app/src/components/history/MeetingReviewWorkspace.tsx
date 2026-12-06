@@ -46,12 +46,14 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
 }) {
   const canonical = segment.speaker === 'me' ? 'Me' : 'Them';
   const display = meetingSegmentDisplayLabel(segment, labels, remoteSpeakers);
+  const echo = isSpeakerEcho(segment);
   return (
     <article
       id={`meeting-segment-${segment.id}`}
       tabIndex={-1}
-      aria-label={`${canonical} channel, ${display}, at ${formatMeetingTimestamp(segment.startMs)}`}
+      aria-label={`${canonical} channel, ${display}, at ${formatMeetingTimestamp(segment.startMs)}${echo ? ', speaker echo' : ''}`}
       className="meeting-transcript-row"
+      data-echo={echo || undefined}
     >
       {onPlay ? (
         <button
@@ -72,6 +74,7 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
       </span>
       <div className="flex min-w-0 items-start gap-2">
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-on-surface">
+          {echo && <span className="meeting-echo-tag" title="Your microphone picked up this remote line from the speakers.">Speaker echo</span>}
           {segment.status === 'final' ? segment.text : segment.status === 'pending' ? 'Transcript pending…' : 'Transcription failed.'}
         </p>
       </div>
@@ -79,9 +82,19 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
   );
 }
 
-export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete, onDisarmDelete, confirmingDelete, deleteArmedAt }: MeetingReviewWorkspaceProps) {
+function isSpeakerEcho(segment: MeetingSegment): boolean {
+  return segment.echoOfSegmentId != null;
+}
+
+export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete, onDisarmDelete, confirmingDelete, deleteArmedAt }: MeetingReviewWorkspaceProps) {
   const detail = meetings.detail!;
   const capture = meetingCapturePresentation(detail.session.id, meetings.status);
+  // A Me line the microphone re-recorded from the speakers stays hidden unless
+  // the reader asks for it; the stored segment and its audio are untouched.
+  const [echoesShownFor, setEchoesShownFor] = useState<string | null>(null);
+  const showEchoes = echoesShownFor === detail.session.id;
+  const echoCount = allSegments.filter(isSpeakerEcho).length;
+  const segments = showEchoes ? allSegments : allSegments.filter((segment) => !isSpeakerEcho(segment));
   const activeWorkspace = useRef<WorkspaceActivation | null>(null);
   const [labelDrafts, setLabelDrafts] = useState<Partial<MeetingSpeakerLabels>>({});
   const [remoteSpeakerDrafts, setRemoteSpeakerDrafts] = useState<Partial<Record<number, string>>>({});
@@ -273,6 +286,13 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
           {captions && <span className="meeting-transcript-count">{detail.session.status === 'active'
             ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
             : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
+          {echoCount > 0 && <button
+            type="button"
+            className="meeting-echo-toggle"
+            aria-pressed={showEchoes}
+            title="Lines your microphone picked up from the speakers. They are left out of copies and exports."
+            onClick={() => setEchoesShownFor(showEchoes ? null : detail.session.id)}
+          >{showEchoes ? 'Hide' : 'Show'} {echoCount} speaker {echoCount === 1 ? 'echo' : 'echoes'}</button>}
           <span className="flex-1" />
           <details ref={speakersRef} className="meeting-speakers">
             <summary className="ui-form-button meeting-header-action"><span className="meeting-speakers-summary-text">Speakers: {speakerSummary}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /></summary>

@@ -359,6 +359,33 @@ describe('MeetingReviewWorkspace', () => {
     expect(retryAudio).toHaveBeenCalledOnce();
   });
 
+  it('hides speaker echoes behind a toggle and keeps genuine overlapping speech', async () => {
+    const withEcho: MeetingSegment[] = [
+      ...segments,
+      { id: 14, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 1, startMs: 2_100, endMs: 3_100, status: 'final', text: 'Echoed evidence', audioAvailable: false, errorCode: null, echoOfSegmentId: 12 },
+      { id: 15, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 2, startMs: 2_200, endMs: 3_200, status: 'final', text: 'Overlapping reply', audioAvailable: false, errorCode: null, echoOfSegmentId: null },
+    ];
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={withEcho} captureBusy={false} onNotice={() => {}} />));
+    const transcript = () => container.querySelector('.meeting-transcript')!;
+    expect(transcript().textContent).not.toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('Overlapping reply');
+    expect(transcript().textContent).toContain('4 segments');
+    const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Show 1 speaker echo')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('5 segments');
+    const echoRow = container.querySelector('#meeting-segment-14')!;
+    expect(echoRow.getAttribute('data-echo')).toBe('true');
+    expect(echoRow.getAttribute('aria-label')).toContain('speaker echo');
+    expect(container.querySelector('#meeting-segment-15')!.hasAttribute('data-echo')).toBe(false);
+    expect(toggle.textContent).toBe('Hide 1 speaker echo');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).not.toContain('Echoed evidence');
+  });
+
   it('saves labels without turning the generated draft into a reviewed snapshot', async () => {
     const saveReview = vi.fn().mockResolvedValue(true);
     const generatedOnly = { ...detail, review: null, activeDocument: detail.generated!.document, activeOrigin: 'generated' as const };

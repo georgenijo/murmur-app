@@ -240,6 +240,16 @@ struct ExportMeetingSegment<'a> {
     display_label: &'a str,
 }
 
+/// Segments a readable transcript shows. A Me segment marked as the
+/// microphone re-recording a Them passage is left out; the JSON export keeps
+/// every segment with its `echoOfSegmentId`.
+fn transcript_segments(workspace: &MeetingWorkspace) -> impl Iterator<Item = &MeetingSegment> {
+    workspace
+        .segments
+        .iter()
+        .filter(|segment| segment.echo_of_segment_id.is_none())
+}
+
 fn timestamp(ms: u64) -> String {
     let seconds = ms / 1_000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
@@ -319,7 +329,7 @@ pub fn render_export(
     } else {
         "TRANSCRIPT\n\n"
     });
-    for segment in &workspace.segments {
+    for segment in transcript_segments(workspace) {
         let label = speaker_label(workspace, segment);
         let status = match segment.status {
             MeetingSegmentStatus::Final => segment.text.as_str(),
@@ -407,6 +417,7 @@ mod tests {
             text: text.into(),
             audio_available: false,
             error_code: None,
+            echo_of_segment_id: None,
         };
         let workspace = MeetingWorkspace {
             session: MeetingSession {
@@ -460,5 +471,24 @@ mod tests {
         assert!(json.contains("\"attendees\": ["));
         assert!(json.contains("\"displayLabel\": \"Casey\""));
         assert!(json.contains("\"remoteSpeakers\""));
+
+        let mut with_echo = workspace.clone();
+        let mut echo = segment(4, MeetingSpeaker::Me, None, 1_100, "Echoed remote line");
+        echo.echo_of_segment_id = Some(2);
+        with_echo.segments.push(echo);
+        with_echo.session.status = crate::meeting_store::MeetingSessionStatus::Complete;
+        for format in [
+            MeetingReviewExportFormat::Text,
+            MeetingReviewExportFormat::Markdown,
+            MeetingReviewExportFormat::Srt,
+            MeetingReviewExportFormat::Vtt,
+        ] {
+            let output = render_export(&with_echo, format).unwrap();
+            assert!(!output.contains("Echoed remote line"), "{format:?}");
+            assert!(output.contains("Remote"), "{format:?}");
+        }
+        let json = render_export(&with_echo, MeetingReviewExportFormat::Json).unwrap();
+        assert!(json.contains("Echoed remote line"));
+        assert!(json.contains("\"echoOfSegmentId\": 2"));
     }
 }
