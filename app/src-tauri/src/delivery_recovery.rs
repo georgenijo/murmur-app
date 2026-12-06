@@ -44,6 +44,15 @@ fn retry_target_matches(
     }
 }
 
+/// Whether an explicit retry can ever paste into `target`. A retry pastes only
+/// into the app the dictation was delivered to ([`retry_target_matches`] and
+/// the injector's target verification both require a complete identity), so
+/// a delivery whose target was incomplete, Murmur itself, or a mismatch can
+/// only be copied again. The overlay hides its retry for such a delivery.
+pub(crate) fn retry_can_reach_target(target: &DeliveryTargetSnapshot) -> bool {
+    matches!(target, DeliveryTargetSnapshot::Complete(_))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreparationFailure {
     TimedOut,
@@ -140,10 +149,43 @@ enum RetryResultKind {
 pub(crate) struct RetryResult {
     kind: RetryResultKind,
     message: &'static str,
+    /// False when another retry cannot paste either, so no retry is offered.
+    retryable: bool,
 }
 
 fn result(kind: RetryResultKind, message: &'static str) -> RetryResult {
-    RetryResult { kind, message }
+    RetryResult {
+        kind,
+        message,
+        retryable: true,
+    }
+}
+
+const UNREACHABLE_TARGET_MESSAGE: &str =
+    "Murmur could not identify the app you dictated into, so it will not paste automatically. Text was copied to the clipboard; press Cmd+V to paste.";
+
+/// A copied-only retry result. When the remembered target can never be
+/// verified, a further retry cannot paste, so the result says so and is not
+/// retryable; otherwise it keeps the reason's own message.
+fn clipboard_only_retry(
+    reason: ClipboardOnlyReason,
+    reachable: bool,
+    message: &'static str,
+) -> RetryResult {
+    if reachable {
+        return result(RetryResultKind::ClipboardOnly, message);
+    }
+    let message = match reason {
+        ClipboardOnlyReason::TargetChanged | ClipboardOnlyReason::SmartTargetUnavailable => {
+            UNREACHABLE_TARGET_MESSAGE
+        }
+        _ => message,
+    };
+    RetryResult {
+        kind: RetryResultKind::ClipboardOnly,
+        message,
+        retryable: false,
+    }
 }
 
 fn publish(app: &tauri::AppHandle, response: &RetryResult) {
@@ -167,6 +209,7 @@ pub(crate) async fn retry_last_delivery(
         return Ok(response);
     };
     let _cancel = CancelOnDrop(work.attempt());
+    let reachable = retry_can_reach_target(&latest.target);
 
     let retry_generation = {
         let dictation = state.app_state.dictation.lock_or_recover();
@@ -356,7 +399,7 @@ pub(crate) async fn retry_last_delivery(
                         "Last delivery copied to the clipboard."
                     }
                 };
-                result(RetryResultKind::ClipboardOnly, message)
+                clipboard_only_retry(reason, reachable, message)
             }
             InjectionOutcome::NoText => result(RetryResultKind::Empty, "Nothing to paste yet."),
             InjectionOutcome::Stopped(reason) => stopped_retry(reason),
@@ -491,6 +534,66 @@ mod tests {
         assert_eq!(state.latest().unwrap().recording_id, 3);
         state.forget_through(3);
         assert!(state.latest().is_none());
+    }
+
+    #[test]
+    fn only_a_complete_target_can_be_reached_by_a_retry() {
+        use crate::frontmost::{
+            AppTransitionSnapshot, DeliveryTargetIdentity, ProcessInstanceToken,
+        };
+        let complete = DeliveryTargetSnapshot::Complete(DeliveryTargetIdentity {
+            bundle_id: "com.example.Editor".into(),
+            process_id: 42,
+            process_instance: ProcessInstanceToken::for_test(7),
+            window_token: None,
+            transitions: AppTransitionSnapshot {
+                activation_generation: 0,
+                space_generation: 0,
+            },
+        });
+        assert!(retry_can_reach_target(&complete));
+        for target in [
+            DeliveryTargetSnapshot::SelfTarget,
+            DeliveryTargetSnapshot::Incomplete,
+        ] {
+            assert!(!retry_can_reach_target(&target));
+            // No current app can ever match it, so the button could never work.
+            assert!(!retry_target_matches(&target, &complete));
+        }
+    }
+
+    #[test]
+    fn a_refused_retry_into_an_unidentified_app_is_not_offered_again() {
+        let json = |response: RetryResult| serde_json::to_value(response).unwrap();
+        let refused = json(clipboard_only_retry(
+            ClipboardOnlyReason::TargetChanged,
+            false,
+            "The original app is no longer focused. Text was copied to the clipboard.",
+        ));
+        assert_eq!(refused["kind"], "clipboard_only");
+        assert_eq!(refused["retryable"], false);
+        assert_eq!(refused["message"], UNREACHABLE_TARGET_MESSAGE);
+        let smart = json(clipboard_only_retry(
+            ClipboardOnlyReason::SmartTargetUnavailable,
+            false,
+            "x",
+        ));
+        assert_eq!(smart["message"], UNREACHABLE_TARGET_MESSAGE);
+        // A reachable target keeps its retry: focusing the original app works.
+        let reachable = json(clipboard_only_retry(
+            ClipboardOnlyReason::TargetChanged,
+            true,
+            "The original app is no longer focused. Text was copied to the clipboard.",
+        ));
+        assert_eq!(reachable["retryable"], true);
+        assert_eq!(
+            reachable["message"],
+            "The original app is no longer focused. Text was copied to the clipboard."
+        );
+        assert_eq!(
+            json(result(RetryResultKind::Busy, "Busy."))["retryable"],
+            true
+        );
     }
 
     #[test]
