@@ -178,6 +178,8 @@ fn r205_4_names_the_current_recording_not_the_expectation() {
 
 #[test]
 fn r205_5_processing_writes_idle_then_clears_cancels_and_announces() {
+    // PD-16 keeps the status write before the cancellation mark. PD-20
+    // pairs the terminal claim with performance completion.
     for expected in [None, Some(RID)] {
         let decided = d_205(Status::Processing, RID, expected);
         expect_205(
@@ -198,36 +200,6 @@ fn r205_5_processing_writes_idle_then_clears_cancels_and_announces() {
             None,
         );
     }
-}
-
-#[test]
-fn r205_5_registers_no_continuation_and_leaves_the_pipeline_draining() {
-    // `pipelines[rid]` is not touched by this row (C3.9): there is no history
-    // operation, only the missing one is the draining pipeline's.
-    let decided = d_205(Status::Processing, RID, None);
-    assert_eq!(decided.continuation, None);
-    assert!(decided.effects.iter().all(|p| !matches!(
-        p.effect,
-        Effect::PipelineSpawn(_) | Effect::PipelineGuardFinish(_)
-    )));
-}
-
-#[test]
-fn r205_5_commits_mc_after_the_status_write_and_before_the_terminal() {
-    // C4.7 ordering: ST (In) before CX- before MC before TERM, KB, EM, EV; the
-    // window between the status write and MC is preserved (PD-16).
-    let order = tags(&d_205(Status::Processing, RID, None));
-    let at = |wanted: &str| {
-        order
-            .iter()
-            .position(|t| t.contains(wanted))
-            .unwrap_or_else(|| panic!("{wanted} missing"))
-    };
-    assert!(at("ST→") < at("CX-") && at("CX-") < at("MC"));
-    assert!(at("MC") < at("TERM") && at("TERM") < at("KB"));
-    assert!(at("KB") < at("EM(idle)") && at("EM(idle)") < at("EV(Cancelled)"));
-    // PD-20 (fixed): the completion is the second half of the terminal claim, right after it.
-    assert_eq!(at("PC"), at("TERM") + 1);
 }
 
 #[test]

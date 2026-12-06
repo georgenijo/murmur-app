@@ -250,15 +250,6 @@ fn blockers_refuse_in_today_order() {
     assert_eq!(d_101(Status::Idle, input).row.0, "R101.3");
 }
 
-#[test]
-fn a_blocker_precedes_the_status_step() {
-    let mut input = start();
-    input.occupancy.meeting_active = true;
-    for status in [Status::Starting, Status::Recording, Status::Processing] {
-        assert_eq!(d_101(status, input.clone()).row.0, "R101.4", "{status:?}");
-    }
-}
-
 // ----------------------------------------------------------------- R101.8-.11
 
 #[test]
@@ -446,11 +437,6 @@ fn expect_accepted(decided: &Decision) {
 }
 
 #[test]
-fn r101_15_accepted_start_allocates_the_next_id_first_and_continues_with_capture_start() {
-    expect_accepted(&d_101(Status::Idle, start()));
-}
-
-#[test]
 fn r101_15_id_is_the_core_next_id_even_when_the_current_id_is_none() {
     let decided = decide_start_request(&core(Status::Idle, RecordingId::NONE), start(), NOW);
     assert_valid(&decided);
@@ -499,12 +485,6 @@ fn r101_15_does_not_branch_on_gesture_speculative_or_kept_preview() {
             }
         }
     }
-}
-
-#[test]
-fn r101_15_has_no_release_effect_the_claims_drop_at_the_command_return() {
-    let decided = d_101(Status::Idle, start());
-    assert!(!tags(&decided).iter().any(|t| t.ends_with(":REL")));
 }
 
 // ------------------------------------------------------------------ properties
@@ -686,7 +666,9 @@ const ERRORS: [CaptureErr; 3] = [
 fn r102_2_to_5_failure_for_the_current_id_writes_idle_over_every_status() {
     let rows = [
         (Status::Starting, "R102.2"),
+        // PD-6: a capture failure overwrites Recovering.
         (Status::Recovering, "R102.3"),
+        // Idle-to-idle still writes the status and emits idle.
         (Status::Idle, "R102.4"),
         (Status::Recording, "R102.5"),
         (Status::Processing, "R102.5"),
@@ -719,37 +701,6 @@ fn r102_2_to_5_failure_for_the_current_id_writes_idle_over_every_status() {
             }
         }
     }
-}
-
-#[test]
-fn r102_3_recovering_is_overwritten_with_idle_pd_6() {
-    let decided = d_102(
-        Status::Recovering,
-        RID,
-        capture(
-            CaptureResult::Err(CaptureErr::Other),
-            RID,
-            OpStatus::Outstanding,
-        ),
-    );
-    assert_eq!(decided.transition, Some((Status::Recovering, Status::Idle)));
-    assert!(tags(&decided).contains(&"In:ST→Idle".to_string()));
-}
-
-#[test]
-fn r102_4_idle_to_idle_still_writes_the_status_and_the_duplicate_idle_emit() {
-    let decided = d_102(
-        Status::Idle,
-        RID,
-        capture(
-            CaptureResult::Err(CaptureErr::AlreadyStarting),
-            RID,
-            OpStatus::Outstanding,
-        ),
-    );
-    assert_eq!(decided.transition, Some((Status::Idle, Status::Idle)));
-    assert!(tags(&decided).contains(&"In:ST→Idle".to_string()));
-    assert!(tags(&decided).contains(&"In:EM(idle)".to_string()));
 }
 
 #[test]
