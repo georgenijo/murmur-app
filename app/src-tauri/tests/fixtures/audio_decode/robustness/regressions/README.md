@@ -1,4 +1,4 @@
-Inputs found by the importer robustness soak (`src/audio_decode_robustness_tests.rs`),
+Inputs found by the importer robustness soak (`src/audio_decode/robustness_tests.rs`),
 one per distinct failure site in symphonia 0.5.5. Each is a mutation of a
 synthetic seed in the parent directory (macOS `say` output or a hound-written
 tone); none holds recorded audio.

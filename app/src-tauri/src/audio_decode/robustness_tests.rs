@@ -1,6 +1,6 @@
 //! Randomized robustness harness for the file importer.
 //!
-//! The importer runs the decoder in a worker child (`audio_decode_worker.rs`).
+//! The importer runs the decoder in a worker child (`worker.rs`).
 //! Every input, however damaged, must come back to the app as decoded samples
 //! (finite, within the output cap) or a fixed message a user can read, within
 //! the deadline. The app process itself must never panic, hang or allocate in

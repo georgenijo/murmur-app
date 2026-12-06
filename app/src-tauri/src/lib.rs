@@ -6,7 +6,7 @@ mod alloc;
 mod alloc_watch;
 
 /// `main` hands the process to the file importer's decode worker when it was
-/// started as one (`audio_decode_worker.rs`).
+/// started as one (`audio_decode/worker.rs`).
 pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
 mod audio;
 mod audio_decode;

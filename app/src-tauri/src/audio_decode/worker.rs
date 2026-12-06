@@ -488,5 +488,5 @@ pub(crate) fn test_worker_spawn() -> (PathBuf, Vec<(String, String)>) {
 }
 
 #[cfg(test)]
-#[path = "audio_decode_worker_tests.rs"]
+#[path = "worker_tests.rs"]
 mod tests;

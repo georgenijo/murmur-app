@@ -5,7 +5,7 @@
 //!
 //! The user can pick any file, and symphonia 0.5 panics, loops or sizes
 //! allocations from header fields on some damaged inputs (see
-//! `audio_decode_robustness_tests.rs`). Release builds abort on panic, so the
+//! `robustness_tests.rs`). Release builds abort on panic, so the
 //! app never parses a picked file in its own process: [`decode_file_isolated`]
 //! runs this decoder in a sandboxed worker child (`worker`) under a deadline,
 //! a memory ceiling and an output cap, and maps every outcome to a
@@ -22,7 +22,6 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-#[path = "audio_decode_worker.rs"]
 pub(crate) mod worker;
 
 pub(crate) use worker::decode_file_isolated;
@@ -736,5 +735,4 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "macos", not(feature = "dictation-shadow")))]
-#[path = "audio_decode_robustness_tests.rs"]
 mod robustness_tests;
