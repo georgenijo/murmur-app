@@ -6,7 +6,7 @@
 //! The user can pick any file, and symphonia 0.5 panics, loops or sizes
 //! allocations from header fields on some damaged inputs (see
 //! `robustness_tests.rs`). Release builds abort on panic, so the
-//! app never parses a picked file in its own process: [`decode_file_isolated`]
+//! macOS app never parses a picked file in its own process: [`decode_file_isolated`]
 //! runs this decoder in a sandboxed worker child (`worker`) under a deadline,
 //! a memory ceiling and an output cap, and maps every outcome to a
 //! [`DecodeFailure`] message a user can read.
@@ -299,7 +299,6 @@ struct MonoOutput {
     samples: Vec<f32>,
     max_samples: usize,
     resampler: Option<StreamingResampler>,
-    mono: Vec<f32>,
 }
 
 impl MonoOutput {
@@ -308,7 +307,6 @@ impl MonoOutput {
             samples: Vec::new(),
             max_samples,
             resampler: None,
-            mono: Vec::new(),
         }
     }
 
@@ -318,12 +316,6 @@ impl MonoOutput {
         channels: usize,
         rate: u32,
     ) -> Result<(), DecodeFailure> {
-        self.mono.clear();
-        self.mono.extend(
-            interleaved
-                .chunks_exact(channels)
-                .map(|frame| finite_sample(frame.iter().sum::<f32>() / channels as f32)),
-        );
         // A rate change mid-stream (concatenated MP3s) resamples each run at
         // its own rate instead of stretching earlier audio.
         if self.resampler.as_ref().is_some_and(|r| r.from_rate != rate) {
@@ -333,7 +325,23 @@ impl MonoOutput {
         let resampler = self
             .resampler
             .get_or_insert_with(|| StreamingResampler::new(rate, WHISPER_SAMPLE_RATE));
-        resampler.push(&self.mono, &mut self.samples, self.max_samples);
+        // Feed mono samples straight into the resampler. Only this packet's
+        // interleaved conversion buffer is needed, even for multichannel audio.
+        if channels == 1 {
+            resampler.push(
+                interleaved.iter().copied().map(finite_sample),
+                &mut self.samples,
+                self.max_samples,
+            );
+        } else {
+            resampler.push(
+                interleaved
+                    .chunks_exact(channels)
+                    .map(|frame| finite_sample(frame.iter().sum::<f32>() / channels as f32)),
+                &mut self.samples,
+                self.max_samples,
+            );
+        }
         if self.samples.len() > self.max_samples {
             return Err(DecodeFailure::TooLong);
         }
@@ -405,14 +413,15 @@ impl StreamingResampler {
         }
     }
 
-    fn push(&mut self, input: &[f32], out: &mut Vec<f32>, limit: usize) {
+    fn push(&mut self, input: impl ExactSizeIterator<Item = f32>, out: &mut Vec<f32>, limit: usize) {
+        let input_len = input.len();
         let room = limit.saturating_add(1).saturating_sub(out.len());
         match self.mode {
-            ResampleMode::Copy => out.extend_from_slice(&input[..input.len().min(room)]),
+            ResampleMode::Copy => out.extend(input.take(room)),
             ResampleMode::Step(step) => {
                 // The batch version keeps index k*step only when (k+1)*step
                 // samples exist, so a kept sample is confirmed one step later.
-                for (offset, &sample) in input.iter().enumerate() {
+                for (offset, sample) in input.enumerate() {
                     let index = self.consumed + offset;
                     if index.is_multiple_of(step) {
                         self.held = Some(sample);
@@ -428,9 +437,12 @@ impl StreamingResampler {
                 }
             }
             ResampleMode::Linear(ratio) => {
-                self.window.extend(input.iter().copied());
-                let available = self.consumed + input.len();
-                loop {
+                self.window.extend(input);
+                let available = self.consumed + input_len;
+                let confirmed = (available as f64 / ratio) as usize;
+                // A downsampled point can have both source samples before the
+                // batch length includes it. Do not count it against the cap yet.
+                while self.produced < confirmed {
                     let source = self.produced as f64 * ratio;
                     let index = source as usize;
                     if index + 1 >= available || out.len() > limit {
@@ -449,7 +461,7 @@ impl StreamingResampler {
                 }
             }
         }
-        self.consumed += input.len();
+        self.consumed += input_len;
     }
 
     fn finish(mut self, out: &mut Vec<f32>, limit: usize) {
@@ -458,10 +470,6 @@ impl StreamingResampler {
         };
         // The batch length, then the tail the batch fills from the last sample.
         let total = (self.consumed as f64 / ratio) as usize;
-        if self.produced > total {
-            out.truncate(out.len() - (self.produced - total));
-            return;
-        }
         while self.produced < total && out.len() <= limit {
             let index = (self.produced as f64 * ratio) as usize;
             let sample = index
@@ -540,6 +548,23 @@ mod tests {
         // Channel average of 2000 and 0 ≈ 1000/32768 ≈ 0.0305.
         let mid = out[out.len() / 2];
         assert!((mid - 0.0305).abs() < 0.01, "got {mid}");
+    }
+
+    #[test]
+    fn downmixes_stereo_across_packet_boundaries_before_resampling() {
+        let frame_count = 10_003;
+        let stereo: Vec<i16> = (0..frame_count)
+            .flat_map(|frame| [frame as i16, -(frame as i16) / 2])
+            .collect();
+        let path = write_wav(&stereo, 2, 32_000);
+        let output = decode_to_mono_16k(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(output.len(), frame_count / 2);
+        for (frame, sample) in output.iter().enumerate() {
+            let left = f32::from(stereo[4 * frame]) / 32768.0;
+            let right = f32::from(stereo[4 * frame + 1]) / 32768.0;
+            assert_eq!(*sample, (left + right) / 2.0);
+        }
     }
 
     #[test]
@@ -659,6 +684,18 @@ mod tests {
         assert_eq!(fits.unwrap().len(), 12_000);
     }
 
+    #[test]
+    fn linear_downsampling_accepts_exactly_the_capped_output_length() {
+        // At this ratio 11 source samples are enough to interpolate two
+        // points, but the batch output length floors to just one.
+        let path = write_wav(&[1000; 11], 1, 100_000);
+        let fits = decode_path(&path, 1);
+        let over = decode_path(&path, 0);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(fits.unwrap(), vec![1000.0 / 32768.0]);
+        assert_eq!(over, Err(DecodeFailure::TooLong));
+    }
+
     #[cfg(not(feature = "dictation-shadow"))]
     /// A 2-second WAV that declares 1 Hz would upsample 16 000-fold. The cap
     /// is counted in output samples, so the decode stops at the cap and never
@@ -701,7 +738,7 @@ mod tests {
                 while at < len {
                     let chunk = 1 + (next() % 700) as usize;
                     let end = (at + chunk).min(len);
-                    resampler.push(&input[at..end], &mut out, usize::MAX);
+                    resampler.push(input[at..end].iter().copied(), &mut out, usize::MAX);
                     at = end;
                 }
                 resampler.finish(&mut out, usize::MAX);
