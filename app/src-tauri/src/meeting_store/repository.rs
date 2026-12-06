@@ -878,16 +878,49 @@ impl MeetingRepository {
                  FROM meeting_segments WHERE session_id=? ORDER BY start_ms ASC, id ASC",
             )
             .map_err(db_error)?;
-        let segments = statement
+        let mut segments = statement
             .query_map([id], row_to_segment)
             .map_err(db_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_error)?;
+        crate::meeting_echo::mark_speaker_echoes(&mut segments);
         Ok(MeetingDetail {
             session,
             segments,
             artifact: None,
         })
+    }
+
+    /// Segments near `[start_ms, end_ms]` with speaker echoes marked. The
+    /// margin covers every segment an echo decision in that span depends on,
+    /// so live updates agree with a full transcript read.
+    pub(crate) fn echo_context(
+        &self,
+        session_id: &str,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<Vec<MeetingSegment>, String> {
+        let connection = self.open_checked()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, session_id, speaker, remote_speaker_id, sequence, start_ms, end_ms, status, text, audio_relative_path IS NOT NULL, error_code
+                 FROM meeting_segments WHERE session_id=? AND start_ms<=? AND end_ms>=? ORDER BY start_ms ASC, id ASC",
+            )
+            .map_err(db_error)?;
+        let mut segments = statement
+            .query_map(
+                params![
+                    session_id,
+                    to_i64(end_ms.saturating_add(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?,
+                    to_i64(start_ms.saturating_sub(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?,
+                ],
+                row_to_segment,
+            )
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
+        crate::meeting_echo::mark_speaker_echoes(&mut segments);
+        Ok(segments)
     }
 
     pub fn workspace(&self, id: &str) -> Result<MeetingWorkspace, String> {
@@ -1467,6 +1500,7 @@ fn row_to_segment(row: &rusqlite::Row<'_>) -> rusqlite::Result<MeetingSegment> {
         text: row.get(8)?,
         audio_available: row.get(9)?,
         error_code: row.get(10)?,
+        echo_of_segment_id: None,
     })
 }
 
@@ -2587,6 +2621,92 @@ mod tests {
                 "audio/session-a/../../outside.wav",
             )
             .is_err());
+    }
+
+    #[test]
+    fn speaker_echoes_are_marked_on_read_without_touching_stored_evidence() {
+        let (_temp, repository) = repository();
+        repository
+            .create_session("echo", "base.en", "en", true, false)
+            .unwrap();
+        let remote = final_segment(
+            &repository,
+            "echo",
+            MeetingSpeaker::Them,
+            0,
+            "Next item is the launch checklist.",
+        );
+        let echo = final_segment(
+            &repository,
+            "echo",
+            MeetingSpeaker::Me,
+            0,
+            "next item is the launch check list",
+        );
+        let genuine = final_segment(
+            &repository,
+            "echo",
+            MeetingSpeaker::Me,
+            1,
+            "I can take the budget question",
+        );
+        let later = final_segment(
+            &repository,
+            "echo",
+            MeetingSpeaker::Them,
+            200,
+            "Next item is the launch checklist.",
+        );
+        let marks = |segments: &[MeetingSegment]| {
+            segments
+                .iter()
+                .map(|segment| (segment.id, segment.echo_of_segment_id))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let detail = repository.detail("echo").unwrap();
+        let expected = std::collections::BTreeMap::from([
+            (remote, None),
+            (echo, Some(remote)),
+            (genuine, None),
+            (later, None),
+        ]);
+        assert_eq!(marks(&detail.segments), expected);
+        assert_eq!(
+            detail
+                .segments
+                .iter()
+                .find(|segment| segment.id == echo)
+                .unwrap()
+                .text,
+            "next item is the launch check list"
+        );
+        assert_eq!(
+            marks(&repository.workspace("echo").unwrap().segments),
+            expected
+        );
+
+        let context = repository.echo_context("echo", 0, 500).unwrap();
+        assert_eq!(
+            marks(&context),
+            std::collections::BTreeMap::from([
+                (remote, None),
+                (echo, Some(remote)),
+                (genuine, None)
+            ])
+        );
+        let stored: Option<String> = repository
+            .open_checked()
+            .unwrap()
+            .query_row(
+                "SELECT text FROM meeting_segments WHERE id=?",
+                [echo],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stored.as_deref(),
+            Some("next item is the launch check list")
+        );
     }
 
     #[test]

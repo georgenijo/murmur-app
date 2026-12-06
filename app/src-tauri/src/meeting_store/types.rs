@@ -166,6 +166,10 @@ pub struct MeetingSegment {
     pub text: String,
     pub audio_available: bool,
     pub error_code: Option<String>,
+    /// The Them segment this Me segment re-recorded through the speakers.
+    /// Derived from finalized text when a transcript is read; never stored.
+    #[serde(default)]
+    pub echo_of_segment_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

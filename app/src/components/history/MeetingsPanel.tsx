@@ -24,7 +24,11 @@ interface MeetingsPanelProps {
 const CHANNEL_EXPLAINER = 'Me comes from your microphone; Them comes from Mac playback. If your own voice is played through speakers, it can also appear as Them.';
 const SEARCH_DEBOUNCE_MS = 250;
 
-function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase']): string {
+/** A start this slow is almost always waiting on the macOS System Audio prompt. */
+const SLOW_START_HINT_MS = 3_000;
+
+function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase'], elapsedMs: number): string {
+  if (phase === 'starting' && elapsedMs >= SLOW_START_HINT_MS) return 'Waiting for macOS. If it asks to record system audio, choose Allow.';
   if (phase === 'starting') return 'Connecting both channels…';
   if (phase === 'recording') return 'Recording';
   if (phase === 'stopping') return 'Stopping capture…';
@@ -180,7 +184,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
       <div ref={statusRef} className="meetings-statusbar" data-denied={denied} data-wrapped={statusWrapped}>
         <div ref={phaseRef} className="meetings-phase">
           <span aria-hidden="true" className="meetings-phase-dot" data-phase={denied ? 'denied' : meetings.status.phase} />
-          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase)}</p>
+          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase, meetings.status.elapsedMs)}</p>
           {!denied && meetings.status.elapsedMs > 0 && <span className="meetings-elapsed">{formatMeetingTimestamp(meetings.status.elapsedMs)}</span>}
         </div>
         {!denied && <div ref={sourcesRef} className="meetings-statusbar-detail" title={CHANNEL_EXPLAINER}>
@@ -193,7 +197,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           </span>}
         </div>}
       </div>
-      {(failure || meetings.error || echoCancellationStatus || notice) && (
+      {(failure || meetings.error || echoCancellationStatus) && (
         <div className="meetings-alerts">
           {(failure || meetings.error) && (
             <div role="alert" className="dialog-toast flex items-center gap-2 border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
@@ -205,9 +209,10 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               {echoCancellationStatus}
             </p>
           )}
-          {notice && <p role="status" className="text-xs text-success">{notice}</p>}
         </div>
       )}
+      {/* Floats over the panel so it can neither push the list and review down nor swallow a click. */}
+      {notice && <p role="status" className="meetings-notice">{notice}</p>}
 
       {empty ? <section className="meetings-first-meeting"><div>
         <h2>Record your first meeting</h2>

@@ -3,10 +3,10 @@ import type { Settings } from '../../lib/settings';
 /** Explicit owner routes: search reveals UI state, never backend preferences. */
 export const ADVANCED_TARGETS: Record<string, readonly string[]> = {
   general: ['overlay-calibration', 'reset-statistics'],
-  recording: ['standby', 'standby-window', 'pre-roll', 'sound-cues', 'sound-volume', 'meeting-cues', 'smart-auto-stop'],
+  recording: ['standby', 'standby-window', 'pre-roll', 'sound-cues', 'sound-volume', 'sound-preview', 'meeting-cues', 'smart-auto-stop'],
   text: ['developer-terms', 'project-scan', 'smart-correction', 'fuzzy-correction', 'homophone-context', 'smart-formatting', 'voice-commands'],
   delivery: ['app-overrides'],
-  meetings: ['meeting-retention', 'meeting-echo-cancellation'],
+  meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation'],
   'ai-transcription': ['model-idle-timeout'],
 };
 
@@ -17,7 +17,8 @@ export function visibleSettingsTarget(target: string, settings: Settings): strin
   if (target === 'project-scan' && !settings.codeVocabEnabled) return 'developer-terms';
   if (['fuzzy-correction', 'homophone-context'].includes(target) && !settings.correctionEnabled) return 'smart-correction';
   if (['standby-window', 'pre-roll'].includes(target) && !settings.captureStandbyEnabled) return 'standby';
-  if (['sound-volume', 'meeting-cues'].includes(target) && !settings.soundCuesEnabled) return 'sound-cues';
+  if (['sound-volume', 'sound-preview', 'meeting-cues'].includes(target) && !settings.soundCuesEnabled) return 'sound-cues';
+  if (target === 'meeting-speaker-model' && !settings.meetingDiarization) return 'meeting-speakers';
   if (target === 'hotkey-feedback' && settings.recordingMode === 'hold_down') return 'recording-trigger';
   if (target === 'meeting-calendar' && !settings.meetingSuggestionsEnabled) return 'meeting-suggestions';
   return target;

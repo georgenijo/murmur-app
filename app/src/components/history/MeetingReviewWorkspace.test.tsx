@@ -140,6 +140,43 @@ describe('MeetingReviewWorkspace', () => {
     expect(container.querySelector<HTMLDetailsElement>('.meeting-speakers')?.open).toBe(true);
   });
 
+  describe('Speakers popover', () => {
+    const renderOpen = async (meetings = controller()) => {
+      await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy={false} onNotice={() => {}} />));
+      const details = container.querySelector<HTMLDetailsElement>('.meeting-speakers')!;
+      await act(async () => { details.querySelector('summary')!.click(); });
+      expect(details.open).toBe(true);
+      return details;
+    };
+
+    it('closes on Escape and returns focus to the summary', async () => {
+      const details = await renderOpen();
+      await act(async () => details.querySelector('input')!.focus());
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(details.querySelector('summary'));
+    });
+
+    it('closes on a press outside, but not inside, the panel', async () => {
+      const details = await renderOpen();
+      await act(async () => { details.querySelector('input')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+      expect(details.open).toBe(true);
+      await act(async () => { container.querySelector('.meeting-transcript-row')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+      expect(details.open).toBe(false);
+    });
+
+    it('closes after labels are saved, and stays open when the save fails', async () => {
+      const saveReview = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const details = await renderOpen(controller({ saveReview }));
+      const save = [...details.querySelectorAll('button')].find((button) => button.textContent === 'Save labels')!;
+      await act(async () => save.click());
+      expect(details.open).toBe(true);
+      await act(async () => save.click());
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(details.querySelector('summary'));
+    });
+  });
+
   it('copies the selected format from the Copy as submenu', async () => {
     const meetings = controller();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy={false} onNotice={() => {}} />));
@@ -357,6 +394,33 @@ describe('MeetingReviewWorkspace', () => {
     expect(retry?.disabled).toBe(false);
     await act(async () => retry?.click());
     expect(retryAudio).toHaveBeenCalledOnce();
+  });
+
+  it('hides speaker echoes behind a toggle and keeps genuine overlapping speech', async () => {
+    const withEcho: MeetingSegment[] = [
+      ...segments,
+      { id: 14, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 1, startMs: 2_100, endMs: 3_100, status: 'final', text: 'Echoed evidence', audioAvailable: false, errorCode: null, echoOfSegmentId: 12 },
+      { id: 15, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 2, startMs: 2_200, endMs: 3_200, status: 'final', text: 'Overlapping reply', audioAvailable: false, errorCode: null, echoOfSegmentId: null },
+    ];
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={withEcho} captureBusy={false} onNotice={() => {}} />));
+    const transcript = () => container.querySelector('.meeting-transcript')!;
+    expect(transcript().textContent).not.toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('Overlapping reply');
+    expect(transcript().textContent).toContain('4 segments');
+    const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Show 1 speaker echo')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('5 segments');
+    const echoRow = container.querySelector('#meeting-segment-14')!;
+    expect(echoRow.getAttribute('data-echo')).toBe('true');
+    expect(echoRow.getAttribute('aria-label')).toContain('speaker echo');
+    expect(container.querySelector('#meeting-segment-15')!.hasAttribute('data-echo')).toBe(false);
+    expect(toggle.textContent).toBe('Hide 1 speaker echo');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).not.toContain('Echoed evidence');
   });
 
   it('saves labels without turning the generated draft into a reviewed snapshot', async () => {

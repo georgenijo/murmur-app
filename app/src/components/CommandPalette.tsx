@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { filterCommands, moveSelection, type PaletteCommand } from '../lib/commandPalette';
+import { moveSelection, paletteResults, type PaletteCommand } from '../lib/commandPalette';
 import { matchSegments } from '../lib/history';
 import { cn } from '../lib/sona-utils';
 import { NO_TEXT_ASSIST } from '../lib/textAssist';
@@ -36,7 +36,7 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
   const restoreFocusRef = useRef(false);
 
   const results = useMemo(
-    () => [...filterCommands(commands, query), ...(extraResults?.(query) ?? [])],
+    () => paletteResults(commands, query, extraResults?.(query) ?? []),
     [commands, extraResults, query],
   );
 

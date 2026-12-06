@@ -2,6 +2,7 @@ import type { PaletteCommand } from './commandPalette';
 import {
   searchPageLabel,
   searchSettingsItems,
+  settingsLabelStartsWith,
   type SettingsPageRequest,
 } from '../components/settings/settingsPages';
 
@@ -16,8 +17,9 @@ export function settingsPaletteCommands(
   query: string,
   macOSPlatform: boolean,
   open: (request: Omit<SettingsPageRequest, 'token'>) => void,
+  notchPillInstalled = false,
 ): PaletteCommand[] {
-  return searchSettingsItems(query, macOSPlatform)
+  return searchSettingsItems(query, macOSPlatform, notchPillInstalled)
     .filter((item) => item.target !== item.page)
     .slice(0, MAX_SETTING_ROWS)
     .map((item) => ({
@@ -27,6 +29,7 @@ export function settingsPaletteCommands(
       meta: searchPageLabel(item.page),
       actionVerb: 'open',
       highlightMatches: true,
+      strongMatch: settingsLabelStartsWith(item, query),
       run: () => open({
         page: item.page,
         target: item.target,

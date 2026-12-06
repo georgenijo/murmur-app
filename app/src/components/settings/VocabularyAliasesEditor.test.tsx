@@ -62,6 +62,36 @@ describe('VocabularyAliasesEditor', () => {
     expect(container.querySelectorAll('[aria-label^="Written form"]')).toHaveLength(1);
   });
 
+  it('waits until focus leaves a new row before flagging its missing written form', async () => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const type = async (input: HTMLInputElement, value: string) => act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const addButton = Array.from(container.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Add spelling')) as HTMLButtonElement;
+    await act(async () => addButton.click());
+    const hears = container.querySelector('[aria-label="Spoken aliases for term 2"]') as HTMLInputElement;
+    const written = container.querySelector('[aria-label="Written form 2"]') as HTMLInputElement;
+
+    await act(async () => hears.focus());
+    await type(hears, 'pine apple');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => written.focus());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () => written.blur());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Every enabled vocabulary entry needs a written form.');
+
+    await act(async () => written.focus());
+    await type(written, 'Pineapple');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith([
+      TAURI_ENTRY,
+      expect.objectContaining({ written: 'Pineapple', aliases: ['pine apple'] }),
+    ]);
+  });
+
   it('shows a compact hears-to-types mapping and a collapsed local preview', async () => {
     expect((container.querySelector('[aria-label="Written form 1"]') as HTMLInputElement).value).toBe('Tauri');
     expect((container.querySelector('[aria-label="Spoken aliases for Tauri"]') as HTMLInputElement).value).toBe('Tori, Tory');
@@ -76,7 +106,12 @@ describe('VocabularyAliasesEditor', () => {
     expect(previewButton.getAttribute('aria-expanded')).toBe('false');
     await act(async () => previewButton.click());
     expect(container.textContent).toContain('Nothing is copied or logged.');
-    expect(container.querySelector('[aria-label="Alias preview input"]')).not.toBeNull();
+    const phrase = container.querySelector('[aria-label="Alias preview input"]') as HTMLInputElement;
+    // The phrase under test must reach the preview exactly as typed.
+    expect(phrase.getAttribute('autocorrect')).toBe('off');
+    expect(phrase.getAttribute('autocomplete')).toBe('off');
+    expect(phrase.getAttribute('autocapitalize')).toBe('off');
+    expect(phrase.getAttribute('spellcheck')).toBe('false');
   });
 
   it('caps the visible list height so saved spellings do not grow the settings page forever', () => {

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteCommand } from '../lib/commandPalette';
+import { settingsPaletteCommands } from '../lib/paletteSettings';
 
 describe('CommandPalette', () => {
   let container: HTMLDivElement;
@@ -60,6 +61,24 @@ describe('CommandPalette', () => {
     container.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('selects a setting whose label the query starts over a command matched only by scattered letters', async () => {
+    const transcribe = vi.fn();
+    const openSetting = vi.fn();
+    commands.push({ id: 'transcribe-file', title: 'Transcribe audio or video file…', section: 'Recording', run: transcribe });
+    await render(true, (query) => settingsPaletteCommands(query, true, openSetting));
+    await type('save audio to file');
+    expect(rows()[0].id).toBe('command-setting-delivery-save-audio');
+    expect(rows().map((row) => row.id)).toContain('command-transcribe-file');
+    await press('Enter');
+    expect(openSetting).toHaveBeenCalledWith({ page: 'delivery', target: 'save-audio' });
+    expect(transcribe).not.toHaveBeenCalled();
+
+    // A command the query names directly still comes first.
+    await render(true, (query) => settingsPaletteCommands(query, true, openSetting));
+    await type('transcribe audio');
+    expect(rows()[0].id).toBe('command-transcribe-file');
   });
 
   it('renders nothing while closed', async () => {

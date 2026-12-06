@@ -23,6 +23,17 @@ display labels, copy or export the transcript, and play retained audio.
   AEC3 path has no recorded acceptance gate for enabling it by default. The
   offline evaluation found that it ducks the user
   during double-talk, so the shipped configuration should not be enabled by default.
+- Without echo reduction, a meeting on the Mac's speakers lets the microphone
+  hear every remote line. Review therefore hides a **speaker echo**: a finished
+  Me segment of at least three words that overlaps finished Them speech (within
+  1.5 seconds) and whose words appear, at least 80% of them and in order, in
+  that Them text. The mark is computed from text each time a transcript is
+  read, so stored segments, audio, and search stay unchanged. A
+  **Show N speaker echoes** toggle reveals them dimmed. Text, Markdown, SRT,
+  and VTT exports and the copied transcript leave them out; JSON keeps every
+  segment with `echoOfSegmentId`. Talking over the remote side, answering right
+  after it, or short replies stay visible. Reading the remote line aloud while
+  it plays can be hidden too, which the toggle recovers.
 - The overlay shows a persistent two-dot meeting state from accepted start
   through capture stop. A spinner remains while final durable chunks transcribe.
 - Dictation, file transcription, benchmarks, corpus capture, selected-text
@@ -37,7 +48,12 @@ display labels, copy or export the transcript, and play retained audio.
 
 1. A private, unmuted stereo `CATap` captures global system output and the
    realtime callback downmixes it to mono without allocation.
-2. A private aggregate device binds the tap to an IOProc callback.
+2. A private aggregate device binds the tap to an IOProc callback. A tap-only
+   aggregate receives no callbacks until some process output stream runs, so on
+   a silent Mac the worker runs a silent IO proc on the default output device
+   once the tap has stayed quiet for 150 ms, until the first system buffer or
+   3 s. After that first buffer the tap keeps delivering silent buffers on its
+   own.
 3. The existing AUHAL microphone path captures the selected input.
 4. Each callback writes only to its own preallocated eight-second SPSC ring.
 5. The worker drains those rings into channel-tagged, capture-scoped PCM frames.
@@ -138,6 +154,12 @@ Both app and worker carry `NSAudioCaptureUsageDescription`. macOS 14.2 is a
 feature gate, not a new app-wide minimum. Onboarding includes a skippable,
 explicit System Audio step; denial produces an actionable banner and link to
 Screen & System Audio Recording settings.
+
+The first tap a process opens blocks inside Core Audio until the user answers
+the macOS System Audio prompt. Which call blocks varies by release (tap creation
+on earlier releases, IO proc creation on current ones), so the 8 s setup-step
+watchdog exempts both and the 120 s permission deadline bounds them. After 3 s
+of connecting, Notetaker tells the user to answer the prompt.
 
 Authorization and capture health are separate facts, and the probe reports both:
 

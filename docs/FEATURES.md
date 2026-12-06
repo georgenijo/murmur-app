@@ -18,7 +18,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 - Seven models across three local engines, all from one catalog (see [Models](#3-models-and-runtime)).
 - One final-after-stop transcription path for every backend. Delivery happens exactly once.
 - Recordings under 0.3s are discarded as phantom triggers.
-- Imported-file transcription (`transcribe_file`) runs the same pipeline with live-only stages skipped.
+- Imported-file transcription (`transcribe_file`) runs the same pipeline under your global settings (no per-app profile) with `TranscriptSource::File`. Content stages apply: Cleanup, Smart Correction (preferred spellings and aliases), and spoken numbers and times (text up to 16 KiB; longer files keep the digits the model wrote). Stages that read speech as commands or need a destination app are skipped: Smart Formatting, Spoken Structure, CLI formatting, project context, and the homophone tier. Each History entry for a file keeps the raw recognition and the stage results, like a dictation does.
 - Import WAV, MP3, M4A, MP4, or MOV files through the picker or drag and drop.
   Video containers use the first audio track supported by the bundled decoder;
   video-only files and unsupported audio codecs receive explicit errors.
@@ -66,6 +66,9 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 - VAD-sized chunks transcribe incrementally through the selected shared model,
   with a distinct meeting overlay and mutual exclusion from dictation,
   imported files, corpus capture, and benchmarks.
+- On laptop speakers, a Me line that repeats overlapping Them speech is
+  hidden as a speaker echo behind a Show toggle. Readable exports leave it out;
+  the stored segment, its audio, and the JSON export keep it.
 - Searchable sessions and segments are durable in SQLite. Chunk WAVs are
   fsynced before pending rows and deleted only after transcript commit unless
   audio retention is enabled.
@@ -91,6 +94,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 
 - **Clipboard-first, always.** Auto-paste is layered on top and never the only path.
 - Native `CGEvent` Cmd+V with a configurable 0–500ms delay and bounded target checks.
+- **Insertion spacing** — when auto-paste (or Paste Last) inserts right after a word or sentence-ending punctuation in a plain text field, one leading space is added so back-to-back dictations don't run together. After a word, `,` or `;` the insertion continues a sentence, so a common clause-starting first word is lowercased (`remember the dentist…`, `tomorrow, we will…`); names, acronyms, "I", words outside that common-word list, and the user's vocabulary keep their capital, as does anything after `.`, `!`, `?`, `:`, a newline, or the start of a field. The same focus query reads only the single character before the caret; secure fields, unreadable fields, the start of a field, whitespace, opening brackets/quotes, transcripts that start with attaching punctuation, unspaced scripts (CJK, Thai), terminals, code editors, and Technical/Terminal/IDE-context dictation insert exactly as before. The adjusted text is on the clipboard only for the paste it precedes; refused or clipboard-only deliveries and history keep the bare transcript. Smart destination inserts unchanged.
 - **Smart destination** — opt-in on macOS: retain a recent verified text field across supported media controls, show the destination app, and keep uncertain deliveries on the clipboard. Delivery may briefly activate the destination; it never submits text.
 - Auto-paste failure emits a hint with an inline **Try again** action in the
   non-activating overlay and main window. Every retry reports whether text was

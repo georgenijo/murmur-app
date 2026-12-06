@@ -3,6 +3,7 @@ import {
   filterCommands,
   isSubsequence,
   moveSelection,
+  paletteResults,
   paletteTokens,
   scoreCommand,
   type PaletteCommand,
@@ -135,5 +136,30 @@ describe('moveSelection', () => {
   });
   it('is safe on an empty list', () => {
     expect(moveSelection(0, 1, 0)).toBe(0);
+  });
+});
+
+describe('paletteResults', () => {
+  const row = (id: string, title: string, extra: Partial<PaletteCommand> = {}): PaletteCommand =>
+    ({ id, title, section: 'Test', run: () => {}, ...extra });
+
+  it('lifts a strong extra row above commands that need subsequence fuzz, and only those', () => {
+    const commands = [
+      row('fuzzy', 'Transcribe audio or video file…'),
+      row('firm', 'Save audio to file now'),
+    ];
+    const extras = [
+      row('weak-setting', 'Audio files'),
+      row('strong-setting', 'Save audio to file', { strongMatch: true }),
+    ];
+    expect(paletteResults(commands, 'save audio to file', extras).map((result) => result.id))
+      .toEqual(['firm', 'strong-setting', 'fuzzy', 'weak-setting']);
+  });
+
+  it('keeps extra rows after every command when none is a strong match', () => {
+    const commands = [row('fuzzy', 'Transcribe audio or video file…')];
+    const extras = [row('setting', 'Save audio to file')];
+    expect(paletteResults(commands, 'save audio to file', extras).map((result) => result.id))
+      .toEqual(['fuzzy', 'setting']);
   });
 });
