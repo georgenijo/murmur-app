@@ -286,7 +286,7 @@ jobs:
             .ci-macos
             ~/.rustup/toolchains/${{ env.CI_RUST_VERSION }}-aarch64-apple-darwin
             ~/.install-action/bin/cargo-nextest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || (github.repository == 'georgenijo/murmur-app' && github.head_ref == 'ci/macos-warm') }}
 
       - name: Install Rust
         if: steps.rust-cache.outputs.cache-hit != 'true'

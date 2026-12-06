@@ -465,7 +465,7 @@ def validate_native_ci(job: str) -> None:
     for setting in (
         "add-rust-environment-hash-key: false",
         "key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}",
-        "save-if: ${{ github.ref == 'refs/heads/main' }}",
+        "save-if: ${{ github.ref == 'refs/heads/main' || (github.repository == 'georgenijo/murmur-app' && github.head_ref == 'ci/macos-warm') }}",
         ".ci-macos",
     ):
         assert setting in cache["with"], setting
