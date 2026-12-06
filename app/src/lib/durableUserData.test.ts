@@ -125,6 +125,17 @@ describe('durable history and statistics hydration', () => {
 });
 
 describe('durable write-through operations', () => {
+  it('logs the operation without including history data from a rejected IPC call', async () => {
+    const marker = 'synthetic-ipc-history-843a93';
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mocks.invoke.mockRejectedValueOnce(new Error(marker));
+      mirrorDurableBlob(HISTORY_STORE, JSON.stringify([{ text: marker }]));
+      await vi.waitFor(() => expect(log.mock.calls).toEqual([['Failed to persist history to disk']]));
+    } finally {
+      log.mockRestore();
+    }
+  });
   it('mirrors the exact serialized blob', () => {
     const blob = '[{"id":"one"}]';
 

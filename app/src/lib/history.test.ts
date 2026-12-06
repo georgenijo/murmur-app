@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   addHistoryEntry,
   clearHistory,
@@ -35,6 +35,18 @@ function entry(overrides: Partial<HistoryEntry> & { id: string }): HistoryEntry 
     ...overrides,
   };
 }
+
+it('reports malformed history without passing the parser error to the console', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  localStorage.setItem('dictation-history', 'synthetic-history-marker-07d6f9');
+  try {
+    expect(loadHistory()).toEqual([]);
+    expect(log.mock.calls).toEqual([['Failed to load history']]);
+  } finally {
+    localStorage.removeItem('dictation-history');
+    log.mockRestore();
+  }
+});
 
 describe('trimHistory', () => {
   it('keeps the newest 200 entries', () => {

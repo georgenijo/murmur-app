@@ -52,11 +52,6 @@ function persistStats(command: string, blob?: string): void {
   });
 }
 
-function reportStorageError(store: DurableBlobStore, message: string, error: unknown): void {
-  if (store.storageKey === STATS_STORE.storageKey) console.error(message);
-  else console.error(message, error);
-}
-
 /**
  * Keep localStorage as the synchronous frontend cache while mirroring the exact
  * serialized blob to the Rust-owned durable file. Plain-browser builds and
@@ -69,19 +64,20 @@ export function mirrorDurableBlob(store: DurableBlobStore, blob: string): void {
       persistStats(store.saveCommand, blob);
       return;
     }
-    void invoke(store.saveCommand, { blob }).catch((error) => {
-      reportStorageError(store, `Failed to persist ${store.label} to disk:`, error);
+    void invoke(store.saveCommand, { blob }).catch(() => {
+      // IPC errors can include fragments of the blob.
+      console.error(`Failed to persist ${store.label} to disk`);
     });
-  } catch (error) {
-    reportStorageError(store, `Failed to persist ${store.label} to disk:`, error);
+  } catch {
+    console.error(`Failed to persist ${store.label} to disk`);
   }
 }
 
 export function saveDurableBlob(store: DurableBlobStore, blob: string): void {
   try {
     localStorage.setItem(store.storageKey, blob);
-  } catch (error) {
-    reportStorageError(store, `Failed to cache ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to cache ${store.label}`);
   }
   // The cache is an optimization, not a prerequisite for the durable write.
   mirrorDurableBlob(store, blob);
@@ -90,8 +86,8 @@ export function saveDurableBlob(store: DurableBlobStore, blob: string): void {
 export function clearDurableBlob(store: DurableBlobStore): void {
   try {
     localStorage.removeItem(store.storageKey);
-  } catch (error) {
-    reportStorageError(store, `Failed to clear cached ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to clear cached ${store.label}`);
   }
   try {
     if (!tauriAvailable()) return;
@@ -99,11 +95,11 @@ export function clearDurableBlob(store: DurableBlobStore): void {
       persistStats(store.clearCommand);
       return;
     }
-    void invoke(store.clearCommand).catch((error) => {
-      reportStorageError(store, `Failed to clear durable ${store.label}:`, error);
+    void invoke(store.clearCommand).catch(() => {
+      console.error(`Failed to clear durable ${store.label}`);
     });
-  } catch (error) {
-    reportStorageError(store, `Failed to clear durable ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to clear durable ${store.label}`);
   }
 }
 
@@ -123,10 +119,10 @@ export async function hydrateDurableStore(store: DurableBlobStore): Promise<void
     if (cached !== null) {
       await invoke(store.saveCommand, { blob: cached });
     }
-  } catch (error) {
+  } catch {
     // A storage problem must not block startup. Keep the localStorage cache as
     // the session fallback, matching the durable settings contract.
-    reportStorageError(store, `Failed to hydrate ${store.label} from disk:`, error);
+    console.error(`Failed to hydrate ${store.label} from disk`);
   }
 }
 
