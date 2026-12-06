@@ -2,6 +2,7 @@ import type { PaletteCommand } from './commandPalette';
 import {
   searchPageLabel,
   searchSettingsItems,
+  settingsLabelStartsWith,
   type SettingsPageRequest,
 } from '../components/settings/settingsPages';
 
@@ -28,6 +29,7 @@ export function settingsPaletteCommands(
       meta: searchPageLabel(item.page),
       actionVerb: 'open',
       highlightMatches: true,
+      strongMatch: settingsLabelStartsWith(item, query),
       run: () => open({
         page: item.page,
         target: item.target,

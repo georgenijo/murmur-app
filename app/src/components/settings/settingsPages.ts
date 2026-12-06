@@ -144,8 +144,18 @@ export function settingsSearchTokens(query: string): string[] {
 /** Score for one item, or null when any query word is missing. Words are
  *  ANDed in any order. A word in the label beats one in the description or
  *  keywords, and the whole query as the label beats both. */
+function settingsItemNames(item: SettingsSearchItem): string[] {
+  return [item.title, ...('labels' in item ? item.labels : [])].map(normalizeSearch);
+}
+
+/** True when the query is the start of the item's title or an on-screen label. */
+export function settingsLabelStartsWith(item: SettingsSearchItem, query: string): boolean {
+  const needle = settingsSearchTokens(query).join(' ');
+  return needle !== '' && settingsItemNames(item).some((name) => name.startsWith(needle));
+}
+
 function scoreSettingsItem(item: SettingsSearchItem, needle: string, tokens: string[]): number | null {
-  const names = [item.title, ...('labels' in item ? item.labels : [])].map(normalizeSearch);
+  const names = settingsItemNames(item);
   const nameWords = names.join(' ').split(' ');
   const nameText = names.join(' ');
   const rest = normalizeSearch(`${item.detail} ${item.keywords}`);
