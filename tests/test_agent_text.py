@@ -125,3 +125,4 @@ class DictationCoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+# train demo 4
