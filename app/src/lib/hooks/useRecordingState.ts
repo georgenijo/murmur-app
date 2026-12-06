@@ -441,6 +441,8 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
       const current = currentErrorRef.current;
       if (
         outcome !== 'clipboardOnly'
+        // A retry could never paste into an unidentified app: keep the plain hint.
+        || payload?.retryable === false
         || pendingErrorId === null
         || current?.id !== pendingErrorId
       ) return;

@@ -47,15 +47,26 @@ export type MicrophoneFailureCue =
 
 export type OverlayDeliveryCue =
   | DeliveryRetryResult
-  | { kind: 'confirmed_clipboard'; message: string }
+  /** `retryable` is false when a retry could never paste (the target app was not identified). */
+  | { kind: 'confirmed_clipboard'; message: string; retryable: boolean }
   | { kind: 'retrying'; message: string };
 
-function canRetryOverlayDelivery(cue: OverlayDeliveryCue): boolean {
-  return cue.kind === 'confirmed_clipboard'
-    || (cue.kind !== 'retrying' && canRetryDelivery(cue));
+export function canRetryOverlayDelivery(cue: OverlayDeliveryCue): boolean {
+  if (cue.kind === 'confirmed_clipboard') return cue.retryable;
+  return cue.kind !== 'retrying' && canRetryDelivery(cue);
 }
 
-type DictationDeliveryOutcome =
+/** Retry-safe copied text; the target app is known. */
+export const COPIED_RETRY_MESSAGE = 'Text copied to clipboard. Paste manually or try again.';
+/** Copied text whose target app was not identified: only a manual paste can deliver it. */
+export const COPIED_ONLY_MESSAGE =
+  'Text copied to clipboard. Murmur could not identify the app to paste into; press Cmd+V to paste.';
+
+/** The latest recording's delivery outcome: null when it delivered nothing,
+ * `unknown` when the outcome listener could not be installed. */
+export type FinishedDelivery = DictationDeliveryOutcome | 'unknown' | null;
+
+export type DictationDeliveryOutcome =
   | 'clipboardOnly'
   | 'autoPastePosted'
   | 'clipboardWriteFailed'
@@ -64,6 +75,8 @@ type DictationDeliveryOutcome =
 interface DictationDeliveryOutcomePayload {
   recordingId: number;
   outcome: DictationDeliveryOutcome;
+  /** False when an explicit retry could never paste this delivery. */
+  retryable?: boolean;
 }
 
 function recordingIdFromPayload(value: unknown): number | null {
@@ -142,6 +155,8 @@ export interface OverlayRuntime {
   showClipboardOnly: boolean;
   /** Current inline delivery result, kept content-free. */
   deliveryCue: OverlayDeliveryCue | null;
+  /** How the latest recording's delivery ended, for the finish cue. */
+  finishedDelivery: FinishedDelivery;
   /** Content-free target selected for the active recording generation. */
   smartDestinationStatus: SmartDestinationSelection['status'] | null;
   /** Validated, localized app name for the selected target, when available. */
@@ -184,6 +199,7 @@ export function useOverlayRuntime({
   const modelUnavailable = modelCue?.reason ?? null;
   const modelUnavailableTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deliveryCue, setDeliveryCue] = useState<OverlayDeliveryCue | null>(null);
+  const [finishedDelivery, setFinishedDelivery] = useState<FinishedDelivery>(null);
   const [smartDestinationSelection, setSmartDestinationSelection] =
     useState<SmartDestinationSelection | null>(null);
   const disabledRef = useRef(disabled);
@@ -405,6 +421,7 @@ export function useOverlayRuntime({
         event.payload.recordingId,
       );
       lastDeliveryRecordingIdRef.current = event.payload.recordingId;
+      setFinishedDelivery(event.payload.outcome);
 
       deliveryRetryAttemptRef.current += 1;
       deliveryRetryInFlightRef.current = false;
@@ -412,9 +429,11 @@ export function useOverlayRuntime({
       if (clipboardOnlyTimerRef.current) clearTimeout(clipboardOnlyTimerRef.current);
       clipboardOnlyTimerRef.current = null;
       const clipboardOnly = event.payload.outcome === 'clipboardOnly';
+      const retryable = event.payload.retryable !== false;
       const nextCue: OverlayDeliveryCue | null = clipboardOnly ? {
         kind: 'confirmed_clipboard',
-        message: 'Text copied to clipboard. Paste manually or try again.',
+        message: retryable ? COPIED_RETRY_MESSAGE : COPIED_ONLY_MESSAGE,
+        retryable,
       } : null;
       deliveryCueRef.current = nextCue;
       setDeliveryCue(nextCue);
@@ -436,6 +455,7 @@ export function useOverlayRuntime({
       clipboardOnlyTimerRef.current = null;
       deliveryCueRef.current = null;
       setDeliveryCue(null);
+      setFinishedDelivery('unknown');
     });
     return () => {
       cancelled = true;
@@ -469,6 +489,7 @@ export function useOverlayRuntime({
       // could not be installed.
       if (clipboardListenerFailedRef.current) return;
       if (recordingId <= lastDeliveryRecordingIdRef.current) return;
+      setFinishedDelivery(null);
       deliveryRetryAttemptRef.current += 1;
       deliveryRetryInFlightRef.current = false;
       deliveryCueRef.current = null;
@@ -480,6 +501,7 @@ export function useOverlayRuntime({
     }).catch(() => {
       if (cancelled) return;
       clipboardListenerFailedRef.current = true;
+      setFinishedDelivery('unknown');
       if (clipboardOnlyTimerRef.current) clearTimeout(clipboardOnlyTimerRef.current);
       clipboardOnlyTimerRef.current = null;
       deliveryRetryAttemptRef.current += 1;
@@ -497,6 +519,10 @@ export function useOverlayRuntime({
   // prior recording's timer from resurfacing after newer work returns to idle.
   useEffect(() => {
     if (status === 'idle') return;
+    // The outcome of the run now processing arrives during `processing`.
+    if (status !== 'processing') {
+      setFinishedDelivery((current) => (current === 'unknown' ? current : null));
+    }
     if (clipboardOnlyTimerRef.current) clearTimeout(clipboardOnlyTimerRef.current);
     clipboardOnlyTimerRef.current = null;
     deliveryRetryAttemptRef.current += 1;
@@ -699,6 +725,7 @@ export function useOverlayRuntime({
     confirmModelUnavailable,
     showClipboardOnly: deliveryCue !== null,
     deliveryCue,
+    finishedDelivery,
     smartDestinationStatus: smartDestinationSelection?.status ?? null,
     smartDestinationAppName: smartDestinationSelection?.appName ?? null,
     retryDelivery,
