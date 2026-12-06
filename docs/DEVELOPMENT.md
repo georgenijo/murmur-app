@@ -492,3 +492,5 @@ while another adds a required field to it.
 Releases are tag-based off a trusted `main` version-bump commit, with signed and
 notarized artifacts promoted only when the commit SHA, run ID, and artifact
 hashes all match. See [release.md](release.md).
+
+<!-- CI policy timing probe. -->
