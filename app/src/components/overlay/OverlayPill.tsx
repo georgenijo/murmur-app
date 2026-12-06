@@ -345,11 +345,10 @@ function DeliveryRetry({ deliveryCue = null, onRetryDelivery, onPauseDeliveryTim
         <span className="text-[8px] font-medium leading-none text-emerald-200">Pasted</span>
       ) : deliveryCue?.kind === 'retrying' ? (
         <span className="text-[8px] font-medium leading-none text-white/70">Trying…</span>
-      ) : deliveryCue?.kind === 'empty' ? (
-        <span className="text-[8px] font-medium leading-none text-amber-200">Nothing</span>
-      ) : deliveryCue && !canRetryOverlayDelivery(deliveryCue) ? (
+      ) : deliveryCue && (deliveryCue.kind === 'empty' || !canRetryOverlayDelivery(deliveryCue)) ? (
+        // No retry can paste: say what happened instead of offering one.
         <span className="text-[8px] font-medium leading-none text-amber-200">
-          {deliveryCue.kind === 'confirmed_clipboard' ? 'Copied' : 'Not pasted'}
+          {deliveryCue.kind === 'empty' ? 'Nothing' : deliveryCue.kind === 'confirmed_clipboard' ? 'Copied' : 'Not pasted'}
         </span>
       ) : (
         <button

@@ -167,7 +167,11 @@ const UNREACHABLE_TARGET_MESSAGE: &str =
 /// A copied-only retry result. When the remembered target can never be
 /// verified, a further retry cannot paste, so the result says so and is not
 /// retryable; otherwise it keeps the reason's own message.
-fn clipboard_only_retry(reason: ClipboardOnlyReason, reachable: bool, message: &'static str) -> RetryResult {
+fn clipboard_only_retry(
+    reason: ClipboardOnlyReason,
+    reachable: bool,
+    message: &'static str,
+) -> RetryResult {
     if reachable {
         return result(RetryResultKind::ClipboardOnly, message);
     }
