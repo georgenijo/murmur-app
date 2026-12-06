@@ -62,6 +62,12 @@ async function checkInteractions(page, tag) {
   await page.waitForTimeout(700);
   expect(await state() === 'listen', `${tag}: holding the key did not start listening (state ${await state()})`);
   expect(await page.getAttribute('[data-island]', 'data-state') === 'listen', `${tag}: the HUD island did not listen while the key was held`);
+  // Streamed words must render with a visible gap between them, not run together.
+  const gaps = await page.$$eval('[data-said] .w', (ws) => ws.slice(1).map((w, i) => {
+    const a = ws[i].getBoundingClientRect(), b = w.getBoundingClientRect();
+    return a.top === b.top ? b.left - a.right : null;
+  }).filter((g) => g !== null));
+  expect(gaps.length > 0 && gaps.every((g) => g >= 4), `${tag}: streamed words run together (gaps ${gaps.map((g) => g.toFixed(1)).join(', ')} px)`);
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelector('[data-release]').dataset.state === 'done', null, { timeout: 3000 }).catch(() => {});
   expect(await state() === 'done', `${tag}: releasing the key did not land the text`);

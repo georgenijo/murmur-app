@@ -115,8 +115,9 @@
     if (!rec || rec.i >= rec.words.length) return;
     const w = document.createElement('span');
     w.className = 'w';
-    w.textContent = rec.words[rec.i] + ' ';
-    said.append(w);
+    w.textContent = rec.words[rec.i];
+    // The space goes between spans: inside an inline-block it would collapse.
+    said.append(...(rec.i ? [' ', w] : [w]));
     rec.i += 1;
     const tail = rec.words.slice(Math.max(0, rec.i - 6), rec.i).join(' ');
     islandWords.innerHTML = '';
