@@ -96,6 +96,7 @@ mod meeting_audio;
 mod meeting_bundle;
 mod meeting_capture;
 pub mod meeting_diarization;
+mod meeting_echo;
 mod meeting_review;
 mod meeting_store;
 mod meeting_suggestions;

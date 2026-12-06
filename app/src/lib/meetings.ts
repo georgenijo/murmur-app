@@ -73,6 +73,8 @@ export interface MeetingSegment {
   text: string;
   audioAvailable: boolean;
   errorCode: string | null;
+  /** The Them segment this Me segment re-recorded through the speakers. */
+  echoOfSegmentId?: number | null;
 }
 
 export interface MeetingDetail {
