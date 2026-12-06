@@ -2134,6 +2134,9 @@ mod tests {
              DROP TABLE meeting_remote_speakers;
              DROP TABLE meeting_sessions_fts;
              DROP TABLE meeting_review_fts;
+             DROP INDEX meeting_sessions_trash;
+             ALTER TABLE meeting_sessions DROP COLUMN deleted_at_ms;
+             ALTER TABLE meeting_sessions DROP COLUMN restored_at_ms;
              ALTER TABLE meeting_sessions DROP COLUMN attendees_json;
              ALTER TABLE meeting_sessions DROP COLUMN title_source;
              ALTER TABLE meeting_sessions DROP COLUMN title;
