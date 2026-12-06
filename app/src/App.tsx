@@ -15,6 +15,7 @@ import {
   type SettingsPageRequest,
 } from './components/settings/settingsPages';
 import { CommandPalette } from './components/CommandPalette';
+import { DevBadge } from './components/DevBadge';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
 import { settingsPaletteCommands } from './lib/paletteSettings';
 import type { PaletteCommand } from './lib/commandPalette';
@@ -751,11 +752,7 @@ function App() {
 
   return (
     <AppSurface data-home-sidebar-collapsed={homeSidebar.collapsed} onKeyDown={defaultButtonKeyDown} surface="main" style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as CSSProperties} className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
-      {import.meta.env.DEV && (
-        <div className="absolute left-1/2 top-0 z-50 -translate-x-1/2 rounded-b-md bg-warning/15 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-warning select-none">
-          Dev
-        </div>
-      )}
+      <DevBadge />
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}
