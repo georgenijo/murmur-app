@@ -451,12 +451,45 @@ def validate_linux_ci(job: str) -> None:
 
 def validate_native_ci(job: str) -> None:
     assert scalar(job, "runs-on") == "macos-latest"
-    assert "components: clippy" in named_step_block(job, "Install Rust", 6)
     assert not re.search(r"^    strategy:", job, re.MULTILINE), "one macOS runner per selected tree"
+    assert re.search(r'^      CI_RUST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
+    assert re.search(r'^      CI_NEXTEST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
     assert "configure_ci_rust_library.py" in named_step_block(job, "Configure test-only Rust library", 6)
     assert job.index("name: Configure test-only Rust library") < job.index("name: Cache Rust dependencies")
-    cache = named_step_block(job, "Cache Rust dependencies", 6)
-    assert "save-if: ${{ github.ref == 'refs/heads/main' }}" in cache
+    validate_exact_step(job, "Read native dependency versions", {
+        "id": "native-deps",
+        "run": "python3 scripts/ci_macos_inputs.py key",
+    })
+    cache = step_fields(named_step_block(job, "Cache Rust dependencies", 6), 6)
+    assert cache["id"] == "rust-cache" and cache["uses"] == "swatinem/rust-cache@v2"
+    for setting in (
+        "add-rust-environment-hash-key: false",
+        "key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}",
+        "save-if: ${{ github.ref == 'refs/heads/main' }}",
+        ".ci-macos",
+    ):
+        assert setting in cache["with"], setting
+    cache_miss = "steps.rust-cache.outputs.cache-hit != 'true'"
+    for name in ("Install Rust", "Install cargo-nextest", "Fetch native build inputs"):
+        step = step_fields(named_step_block(job, name, 6), 6)
+        assert step["if"] == cache_miss, f"{name} must run only on a cache miss"
+        assert 0 < int(step["timeout-minutes"]) < 10
+    assert 'rustup toolchain install "$CI_RUST_VERSION" --profile minimal --component clippy' in job
+    nextest_install = named_step_block(job, "Install cargo-nextest", 6)
+    assert "uses: taiki-e/install-action@v2" in nextest_install
+    assert "tool: cargo-nextest@${{ env.CI_NEXTEST_VERSION }}" in nextest_install
+    assert "run: python3 scripts/ci_macos_inputs.py prepare" in named_step_block(job, "Fetch native build inputs", 6)
+    setup = step_fields(named_step_block(job, "Set up offline native build", 6), 6)
+    assert set(setup) == {"run"}, "offline setup must apply on both cache paths"
+    assert "CARGO_NET_OFFLINE=true" in setup["run"]
+    assert "GIT_ALLOW_PROTOCOL=file" in setup["run"]
+    assert ".ci-macos/sherpa.tar.bz2" in setup["run"]
+    assert "SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/.ci-sherpa-onnx/lib" in job
+    assert "MESON_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.ci-macos/meson-packages" in job
+    assert "brew " not in job and "cargo clean -p sherpa-onnx-sys" not in job
+    assert job.index("name: Cache Rust dependencies") < job.index("name: Fetch native build inputs")
+    assert job.index("name: Fetch native build inputs") < job.index("name: Set up offline native build")
+    assert job.index("name: Set up offline native build") < job.index("name: Build capture isolation helpers")
     capture = step_fields(named_step_block(job, "Build capture isolation helpers", 6), 6)
     assert set(capture) == {"run"}, "always build native helpers on a selected tree"
     for command in (
@@ -621,12 +654,11 @@ def validate_ci(ci: str) -> None:
         for line in outputs.group("body").splitlines()
     )
     assert declared == CI_CHANGES_OUTPUTS, f"the changes outputs are not the pinned expressions: {declared}"
-    for job in (rust_macos, rust_linux):
-        assert "continue-on-error" not in job, "Rust build or test failures must fail CI"
-        assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(job, "Install Rust", 6)
-        nextest_install = named_step_block(job, "Install cargo-nextest", 6)
-        assert "uses: taiki-e/install-action@v2" in nextest_install
-        assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
+    assert all("continue-on-error" not in job for job in (rust_macos, rust_linux)), "Rust failures must fail CI"
+    assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(rust_linux, "Install Rust", 6)
+    nextest_install = named_step_block(rust_linux, "Install cargo-nextest", 6)
+    assert "uses: taiki-e/install-action@v2" in nextest_install
+    assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
     assert "internal-benchmark,dictation-shadow" not in ci and "dictation-shadow,internal-benchmark" not in ci
     ci_commands = "\n".join(line for line in ci.splitlines() if not line.lstrip().startswith("#"))
     assert "--config-file" not in ci_commands, "a nextest --config-file replaces the per-test timeout"

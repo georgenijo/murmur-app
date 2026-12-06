@@ -254,41 +254,78 @@ jobs:
       CMAKE_CXX_FLAGS: "-march=armv8.5-a -mmacosx-version-min=14.0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_HTTP_TIMEOUT: "30"
-      CARGO_NET_RETRY: "2"
+      CARGO_NET_RETRY: "0"
+      CI_RUST_VERSION: "1.96.0"
+      CI_NEXTEST_VERSION: "0.9.150"
+      MESON_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.ci-macos/meson-packages
+      PKG_CONFIG_LIBDIR: /var/empty
+      SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/.ci-sherpa-onnx/lib
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        timeout-minutes: 3
         with:
-          components: clippy
+          persist-credentials: false
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.150
-
-      - name: Install capture worker build tools
-        timeout-minutes: 5
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install meson ninja pkg-config
+      - name: Read native dependency versions
+        id: native-deps
+        run: python3 scripts/ci_macos_inputs.py key
 
       - name: Configure test-only Rust library
         run: python3 scripts/configure_ci_rust_library.py
 
       - name: Cache Rust dependencies
+        id: rust-cache
         uses: swatinem/rust-cache@v2
+        timeout-minutes: 5
         with:
           workspaces: app/src-tauri
+          add-rust-environment-hash-key: false
+          key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}
+          cache-bin: "false"
+          cache-directories: |
+            .ci-macos
+            ~/.rustup/toolchains/${{ env.CI_RUST_VERSION }}-aarch64-apple-darwin
+            ~/.install-action/bin/cargo-nextest
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Refresh sherpa-onnx native libraries
-        # The Rust cache can keep the build-script fingerprint without its native libs.
+      - name: Install Rust
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        run: rustup toolchain install "$CI_RUST_VERSION" --profile minimal --component clippy --no-self-update
+
+      - name: Select cached tool paths
         run: |
-          cd app/src-tauri
-          rm -rf target/sherpa-onnx-prebuilt
-          cargo clean -p sherpa-onnx-sys
+          echo "RUSTUP_TOOLCHAIN=$CI_RUST_VERSION" >> "$GITHUB_ENV"
+          echo "$HOME/.install-action/bin" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/.ci-macos/bin" >> "$GITHUB_PATH"
+
+      - name: Install cargo-nextest
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2
+        timeout-minutes: 3
+        with:
+          tool: cargo-nextest@${{ env.CI_NEXTEST_VERSION }}
+
+      - name: Fetch native build inputs
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: python3 scripts/ci_macos_inputs.py prepare
+
+      - name: Set up offline native build
+        run: |
+          for tool in ninja pkg-config meson; do
+            command -v "$tool"
+          done
+          cargo nextest --version
+          mkdir -p .ci-sherpa-onnx
+          tar -xjf .ci-macos/sherpa.tar.bz2 --strip-components=1 -C .ci-sherpa-onnx
+          {
+            echo 'CARGO_NET_OFFLINE=true'
+            echo 'GIT_ALLOW_PROTOCOL=file'
+            echo 'GIT_CONFIG_COUNT=1'
+            echo "GIT_CONFIG_KEY_0=url.file://$GITHUB_WORKSPACE/.ci-macos/FluidAudio.git.insteadOf"
+            echo 'GIT_CONFIG_VALUE_0=https://github.com/FluidInference/FluidAudio.git'
+          } >> "$GITHUB_ENV"
 
       - name: Build capture isolation helpers
         # PR CI compiles the Swift agent with warnings as errors and builds the
