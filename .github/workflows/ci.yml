@@ -27,7 +27,7 @@ jobs:
       github: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}
       linux: ${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}
       native: ${{ steps.native.outputs.native }}
-      rust_suites: ${{ steps.mode.outputs.cache_only == 'true' && '["default"]' || '["default","internal-benchmark","dictation-shadow"]' }}
+      rust_suites: ${{ steps.mode.outputs.cache_only == 'true' && '["default"]' || '["default","internal-benchmark","dictation-shadow","lint"]' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -445,12 +445,12 @@ jobs:
         with:
           workspaces: app/src-tauri
           add-rust-environment-hash-key: false
-          key: rust-${{ steps.native-deps.outputs.rust }}-v1-${{ steps.native-deps.outputs.cache }}
+          key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}
           lookup-only: "true"
           save-if: "false"
 
       - name: Install cargo-nextest
-        if: steps.rust-cache-lookup.outputs.cache-hit != 'true'
+        if: steps.rust-cache-lookup.outputs.cache-hit != 'true' && matrix.suite != 'lint'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.150
@@ -497,21 +497,22 @@ jobs:
 
       - name: Cache Rust dependencies
         if: steps.rust-cache-lookup.outputs.cache-hit != 'true'
+        id: rust-cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
           # Pin the compiler and dependency graph without hashing whatever
           # tools and CARGO/RUST variables happen to come with the runner.
           add-rust-environment-hash-key: false
-          key: rust-${{ steps.native-deps.outputs.rust }}-v1-${{ steps.native-deps.outputs.cache }}
+          key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}
 
       - name: Check Rust formatting
-        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'
+        if: matrix.suite == 'lint'
         run: cargo fmt --all -- --check
 
       - name: Build test binaries
-        if: steps.rust-cache-lookup.outputs.cache-hit != 'true'
+        if: steps.rust-cache-lookup.outputs.cache-hit != 'true' && matrix.suite != 'lint'
         # The capture worker tests require Apple Silicon and CoreAudio.
         env:
           SUITE: ${{ matrix.suite }}
@@ -563,11 +564,19 @@ jobs:
           target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json
 
       - name: Lint Rust
-        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'
+        # The default job is the sole cache writer. Seed dependency check
+        # metadata there on a main cache miss, including verified-tree pushes.
+        if: >-
+          matrix.suite == 'lint' ||
+          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&
+          steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Lint Rust with the dictation shadow
-        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'
+        if: >-
+          matrix.suite == 'lint' ||
+          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&
+          steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
         run: cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
 
   ci-pass:
@@ -599,6 +608,7 @@ jobs:
           require_selected "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true' }}" "${{ needs.ui-tests.result }}" ui-tests
           require_selected "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true' }}" "${{ needs.ui-compat.result }}" ui-compat
           require_selected "${{ needs.changes.outputs.native }}" "${{ needs.rust-macos.result }}" rust-macos
+          # The matrix result includes all Linux test suites and lint.
           require_selected "${{ needs.changes.outputs.linux }}" "${{ needs.rust-linux.result }}" rust-linux
 
           if [ "${{ needs.changes.outputs.verified }}" = "true" ]; then
