@@ -108,6 +108,7 @@ export function useOverlayExpansion({
   hoverEnabled?: boolean;
 } = {}): OverlayExpansion {
   const [phase, setPhase] = useState<OverlayPhase>('collapsed');
+  const [surfaceVisible, setSurfaceVisible] = useState(true);
 
   const phaseRef = useRef<OverlayPhase>('collapsed');
   const expandedRef = useRef(false);
@@ -133,7 +134,7 @@ export function useOverlayExpansion({
   const hoverEnabledRef = useRef(hoverEnabled);
   hoverEnabledRef.current = hoverEnabled;
 
-  // Inputs mirrored into refs for the always-on poller / async callbacks.
+  // Inputs mirrored into refs for the poller and async callbacks.
   const visibleRef = useRef(true); // default visible on mount, matches show_overlay ordering
   const reducedMotionRef = useRef(prefersReducedMotion());
   const interactionGenerationRef = useRef(0);
@@ -397,6 +398,7 @@ export function useOverlayExpansion({
       const visible = Boolean(event.payload);
       if (visibleRef.current === visible) return;
       visibleRef.current = visible;
+      setSurfaceVisible(visible);
       interactionGenerationRef.current += 1;
       if (!visible) {
         clearAllTimers();
@@ -440,15 +442,17 @@ export function useOverlayExpansion({
   // --- Single cursor poller -------------------------------------------------
   // The overlay is non-activating and sits above the menu bar, so macOS can miss
   // DOM hover events. One interval branches on phase: strict entry bounds + dwell
-  // while collapsed/closing, padded exit bounds while open. Ticks do no IPC while
-  // the overlay is hidden. The poller runs regardless of global-disable so the
+  // while collapsed/closing, padded exit bounds while open. A hidden surface or
+  // an invisible idle pill needs no timer. It runs regardless of global-disable so the
   // hover quick-settings card — which holds the "Enable Murmur" control — stays
   // reachable; disabling Murmur must never remove its own re-enable affordance.
   // Each tick is one `overlay_pointer_sample` call, answered off the main thread
   // from the applied overlay frame and a thread-safe cursor read. It replaces
   // `outerPosition()` + `cursorPosition()`, two blocking main-thread round trips
   // per tick that ran for as long as the overlay was visible.
+  const pollCursor = surfaceVisible && (hoverEnabled || phase === 'open');
   useEffect(() => {
+    if (!pollCursor) return;
     const intervalId = setInterval(async () => {
       if (!mountedRef.current) return;
       if (!visibleRef.current) return; // hidden: no IPC
@@ -502,7 +506,7 @@ export function useOverlayExpansion({
       }
     }, HOVER_POLL_MS);
     return () => clearInterval(intervalId);
-  }, [beginClose, onHoverStart, clearOpenDwell]);
+  }, [pollCursor, beginClose, onHoverStart, clearOpenDwell]);
 
   // --- Mount / unmount lifecycle --------------------------------------------
   useEffect(() => {

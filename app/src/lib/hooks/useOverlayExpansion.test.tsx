@@ -617,6 +617,28 @@ describe('useOverlayExpansion', () => {
     expect(mocks.cursorPosition).toHaveBeenCalled();
   });
 
+  it('disarms the hover timer when hidden and re-arms it when shown', async () => {
+    await mount({ withIsland: true });
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(async () => { emitEvent('overlay-visible-changed', false); });
+    const collapse = surfaceCalls.find((call) => !call.args.expanded)!;
+    await act(async () => collapse.resolve(APPLIED));
+    expect(vi.getTimerCount()).toBe(0);
+
+    await act(async () => { emitEvent('overlay-visible-changed', true); });
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('does not arm a hover timer for the invisible idle pill', async () => {
+    await mount({ withIsland: true, placement: 'floating_pill', hoverEnabled: false });
+    await act(async () => surfaceCalls[0].resolve(APPLIED));
+    await act(async () => vi.advanceTimersByTime(SHRINK_DELAY_MS));
+    const settle = surfaceCalls[1];
+    if (settle) await act(async () => settle.resolve(APPLIED));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('polls with one off-main call per tick, not two main-thread round trips', async () => {
     await mount({ withIsland: true });
     mocks.invoke.mockClear();
