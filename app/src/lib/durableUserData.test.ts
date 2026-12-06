@@ -12,9 +12,11 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import {
   HISTORY_STORE,
+  HISTORY_TRASH_STORE,
   STATS_STORE,
   THEME_LIBRARY_STORE,
   clearDurableBlob,
+  commitHistoryBlobs,
   hydrateThemeLibraryFromDisk,
   hydrateUserDataFromDisk,
   mirrorDurableBlob,
@@ -81,8 +83,9 @@ describe('durable history and statistics hydration', () => {
 
     await hydrateUserDataFromDisk();
 
-    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke).toHaveBeenCalledTimes(3);
     expect(mocks.invoke).not.toHaveBeenCalledWith('save_history_blob', expect.anything());
+    expect(mocks.invoke).not.toHaveBeenCalledWith('save_history_trash_blob', expect.anything());
     expect(mocks.invoke).not.toHaveBeenCalledWith('save_stats_blob', expect.anything());
   });
 
@@ -131,17 +134,17 @@ describe('durable write-through operations', () => {
     try {
       mocks.invoke.mockRejectedValueOnce(new Error(marker));
       mirrorDurableBlob(HISTORY_STORE, JSON.stringify([{ text: marker }]));
-      await vi.waitFor(() => expect(log.mock.calls).toEqual([['Failed to persist history to disk']]));
+      await vi.waitFor(() => expect(log.mock.calls).toEqual([['Failed to persist dictation history or Trash']]));
     } finally {
       log.mockRestore();
     }
   });
-  it('mirrors the exact serialized blob', () => {
+  it('mirrors the exact serialized blob', async () => {
     const blob = '[{"id":"one"}]';
 
     mirrorDurableBlob(HISTORY_STORE, blob);
 
-    expect(mocks.invoke).toHaveBeenCalledWith('save_history_blob', { blob });
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('save_history_blob', { blob }));
   });
 
   it('still writes durably when the synchronous cache is unavailable', () => {
@@ -155,13 +158,29 @@ describe('durable write-through operations', () => {
     error.mockRestore();
   });
 
-  it('clears the cache synchronously and the matching durable file', () => {
+  it('clears the cache synchronously and the matching durable file', async () => {
     localStorage.setItem(HISTORY_STORE.storageKey, '[{"id":"one"}]');
 
     clearDurableBlob(HISTORY_STORE);
 
     expect(localStorage.getItem(HISTORY_STORE.storageKey)).toBeNull();
-    expect(mocks.invoke).toHaveBeenCalledWith('clear_history_blob');
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('clear_history_blob'));
+  });
+
+  it('retries both sides of a failed move before publishing a later update', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const notify = vi.fn();
+    const trash = '[{"id":"trashed-fixture"}]';
+    const history = '[{"id":"new-fixture"}]';
+    mocks.invoke.mockRejectedValueOnce(new Error('synthetic write failure'));
+    try {
+      commitHistoryBlobs('[]', trash, notify);
+      expect(localStorage.getItem(HISTORY_TRASH_STORE.storageKey)).toBe(trash);
+      saveDurableBlob(HISTORY_STORE, history);
+      await vi.waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith('commit_history', { history, trash }));
+      expect(notify).toHaveBeenCalledOnce();
+      expect(mocks.invoke).not.toHaveBeenCalledWith('save_history_blob', expect.anything());
+    } finally { error.mockRestore(); }
   });
 });
 

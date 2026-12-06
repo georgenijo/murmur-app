@@ -28,9 +28,6 @@ interface MeetingReviewWorkspaceProps {
   /** Session facts shown under the meeting title. */
   headerMeta?: string;
   onDelete?: () => void;
-  onDisarmDelete?: () => void;
-  confirmingDelete?: boolean;
-  deleteArmedAt?: number | null;
 }
 
 interface WorkspaceActivation {
@@ -86,7 +83,7 @@ function isSpeakerEcho(segment: MeetingSegment): boolean {
   return segment.echoOfSegmentId != null;
 }
 
-export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete, onDisarmDelete, confirmingDelete, deleteArmedAt }: MeetingReviewWorkspaceProps) {
+export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete }: MeetingReviewWorkspaceProps) {
   const detail = meetings.detail!;
   const capture = meetingCapturePresentation(detail.session.id, meetings.status);
   // A Me line the microphone re-recorded from the speakers stays hidden unless
@@ -260,9 +257,8 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
         meta={headerMeta}
         renderActions={(rename, calendar, calendarDisabled) => <MeetingHeaderActions
           active={detail.session.status === 'active'} busy={captureBusy} calendarDisabled={calendarDisabled}
-          retainedAudio={detail.session.retainAudio} bundleBusy={bundleBusy} confirmingDelete={confirmingDelete}
-          deleteArmedAt={deleteArmedAt}
-          onRename={rename} onCalendar={calendar} onDelete={onDelete} onDisarmDelete={onDisarmDelete}
+          retainedAudio={detail.session.retainAudio} bundleBusy={bundleBusy}
+          onRename={rename} onCalendar={calendar} onDelete={onDelete}
           onSpeakers={() => { if (speakersRef.current) { speakersRef.current.open = true; speakersRef.current.querySelector('input')?.focus(); } }}
           onCopyTranscript={() => void copyTranscript()} onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
         />}

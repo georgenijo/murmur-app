@@ -52,8 +52,8 @@ export function HistoryRetentionSetting({ value, onChange, countExpired }: {
   };
 
   const description = value === 0
-    ? 'Keep transcripts until you delete them. Pinned transcripts are always kept.'
-    : `Transcripts older than ${ageLabel(value)} are deleted from this Mac. Pinned transcripts are always kept.`;
+    ? 'Keep transcripts until you delete them. Trash keeps deleted transcripts for 30 days.'
+    : `Transcripts older than ${ageLabel(value)} move to Trash for 30 days. Pinned transcripts are always kept.`;
 
   return (
     <SettingsRow
@@ -66,11 +66,11 @@ export function HistoryRetentionSetting({ value, onChange, countExpired }: {
       {pending && (
         <div role="alert" data-testid="history-retention-confirm" className="mt-2 flex flex-wrap items-center gap-2 text-[length:var(--ui-font-caption)] text-on-surface">
           <span>
-            {`This deletes ${transcriptsLabel(pending.count)} older than ${ageLabel(pending.days)} now. Pinned transcripts are kept.`}
+            {`This moves ${transcriptsLabel(pending.count)} older than ${ageLabel(pending.days)} to Trash for 30 days. Pinned transcripts are kept.`}
           </span>
           <span className="flex gap-2">
             <Button type="button" size="xs" variant="primary" onClick={confirm}>
-              {`Delete ${transcriptsLabel(pending.count)}`}
+              {`Move ${transcriptsLabel(pending.count)} to Trash`}
             </Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setPending(null)}>Cancel</Button>
           </span>

@@ -36,6 +36,10 @@ export interface HistoryEntry {
   /** Exact backend recognition before transforms. Absent on migrated entries. */
   rawText?: string;
   timestamp: number;
+  /** Permanent tie-breaker for restoring to the original stored position. */
+  historyOrder?: number;
+  /** A restore starts a new retention window without changing the display date. */
+  restoredAt?: number;
   duration: number; // recording duration in seconds
   /** Origin of the entry. Absent on entries saved before this field existed
    *  (treated as 'recording' when displayed). */
@@ -63,7 +67,9 @@ export function trimHistory(entries: HistoryEntry[]): HistoryEntry[] {
   if (normalized.length <= MAX_ENTRIES) return normalized;
   const pinned = normalized.filter((entry) => entry.pinned);
   const unpinned = normalized.filter((entry) => !entry.pinned);
-  const keepUnpinned = unpinned.slice(-(MAX_ENTRIES - pinned.length));
+  const keepUnpinned = unpinned.sort((a, b) =>
+    (a.restoredAt ?? a.timestamp) - (b.restoredAt ?? b.timestamp)
+  ).slice(-(MAX_ENTRIES - pinned.length));
   const keep = new Set([...pinned, ...keepUnpinned]);
   return normalized.filter((entry) => keep.has(entry));
 }
@@ -76,9 +82,11 @@ function normalizePinned(entries: HistoryEntry[]): HistoryEntry[] {
   // ids, and a pin on one duplicate must not spread to every matching row.
   const pinnedIndexes = new Set(
     entries
-      .map((entry, index) => entry.pinned === true ? index : -1)
-      .filter((index) => index >= 0)
-      .slice(-MAX_PINNED_ENTRIES),
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => entry.pinned === true)
+      .sort((a, b) => (a.entry.restoredAt ?? a.entry.timestamp) - (b.entry.restoredAt ?? b.entry.timestamp))
+      .slice(-MAX_PINNED_ENTRIES)
+      .map(({ index }) => index),
   );
   return entries.map((entry, index) => {
     const pinned = pinnedIndexes.has(index);
@@ -118,7 +126,7 @@ function withoutRetiredFields(value: Record<string, unknown>): Record<string, un
   return next;
 }
 
-function migrateHistoryEntry(raw: Record<string, unknown>): HistoryEntry {
+export function migrateHistoryEntry(raw: Record<string, unknown>): HistoryEntry {
   const value = withoutRetiredFields(raw);
   const pinned = value.pinned === true;
   if (value.schemaVersion === 2) return { ...value, pinned } as unknown as HistoryEntry;
@@ -245,8 +253,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function isExpiredHistoryEntry(entry: HistoryEntry, days: HistoryRetentionDays, now: number): boolean {
   if (days === 0 || entry.pinned === true) return false;
-  if (!Number.isFinite(entry.timestamp) || !Number.isFinite(now)) return false;
-  return entry.timestamp < now - days * DAY_MS;
+  const retainedSince = entry.restoredAt ?? entry.timestamp;
+  if (!Number.isFinite(retainedSince) || !Number.isFinite(now)) return false;
+  return retainedSince < now - days * DAY_MS;
 }
 
 export function countExpiredHistory(entries: readonly HistoryEntry[], days: HistoryRetentionDays, now: number): number {

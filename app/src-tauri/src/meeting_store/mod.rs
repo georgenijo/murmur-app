@@ -29,6 +29,10 @@ impl MeetingStore {
         let mut inner = self.inner.lock_or_recover();
         match MeetingRepository::initialize(root) {
             Ok((repository, outcome)) => {
+                let now = crate::sqlite_support::now_ms().try_into().unwrap_or(0);
+                if repository.purge_trash(Some(now)).is_err() {
+                    tracing::warn!(target: "meeting", "Could not purge expired meeting Trash");
+                }
                 let mut status = repository.status().unwrap_or_default();
                 status.availability = match outcome {
                     InitializationOutcome::Opened => MeetingStoreAvailability::Available,
