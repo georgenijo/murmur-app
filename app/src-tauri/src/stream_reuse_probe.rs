@@ -119,11 +119,14 @@ fn stream_reuse_accuracy_probe() {
     crate::vad_stream::load_session_from(std::path::Path::new(&vad_model)).unwrap();
     let backend_kind = std::env::var("MURMUR_STREAM_PROBE_BACKEND").unwrap_or("parakeet".into());
     let mut backend: Box<dyn TranscriptionBackend> = match backend_kind.as_str() {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         "coreml" => {
             let mut backend = transcriber::CoreMlBackend::new();
             backend.load_model(transcriber::COREML_MODEL_NAME).unwrap();
             Box::new(backend)
         }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        "coreml" => panic!("Core ML transcription requires Apple Silicon macOS"),
         "whisper" => {
             let mut backend = transcriber::WhisperBackend::new();
             backend.load_model("tiny.en").unwrap();
