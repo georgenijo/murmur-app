@@ -51,6 +51,7 @@ use super::*;
 use crate::core_history::ContinuationGuard;
 use crate::dictation_executor::adapter::{raw_core_divergences, start_forgive_planted_divergences};
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{fn_spans, lines_with, recording_source};
 use murmur_dictation_core::decision::{ContKind, ContinuationSpec};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
@@ -59,65 +60,6 @@ use std::sync::Mutex as StdMutex;
 
 /// A `(status, generation)` pair, as an entry read it of the persisted core or of live.
 type Pair = (Status, RecordingId);
-
-/// `recording.rs`, read from the source tree.
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
-/// Every free function and method of `recording.rs` (not those of its test modules), as
-/// `(name, first line, last line)`.
-fn fn_spans(source: &str) -> Vec<(String, usize, usize)> {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let mut spans = Vec::new();
-    for item in &file.items {
-        match item {
-            syn::Item::Fn(function) => spans.push((
-                function.sig.ident.to_string(),
-                function.span().start().line,
-                function.span().end().line,
-            )),
-            syn::Item::Impl(implementation) => {
-                for member in &implementation.items {
-                    if let syn::ImplItem::Fn(function) = member {
-                        spans.push((
-                            function.sig.ident.to_string(),
-                            function.span().start().line,
-                            function.span().end().line,
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    spans
-}
-
-/// The lines of `source` (1-based) that hold `needle`, inside the function `name`.
-fn lines_with(
-    source: &str,
-    spans: &[(String, usize, usize)],
-    name: &str,
-    needle: &str,
-) -> Vec<usize> {
-    let (_, first, last) = spans
-        .iter()
-        .find(|(candidate, _, _)| candidate == name)
-        .unwrap_or_else(|| panic!("`{name}` is in recording.rs"));
-    source
-        .lines()
-        .enumerate()
-        // Only the function's own lines: scanning the whole file for every function made
-        // these tests quadratic in the size of `recording.rs`.
-        .skip(first.saturating_sub(1))
-        .take((*last + 1).saturating_sub(*first))
-        .filter(|(_, line)| line.contains(needle))
-        .map(|(at, _)| at + 1)
-        .collect()
-}
 
 /// The terminal the telemetry ledger holds for `id`.
 fn terminal(world: &Arc<World>, id: u64) -> Option<(DictationTerminalOutcome, DictationErrorCode)> {
@@ -318,7 +260,7 @@ fn label(source: &str, spans: &[(String, usize, usize)], line: usize, needle: &s
 
 fn labelled(reads: Vec<probe::StartEntryRead>, needle: &str) -> Vec<(String, Pair, Pair)> {
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
     reads
         .into_iter()
         .map(|((persisted, live), (file, line))| {
@@ -326,11 +268,7 @@ fn labelled(reads: Vec<probe::StartEntryRead>, needle: &str) -> Vec<(String, Pai
                 file.ends_with("commands/recording.rs"),
                 "a start read outside recording.rs: {file}:{line}"
             );
-            (
-                label(&source, &spans, line as usize, needle),
-                persisted,
-                live,
-            )
+            (label(source, spans, line as usize, needle), persisted, live)
         })
         .collect()
 }
@@ -900,11 +838,11 @@ fn is_start_site(
 /// not applied) are not start's and not counted.
 fn start_projection_sites() -> Vec<String> {
     let source = recording_source();
-    let spans = fn_spans(&source);
-    let capture = capture_check_lines(&source);
+    let spans = fn_spans();
+    let capture = capture_check_lines(source);
     probe::take_projection_sites()
         .into_iter()
-        .filter(|(file, line)| is_start_site(&spans, &capture, file, *line as usize))
+        .filter(|(file, line)| is_start_site(spans, &capture, file, *line as usize))
         .map(|(file, line)| format!("{file}:{line}"))
         .collect()
 }
@@ -919,19 +857,19 @@ fn names(reads: &[(String, Pair, Pair)]) -> Vec<&str> {
 fn no_start_entry_or_query_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
 
     // By source: no function of `recording.rs` that is start's scope (see `OTHER_FAMILIES`: the
     // shell, its helpers, its entries; the import's capture check) names the `project()` entry,
     // and the persisted entries are where the table above says. (That no production code
     // projects anywhere is the #1154 cleanup's check, not this cutover's.)
-    let capture = capture_check_lines(&source);
-    for (function, first, last) in &spans {
+    let capture = capture_check_lines(source);
+    for (function, first, last) in spans {
         if OTHER_FAMILIES.contains(&function.as_str()) {
             continue;
         }
         for needle in ["project_lifecycle_view", "DictationCore::project"] {
-            let hits: Vec<usize> = lines_with(&source, &spans, function, needle)
+            let hits: Vec<usize> = lines_with(source, spans, function, needle)
                 .into_iter()
                 .filter(|line| function != "process_audio_inner" || capture.contains(line))
                 .collect();
@@ -951,12 +889,12 @@ fn no_start_entry_or_query_projects() {
         ("owns_delivery", 1, 0),
     ] {
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::start_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::start_view(").len(),
             views,
             "`{function}` reads the persisted core once per D entry"
         );
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::start_query_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::start_query_view(").len(),
             queries,
             "`{function}` reads the persisted core once per query"
         );

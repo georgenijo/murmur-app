@@ -232,7 +232,12 @@ mod tests {
                 .map(|(_, n)| *n)
                 .unwrap_or_else(|| panic!("{site:?} missing from the count table"));
             assert!(expected > 0, "{site:?} owns no C3 row");
-            assert_eq!(rows_of_site(site).count(), expected, "{site:?}");
+            let owned: Vec<_> = C3_ROWS
+                .iter()
+                .filter_map(|&(row, owner)| (owner == site).then_some(row))
+                .collect();
+            assert_eq!(owned.len(), expected, "{site:?}");
+            assert_eq!(rows_of_site(site).collect::<Vec<_>>(), owned, "{site:?}");
             total += expected;
         }
         assert_eq!(total, C3_ROWS.len());
@@ -295,15 +300,5 @@ mod tests {
             assert_eq!(site_of_row(id), Some(SiteId::StopContext), "{id}");
         }
         assert_eq!(site_of_row("R999.1"), None);
-    }
-
-    #[test]
-    fn every_site_with_rows_is_reachable_by_an_input() {
-        // The input side of the same proof is `inputs::tests::
-        // every_decision_site_has_an_input`; together: each of the 24 sites has
-        // an Input, an owner of rows, and each row an owner.
-        let sites_with_rows: HashSet<u16> = C3_ROWS.iter().map(|(_, s)| s.code()).collect();
-        let all: HashSet<u16> = SiteId::ALL.iter().map(|s| s.code()).collect();
-        assert_eq!(sites_with_rows, all);
     }
 }

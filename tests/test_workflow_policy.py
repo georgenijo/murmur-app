@@ -5,11 +5,13 @@ import unittest
 from unittest.mock import patch
 
 from scripts.validate_workflow_policy import (
+    job_block,
     named_step_block,
     release_tag_for_versions,
     should_auto_promote,
     tag_action,
     validate_ci,
+    validate_dependency_audit,
     validate_dev_signing_isolation,
     validate_frontend_cache,
     validate_merge_train,
@@ -207,25 +209,21 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                     validate_ci(mutated)
 
     def test_ci_runs_reference_doc_drift_check(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for marker in (
-            "            validate_reference_docs \\\n",
-            "          python3 -m pytest tests -q -n auto --dist worksteal\n",
-        ):
-            with self.subTest(marker=marker.strip()):
-                mutated = workflow.replace(marker, "", 1)
-                self.assertNotEqual(workflow, mutated)
-                with self.assertRaises(AssertionError):
-                    validate_ci(mutated)
+        from scripts.run_policy import VALIDATORS, select_checks
+
+        self.assertIn("validate_reference_docs", VALIDATORS)
+        for path in ("docs/reference/commands.md", "app/src-tauri/src/lib.rs"):
+            with self.subTest(path=path):
+                validators, tests = select_checks([path])
+                self.assertIn("validate_reference_docs", validators)
+                self.assertIn("reference_docs", tests)
 
     def test_ci_runs_dev_signing_tests(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        # The dev-signing tests run as part of `pytest tests`: the file must stay in tests/.
+        from scripts.run_policy import select_checks
+
         self.assertTrue((ROOT / "tests/test_dev_signing.py").is_file())
-        mutated = workflow.replace("          python3 -m pytest tests -q -n auto --dist worksteal\n", "", 1)
-        self.assertNotEqual(workflow, mutated)
-        with self.assertRaises(AssertionError):
-            validate_ci(mutated)
+        _, tests = select_checks(["app/src-tauri/tauri.conf.json"])
+        self.assertIn("dev_signing", tests)
 
     def test_workflows_never_use_dev_signing(self) -> None:
         workflows = {
@@ -244,40 +242,41 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                     with self.assertRaises(AssertionError):
                         validate_dev_signing_isolation(mutated)
 
-    def test_ci_installs_pinned_python_test_dependencies(self) -> None:
+    def test_ci_installs_and_caches_pinned_python_test_dependencies(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         for marker in (
-            "          python3 -m pip install -r requirements-test.txt\n",
+            'install --target "$RUNNER_TEMP/policy-python" -r requirements-test.txt',
+            "hashFiles('requirements-test.txt')",
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
         ):
-            with self.subTest(marker=marker.strip()):
+            with self.subTest(marker=marker):
                 mutated = workflow.replace(marker, "", 1)
                 self.assertNotEqual(workflow, mutated)
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
 
-    def test_ci_runs_every_python_test_in_parallel_through_pytest(self) -> None:
+    def test_ci_requires_the_policy_runner_to_succeed(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for marker in (
-            "          python3 -m pytest tests -q -n auto --dist worksteal\n",
-            "            | xargs -P 6 -I{} python3 scripts/{}.py\n",
-            "            check_shadow_sites \\\n",
-            "            validate_markdown_links \\\n",
-        ):
-            with self.subTest(marker=marker.strip()):
-                mutated = workflow.replace(marker, "", 1)
+        command = "        run: python3 scripts/run_policy.py\n"
+        for replacement in ("", command.rstrip() + " || true\n",
+                            command + "        if: false\n",
+                            command + "        continue-on-error: true\n"):
+            with self.subTest(replacement=replacement):
+                mutated = workflow.replace(command, replacement, 1)
                 self.assertNotEqual(workflow, mutated)
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
-        # A hand-kept file list is how a new test file gets dropped from CI.
-        with self.assertRaises(AssertionError):
-            validate_ci(
-                workflow.replace(
-                    "          python3 -m pytest tests -q -n auto --dist worksteal\n",
-                    "          python3 -m pytest tests -q -n auto --dist worksteal\n"
-                    "          python3 -m unittest tests/test_workflow_policy.py\n",
-                    1,
-                )
-            )
+
+    def test_ci_requires_policy_on_every_event(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for old, new in (
+            ("  policy:\n", "  policy:\n    if: github.event_name == 'pull_request'\n"),
+            ('require_selected "true"', 'require_selected "false"'),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_ci(workflow.replace(old, new, 1))
 
     def test_the_parallel_runner_is_a_pinned_test_dependency(self) -> None:
         pins = {
@@ -382,6 +381,23 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
 
+    def test_macos_prepares_network_dependencies_only_on_a_cache_miss(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        prefix, native_and_rest = workflow.split("  rust-macos:\n", 1)
+        native, rest = native_and_rest.split("  rust-linux:\n", 1)
+        for original, replacement in (
+            ("add-rust-environment-hash-key: false", "add-rust-environment-hash-key: true"),
+            ("save-if: ${{ github.ref == 'refs/heads/main' }}", 'save-if: "true"'),
+            ("steps.rust-cache.outputs.cache-hit != 'true'", "always()"),
+            ('> "$index/config.json"', '> "$index/index-config.json"'),
+            ("CARGO_NET_OFFLINE=true", "CARGO_NET_OFFLINE=false"),
+            ("GIT_ALLOW_PROTOCOL=file", "GIT_ALLOW_PROTOCOL=https"),
+            ("SHERPA_ONNX_LIB_DIR", "SHERPA_ONNX_ARCHIVE_DIR"),
+        ):
+            with self.subTest(original=original), self.assertRaises(AssertionError):
+                self.assertIn(original, native)
+                validate_ci(prefix + "  rust-macos:\n" + native.replace(original, replacement, 1) + "  rust-linux:\n" + rest)
+
     def test_ci_builds_lints_and_tests_the_dictation_shadow_feature(self) -> None:
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -452,7 +468,8 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 validate_ci(workflow.replace(old, "always()", 1))
 
     def test_dependency_audits_are_present_and_advisory(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        validate_dependency_audit(workflow)
         for old in (
             "          cargo audit\n",
             "          npm audit --audit-level=high\n",
@@ -462,31 +479,27 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 mutated = workflow.replace(old, "", 1)
                 self.assertNotEqual(workflow, mutated)
                 with self.assertRaises(AssertionError):
-                    validate_ci(mutated)
+                    validate_dependency_audit(mutated)
 
-    def test_dependency_audit_skips_release_bump_pushes(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        guard = (
-            "  dependency-audit:\n"
-            "    if: \"${{ github.event_name != 'push' || "
-            "!startsWith(github.event.head_commit.message, "
-            "'chore: bump version') }}\"\n"
-        )
-        mutated = workflow.replace(guard, "  dependency-audit:\n", 1)
-        self.assertNotEqual(workflow, mutated)
-        with self.assertRaises(AssertionError):
-            validate_ci(mutated)
+    def test_dependency_audit_requires_lockfile_filters_and_weekly_schedule(self) -> None:
+        workflow = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        for line in (
+            "      - '**/Cargo.lock'\n",
+            "      - '**/package-lock.json'\n",
+            "      - '**/.cargo/audit.toml'\n",
+            "    - cron: '23 9 * * 1'\n",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_dependency_audit(workflow.replace(line, "", 1))
 
     def test_ci_step_policy_is_independent_of_job_order(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        dependency_start = workflow.index("  dependency-audit:\n")
-        dependency_end = workflow.index("  ci-pass:\n")
-        dependency_block = workflow[dependency_start:dependency_end]
-        reordered = workflow[:dependency_start] + workflow[dependency_end:]
-        reordered = reordered.replace(
-            "  rust-macos:\n", dependency_block + "  rust-macos:\n", 1
+        policy = "  policy:\n" + job_block(workflow, "policy")
+        reordered = workflow.replace(policy, "", 1).replace(
+            "  changes:\n", policy + "  changes:\n", 1
         )
-
         validate_ci(reordered)
 
     def test_ci_runs_capture_worker_unit_tests(self) -> None:
@@ -759,13 +772,13 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             validate_ci(mutated)
 
     def test_cargo_audit_installs_pinned_prebuilt(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
         mutated = workflow.replace(
             "          tool: cargo-audit@0.22.2\n", "          tool: cargo-audit\n", 1
         )
         self.assertNotEqual(workflow, mutated)
         with self.assertRaises(AssertionError):
-            validate_ci(mutated)
+            validate_dependency_audit(mutated)
 
     def test_the_evaluation_example_is_built_before_it_runs_and_not_with_the_tests(self) -> None:
 

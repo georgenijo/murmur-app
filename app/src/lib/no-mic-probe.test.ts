@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Issue #177 regression guard.
 //
@@ -13,25 +16,34 @@ import { describe, it, expect } from 'vitest';
 // (AVCaptureDevice authorization status — never opens the device). The WebView must
 // never call getUserMedia. This test fails the build if it is reintroduced anywhere.
 
-// Load every frontend source file as raw text via Vite's glob (no node:fs — this is
-// a browser/Vite project without node types).
-const sources = import.meta.glob('../**/*.{ts,tsx}', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>;
+const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+function collectSources(dir: string): [string, string][] {
+  const entries: [string, string][] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      entries.push(...collectSources(full));
+    } else if (/\.(?:ts|tsx)$/.test(name)) {
+      entries.push([relative(srcRoot, full), readFileSync(full, 'utf8')]);
+    }
+  }
+  return entries;
+}
+
+const sources = collectSources(srcRoot);
 
 const CALL_RE = /getUserMedia\s*\(/;
 
 describe('webview must never open the microphone (issue #177)', () => {
   it('actually scans the source tree (guard against a vacuous pass)', () => {
-    // If the glob ever resolves to nothing, the getUserMedia check below would
+    // If the scan ever resolves to nothing, the getUserMedia check below would
     // pass for the wrong reason. Fail loudly instead.
-    expect(Object.keys(sources).length).toBeGreaterThan(10);
+    expect(sources.length).toBeGreaterThan(10);
   });
 
   it('no source file calls getUserMedia', () => {
-    const offenders = Object.entries(sources)
+    const offenders = sources
       .filter(([path]) => !/\.test\.(ts|tsx)$/.test(path))
       .filter(([, src]) => CALL_RE.test(src))
       .map(([path]) => path);

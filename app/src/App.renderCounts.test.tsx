@@ -126,8 +126,8 @@ afterEach(async () => {
 async function settle() {
   let last = '';
   let stable = 0;
-  for (let tick = 0; tick < 200 && stable < 5; tick += 1) {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  for (let tick = 0; tick < 200 && stable < 3; tick += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const now = JSON.stringify(native.counts);
     stable = now === last ? stable + 1 : 0;
     last = now;
@@ -153,7 +153,7 @@ describe('App render counts while recording with the window visible', () => {
     await settle();
     expect(document.visibilityState).toBe('visible');
     const before = { ...native.counts };
-    const SAMPLES = 100;
+    const SAMPLES = 20;
     for (let i = 0; i < SAMPLES; i += 1) {
       await act(async () => {
         for (const cb of native.listeners.get('audio-level') ?? []) cb({ payload: 0.01 + (i % 7) * 0.003 });

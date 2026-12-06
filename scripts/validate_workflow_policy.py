@@ -8,6 +8,7 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+DEPENDENCY_AUDIT_WORKFLOW = ROOT / ".github/workflows/dependency-audit.yml"
 MERGE_TRAIN_WORKFLOW = ROOT / ".github/workflows/merge-train.yml"
 FRONTEND_CACHE_WORKFLOW = ROOT / ".github/workflows/frontend-cache.yml"
 FRONTEND_SETUP_ACTION = ROOT / ".github/actions/setup-frontend/action.yml"
@@ -19,10 +20,6 @@ OTA_CANARY_WORKFLOW = ROOT / ".github/workflows/ota-canary.yml"
 CARGO_TOML = ROOT / "app/src-tauri/Cargo.toml"
 NEXTEST_CONFIG = ROOT / "app/src-tauri/.config/nextest.toml"
 
-CI_GUARD = (
-    '"${{ github.event_name != \'push\' || '
-    "!startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
-)
 RELEASE_BUILD_GUARD = (
     '"${{ github.event_name == \'workflow_dispatch\' || '
     "startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
@@ -36,7 +33,7 @@ CI_JOB_CONDITIONS = {
     "rust-linux": "needs.changes.outputs.linux == 'true'",
 }
 CI_SELECTED_EXPRESSIONS = {
-    "policy": "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: bump version')",
+    "policy": None,
     **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
     "rust-macos": "needs.changes.outputs.native",
     "rust-linux": "needs.changes.outputs.linux",
@@ -264,12 +261,6 @@ def validate_sherpa_refresh(job: str, build_marker: str) -> None:
     assert restore < job.index(guard) < job.index(build_marker)
 
 
-def should_run_dependency_audit(event_name: str, head_commit_message: Optional[str]) -> bool:
-    return event_name != "push" or not (head_commit_message or "").startswith(
-        "chore: bump version"
-    )
-
-
 def should_run_release_build(
     event_name: str, head_commit_message: Optional[str]
 ) -> bool:
@@ -460,12 +451,47 @@ def validate_linux_ci(job: str) -> None:
 
 def validate_native_ci(job: str) -> None:
     assert scalar(job, "runs-on") == "macos-latest"
-    assert "components: clippy" in named_step_block(job, "Install Rust", 6)
     assert not re.search(r"^    strategy:", job, re.MULTILINE), "one macOS runner per selected tree"
+    assert re.search(r'^      CI_RUST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
+    assert re.search(r'^      CI_NEXTEST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
     assert "configure_ci_rust_library.py" in named_step_block(job, "Configure test-only Rust library", 6)
     assert job.index("name: Configure test-only Rust library") < job.index("name: Cache Rust dependencies")
-    cache = named_step_block(job, "Cache Rust dependencies", 6)
-    assert "save-if: ${{ github.ref == 'refs/heads/main' }}" in cache
+    validate_exact_step(job, "Read native dependency versions", {
+        "id": "native-deps",
+        "run": "python3 scripts/ci_macos_inputs.py key",
+    })
+    cache = step_fields(named_step_block(job, "Cache Rust dependencies", 6), 6)
+    assert cache["id"] == "rust-cache" and cache["uses"] == "swatinem/rust-cache@v2"
+    for setting in (
+        "add-rust-environment-hash-key: false",
+        "key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}",
+        "save-if: ${{ github.ref == 'refs/heads/main' }}",
+        ".ci-macos",
+    ):
+        assert setting in cache["with"], setting
+    cache_miss = "steps.rust-cache.outputs.cache-hit != 'true'"
+    for name in ("Install Rust", "Install cargo-nextest", "Fetch native build inputs"):
+        step = step_fields(named_step_block(job, name, 6), 6)
+        assert step["if"] == cache_miss, f"{name} must run only on a cache miss"
+        assert 0 < int(step["timeout-minutes"]) < 10
+    assert 'rustup toolchain install "$CI_RUST_VERSION" --profile minimal --component clippy' in job
+    nextest_install = named_step_block(job, "Install cargo-nextest", 6)
+    assert "uses: taiki-e/install-action@v2" in nextest_install
+    assert "tool: cargo-nextest@${{ env.CI_NEXTEST_VERSION }}" in nextest_install
+    assert "run: python3 scripts/ci_macos_inputs.py prepare" in named_step_block(job, "Fetch native build inputs", 6)
+    setup = step_fields(named_step_block(job, "Set up offline native build", 6), 6)
+    assert set(setup) == {"run"}, "offline setup must apply on both cache paths"
+    assert 'test -d "$index/.cache"' in setup["run"]
+    assert "https://static.crates.io/crates" in setup["run"] and '> "$index/config.json"' in setup["run"]
+    assert "CARGO_NET_OFFLINE=true" in setup["run"]
+    assert "GIT_ALLOW_PROTOCOL=file" in setup["run"]
+    assert ".ci-macos/sherpa.tar.bz2" in setup["run"]
+    assert "SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/.ci-sherpa-onnx/lib" in job
+    assert "MESON_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.ci-macos/meson-packages" in job
+    assert "brew " not in job and "cargo clean -p sherpa-onnx-sys" not in job
+    assert job.index("name: Cache Rust dependencies") < job.index("name: Fetch native build inputs")
+    assert job.index("name: Fetch native build inputs") < job.index("name: Set up offline native build")
+    assert job.index("name: Set up offline native build") < job.index("name: Build capture isolation helpers")
     capture = step_fields(named_step_block(job, "Build capture isolation helpers", 6), 6)
     assert set(capture) == {"run"}, "always build native helpers on a selected tree"
     for command in (
@@ -501,13 +527,62 @@ def validate_native_ci(job: str) -> None:
     assert "cargo fmt" not in job and "MURMUR_GOLDEN_REPEAT" not in job
 
 
-def validate_ci(ci: str) -> int:
+def validate_policy_job(policy: str) -> None:
+    assert not re.search(r"^    if:", policy, re.MULTILINE), "policy must run on every CI event"
+    assert "needs:" not in policy, "policy must start without waiting"
+    assert "continue-on-error:" not in policy, "policy failures must reach ci-pass"
+    validate_exact_step(
+        policy,
+        "Run repository policy checks",
+        {
+            "env": (
+                "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }} "
+                "PYTHONPATH: ${{ runner.temp }}/policy-python"
+            ),
+            "run": "python3 scripts/run_policy.py",
+        },
+    )
+    install = named_step_block(policy, "Install pinned Python test dependencies", 6)
+    assert "install --target \"$RUNNER_TEMP/policy-python\" -r requirements-test.txt" in install
+    restore = named_step_block(policy, "Restore Python test dependencies", 6)
+    assert "hashFiles('requirements-test.txt')" in restore
+    save = named_step_block(policy, "Save Python test dependencies on main", 6)
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in save
+
+
+def validate_dependency_audit(workflow: str) -> None:
+    paths = (
+        "    paths:\n"
+        "      - '**/Cargo.lock'\n"
+        "      - '**/package-lock.json'\n"
+        "      - '**/.cargo/audit.toml'\n"
+        "      - '**/.npmrc'\n"
+        "      - '.github/workflows/dependency-audit.yml'\n"
+    )
+    assert f"\non:\n  pull_request:\n{paths}  push:\n    branches: [main]\n{paths}" in workflow
+    assert re.search(r"^  schedule:\n    - cron: '[0-9]+ [0-9]+ \* \* [0-6]'$", workflow, re.M)
+    dependency_audit = job_block(workflow, "dependency-audit")
+    rust_audit = named_step_block(
+        dependency_audit, "Audit Rust dependencies (advisory)", 6
+    )
+    assert "continue-on-error: true" in rust_audit
+    assert "cargo audit" in rust_audit
+    audit_install = named_step_block(dependency_audit, "Install cargo-audit", 6)
+    assert "uses: taiki-e/install-action@v2" in audit_install
+    assert "tool: cargo-audit@0.22.2" in audit_install
+    npm_audit = named_step_block(
+        dependency_audit, "Audit npm dependencies (advisory)", 6
+    )
+    assert "continue-on-error: true" in npm_audit
+    assert "npm audit --audit-level=high" in npm_audit
+
+
+def validate_ci(ci: str) -> None:
     assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
     changes = job_block(ci, "changes")
-    policy = job_block(ci, "policy")
+    validate_policy_job(job_block(ci, "policy"))
     rust_macos = job_block(ci, "rust-macos")
     rust_linux = job_block(ci, "rust-linux")
-    dependency_audit = job_block(ci, "dependency-audit")
     ci_pass = job_block(ci, "ci-pass")
     assert not re.search(r"^    if:", changes, re.MULTILINE), "main pushes must check native code and warm Rust caches"
     verified = named_step_block(changes, "Check whether this tree already passed on its PR", 6)
@@ -528,22 +603,20 @@ def validate_ci(ci: str) -> int:
     assert not re.search(r"^  rust-lint:", ci, re.MULTILINE), "macOS lint belongs in the single native job"
     for suite in CI_RUST_SUITES:
         assert f'"{suite}"' in CI_CHANGES_OUTPUTS["rust_suites"], suite
-    assert scalar(policy, "if") == CI_GUARD
-    assert "needs:" not in policy, "policy must start without waiting"
     for job in CI_BUILD_JOBS:
         assert scalar(job_block(ci, job), "needs") == "changes"
         assert scalar(job_block(ci, job), "if") == CI_JOB_CONDITIONS[job], (
             f"{job} must run when its change filters select it"
         )
     validate_frontend_jobs(ci)
-    assert scalar(dependency_audit, "if") == CI_GUARD
     assert scalar(ci_pass, "needs") == f"[changes, policy, {', '.join(CI_BUILD_JOBS)}]"
     assert scalar(ci_pass, "if") == "always()"
     ci_pass_step = named_step_block(ci_pass, "Check CI result", 6)
     assert CI_REQUIRED_RESULTS in ci_pass_step, "only unselected jobs may be skipped"
     for job, condition in CI_SELECTED_EXPRESSIONS.items():
+        selected = f'${{{{ {condition} }}}}' if condition else 'true'
         assert (
-            f'          require_selected "${{{{ {condition} }}}}" "${{{{ needs.{job}.result }}}}" {job}\n'
+            f'          require_selected "{selected}" "${{{{ needs.{job}.result }}}}" {job}\n'
             in ci_pass_step
         ), f"ci-pass must check {job} against its selector"
     # The filter step and what it selects, pinned exactly (a glob that matches nothing, or an
@@ -583,55 +656,14 @@ def validate_ci(ci: str) -> int:
         for line in outputs.group("body").splitlines()
     )
     assert declared == CI_CHANGES_OUTPUTS, f"the changes outputs are not the pinned expressions: {declared}"
-    validation = named_step_block(policy, "Validate workflow policy", 6)
-    for marker in (
-        "python3 -m pip install -r requirements-test.txt",
-        "| xargs -P 6 -I{} python3 scripts/{}.py",
-        "            validate_workflow_policy \\\n",
-        "            validate_capture_boundary \\\n",
-        "            validate_reference_docs \\\n",
-        "            validate_markdown_links \\\n",
-        "            check_hunt_sites \\\n",
-        "            check_shadow_sites \\\n",
-        # Every test under tests/ runs, in parallel; a hand-kept list of test files could
-        # silently drop a new one.
-        "python3 -m pytest tests -q -n auto --dist worksteal\n",
-    ):
-        assert marker in validation, marker
-    assert "python3 -m unittest" not in validation, "the Python tests run through pytest"
-    for job in (rust_macos, rust_linux):
-        assert "continue-on-error" not in job, "Rust build or test failures must fail CI"
-        assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(job, "Install Rust", 6)
-        nextest_install = named_step_block(job, "Install cargo-nextest", 6)
-        assert "uses: taiki-e/install-action@v2" in nextest_install
-        assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
+    assert all("continue-on-error" not in job for job in (rust_macos, rust_linux)), "Rust failures must fail CI"
+    assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(rust_linux, "Install Rust", 6)
+    nextest_install = named_step_block(rust_linux, "Install cargo-nextest", 6)
+    assert "uses: taiki-e/install-action@v2" in nextest_install
+    assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
     assert "internal-benchmark,dictation-shadow" not in ci and "dictation-shadow,internal-benchmark" not in ci
     ci_commands = "\n".join(line for line in ci.splitlines() if not line.lstrip().startswith("#"))
     assert "--config-file" not in ci_commands, "a nextest --config-file replaces the per-test timeout"
-    rust_audit = named_step_block(
-        dependency_audit, "Audit Rust dependencies (advisory)", 6
-    )
-    assert "continue-on-error: true" in rust_audit
-    assert "cargo audit" in rust_audit
-    audit_install = named_step_block(dependency_audit, "Install cargo-audit", 6)
-    assert "uses: taiki-e/install-action@v2" in audit_install
-    assert "tool: cargo-audit@0.22.2" in audit_install
-    npm_audit = named_step_block(
-        dependency_audit, "Audit npm dependencies (advisory)", 6
-    )
-    assert "continue-on-error: true" in npm_audit
-    assert "npm audit --audit-level=high" in npm_audit
-    cases = (
-        ("push", "chore: bump version to 0.17.0", False),
-        ("push", "chore: bump version", False),
-        ("push", "feat: add a normal feature", True),
-        ("pull_request", "chore: bump version to 0.17.0", True),
-        ("pull_request", None, True),
-        ("workflow_dispatch", None, True),
-    )
-    for event_name, message, expected in cases:
-        assert should_run_dependency_audit(event_name, message) is expected
-    return len(cases)
 
 
 def validate_merge_train(workflow: str) -> None:
@@ -1028,7 +1060,8 @@ def main() -> None:
     release = RELEASE_WORKFLOW.read_text()
     cargo_toml = CARGO_TOML.read_text()
 
-    ci_cases = validate_ci(ci)
+    validate_ci(ci)
+    validate_dependency_audit(DEPENDENCY_AUDIT_WORKFLOW.read_text())
     validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
     validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
@@ -1047,7 +1080,7 @@ def main() -> None:
 
     print(
         "workflow policy validation passed "
-        f"({ci_cases} CI cases; {release_build_cases} release-build cases; "
+        f"({release_build_cases} release-build cases; "
         f"{rehearsal_jobs} secretless rehearsal jobs; "
         f"{publication_steps} publication gates; trusted cache ownership intact)"
     )

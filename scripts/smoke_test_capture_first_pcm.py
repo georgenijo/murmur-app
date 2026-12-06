@@ -35,6 +35,16 @@ CLEANUP_SECONDS = 1.0
 
 
 def live_group_members(group_id: int, timeout: float) -> bool:
+    # After reaping a worker with no children, its group is already gone. A
+    # signal-zero check avoids launching ps for that common case.
+    try:
+        os.killpg(group_id, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    # Signal zero also finds zombies. Inspect the states of any remaining
+    # group members before deciding whether teardown is still in progress.
     try:
         result = subprocess.run(
             ["/bin/ps", "-axo", "pgid=,stat="], capture_output=True, check=True,
@@ -62,11 +72,13 @@ def terminate_group(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=CLEANUP_SECONDS)
     except subprocess.TimeoutExpired as error:
         raise SmokeError("owned worker did not exit after hard kill") from error
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise SmokeError("owned worker cleanup exceeded its deadline")
-    if live_group_members(process.pid, remaining):
-        raise SmokeError("owned worker group still has running members")
+    # Reaping the leader does not wait for the other signaled processes.
+    # Observe group teardown within the original cleanup deadline.
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not live_group_members(process.pid, remaining):
+            return
+        time.sleep(min(max(0, deadline - time.monotonic()), 0.005))
+    raise SmokeError("owned worker cleanup exceeded its deadline")
 
 
 def wait_for_exit(process: subprocess.Popen[bytes], deadline: float) -> None:

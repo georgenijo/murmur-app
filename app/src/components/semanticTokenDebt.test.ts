@@ -38,6 +38,46 @@ function sourceName(path: string): string {
   return relative("./src", path);
 }
 
+const sourceTextCache = new Map<string, string>();
+function readSource(path: string): string {
+  let cached = sourceTextCache.get(path);
+  if (cached === undefined) {
+    cached = readFileSync(path, "utf8");
+    sourceTextCache.set(path, cached);
+  }
+  return cached;
+}
+
+const astCache = new Map<string, { sourceFile: ts.SourceFile; bindings: Map<string, string> }>();
+function parseSourceWithBindings(path: string, name: string) {
+  let cached = astCache.get(path);
+  if (!cached) {
+    const sourceFile = ts.createSourceFile(
+      name,
+      readSource(path),
+      ts.ScriptTarget.Latest,
+      true,
+      name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    const bindings = new Map<string, string>();
+    const collectBindings = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        ts.isStringLiteralLike(node.initializer)
+      ) {
+        bindings.set(node.name.text, node.initializer.text);
+      }
+      ts.forEachChild(node, collectBindings);
+    };
+    collectBindings(sourceFile);
+    cached = { sourceFile, bindings };
+    astCache.set(path, cached);
+  }
+  return cached;
+}
+
 describe("semantic theme token debt gate", () => {
   it("keeps palette utilities out of themed production UI", () => {
     const paletteUtility =
@@ -51,7 +91,7 @@ describe("semantic theme token debt gate", () => {
         alwaysDarkPrefixes.some((prefix) => name.startsWith(prefix))
       )
         continue;
-      const matches = readFileSync(path, "utf8").match(paletteUtility) ?? [];
+      const matches = readSource(path).match(paletteUtility) ?? [];
       for (const match of matches) findings.push(`${name}: ${match}`);
     }
 
@@ -63,7 +103,7 @@ describe("semantic theme token debt gate", () => {
     const usedScrimAllowances = new Set<string>();
     for (const path of sources) {
       const name = sourceName(path);
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       const isGlass =
         alwaysDarkFiles.has(name) ||
         alwaysDarkPrefixes.some((prefix) => name.startsWith(prefix));
@@ -118,7 +158,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const literal of source.matchAll(/(["'])([^"'`\n]*)\1/g)) {
         const tokens = literal[2].split(/\s+/).filter((token) =>
           colorUtility.test(token),
@@ -153,7 +193,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const literal of source.matchAll(/(["'])([^"'`\n]*)\1/g)) {
         const tokens = literal[2].split(/\s+/);
         if (tokens.includes("bg-error") && tokens.includes("text-on-primary")) {
@@ -177,7 +217,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const match of source.match(translucentStatusText) ?? []) {
         findings.push(`${name}: translucent status foreground ${match}`);
       }
@@ -214,7 +254,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const literal of source.matchAll(/(["'])([^"'`\n]*)\1/g)) {
         const tokens = literal[2].split(/\s+/);
         if (
@@ -235,26 +275,11 @@ describe("semantic theme token debt gate", () => {
         }
       });
 
-      const sourceFile = ts.createSourceFile(
-        name,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
-      const bindings = new Map<string, string>();
-      const collectBindings = (node: ts.Node) => {
-        if (
-          ts.isVariableDeclaration(node) &&
-          ts.isIdentifier(node.name) &&
-          node.initializer &&
-          ts.isStringLiteralLike(node.initializer)
-        ) {
-          bindings.set(node.name.text, node.initializer.text);
-        }
-        ts.forEachChild(node, collectBindings);
-      };
-      collectBindings(sourceFile);
+      if (!name.endsWith(".tsx") || !/bg-primary\/(?:5|10|15)/.test(source)) {
+        continue;
+      }
+
+      const { sourceFile, bindings } = parseSourceWithBindings(path, name);
 
       const classFragments = (node: ts.Node | undefined): string[] => {
         if (!node) return [];
@@ -365,7 +390,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const match of source.matchAll(switchBlock)) {
         const block = match[0];
         if (
@@ -423,28 +448,11 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
-      const sourceFile = ts.createSourceFile(
-        name,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
-      const bindings = new Map<string, string>();
-
-      const collectBindings = (node: ts.Node) => {
-        if (
-          ts.isVariableDeclaration(node) &&
-          ts.isIdentifier(node.name) &&
-          node.initializer &&
-          ts.isStringLiteralLike(node.initializer)
-        ) {
-          bindings.set(node.name.text, node.initializer.text);
-        }
-        ts.forEachChild(node, collectBindings);
-      };
-      collectBindings(sourceFile);
+      const source = readSource(path);
+      if (!name.endsWith(".tsx") || !translucentSemanticBoundary.test(source)) {
+        continue;
+      }
+      const { sourceFile, bindings } = parseSourceWithBindings(path, name);
 
       const inspect = (node: ts.Node) => {
         if (
@@ -506,7 +514,7 @@ describe("semantic theme token debt gate", () => {
       ) {
         continue;
       }
-      const source = readFileSync(path, "utf8");
+      const source = readSource(path);
       for (const match of source.match(meaningfulOutline) ?? []) {
         findings.push(`${name}: meaningful state uses ${match}`);
       }

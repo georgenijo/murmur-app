@@ -117,39 +117,42 @@ jobs:
           done
 
   policy:
-    if: "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: bump version') }}"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
-          # The shadow's insertion-only check needs the merge base with the PR's base.
-          fetch-depth: 0
+          # The PR merge commit and its base are enough for the policy diff.
+          fetch-depth: 2
 
-      - uses: actions/setup-python@v5
+      - name: Restore Python test dependencies
+        id: policy-cache
+        uses: actions/cache/restore@v4
+        timeout-minutes: 2
         with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: requirements-test.txt
+          path: ${{ runner.temp }}/policy-python
+          key: policy-ubuntu24.04-${{ runner.arch }}-py312-${{ hashFiles('requirements-test.txt') }}
 
-      - name: Shadow capture only inserts into the live path
-        if: github.event_name == 'pull_request'
-        run: python3 scripts/check_shadow_diff.py --base "origin/${{ github.base_ref }}"
-
-      - name: Validate workflow policy
+      - name: Install pinned Python test dependencies
+        if: steps.policy-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 2
         run: |
-          python3 -m pip install -r requirements-test.txt
-          # The six repository checks are independent: run them side by side.
-          printf '%s\n' \
-            validate_workflow_policy \
-            validate_capture_boundary \
-            validate_reference_docs \
-            validate_markdown_links \
-            check_hunt_sites \
-            check_shadow_sites \
-            | xargs -P 6 -I{} python3 scripts/{}.py
-          # Every Python test under tests/ (unittest-style and pytest), one test per
-          # worker slot. The tests use ephemeral ports and their own temp dirs.
-          python3 -m pytest tests -q -n auto --dist worksteal
+          python3 -m pip --disable-pip-version-check --timeout 15 --retries 0 \
+            install --target "$RUNNER_TEMP/policy-python" -r requirements-test.txt
+
+      - name: Run repository policy checks
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PYTHONPATH: ${{ runner.temp }}/policy-python
+        run: python3 scripts/run_policy.py
+
+      - name: Save Python test dependencies on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.policy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        timeout-minutes: 2
+        with:
+          path: ${{ runner.temp }}/policy-python
+          key: ${{ steps.policy-cache.outputs.cache-primary-key }}
 
   unit-tests:
     needs: changes
@@ -251,41 +254,86 @@ jobs:
       CMAKE_CXX_FLAGS: "-march=armv8.5-a -mmacosx-version-min=14.0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_HTTP_TIMEOUT: "30"
-      CARGO_NET_RETRY: "2"
+      CARGO_NET_RETRY: "0"
+      CI_RUST_VERSION: "1.96.0"
+      CI_NEXTEST_VERSION: "0.9.150"
+      MESON_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.ci-macos/meson-packages
+      PKG_CONFIG_LIBDIR: /var/empty
+      SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/.ci-sherpa-onnx/lib
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        timeout-minutes: 3
         with:
-          components: clippy
+          persist-credentials: false
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.150
-
-      - name: Install capture worker build tools
-        timeout-minutes: 5
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install meson ninja pkg-config
+      - name: Read native dependency versions
+        id: native-deps
+        run: python3 scripts/ci_macos_inputs.py key
 
       - name: Configure test-only Rust library
         run: python3 scripts/configure_ci_rust_library.py
 
       - name: Cache Rust dependencies
+        id: rust-cache
         uses: swatinem/rust-cache@v2
+        timeout-minutes: 5
         with:
           workspaces: app/src-tauri
+          add-rust-environment-hash-key: false
+          key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}
+          cache-bin: "false"
+          cache-directories: |
+            .ci-macos
+            ~/.rustup/toolchains/${{ env.CI_RUST_VERSION }}-aarch64-apple-darwin
+            ~/.install-action/bin/cargo-nextest
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Refresh sherpa-onnx native libraries
-        # The Rust cache can keep the build-script fingerprint without its native libs.
+      - name: Install Rust
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        run: rustup toolchain install "$CI_RUST_VERSION" --profile minimal --component clippy --no-self-update
+
+      - name: Select cached tool paths
         run: |
-          cd app/src-tauri
-          rm -rf target/sherpa-onnx-prebuilt
-          cargo clean -p sherpa-onnx-sys
+          echo "RUSTUP_TOOLCHAIN=$CI_RUST_VERSION" >> "$GITHUB_ENV"
+          echo "$HOME/.install-action/bin" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/.ci-macos/bin" >> "$GITHUB_PATH"
+
+      - name: Install cargo-nextest
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2
+        timeout-minutes: 3
+        with:
+          tool: cargo-nextest@${{ env.CI_NEXTEST_VERSION }}
+
+      - name: Fetch native build inputs
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: python3 scripts/ci_macos_inputs.py prepare
+
+      - name: Set up offline native build
+        run: |
+          # rust-cache prunes non-crate files from the sparse index. Cargo also
+          # needs the public crates.io configuration to read cached entries offline.
+          for index in "${CARGO_HOME:-$HOME/.cargo}"/registry/index/index.crates.io-*; do
+            test -d "$index/.cache"
+            if [ ! -f "$index/config.json" ]; then
+              printf '%s\n' '{"dl":"https://static.crates.io/crates","api":"https://crates.io"}' > "$index/config.json"
+            fi
+          done
+          for tool in ninja pkg-config meson; do
+            command -v "$tool"
+          done
+          cargo nextest --version
+          mkdir -p .ci-sherpa-onnx
+          tar -xjf .ci-macos/sherpa.tar.bz2 --strip-components=1 -C .ci-sherpa-onnx
+          {
+            echo 'CARGO_NET_OFFLINE=true'
+            echo 'GIT_ALLOW_PROTOCOL=file'
+            echo 'GIT_CONFIG_COUNT=1'
+            echo "GIT_CONFIG_KEY_0=url.file://$GITHUB_WORKSPACE/.ci-macos/FluidAudio.git.insteadOf"
+            echo 'GIT_CONFIG_VALUE_0=https://github.com/FluidInference/FluidAudio.git'
+          } >> "$GITHUB_ENV"
 
       - name: Build capture isolation helpers
         # PR CI compiles the Swift agent with warnings as errors and builds the
@@ -522,34 +570,6 @@ jobs:
         if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'
         run: cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
 
-  dependency-audit:
-    if: "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: bump version') }}"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
-
-      - name: Install cargo-audit
-        # Prebuilt binary; compiling it from source cost ~2-3 minutes per run.
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit@0.22.2
-
-      - name: Audit Rust dependencies (advisory)
-        continue-on-error: true
-        run: |
-          cd app/src-tauri
-          cargo audit
-
-      - name: Audit npm dependencies (advisory)
-        continue-on-error: true
-        # npm audit reads the lockfile; it does not need node_modules.
-        run: |
-          cd app
-          npm audit --audit-level=high
-
   ci-pass:
     needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux]
     if: always()
@@ -574,7 +594,7 @@ jobs:
             exit 1
           }
 
-          require_selected "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: bump version') }}" "${{ needs.policy.result }}" policy
+          require_selected "true" "${{ needs.policy.result }}" policy
           require_selected "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true' }}" "${{ needs.unit-tests.result }}" unit-tests
           require_selected "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true' }}" "${{ needs.ui-tests.result }}" ui-tests
           require_selected "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true' }}" "${{ needs.ui-compat.result }}" ui-compat

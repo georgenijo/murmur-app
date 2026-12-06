@@ -186,12 +186,16 @@ fn the_compiled_default_binary_has_no_fake_path() {
         "EKAF_RUMRUM( evitca era snoissimrep ekaF",
     ] {
         let needle: String = reversed.chars().rev().collect();
-        let needle = needle.as_bytes();
-        let found = binary.windows(needle.len()).any(|window| window == needle);
-        assert!(
-            !found,
-            "default build contains {:?}",
-            String::from_utf8_lossy(needle)
-        );
+        // SAFETY: memmem reads only the supplied byte ranges. Both buffers
+        // stay alive for the call, and the returned pointer is never dereferenced.
+        let found = unsafe {
+            libc::memmem(
+                binary.as_ptr().cast(),
+                binary.len(),
+                needle.as_ptr().cast(),
+                needle.len(),
+            )
+        };
+        assert!(found.is_null(), "default build contains {needle:?}");
     }
 }

@@ -100,7 +100,9 @@ class CaptureWorkerSmokeTests(unittest.TestCase):
             worker = Path(directory) / "fake-worker"
             worker.write_text(fake_worker, encoding="utf-8")
             worker.chmod(worker.stat().st_mode | stat.S_IXUSR)
-            smoke_test(worker, timeout_seconds=2)
+            # The worker asserts the wire messages. Use the smoke tool's normal
+            # handshake budget so interpreter startup isn't part of the oracle.
+            smoke_test(worker)
 
 
 if __name__ == "__main__":
