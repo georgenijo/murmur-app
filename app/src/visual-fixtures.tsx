@@ -1,3 +1,4 @@
+import App from './App';
 import { useHomeSidebar } from './lib/hooks/useHomeSidebar';
 import { AppSurface } from './components/ui/AppSurface';
 import React from 'react';
@@ -52,12 +53,14 @@ import { sanitizeActivityStats } from './lib/activityStats';
 import { useMeetings } from './lib/hooks/useMeetings';
 import type { MeetingSession } from './lib/meetings';
 import { DEFAULT_THEME, OPENCODE_THEME, applyResolvedTheme, parseVsCodeThemeFile, resolveTheme, type ThemeConfigV1 } from './lib/appearance';
+import { createAppearanceDocument } from './lib/appearance/storage';
 import { VoiceIslandFixture } from './visual-fixtures/VoiceIslandFixture';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
 import './styles.css';
 
 const query = new URLSearchParams(window.location.search);
 const requestedState = query.get('state') ?? 'idle';
+const trashFixture = requestedState === 'trash-flow';
 const fixtureVocabularySuggestions = query.get('suggestions') === '1';
 const longSpeakerLabels = query.get('speaker-labels') === 'long';
 const homeFixture = query.get('proposal') ?? requestedState;
@@ -270,6 +273,10 @@ const manyMeetingDetail = (id: string) => {
 let fixtureDownloadDone: (() => void) | null = null;
 const fixturePermissionGrants = new Set<string>();
 
+let fixtureMeetingTrashEmpty = false;
+let fixtureMeetingActive = true;
+let fixtureMeetingDeletedAt: number | null = null;
+
 mockIPC((command, payload) => {
   // #850 regression states use synthetic captures and record only invoked IDs.
   if (requestedState === 'copy-diagnostics') {
@@ -346,6 +353,51 @@ mockIPC((command, payload) => {
     if (command === 'get_system_audio_permission_status') return permission === 'granted' || permission === 'denied' ? permission : 'unknown';
     if (command === 'get_calendar_permission_status') return permission === 'unknown' || permission === 'loading' ? 'notDetermined' : permission;
     if (command === 'request_system_audio_permission' || command === 'request_calendar_permission') return new Promise(() => {});
+  }
+  if (trashFixture) {
+    if (command === 'check_specific_model_exists') return true;
+    if (command === 'get_model_runtime_catalog') return [{
+      generation: 1, modelName: fixtureSettings.model, label: 'Whisper Base', size: '142 MB',
+      backend: 'whisper', accelerator: 'cpu', supportedPlatforms: ['macos'], supported: true,
+      unavailableReason: null, installState: 'installed', lifecycleState: 'unloaded', failurePresent: false,
+      capabilities: { partialResults: false, initialPrompts: true, multilingual: false, translation: false,
+        timestamps: true, confidence: false, punctuationControl: false },
+    }];
+    if (command === 'configure_dictation') return { status: 'success', state: 'idle', message: '' };
+    if (command === 'check_microphone_permission_status') return 'granted';
+    if (command === 'check_accessibility_permission') return true;
+    if (command === 'list_meetings') return {
+      sessions: fixtureMeetingActive ? [meetingFixture.session] : [],
+      total: fixtureMeetingActive ? 1 : 0, searchMatches: {}, offset: 0, limit: 50,
+    };
+    if (command === 'delete_meeting') {
+      fixtureMeetingActive = false;
+      fixtureMeetingDeletedAt = Date.now();
+      return;
+    }
+    if (command === 'list_meeting_trash') return [
+      ...(!fixtureMeetingTrashEmpty ? [{
+        id: 'trashed-fixture', title: 'Synthetic trashed meeting', startedAtMs: Date.now() - 3 * 86_400_000,
+        deletedAtMs: Date.now() - 86_400_000, preview: '',
+      }] : []),
+      ...(fixtureMeetingDeletedAt !== null ? [{
+        id: meetingFixture.session.id, title: meetingFixture.session.title,
+        startedAtMs: meetingFixture.session.startedAtMs, deletedAtMs: fixtureMeetingDeletedAt, preview: meetingFixture.session.preview,
+      }] : []),
+    ];
+    if (command === 'empty_meeting_trash') {
+      fixtureMeetingTrashEmpty = true;
+      fixtureMeetingDeletedAt = null;
+      return;
+    }
+    if (command === 'delete_trashed_meeting' || command === 'restore_trashed_meeting') {
+      const { id } = payload as { id: string };
+      if (id === meetingFixture.session.id) {
+        fixtureMeetingDeletedAt = null;
+        fixtureMeetingActive = command === 'restore_trashed_meeting';
+      } else fixtureMeetingTrashEmpty = true;
+      return;
+    }
   }
   if (manyMeetings) {
     if (command === 'get_system_audio_permission_status') return meetingDenied ? 'denied' : meetingCapturing ? 'granted' : 'unknown';
@@ -1068,9 +1120,19 @@ function SelectFoldReviewFixture() {
   </main>;
 }
 
+if (trashFixture) {
+  document.documentElement.classList.add('murmur-main-window');
+  localStorage.setItem('murmur-appearance', JSON.stringify(createAppearanceDocument(appearance)));
+  localStorage.setItem('murmur_onboarding_complete', 'true');
+  localStorage.setItem('dictation-settings', JSON.stringify(fixtureSettings));
+  localStorage.setItem('dictation-history', JSON.stringify(entries));
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    {requestedState === 'settings-geometry' ? (
+    {trashFixture ? (
+      <AppearanceProvider><App /></AppearanceProvider>
+    ) : requestedState === 'settings-geometry' ? (
       <SettingsGeometryFixture />
     ) : requestedState === 'production-font-roots' ? (
       <main data-visual-ready="true">

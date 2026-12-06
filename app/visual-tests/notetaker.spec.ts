@@ -129,87 +129,46 @@ test('Notetaker notice floats without moving the review', async ({ page }) => {
 
 test('Notetaker destructive keyboard activation', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 780 });
-  await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
-  await page.locator('.meeting-more').click();
-  const deletion = page.getByRole('menuitem', { name: 'Delete meeting…', exact: true });
-  await deletion.focus();
-  await page.keyboard.down('Enter');
-  await page.keyboard.down('Enter');
-  await page.keyboard.down('Enter');
-  await page.keyboard.up('Enter');
-  const enterConfirm = page.getByRole('menuitem', { name: 'Confirm delete…', exact: true });
-  await expect(enterConfirm).toBeFocused();
-  await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
-  await page.keyboard.press('Enter');
-  await expect(page.locator('html')).toHaveAttribute('data-meeting-deletions', '1');
-
-  await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
-  await page.locator('.meeting-more').click();
-  const spaceDeletion = page.getByRole('menuitem', { name: 'Delete meeting…', exact: true });
-  await spaceDeletion.focus();
-  await page.keyboard.down('Space');
-  await page.keyboard.down('Space');
-  await page.keyboard.down('Space');
-  await page.keyboard.up('Space');
-  const spaceConfirm = page.getByRole('menuitem', { name: 'Confirm delete…', exact: true });
-  await expect(spaceConfirm).toBeVisible();
-  await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
-  await page.keyboard.press('Space');
-  await expect(page.locator('html')).toHaveAttribute('data-meeting-deletions', '1');
+  for (const key of ['Enter', 'Space']) {
+    await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+    await page.locator('.meeting-more').click();
+    const deletion = page.getByRole('menuitem', { name: 'Delete meeting', exact: true });
+    await deletion.focus();
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+    await expect(page.locator('html')).toHaveAttribute('data-meeting-deletions', '1');
+  }
 });
 
-test('Notetaker disarms after Escape, outside click, trigger toggle, another action, and item movement', async ({ page }) => {
+test('Notetaker dismissal and item movement never activate Delete', async ({ page }) => {
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
   const more = page.locator('.meeting-more');
+  const deletion = page.getByRole('menuitem', { name: 'Delete meeting', exact: true });
   for (const dismissal of ['Escape', 'outside click', 'trigger toggle', 'another action'] as const) {
     await more.click();
-    await page.getByRole('menuitem', { name: 'Delete meeting…', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Confirm delete…', exact: true })).toBeVisible();
+    await deletion.focus();
     if (dismissal === 'Escape') await page.keyboard.press('Escape');
-    if (dismissal === 'outside click') {
-      const heading = await page.getByRole('heading', { name: 'Notetaker', exact: true }).boundingBox();
-      await page.mouse.click(heading!.x + heading!.width / 2, heading!.y + heading!.height / 2);
-    }
+    if (dismissal === 'outside click') await page.getByRole('heading', { name: 'Notetaker', exact: true }).click();
     if (dismissal === 'trigger toggle') await more.click();
     if (dismissal === 'another action') await page.getByRole('menuitem', { name: 'Edit speakers…', exact: true }).click();
     await expect(more).toHaveAttribute('aria-expanded', 'false');
-    await more.click();
-    await expect(page.getByRole('menuitem', { name: 'Delete meeting…', exact: true })).toBeVisible({ timeout: 500 });
-    await page.getByRole('menuitem', { name: 'Delete meeting…', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Confirm delete…', exact: true })).toBeVisible();
     await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
-    await page.keyboard.press('Escape');
   }
-  for (const movement of ['keyboard', 'pointer'] as const) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Delete meeting…', exact: true }).click();
-    const armed = page.getByRole('menuitem', { name: 'Confirm delete…', exact: true });
-    await expect(armed).toBeVisible();
-    if (movement === 'keyboard') {
-      await armed.focus();
-      await page.keyboard.press('ArrowUp');
-      await expect(page.getByRole('menuitem', { name: 'Copy as', exact: true })).toBeFocused();
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Space');
-    } else {
-      await page.getByRole('menuitem', { name: 'Edit speakers…', exact: true }).hover();
-      await page.getByRole('menuitem', { name: 'Delete meeting…', exact: true }).click();
-    }
-    await expect(page.getByRole('menuitem', { name: 'Confirm delete…', exact: true })).toBeVisible();
-    await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
-    await page.keyboard.press('Escape');
-  }
+  await more.click();
+  await deletion.hover();
+  await deletion.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(deletion).not.toBeFocused();
+  await deletion.hover();
+  await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
 });
 
-test('Notetaker double-click only arms', async ({ page }) => {
+test('Notetaker double-click moves a meeting to Trash only once', async ({ page }) => {
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
   await page.locator('.meeting-more').click();
-  await page.getByRole('menuitem', { name: 'Delete meeting…', exact: true }).dblclick();
-  const confirm = page.getByRole('menuitem', { name: 'Confirm delete…', exact: true });
-  await expect(confirm).toBeVisible();
-  await expect(page.locator('html')).not.toHaveAttribute('data-meeting-deletions');
-  await page.waitForTimeout(600);
-  await confirm.click();
+  await page.getByRole('menuitem', { name: 'Delete meeting', exact: true }).dblclick();
   await expect(page.locator('html')).toHaveAttribute('data-meeting-deletions', '1');
 });
 

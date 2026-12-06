@@ -1309,7 +1309,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingToggle
               targetId="history"
               title="Save transcription history"
-              description="Save new transcripts on this Mac. Turning off keeps existing history."
+              description="Save new transcripts on this Mac. Turning off keeps existing history. Dictation Trash is emptied."
               checked={settings.retainHistory} defaultChecked={DEFAULT_SETTINGS.retainHistory}
               onChange={() => onUpdateSettings({ retainHistory: !settings.retainHistory })}
             />
@@ -1407,6 +1407,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsRow
                   targetId="meeting-retention"
                   title="Keep transcripts by age"
+                  description="Older meetings move to Trash for 30 days."
                   control={<Select aria-label="Keep transcripts by age" value={String(settings.meetingRetentionDays)} onChange={(value) => onUpdateSettings({ meetingRetentionDays: Number(value) })} items={[
                     { value: '0', label: 'No age limit' },
                     { value: '30', label: '30 days' },
@@ -1417,6 +1418,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsRow
                   targetId="meeting-session-limit"
                   title="Session limit"
+                  description="Meetings over the limit move to Trash for 30 days."
                   control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
               </SettingsDisclosure>
