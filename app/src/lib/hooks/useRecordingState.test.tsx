@@ -773,6 +773,17 @@ describe('useRecordingState transition ordering', () => {
     expect(current.canRetryDelivery).toBe(true);
   });
 
+  it('does not offer Paste Last when the delivery target app was never identified', async () => {
+    await act(async () => {
+      mocks.listeners.get('auto-paste-failed')?.({ payload: 'App focus changed. Text is in your clipboard.' });
+      mocks.listeners.get('dictation-delivery-outcome')?.({
+        payload: { recordingId: 3, outcome: 'clipboardOnly', retryable: false },
+      });
+    });
+    expect(current.error).toBe('App focus changed. Text is in your clipboard.');
+    expect(current.canRetryDelivery).toBe(false);
+  });
+
   it('does not offer Paste Last for an unconfirmed delivery failure', async () => {
     await act(async () => {
       mocks.listeners.get('auto-paste-failed')?.({ payload: 'Check the clipboard before pasting.' });

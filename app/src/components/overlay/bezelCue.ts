@@ -1,4 +1,5 @@
-import type { OverlayDeliveryCue } from '../../lib/hooks/useOverlayRuntime';
+import { canRetryOverlayDelivery, type OverlayDeliveryCue } from '../../lib/hooks/useOverlayRuntime';
+import type { OverlayFinish } from '../../lib/hooks/useOverlayFinish';
 import type { OverlayIndicator } from './deriveVisual';
 import { modelUnavailablePhrase } from '../../lib/modelUnavailable';
 
@@ -28,7 +29,7 @@ const MICROPHONE_WORDS = {
 export function bezelCue(
   indicator: OverlayIndicator,
   deliveryCue: OverlayDeliveryCue | null = null,
-  done = false,
+  finish: OverlayFinish | null = null,
 ): BezelCue {
   switch (indicator.kind) {
     case 'calibrating': return { glyph: 'arrows', word: 'Calibrating' };
@@ -59,9 +60,25 @@ export function bezelCue(
         case 'empty': return { glyph: 'cross', word: 'Nothing' };
         case 'failed':
         case 'busy': return { glyph: 'warn', word: 'Try again', retry: true };
-        // Copied: the retry pastes it.
-        default: return { glyph: 'check', word: 'Paste', retry: true };
+        // A retry was refused and only copied the text again: say so, and
+        // offer another retry only when one could still paste.
+        case 'clipboard_only':
+          return canRetryOverlayDelivery(deliveryCue)
+            ? { glyph: 'warn', word: 'Not pasted', retry: true }
+            : { glyph: 'warn', word: 'Not pasted' };
+        // Copied: the retry pastes it, unless it could never reach the app.
+        default:
+          return deliveryCue && !canRetryOverlayDelivery(deliveryCue)
+            ? { glyph: 'check', word: 'Copied' }
+            : { glyph: 'check', word: 'Paste', retry: true };
       }
-    case 'idle': return done ? { glyph: 'check', word: 'Done' } : { glyph: 'mic', word: '' };
+    case 'idle':
+      switch (finish) {
+        case 'done': return { glyph: 'check', word: 'Done' };
+        case 'nothing': return { glyph: 'cross', word: 'Nothing' };
+        case 'notPasted': return { glyph: 'warn', word: 'Not pasted' };
+        case 'unconfirmed': return { glyph: 'warn', word: 'Unconfirmed' };
+        default: return { glyph: 'mic', word: '' };
+      }
   }
 }
