@@ -86,7 +86,11 @@ pub(crate) fn sync_tray_disabled_state(app: &tauri::AppHandle, disabled: bool) {
     };
     let _ = tray.set_icon(Some(tauri::image::Image::new_owned(data, 66, 66)));
     let _ = tray.set_icon_as_template(true);
-    let _ = tray.set_tooltip(Some(if disabled { "Murmur (disabled)" } else { "Murmur" }));
+    let _ = tray.set_tooltip(Some(if disabled {
+        "Murmur (disabled)"
+    } else {
+        "Murmur"
+    }));
 }
 
 fn render_tray_icon(opacity: f64) -> Vec<u8> {
@@ -186,7 +190,10 @@ mod tests {
         assert_ne!(enabled, disabled, "a disabled Murmur must look different");
         let center = (33 * SIZE + 33) * 4 + 3;
         assert_eq!(enabled[center], 255);
-        assert!(disabled[center] > 0 && disabled[center] < 128, "dimmed but visible");
+        assert!(
+            disabled[center] > 0 && disabled[center] < 128,
+            "dimmed but visible"
+        );
         for pixel in 0..SIZE * SIZE {
             let (a, b) = (enabled[pixel * 4 + 3], disabled[pixel * 4 + 3]);
             assert_eq!(a == 0, b == 0, "same silhouette at pixel {pixel}");
