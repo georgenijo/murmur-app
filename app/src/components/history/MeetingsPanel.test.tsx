@@ -192,6 +192,16 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(container.querySelector('.meeting-transcript')?.textContent).not.toContain('Listening…');
   });
 
+  it('points a slow start at the macOS System Audio prompt', async () => {
+    const meetings = meetingsController(vi.fn());
+    meetings.status = { ...meetings.status, phase: 'starting', sessionId: detail.session.id, elapsedMs: 0 };
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-phase p')?.textContent).toBe('Connecting both channels…');
+    meetings.status = { ...meetings.status, elapsedMs: 3_000 };
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-phase p')?.textContent).toBe('Waiting for macOS. If it asks to record system audio, choose Allow.');
+  });
+
   it('returns to saved list/header facts on failure even when persisted status is still active', async () => {
     const meetings = meetingsController(vi.fn());
     meetings.detail = { ...detail, session: { ...detail.session, status: 'active' } };

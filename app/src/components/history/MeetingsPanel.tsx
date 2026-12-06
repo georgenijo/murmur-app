@@ -23,7 +23,11 @@ interface MeetingsPanelProps {
 const CHANNEL_EXPLAINER = 'Me comes from your microphone; Them comes from Mac playback. If your own voice is played through speakers, it can also appear as Them.';
 const SEARCH_DEBOUNCE_MS = 250;
 
-function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase']): string {
+/** A start this slow is almost always waiting on the macOS System Audio prompt. */
+const SLOW_START_HINT_MS = 3_000;
+
+function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase'], elapsedMs: number): string {
+  if (phase === 'starting' && elapsedMs >= SLOW_START_HINT_MS) return 'Waiting for macOS. If it asks to record system audio, choose Allow.';
   if (phase === 'starting') return 'Connecting both channels…';
   if (phase === 'recording') return 'Recording';
   if (phase === 'stopping') return 'Stopping capture…';
@@ -179,7 +183,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
       <div ref={statusRef} className="meetings-statusbar" data-denied={denied} data-wrapped={statusWrapped}>
         <div ref={phaseRef} className="meetings-phase">
           <span aria-hidden="true" className="meetings-phase-dot" data-phase={denied ? 'denied' : meetings.status.phase} />
-          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase)}</p>
+          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase, meetings.status.elapsedMs)}</p>
           {!denied && meetings.status.elapsedMs > 0 && <span className="meetings-elapsed">{formatMeetingTimestamp(meetings.status.elapsedMs)}</span>}
         </div>
         {!denied && <div ref={sourcesRef} className="meetings-statusbar-detail" title={CHANNEL_EXPLAINER}>

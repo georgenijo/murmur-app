@@ -1158,9 +1158,19 @@ impl SetupWatchdog {
         }
     }
 
+    /// The System Audio steps that wait on the macOS permission prompt are
+    /// exempt; the callers' `START_PERMISSION_DEADLINE` bounds them instead.
+    /// The first tap a process opens blocks inside Core Audio until the user
+    /// answers the prompt, and the blocking call varies by macOS release: tap
+    /// creation on earlier releases, IO proc creation on current ones.
     fn expired(&self) -> bool {
-        self.pending.is_some_and(|(_, step, entered_at)| {
-            step != CaptureSetupStep::SystemTapCreate && entered_at.elapsed() >= SETUP_STEP_DEADLINE
+        self.pending.is_some_and(|(channel, step, entered_at)| {
+            let waits_on_permission_prompt = channel == CaptureChannel::System
+                && matches!(
+                    step,
+                    CaptureSetupStep::SystemTapCreate | CaptureSetupStep::IoProcCreate
+                );
+            !waits_on_permission_prompt && entered_at.elapsed() >= SETUP_STEP_DEADLINE
         })
     }
 }
@@ -2383,6 +2393,22 @@ mod tests {
             )),
         };
         assert!(!watchdog.expired());
+
+        // Current macOS holds IO proc creation until the permission prompt is
+        // answered; a slow answer must not read as a Core Audio stall.
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::IoProcCreate,
+            stale,
+        ));
+        assert!(!watchdog.expired());
+
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::AggregateDeviceCreate,
+            stale,
+        ));
+        assert!(watchdog.expired());
 
         watchdog.pending = Some((CaptureChannel::System, CaptureSetupStep::IoProcStart, stale));
         assert!(watchdog.expired());
