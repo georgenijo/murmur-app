@@ -112,6 +112,173 @@ fn apply_hidden_titlebar_separator_on_main(window: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn hide_titlebar_separator(_window: &tauri::WebviewWindow) {}
 
+/// Execute `f` synchronously when already on the AppKit main thread, or queue
+/// it onto the main thread otherwise. Running synchronously during setup avoids
+/// ordering an overlay window in before its `NSPanel` class, `NonactivatingPanel`
+/// style mask, level, and `FullScreenAuxiliary` collection behavior are applied.
+#[cfg(target_os = "macos")]
+fn run_on_main_now_or_dispatch(
+    handle: &tauri::AppHandle,
+    job_name: &'static str,
+    f: impl FnOnce() + Send + 'static,
+) -> Result<(), tauri::Error> {
+    if objc2_foundation::MainThreadMarker::new().is_some() {
+        crate::main_thread_watch::job(job_name, f)();
+        Ok(())
+    } else {
+        handle.run_on_main_thread(crate::main_thread_watch::job(job_name, f))
+    }
+}
+
+/// Collection-behavior bitmask for always-ordered-in auxiliary surfaces
+/// (notch/pill overlay and Live Words preview). Explicitly clears mutually
+/// exclusive space, Exposé, window-cycle, full-screen, and Stage Manager bits
+/// before applying `CanJoinAllSpaces | Stationary | IgnoresCycle |
+/// FullScreenAuxiliary | CanJoinAllApplications`.
+pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize =
+    (1 << 1) // MoveToActiveSpace
+    | (1 << 2) // Managed
+    | (1 << 3) // Transient
+    | (1 << 5) // ParticipatesInCycle
+    | (1 << 7) // FullScreenPrimary
+    | (1 << 9) // FullScreenNone
+    | (1 << 11) // FullScreenAllowsTiling
+    | (1 << 12) // FullScreenDisallowsTiling
+    | (1 << 16) // Primary
+    | (1 << 17); // Auxiliary
+
+pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_SET_MASK: usize =
+    (1 << 0) // CanJoinAllSpaces
+    | (1 << 4) // Stationary
+    | (1 << 6) // IgnoresCycle
+    | (1 << 8) // FullScreenAuxiliary
+    | (1 << 18); // CanJoinAllApplications
+
+pub(crate) fn sanitize_overlay_collection_behavior_bits(current: usize) -> usize {
+    (current & !OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK) | OVERLAY_COLLECTION_BEHAVIOR_SET_MASK
+}
+
+#[cfg(target_os = "macos")]
+fn overlay_panel_class() -> Option<&'static objc2::runtime::AnyClass> {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::ClassType;
+    use objc2_app_kit::{NSPanel, NSWindow};
+    use std::sync::OnceLock;
+
+    static PANEL_CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
+    *PANEL_CLASS.get_or_init(|| {
+        let panel_super = NSPanel::class();
+        let window_base = NSWindow::class();
+        if panel_super.instance_size() != window_base.instance_size() {
+            tracing::warn!(
+                target: "system",
+                panel_size = panel_super.instance_size(),
+                window_size = window_base.instance_size(),
+                "NSPanel instance size differs from NSWindow; skipping panel conversion"
+            );
+            return None;
+        }
+        if let Some(existing) = AnyClass::get(c"MurmurOverlayPanel") {
+            return Some(existing);
+        }
+        let mut builder = ClassBuilder::new(c"MurmurOverlayPanel", panel_super)?;
+        // Mirror TaoWindow's single `focusable: Bool` ivar so Tao's
+        // `set_focusable` remains layout-compatible after `object_setClass`.
+        builder.add_ivar::<Bool>(c"focusable");
+
+        extern "C-unwind" fn can_become_main(_this: &AnyObject, _cmd: Sel) -> Bool {
+            Bool::NO
+        }
+        extern "C-unwind" fn can_become_key(this: &AnyObject, _cmd: Sel) -> Bool {
+            if let Some(ivar) = this.class().instance_variable(c"focusable") {
+                // SAFETY: `focusable` is declared as `Bool` on both TaoWindow and MurmurOverlayPanel.
+                unsafe { *ivar.load::<Bool>(this) }
+            } else {
+                Bool::NO
+            }
+        }
+        unsafe {
+            builder.add_method(
+                objc2::sel!(canBecomeMainWindow),
+                can_become_main as extern "C-unwind" fn(_, _) -> _,
+            );
+            builder.add_method(
+                objc2::sel!(canBecomeKeyWindow),
+                can_become_key as extern "C-unwind" fn(_, _) -> _,
+            );
+        }
+        Some(builder.register())
+    })
+}
+
+/// Convert a borderless Tao `NSWindow` into a non-activating `NSPanel` so macOS
+/// WindowServer allows it to render over another app's Full-Screen Space even
+/// while Murmur uses the `Regular` activation policy.
+#[cfg(target_os = "macos")]
+fn ensure_nonactivating_panel_on_main(ns_window: &objc2_app_kit::NSWindow) {
+    use objc2::runtime::AnyObject;
+    use objc2::ClassType;
+    use objc2_app_kit::{NSPanel, NSWindowStyleMask};
+
+    debug_assert!(
+        objc2_foundation::MainThreadMarker::new().is_some(),
+        "NSWindow mutation must run on the main thread"
+    );
+
+    let obj: &AnyObject = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow).cast() };
+    let panel_base = NSPanel::class();
+    let mut is_panel: bool = unsafe { objc2::msg_send![obj, isKindOfClass: panel_base] };
+
+    if !is_panel {
+        if let Some(panel_cls) = overlay_panel_class() {
+            let current_cls = obj.class();
+            let same_size = current_cls.instance_size() == panel_cls.instance_size();
+            let ivar_matches = match (
+                current_cls.instance_variable(c"focusable"),
+                panel_cls.instance_variable(c"focusable"),
+            ) {
+                (Some(old_ivar), Some(new_ivar)) => old_ivar.offset() == new_ivar.offset(),
+                _ => false,
+            };
+            if same_size && ivar_matches {
+                // SAFETY: `NSPanel` adds zero ivars over `NSWindow`, and
+                // `MurmurOverlayPanel` matches `TaoWindow`'s exact instance size
+                // and `focusable` ivar offset.
+                unsafe {
+                    AnyObject::set_class(obj, panel_cls);
+                }
+                is_panel = unsafe { objc2::msg_send![obj, isKindOfClass: panel_base] };
+            } else {
+                tracing::warn!(
+                    target: "system",
+                    same_size,
+                    ivar_matches,
+                    "skipping MurmurOverlayPanel class swap due to layout mismatch"
+                );
+            }
+        }
+    }
+
+    let current_style = ns_window.styleMask();
+    if !current_style.contains(NSWindowStyleMask::NonactivatingPanel) {
+        let was_opaque = ns_window.isOpaque();
+        let previous_bg = ns_window.backgroundColor();
+        ns_window.setStyleMask(current_style | NSWindowStyleMask::NonactivatingPanel);
+        ns_window.setOpaque(was_opaque);
+        ns_window.setBackgroundColor(Some(&previous_bg));
+    }
+    // `NSPanel` defaults `hidesOnDeactivate` to `true`; disable it so the
+    // overlay and Live Words stay visible while other apps are frontmost.
+    ns_window.setHidesOnDeactivate(false);
+
+    if is_panel {
+        let panel: &NSPanel = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow).cast() };
+        panel.setFloatingPanel(true);
+        panel.setWorksWhenModal(true);
+        panel.setBecomesKeyOnlyIfNeeded(true);
+    }
+}
+
 /// Raise `window` to `level` (an `NSWindow` level, e.g. `NSMainMenuWindowLevel
 /// + 1 = 25`) and mark it non-activating via the private `_setPreventsActivation:`
 /// API, guarded by `respondsToSelector:` for forward compatibility.
@@ -122,13 +289,9 @@ pub(crate) fn hide_titlebar_separator(_window: &tauri::WebviewWindow) {}
 /// activate normally (used once the popover reaches ready/failed and needs to
 /// accept keyboard shortcuts).
 ///
-/// The raw `NSWindow` mutation is dispatched to the main thread via
-/// `run_on_main_thread` — AppKit hard-traps (`EXC_BREAKPOINT`, "Must only be
-/// used from the main thread") on off-main window mutation on macOS 26, and the
-/// popover show path runs in async Tauri command context (a tokio worker). This
-/// mirrors the AX dispatch in `injector`/`selection`/`transform_apply` (issue
-/// #325). Fire-and-forget: the raw work has no return value and every caller
-/// ignores it, so there is no oneshot to await.
+/// The raw `NSWindow` mutation runs on the main thread — AppKit hard-traps
+/// (`EXC_BREAKPOINT`, "Must only be used from the main thread") on off-main
+/// window mutation on macOS 26.
 #[cfg(target_os = "macos")]
 pub(crate) fn set_window_level_and_activation(
     window: &tauri::WebviewWindow,
@@ -138,12 +301,13 @@ pub(crate) fn set_window_level_and_activation(
     use tauri::Manager;
     let window = window.clone();
     let handle = window.app_handle().clone();
-    if let Err(e) = handle.run_on_main_thread(crate::main_thread_watch::job(
+    if let Err(e) = run_on_main_now_or_dispatch(
+        &handle,
         "native_window.set_level_and_activation",
         move || {
             apply_window_level_and_activation_on_main(&window, level, prevents_activation);
         },
-    )) {
+    ) {
         tracing::warn!(target: "system", "set_window_level_and_activation: run_on_main_thread failed: {}", e);
     }
 }
@@ -188,39 +352,67 @@ pub(crate) fn set_window_level_and_activation(
 }
 
 /// Give a window that stays ordered in while concealed the same space and
-/// Mission Control behaviour as the overlay: on every space and Stage Manager
-/// set, stationary, out of the window cycle, and allowed into full-screen
-/// spaces. Without this a concealed (transparent) window would be an ordinary
-/// window as far as Mission Control and Cmd-` are concerned. Runs on the main
-/// thread.
+/// Mission Control behaviour as the overlay: a non-activating `NSPanel` on
+/// every space and Stage Manager set, stationary, out of the window cycle, and
+/// allowed into full-screen spaces. Without `NSPanel` + `NonactivatingPanel`,
+/// macOS hides auxiliary windows of a `Regular` activation-policy app over
+/// another app's Full-Screen Space. Runs on the main thread.
 #[cfg(target_os = "macos")]
 pub(crate) fn apply_always_ordered_in_behavior(window: &tauri::WebviewWindow) {
     use tauri::Manager;
     let window = window.clone();
     let handle = window.app_handle().clone();
-    if let Err(e) = handle.run_on_main_thread(crate::main_thread_watch::job(
+    if let Err(e) = run_on_main_now_or_dispatch(
+        &handle,
         "native_window.set_collection_behavior",
         move || {
             use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
             debug_assert!(objc2_foundation::MainThreadMarker::new().is_some());
             if let Ok(ptr) = window.ns_window() {
                 let native: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
-                let mut behavior = native.collectionBehavior();
-                behavior |= Behavior::CanJoinAllSpaces;
-                behavior |= Behavior::CanJoinAllApplications;
-                behavior |= Behavior::Stationary;
-                behavior |= Behavior::IgnoresCycle;
-                behavior |= Behavior::FullScreenAuxiliary;
-                native.setCollectionBehavior(behavior);
+                ensure_nonactivating_panel_on_main(native);
+                let sanitized = sanitize_overlay_collection_behavior_bits(native.collectionBehavior().0);
+                native.setCollectionBehavior(Behavior(sanitized));
+                if native.isVisible() {
+                    native.orderFrontRegardless();
+                }
             }
         },
-    )) {
+    ) {
         tracing::warn!(target: "system", "apply_always_ordered_in_behavior: run_on_main_thread failed: {}", e);
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn apply_always_ordered_in_behavior(_window: &tauri::WebviewWindow) {}
+
+/// Reassert non-activating frontmost order for an already-visible overlay or
+/// preview panel after a Space transition, without activating Murmur or moving
+/// key focus.
+#[cfg(target_os = "macos")]
+pub(crate) fn order_front_if_visible(window: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    let window = window.clone();
+    let handle = window.app_handle().clone();
+    if let Err(e) = run_on_main_now_or_dispatch(
+        &handle,
+        "native_window.order_front_if_visible",
+        move || {
+            debug_assert!(objc2_foundation::MainThreadMarker::new().is_some());
+            if let Ok(ptr) = window.ns_window() {
+                let native: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
+                if native.isVisible() {
+                    native.orderFrontRegardless();
+                }
+            }
+        },
+    ) {
+        tracing::warn!(target: "system", "order_front_if_visible: run_on_main_thread failed: {}", e);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn order_front_if_visible(_window: &tauri::WebviewWindow) {}
 
 /// NSMainMenuWindowLevel = 24, so +1 = 25 puts a window just above the menu
 /// bar. This is what boring.notch, mew-notch, and Murmur's own overlay use.
@@ -677,5 +869,59 @@ mod tests {
         assert_eq!(spec.applied_frame(), None);
         spec.remember_frame(Some(FRAME));
         assert_eq!(spec.applied_frame(), Some(FRAME));
+    }
+
+    #[test]
+    fn overlay_collection_behavior_clears_conflicts_and_sets_fullscreen_auxiliary_flags() {
+        let conflicting = OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK;
+        let sanitized = sanitize_overlay_collection_behavior_bits(conflicting);
+        assert_eq!(sanitized & OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK, 0);
+        assert_eq!(
+            sanitized & OVERLAY_COLLECTION_BEHAVIOR_SET_MASK,
+            OVERLAY_COLLECTION_BEHAVIOR_SET_MASK
+        );
+        // Preserves unrelated future bits outside both masks.
+        let extra = 1usize << 24;
+        assert_eq!(
+            sanitize_overlay_collection_behavior_bits(conflicting | extra),
+            OVERLAY_COLLECTION_BEHAVIOR_SET_MASK | extra
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn overlay_collection_behavior_masks_match_appkit_constants() {
+        use objc2_app_kit::NSWindowCollectionBehavior as B;
+        let clear = B::MoveToActiveSpace
+            | B::Managed
+            | B::Transient
+            | B::ParticipatesInCycle
+            | B::FullScreenPrimary
+            | B::FullScreenNone
+            | B::FullScreenAllowsTiling
+            | B::FullScreenDisallowsTiling
+            | B::Primary
+            | B::Auxiliary;
+        let set = B::CanJoinAllSpaces
+            | B::Stationary
+            | B::IgnoresCycle
+            | B::FullScreenAuxiliary
+            | B::CanJoinAllApplications;
+        assert_eq!(OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK, clear.0);
+        assert_eq!(OVERLAY_COLLECTION_BEHAVIOR_SET_MASK, set.0);
+        assert_eq!(clear.0 & set.0, 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn murmur_overlay_panel_matches_nspanel_layout() {
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPanel, NSWindow};
+        assert_eq!(
+            NSPanel::class().instance_size(),
+            NSWindow::class().instance_size()
+        );
+        let cls = overlay_panel_class().expect("MurmurOverlayPanel should register");
+        assert!(cls.instance_variable(c"focusable").is_some());
     }
 }
