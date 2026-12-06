@@ -1305,8 +1305,8 @@ export const SettingsPanel = memo(function SettingsPanel({
               )}</SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Files">
-              <SettingToggle targetId="file-output" title="Save transcript to file" description="Write each completed transcription to a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
-              <SettingToggle targetId="save-audio" title="Save audio to file" description="Write each recording to a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
+              <SettingToggle targetId="file-output" title="Save transcript to file" description="Save live dictation text as a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
+              <SettingToggle targetId="save-audio" title="Save audio to file" description="Save live dictation audio as a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
               <SettingsBranch open={saveToFile}>
                 <div className="settings-field">
                   <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">Shared output folder</p>
@@ -1328,6 +1328,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               value={settings.historyRetentionDays}
               onChange={(historyRetentionDays) => onUpdateSettings({ historyRetentionDays })}
               countExpired={countExpiredTranscripts}
+              retainHistory={settings.retainHistory}
             />
             <SettingToggle
               targetId="history-changes"
@@ -1487,12 +1488,12 @@ export const SettingsPanel = memo(function SettingsPanel({
                 </button>
               </SettingsGroup>
               <SettingsGroup title="Dictation">
-                <SettingsRow targetId="overlay-placement" title="Recording overlay" description="Shown only while recording"
+                <SettingsRow targetId="overlay-placement" title="Recording overlay" description="The floating pill hides when idle"
                   onReset={settings.overlayPlacement !== DEFAULT_SETTINGS.overlayPlacement ? () => onUpdateSettings({ overlayPlacement: DEFAULT_SETTINGS.overlayPlacement }) : undefined}
                   control={<Select aria-label="Recording overlay placement" value={settings.overlayPlacement}
                     onChange={(overlayPlacement) => onUpdateSettings({ overlayPlacement })}
                     items={[{ value: 'notch', label: 'Notch island' }, { value: 'floating_pill', label: 'Floating pill' }]} />} />
-                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
+                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak in the floating pill" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
               </SettingsGroup>
               <SettingsGroup title="Maintenance">
                 <SettingsRow targetId="setup" title="Setup assistant" description="Re-check permissions and models"
