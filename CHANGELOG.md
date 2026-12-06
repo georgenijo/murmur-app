@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-06
+
+<!-- Release notes generated using configuration in .github/release.yml at b73b184528bf79b1580ed643037fde7a9d774f04 -->
+
+## What's Changed
+### Other Changes
+* feat(insights): opt-in weekly pace trend card by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1247
+* chore(agents): replace agent-facing prose with checks; prune text an ablation showed adds nothing by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1248
+* fix(overlay): keep Live Words through pauses in long dictations by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1249
+* fix(overlay): give every dictation ending its own cue; stop offering a retry that cannot paste by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1250
+* fix(text): honour "no wait, make that", join dashed CLI flags, render "4 30 p.m." by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1251
+* fix: UI polish from the native bug hunt (8 low-severity items) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1252
+* fix: land native bug-hunt fixes #1253–#1259 together by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1260
+* fix(delivery): join back-to-back dictations with a space and a lowercase continuation by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1253
+* fix(meetings): start system audio without playback and wait for the macOS prompt by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1254
+* fix(meetings): hide speaker echoes when a meeting plays on laptop speakers by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1255
+* fix(settings): find every setting by its on-screen label; no spurious Customize back button by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1256
+* fix(settings): Session limit commits on blur; key-only keycaps; anchored Aliases sheet by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1257
+* fix(history): visible delete confirm; apply cleanup, aliases and numbers to imported files by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1258
+* fix(meetings): round 3 UI fixes (N4–N7) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1259
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.70.0...v0.71.0
+
 ## [0.70.0] - 2026-11-28
 
 <!-- Release notes generated using configuration in .github/release.yml at 638a26f9e24de55db23b07f49e1881abb6142c14 -->
