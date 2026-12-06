@@ -135,7 +135,7 @@ export function VoiceIslandFixture({ meetingOnly = false }: { meetingOnly?: bool
       controlsState={controlsState} meetingOnly={meetingOnly} />)}
     {/* The floating pill carries its words itself; only the notch has a card. */}
     {!requested && !meetingOnly && !pill && <section data-live-words style={{ width: 460, height: 104, maxWidth: '100%', margin: '6px auto 0' }}>
-      <DictationPreviewCard above={pill} stableText="Synthetic stable context from an authoritative fixture only"
+      <DictationPreviewCard embedded above={pill} stableText="Synthetic stable context from an authoritative fixture only"
         text="synthetic provisional tail that wraps onto a second line when space runs out" />
     </section>}
   </main>;

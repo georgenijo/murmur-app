@@ -1162,6 +1162,22 @@ textarea {
   box-shadow: var(--ui-card-shadow);
 }
 
+/* Undo reserves space in the workspace; it never overlaps the scrolling rows. */
+.trash-undo-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  align-self: start;
+  gap: var(--ui-space-3);
+  margin: 0 var(--ui-dashboard-inset) var(--ui-dashboard-inset);
+  border: 1px solid var(--ui-dashboard-border-subtle);
+  border-radius: var(--ui-radius-popover);
+  background: var(--murmur-surface-container-lowest);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-2) var(--ui-space-4);
+  box-shadow: var(--ui-card-shadow);
+}
+
 .home-dashboard,
 .insights-view,
 .main-secondary-view {
@@ -1445,7 +1461,7 @@ textarea {
 .meetings-day-label { position: static; padding: 0 8px; margin: 16px 0 6px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-meeting-micro); line-height: var(--ui-leading-micro); font-weight: 500; }
 .meetings-row { min-height: 56px; display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--ui-space-1) var(--ui-space-4); border-radius: var(--ui-radius-control); padding: var(--ui-space-4); text-align: left; transition: background-color var(--ui-motion-fast); }
 .meetings-row:hover { background: var(--ui-dashboard-hover); }
-.meetings-row[aria-pressed="true"] { background: var(--ui-tint-accent-subtle); box-shadow: inset 2px 0 0 var(--murmur-primary); }
+.meetings-row[aria-current="true"] { background: var(--ui-tint-accent-subtle); box-shadow: inset 2px 0 0 var(--murmur-primary); }
 .meetings-row:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: -2px; }
 .meetings-row-title { display: flex; min-width: 0; align-items: center; gap: var(--ui-space-3); color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; white-space: nowrap; }
 .meetings-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

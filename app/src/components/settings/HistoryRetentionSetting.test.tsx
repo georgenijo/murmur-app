@@ -40,17 +40,17 @@ function button(label: string): HTMLButtonElement {
   return [...container.querySelectorAll('button')].find((b) => b.textContent === label)!;
 }
 
-async function mount(value: HistoryRetentionDays, counts: Partial<Record<HistoryRetentionDays, number>>) {
+async function mount(value: HistoryRetentionDays, counts: Partial<Record<HistoryRetentionDays, number>>, retainHistory = true) {
   const onChange = vi.fn();
   const countExpired = vi.fn((days: HistoryRetentionDays) => counts[days] ?? 0);
-  await act(async () => root.render(<HistoryRetentionSetting value={value} onChange={onChange} countExpired={countExpired} />));
+  await act(async () => root.render(<HistoryRetentionSetting value={value} onChange={onChange} countExpired={countExpired} retainHistory={retainHistory} />));
   return { onChange, countExpired };
 }
 
-it('defaults to Never and explains that nothing is deleted', async () => {
+it('defaults to Never and explains that age-based removal is off', async () => {
   await mount(0, {});
   expect(select().value).toBe('0');
-  expect(container.textContent).toContain('Keep transcripts until you delete them');
+  expect(container.textContent).toContain('Don’t remove transcripts by age.');
   expect(container.querySelector('[data-testid="history-retention-confirm"]')).toBeNull();
 });
 
@@ -67,10 +67,10 @@ it('asks before deleting existing transcripts, naming the count', async () => {
   expect(onChange).not.toHaveBeenCalled();
   const confirm = container.querySelector('[data-testid="history-retention-confirm"]')!;
   expect(confirm.getAttribute('role')).toBe('alert');
-  expect(confirm.textContent).toContain('This deletes 12 transcripts older than 30 days now. Pinned transcripts are kept.');
+  expect(confirm.textContent).toContain('This moves 12 transcripts older than 30 days to Trash for 30 days. Pinned transcripts are kept.');
   expect(select().value).toBe('30');
 
-  await act(async () => button('Delete 12 transcripts').click());
+  await act(async () => button('Move 12 transcripts to Trash').click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith(30);
   expect(container.querySelector('[data-testid="history-retention-confirm"]')).toBeNull();
 });
@@ -78,7 +78,7 @@ it('asks before deleting existing transcripts, naming the count', async () => {
 it('cancel keeps the current window and deletes nothing', async () => {
   const { onChange } = await mount(90, { 1: 1 });
   await choose('1');
-  expect(container.textContent).toContain('This deletes 1 transcript older than 1 day now.');
+  expect(container.textContent).toContain('This moves 1 transcript older than 1 day to Trash for 30 days.');
   await act(async () => button('Cancel').click());
   expect(onChange).not.toHaveBeenCalled();
   expect(select().value).toBe('90');
@@ -86,8 +86,20 @@ it('cancel keeps the current window and deletes nothing', async () => {
 
 it('turning it off never prompts', async () => {
   const { onChange, countExpired } = await mount(7, { 0: 99 });
-  expect(container.textContent).toContain('Transcripts older than 7 days are deleted from this Mac.');
+  expect(container.textContent).toContain('Transcripts older than 7 days move to Trash for 30 days.');
   await choose('0');
   expect(countExpired).not.toHaveBeenCalled();
   expect(onChange).toHaveBeenCalledWith(0);
+});
+
+it('warns that age-based removals are permanent when saving History is off', async () => {
+  const { onChange } = await mount(7, { 1: 1 }, false);
+  expect(container.textContent).toContain('Transcripts older than 7 days are permanently deleted.');
+  await choose('1');
+  const confirm = container.querySelector('[data-testid="history-retention-confirm"]')!;
+  expect(confirm.textContent).toContain('This permanently deletes 1 transcript older than 1 day.');
+  expect(confirm.textContent).not.toContain('Trash');
+  expect(onChange).not.toHaveBeenCalled();
+  await act(async () => button('Delete 1 transcript').click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(1);
 });

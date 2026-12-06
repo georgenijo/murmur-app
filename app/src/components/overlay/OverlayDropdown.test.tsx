@@ -168,6 +168,9 @@ it('grows the floating pill controls upward as one segmented strip', async () =>
   expect(onToggleAutoPaste).toHaveBeenCalledOnce();
   await act(async () => root.render(<OverlayDropdown {...props} autoPaste={false} />));
   expect(paste.getAttribute('aria-checked')).toBe('false');
+  await act(async () => root.render(<OverlayDropdown {...props} autoPaste={false} expanded={false} />));
+  expect(strip.hasAttribute('inert')).toBe(true);
+  expect(strip.getAttribute('aria-hidden')).toBe('true');
   await act(async () => root.unmount());
 });
 
@@ -187,7 +190,7 @@ it('keeps the floating strip monochrome in every toggle state', async () => {
     expect(new Set(strokes)).toEqual(new Set(['currentColor']));
   }
   // State reads from the label and the selected background, not a hue.
-  expect(container.querySelector('[aria-label="Enable Murmur"]')?.textContent).toBe('Off');
+  expect(container.querySelector('[aria-label="Power off — enable Murmur"]')?.textContent).toBe('Off');
   expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
   await act(async () => root.unmount());
 });

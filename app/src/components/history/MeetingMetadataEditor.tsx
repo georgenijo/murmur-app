@@ -23,14 +23,27 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
   const attendees = draft?.attendees ?? session.attendees.join('\n');
   const [saving, setSaving] = useState(false);
   const [applyingCalendar, setApplyingCalendar] = useState(false);
+  const titleButton = useRef<HTMLButtonElement>(null);
+  const restoreTitleFocus = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => {
+    if (!draft && restoreTitleFocus.current) {
+      restoreTitleFocus.current = false;
+      titleButton.current?.focus();
+    }
+  }, [draft]);
 
   const beginEdit = () => {
     setDraft((current) => current ?? { title: session.title ?? '', attendees: session.attendees.join('\n') });
+  };
+
+  const closeEditor = () => {
+    restoreTitleFocus.current = true;
+    setDraft(null);
   };
 
   const save = async () => {
@@ -43,7 +56,7 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
     if (!mounted.current) return;
     setSaving(false);
     if (saved) {
-      setDraft(null);
+      closeEditor();
       onNotice('Meeting details saved on this Mac.');
     }
   };
@@ -60,7 +73,13 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
   return (
     <section className="meeting-detail-header" aria-label="Meeting details">
       {draft ? (
-        <form className="meeting-detail-header-form" aria-label="Name meeting" aria-busy={saving} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <form className="meeting-detail-header-form" aria-label="Name meeting" aria-busy={saving}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing || saving) return;
+            event.preventDefault();
+            closeEditor();
+          }}
+          onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <fieldset disabled={disabled || saving || applyingCalendar} className="space-y-2">
             <label className="meeting-field-label">Meeting title
               <input autoFocus value={title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="Untitled meeting" className="meeting-field mt-1" />
@@ -70,18 +89,18 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
             </label>
             <div className="flex gap-2">
               <button type="submit" className="ui-form-button meeting-header-action" data-tone="accent">{saving ? 'Saving…' : 'Save details'}</button>
-              <button type="button" onClick={() => setDraft(null)} className="ui-form-button meeting-header-action">Cancel naming</button>
+              <button type="button" onClick={closeEditor} className="ui-form-button meeting-header-action">Cancel naming</button>
             </div>
           </fieldset>
         </form>
       ) : (
         <>
           <div className="meeting-detail-heading">
-          <h3><button type="button" disabled={disabled || applyingCalendar} onClick={beginEdit}
+          <h2><button ref={titleButton} type="button" disabled={disabled || applyingCalendar} onClick={beginEdit}
             className="meeting-detail-title" data-untitled={!session.title} title={session.title || fallbackTitle}
-            aria-label={session.title ? `Rename ${session.title}` : 'Name meeting'}>
+            aria-label={session.title ? `Rename ${session.title}` : `Name ${fallbackTitle}`}>
             {session.title || fallbackTitle}<Pencil aria-hidden="true" className="meeting-title-pencil h-3 w-3" />
-          </button></h3>
+          </button></h2>
           {(meta || session.attendees.length > 0 || titleSource) && (
             <div className="meeting-detail-meta">
               {meta && <p>{meta}</p>}

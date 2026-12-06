@@ -737,6 +737,19 @@ export const SettingsPanel = memo(function SettingsPanel({
     openPage('general', 'programmatic');
   };
 
+  const openSearchResult = (result: (typeof searchResults)[number], trigger: 'pointer' | 'keyboard') => {
+    beginCurrentUiTransition(`settings.${result.page}`, trigger);
+    setActiveCat(result.page);
+    editorOpenerRef.current = searchRef.current;
+    setEditorTab('editorTab' in result ? result.editorTab : null);
+    setTargetRequest(settingTargetRequest(result.target));
+    setSearchQuery('');
+    setCompactSearchOpen(false);
+    setCustomizationDetail(null);
+    setCustomizationReturnFocus(null);
+    setShortcutReturnFocus(null);
+  };
+
   const navPageIsActive = (page: string) => (
     page === 'ai'
       ? activeCat === 'ai' || (activeCat.startsWith('ai-'))
@@ -762,7 +775,16 @@ export const SettingsPanel = memo(function SettingsPanel({
             id={searchId}
             type="search"
             {...NO_TEXT_ASSIST}
-            onKeyDown={(event) => { if (event.key === 'Escape') { setSearchQuery(''); setCompactSearchOpen(false); requestAnimationFrame(() => railSearchRef.current?.focus()); } }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setSearchQuery('');
+                setCompactSearchOpen(false);
+                requestAnimationFrame(() => railSearchRef.current?.focus());
+              } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && searchResults.length === 1) {
+                event.preventDefault();
+                openSearchResult(searchResults[0], 'keyboard');
+              }
+            }}
             value={searchQuery}
             onChange={(event) => {
               setEditorTab(null);
@@ -843,18 +865,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                     <button
                       key={`${result.page}-${result.title}`}
                       type="button"
-                      onClick={() => {
-                        beginCurrentUiTransition(`settings.${result.page}`, 'pointer');
-                        setActiveCat(result.page);
-                        editorOpenerRef.current = searchRef.current;
-                        setEditorTab('editorTab' in result ? result.editorTab : null);
-                        setTargetRequest(settingTargetRequest(result.target));
-                        setSearchQuery('');
-                        setCompactSearchOpen(false);
-                        setCustomizationDetail(null);
-                        setCustomizationReturnFocus(null);
-                        setShortcutReturnFocus(null);
-                      }}
+                      onClick={(event) => openSearchResult(result, event.detail === 0 ? 'keyboard' : 'pointer')}
                       className="settings-search-result flex w-full items-center gap-4 border-b border-outline-variant/15 px-4 py-3 text-left last:border-b-0 hover:bg-surface-container-low"
                     >
                       <span className="min-w-0 flex-1">
@@ -968,9 +979,9 @@ export const SettingsPanel = memo(function SettingsPanel({
               targetId="recording-trigger"
               disabled={isRecording}
               onReset={settings.recordingMode !== DEFAULT_SETTINGS.recordingMode ? () => onUpdateSettings({ recordingMode: DEFAULT_SETTINGS.recordingMode }) : undefined}
-              control={<div className="settings-segmented">
+              control={<div className="settings-segmented" role="group" aria-label="Recording trigger">
                 {RECORDING_MODE_OPTIONS.map((option) => (
-                  <button key={option.value} type="button" disabled={isRecording} data-selected={settings.recordingMode === option.value} onClick={() => onUpdateSettings({ recordingMode: option.value as RecordingMode })} className="settings-segmented-btn">{option.label}</button>
+                  <button key={option.value} type="button" disabled={isRecording} aria-pressed={settings.recordingMode === option.value} data-selected={settings.recordingMode === option.value} onClick={() => onUpdateSettings({ recordingMode: option.value as RecordingMode })} className="settings-segmented-btn">{option.label}</button>
                 ))}
               </div>}
             >
@@ -1008,7 +1019,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               targetId="stop-on-silence"
               disabled={isRecording}
               onReset={settings.autoStopSilenceMs !== DEFAULT_SETTINGS.autoStopSilenceMs ? () => onUpdateSettings({ autoStopSilenceMs: DEFAULT_SETTINGS.autoStopSilenceMs }) : undefined}
-              control={<div className="settings-segmented">
+              control={<div className="settings-segmented" role="group" aria-label="Stop on silence">
                 {AUTO_STOP_SILENCE_OPTIONS.map((option) => (
                   <button
                     key={option.value}
@@ -1294,8 +1305,8 @@ export const SettingsPanel = memo(function SettingsPanel({
               )}</SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Files">
-              <SettingToggle targetId="file-output" title="Save transcript to file" description="Write each completed transcription to a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
-              <SettingToggle targetId="save-audio" title="Save audio to file" description="Write each recording to a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
+              <SettingToggle targetId="file-output" title="Save transcript to file" description="Save live dictation text as a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
+              <SettingToggle targetId="save-audio" title="Save audio to file" description="Save live dictation audio as a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
               <SettingsBranch open={saveToFile}>
                 <div className="settings-field">
                   <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">Shared output folder</p>
@@ -1309,7 +1320,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingToggle
               targetId="history"
               title="Save transcription history"
-              description="Save new transcripts on this Mac. Turning off keeps existing history."
+              description="Save new transcripts on this Mac. Turning off keeps existing history. Dictation Trash is emptied."
               checked={settings.retainHistory} defaultChecked={DEFAULT_SETTINGS.retainHistory}
               onChange={() => onUpdateSettings({ retainHistory: !settings.retainHistory })}
             />
@@ -1317,6 +1328,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               value={settings.historyRetentionDays}
               onChange={(historyRetentionDays) => onUpdateSettings({ historyRetentionDays })}
               countExpired={countExpiredTranscripts}
+              retainHistory={settings.retainHistory}
             />
             <SettingToggle
               targetId="history-changes"
@@ -1407,6 +1419,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsRow
                   targetId="meeting-retention"
                   title="Keep transcripts by age"
+                  description="Older meetings move to Trash for 30 days."
                   control={<Select aria-label="Keep transcripts by age" value={String(settings.meetingRetentionDays)} onChange={(value) => onUpdateSettings({ meetingRetentionDays: Number(value) })} items={[
                     { value: '0', label: 'No age limit' },
                     { value: '30', label: '30 days' },
@@ -1417,6 +1430,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsRow
                   targetId="meeting-session-limit"
                   title="Session limit"
+                  description="Meetings over the limit move to Trash for 30 days."
                   control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
               </SettingsDisclosure>
@@ -1474,12 +1488,12 @@ export const SettingsPanel = memo(function SettingsPanel({
                 </button>
               </SettingsGroup>
               <SettingsGroup title="Dictation">
-                <SettingsRow targetId="overlay-placement" title="Recording overlay" description="Shown only while recording"
+                <SettingsRow targetId="overlay-placement" title="Recording overlay" description="The floating pill hides when idle"
                   onReset={settings.overlayPlacement !== DEFAULT_SETTINGS.overlayPlacement ? () => onUpdateSettings({ overlayPlacement: DEFAULT_SETTINGS.overlayPlacement }) : undefined}
                   control={<Select aria-label="Recording overlay placement" value={settings.overlayPlacement}
                     onChange={(overlayPlacement) => onUpdateSettings({ overlayPlacement })}
                     items={[{ value: 'notch', label: 'Notch island' }, { value: 'floating_pill', label: 'Floating pill' }]} />} />
-                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
+                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak on supported models" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
               </SettingsGroup>
               <SettingsGroup title="Maintenance">
                 <SettingsRow targetId="setup" title="Setup assistant" description="Re-check permissions and models"

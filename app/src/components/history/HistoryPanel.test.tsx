@@ -3,7 +3,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HistoryPanel } from './HistoryPanel';
-import { POINTER_DELETE_CONFIRMATION_WINDOW_MS } from './MeetingHeaderActions';
 import * as transcriptActions from '@/components/ui/smart-overflow/smart-overflow';
 import * as history from '../../lib/history';
 import type { HistoryEntry } from '../../lib/history';
@@ -317,7 +316,7 @@ describe('HistoryPanel', () => {
     expect(deleteShown()?.textContent).toContain('Hold to delete 1 shown');
   });
 
-  it('confirms and deletes only the selected transcript from its card', async () => {
+  it('moves only the selected transcript to Trash with one press', async () => {
     const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
     const other = entry({ id: 'other', text: 'keep this transcript', pinned: true });
     const onDeleteEntries = vi.fn();
@@ -330,31 +329,27 @@ describe('HistoryPanel', () => {
 
     const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
       .find((item) => item.textContent === label);
-    const deleteAction = menuItem('Delete…')!;
+    const deleteAction = menuItem('Delete')!;
     await act(async () => deleteAction.click());
-    // The menu stays open and the same item now asks for confirmation.
-    expect(onDeleteEntries).not.toHaveBeenCalled();
-    expect(menuItem('Confirm delete…')).toBe(deleteAction);
-
-    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, POINTER_DELETE_CONFIRMATION_WINDOW_MS + 1)); });
-    await act(async () => menuItem('Confirm delete…')!.click());
 
     expect(onDeleteEntries).toHaveBeenCalledOnce();
     expect(onDeleteEntries).toHaveBeenCalledWith([target]);
   });
 
-  it('ignores the second press of a double-click on Delete…', async () => {
+  it('ignores the second press of a double-click on Delete', async () => {
     const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
     const onDeleteEntries = vi.fn();
     await render({ entries: [target], onDeleteEntries });
     await act(async () => (container.querySelector('[aria-label="More transcript actions"]') as HTMLButtonElement).click());
-    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent === 'Delete…')!;
-    await act(async () => { item.click(); item.click(); });
-    expect(onDeleteEntries).not.toHaveBeenCalled();
-    expect(item.textContent).toBe('Confirm delete…');
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent === 'Delete')!;
+    await act(async () => {
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+    expect(onDeleteEntries).toHaveBeenCalledExactlyOnceWith([target]);
   });
 
-  it('disarms the delete confirmation when the menu closes or time runs out', async () => {
+  it('closing or leaving the delete menu alone never trashes an entry', async () => {
     vi.useFakeTimers();
     try {
       const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
@@ -362,20 +357,13 @@ describe('HistoryPanel', () => {
       await render({ entries: [target], onDeleteEntries });
       const trigger = () => container.querySelector('[aria-label="More transcript actions"]') as HTMLButtonElement;
       const item = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-        .find((el) => /^(Delete|Confirm delete)…$/.test(el.textContent ?? ''))!;
-
+        .find((el) => el.textContent === 'Delete');
       await act(async () => trigger().click());
-      await act(async () => item().click());
-      expect(item().textContent).toBe('Confirm delete…');
+      expect(item()).toBeDefined();
       await act(async () => vi.advanceTimersByTime(4_000));
-      expect(item().textContent).toBe('Delete…');
-
-      await act(async () => item().click());
-      expect(item().textContent).toBe('Confirm delete…');
-      await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-      await act(async () => vi.advanceTimersByTime(500));
+      expect(item()).toBeDefined();
       await act(async () => trigger().click());
-      expect(item().textContent).toBe('Delete…');
+      await act(async () => vi.advanceTimersByTime(500));
       expect(onDeleteEntries).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -681,7 +669,7 @@ describe('HistoryPanel', () => {
     expect(middleCard.querySelector('[data-action-id="copy"]')?.textContent).toBe('Copied');
   });
 
-  it.each([' '])('copies the focused row with %j', async (key) => {
+  it.each([' ', 'Enter'])('copies the focused row with %j', async (key) => {
     await render({ entries: [entry({ id: 'keyboard', text: 'keyboard copy' })] });
     const card = container.querySelector('[data-testid="transcript-card"]') as HTMLElement;
     await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));

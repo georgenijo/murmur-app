@@ -241,7 +241,7 @@ test('update discovery cannot expand or wrap the recovering header', async ({ pa
 
   await expect(header).toBeVisible();
   await expect(update).toHaveAccessibleName('View update. Murmur v0.27.1 is available');
-  await expect(record).toHaveAccessibleName('Reconnecting your microphone…');
+  await expect(record).toHaveAccessibleName('Reconnecting your microphone… This can take a moment');
   await expect(record).toBeDisabled();
 
   const geometry = await Promise.all([
@@ -879,18 +879,24 @@ test('meeting transcripts and speaker labels remain usable at normal and narrow 
   await page.mouse.move(0, 0);
 });
 
-test('meeting captions explain segment timing and keep copy and export reachable', async ({ page }) => {
+test('meeting captions explain segment timing only while the export menu is open', async ({ page }) => {
   for (const [appearance, width, height, format] of [
     ['light', 880, 720, 'srt'],
     ['dark', 720, 560, 'vtt'],
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`/visual-fixtures.html?state=meetings-review&appearance=${appearance}`);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    const hint = page.getByText('One caption per recorded speech segment', { exact: false });
+    await expect(hint).toBeHidden();
+    await exportButton.click();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(hint).toBeHidden();
+    await exportButton.click();
     await page.getByRole('menuitem', { name: format === 'srt' ? 'SubRip (.srt)' : 'WebVTT (.vtt)', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Copy transcript' })).toBeVisible();
-    await expect(page.getByText('One caption per recorded speech segment', { exact: false })).toBeVisible();
-    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    await expect(hint).toBeHidden();
     await expect(exportButton).toBeVisible();
     const bounds = await exportButton.boundingBox();
     expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(width);
@@ -972,10 +978,11 @@ test('cumulative update notes retain version and category hierarchy compactly', 
   await page.goto('/visual-fixtures.html?state=update-dialog-cumulative&appearance=light');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: /What.s (Changed|new)/ })).toHaveCount(0);
-  await expect(dialog.locator('h1')).toHaveCount(2);
-  await expect(dialog.locator('h3')).toHaveCount(2);
+  const versions = dialog.getByRole('heading', { level: 3, name: /^v\d/ });
+  await expect(versions).toHaveCount(2);
+  await expect(dialog.getByRole('heading', { level: 4, name: 'Other Changes' })).toHaveCount(2);
   await expect(dialog.getByText('Full Changelog', { exact: false })).toHaveCount(2);
-  const gaps = await dialog.locator('h1').first().evaluate(h => {
+  const gaps = await versions.first().evaluate(h => {
     const category = h.nextElementSibling!;
     const list = category.nextElementSibling!;
     const items = list.querySelectorAll('li');

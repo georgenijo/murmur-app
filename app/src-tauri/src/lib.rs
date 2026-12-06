@@ -300,6 +300,7 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -446,6 +447,10 @@ pub fn run() {
             meeting_bundle::get_meeting_bundle_preview,
             meeting_bundle::save_meeting_bundle_export,
             commands::meeting::delete_meeting,
+            commands::meeting::list_meeting_trash,
+            commands::meeting::restore_trashed_meeting,
+            commands::meeting::delete_trashed_meeting,
+            commands::meeting::empty_meeting_trash,
             commands::meeting::delete_all_meetings,
             commands::meeting::prune_meetings,
             commands::export::save_text_export,
@@ -454,6 +459,10 @@ pub fn run() {
             commands::settings_store::patch_overlay_setting,
             commands::settings_store::load_history_blob,
             commands::settings_store::save_history_blob,
+            commands::settings_store::load_history_trash_blob,
+            commands::settings_store::save_history_trash_blob,
+            commands::settings_store::clear_history_trash_blob,
+            commands::settings_store::commit_history,
             commands::settings_store::clear_history_blob,
             commands::settings_store::load_stats_blob,
             commands::settings_store::save_stats_blob,

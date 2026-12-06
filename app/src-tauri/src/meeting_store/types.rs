@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const MEETING_STORE_SCHEMA_VERSION: u32 = 6;
+pub const MEETING_STORE_SCHEMA_VERSION: u32 = 7;
 pub const MAX_MEETING_PAGE_SIZE: u32 = 100;
 pub const MAX_MEETING_TITLE_CHARS: usize = 200;
 pub const MAX_MEETING_ATTENDEE_CHARS: usize = 200;
@@ -124,7 +124,7 @@ impl MeetingSegmentStatus {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingSession {
     pub id: String,
@@ -144,6 +144,44 @@ pub struct MeetingSession {
     pub error_code: Option<String>,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedMeeting {
+    pub id: String,
+    pub started_at_ms: u64,
+    pub deleted_at_ms: u64,
+    pub title: Option<String>,
+    pub preview: String,
+}
+
+// The title and preview are meeting content, so Debug shows only their sizes.
+impl std::fmt::Debug for TrashedMeeting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrashedMeeting")
+            .field("started_at_ms", &self.started_at_ms)
+            .field("deleted_at_ms", &self.deleted_at_ms)
+            .field("has_title", &self.title.is_some())
+            .field("preview_bytes", &self.preview.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn trashed_meeting_debug_is_metadata_only() {
+    const MARKER: &str = "synthetic-trash-text-582017";
+    let trashed = TrashedMeeting {
+        id: "trashed-meeting".into(),
+        started_at_ms: 1,
+        deleted_at_ms: 2,
+        title: Some(MARKER.into()),
+        preview: MARKER.into(),
+    };
+    let debug = format!("{trashed:?}");
+    assert!(!debug.contains(MARKER), "{debug}");
+    assert!(debug.contains("preview_bytes: 27"), "{debug}");
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SaveMeetingMetadataRequest {
@@ -152,7 +190,18 @@ pub struct SaveMeetingMetadataRequest {
     pub attendees: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+impl std::fmt::Debug for MeetingSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeetingSession")
+            .field("status", &self.status)
+            .field("duration_ms", &self.duration_ms)
+            .field("segment_count", &self.segment_count)
+            .field("preview_bytes", &self.preview.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingSegment {
     pub id: i64,
@@ -170,6 +219,18 @@ pub struct MeetingSegment {
     /// Derived from finalized text when a transcript is read; never stored.
     #[serde(default)]
     pub echo_of_segment_id: Option<i64>,
+}
+
+impl std::fmt::Debug for MeetingSegment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeetingSegment")
+            .field("id", &self.id)
+            .field("sequence", &self.sequence)
+            .field("status", &self.status)
+            .field("text_bytes", &self.text.len())
+            .field("audio_available", &self.audio_available)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -230,10 +291,43 @@ impl MeetingSearchField {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingDetail {
     pub session: MeetingSession,
     pub segments: Vec<MeetingSegment>,
     pub artifact: Option<crate::meeting_artifact::MeetingArtifactV1>,
+}
+
+impl std::fmt::Debug for MeetingDetail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeetingDetail")
+            .field("session", &self.session)
+            .field("segment_count", &self.segments.len())
+            .field("has_artifact", &self.artifact.is_some())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn meeting_transcript_debug_is_metadata_only() {
+    const MARKER: &str = "synthetic-meeting-text-316840";
+    let detail: MeetingDetail = serde_json::from_value(serde_json::json!({
+        "session": {
+            "id": "session", "title": MARKER, "titleSource": "manual", "attendees": [MARKER],
+            "startedAtMs": 0, "status": "complete", "modelName": "test-model", "language": "en",
+            "smartPunctuation": true, "retainAudio": false, "durationMs": 120, "segmentCount": 1,
+            "preview": MARKER
+        },
+        "segments": [{
+            "id": 1, "sessionId": "session", "speaker": "me", "sequence": 0, "startMs": 0,
+            "endMs": 120, "status": "final", "text": MARKER, "audioAvailable": false
+        }]
+    }))
+    .unwrap();
+    for debug in [format!("{detail:?}"), format!("{:?}", detail.segments[0])] {
+        assert!(!debug.contains(MARKER));
+    }
+    assert!(serde_json::to_string(&detail).unwrap().contains(MARKER));
 }

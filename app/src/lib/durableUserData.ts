@@ -16,6 +16,14 @@ export const HISTORY_STORE: DurableBlobStore = {
   clearCommand: 'clear_history_blob',
 };
 
+export const HISTORY_TRASH_STORE: DurableBlobStore = {
+  label: 'dictation Trash',
+  storageKey: 'dictation-history-trash',
+  loadCommand: 'load_history_trash_blob',
+  saveCommand: 'save_history_trash_blob',
+  clearCommand: 'clear_history_trash_blob',
+};
+
 export const STATS_STORE: DurableBlobStore = {
   label: 'statistics',
   storageKey: 'dictation-stats',
@@ -43,7 +51,7 @@ function tauriAvailable(): boolean {
 let pendingStatsMutation: Promise<unknown> | null = null;
 
 function persistStats(command: string, blob?: string): void {
-  const write = () => invoke(command, blob === undefined ? undefined : { blob });
+  const write = () => blob === undefined ? invoke(command) : invoke(command, { blob });
   const pending = (pendingStatsMutation ? pendingStatsMutation.then(write) : write())
     .catch(() => { console.error('Failed to persist statistics'); });
   pendingStatsMutation = pending;
@@ -52,9 +60,55 @@ function persistStats(command: string, blob?: string): void {
   });
 }
 
-function reportStorageError(store: DurableBlobStore, message: string, error: unknown): void {
-  if (store.storageKey === STATS_STORE.storageKey) console.error(message);
-  else console.error(message, error);
+// Serialize writes across both files so a fast move/restore or privacy clear
+// cannot be overtaken by an earlier save.
+let pendingHistoryMutation: Promise<unknown> | null = null;
+let unsavedHistoryPair: { history: string; trash: string } | null = null;
+
+function isHistoryStore(store: DurableBlobStore) {
+  return store === HISTORY_STORE || store === HISTORY_TRASH_STORE;
+}
+
+function queueHistoryWrite(write: () => Promise<unknown>, onError?: () => void): void {
+  const pending = (pendingHistoryMutation ?? Promise.resolve()).then(write)
+    .catch(() => {
+      console.error('Failed to persist dictation history or Trash');
+      onError?.();
+    });
+  pendingHistoryMutation = pending;
+  void pending.then(() => {
+    if (pendingHistoryMutation === pending) pendingHistoryMutation = null;
+  });
+}
+
+async function writeHistoryPair(pair: { history: string; trash: string }) {
+  unsavedHistoryPair = pair;
+  await invoke('commit_history', pair);
+  unsavedHistoryPair = null;
+}
+
+function persistHistory(store: DurableBlobStore, command: string, blob?: string, onError?: () => void): void {
+  queueHistoryWrite(() => {
+    if (unsavedHistoryPair) {
+      // Do not publish a later one-sided mutation over an incomplete move.
+      const field = store === HISTORY_STORE ? 'history' : 'trash';
+      return writeHistoryPair({ ...unsavedHistoryPair, [field]: blob ?? '[]' });
+    }
+    return blob === undefined ? invoke(command) : invoke(command, { blob });
+  }, onError);
+}
+
+/** Stage a move (or a full history wipe) as one recoverable disk mutation. */
+export function commitHistoryBlobs(history: string, trash: string, onError?: () => void): void {
+  for (const [store, blob] of [[HISTORY_STORE, history], [HISTORY_TRASH_STORE, trash]] as const) {
+    try {
+      if (blob === '[]') localStorage.removeItem(store.storageKey);
+      else localStorage.setItem(store.storageKey, blob);
+    } catch {
+      // Large histories can exceed the WebView cache quota. Disk is canonical.
+    }
+  }
+  if (tauriAvailable()) queueHistoryWrite(() => writeHistoryPair({ history, trash }), onError);
 }
 
 /**
@@ -62,36 +116,41 @@ function reportStorageError(store: DurableBlobStore, message: string, error: unk
  * serialized blob to the Rust-owned durable file. Plain-browser builds and
  * tests continue to work without a Tauri bridge.
  */
-export function mirrorDurableBlob(store: DurableBlobStore, blob: string): void {
+export function mirrorDurableBlob(store: DurableBlobStore, blob: string, onError?: () => void): void {
   try {
     if (!tauriAvailable()) return;
     if (store.storageKey === STATS_STORE.storageKey) {
       persistStats(store.saveCommand, blob);
       return;
     }
-    void invoke(store.saveCommand, { blob }).catch((error) => {
-      reportStorageError(store, `Failed to persist ${store.label} to disk:`, error);
+    if (isHistoryStore(store)) {
+      persistHistory(store, store.saveCommand, blob, onError);
+      return;
+    }
+    void invoke(store.saveCommand, { blob }).catch(() => {
+      // IPC errors can include fragments of the blob.
+      console.error(`Failed to persist ${store.label} to disk`);
     });
-  } catch (error) {
-    reportStorageError(store, `Failed to persist ${store.label} to disk:`, error);
+  } catch {
+    console.error(`Failed to persist ${store.label} to disk`);
   }
 }
 
-export function saveDurableBlob(store: DurableBlobStore, blob: string): void {
+export function saveDurableBlob(store: DurableBlobStore, blob: string, onError?: () => void): void {
   try {
     localStorage.setItem(store.storageKey, blob);
-  } catch (error) {
-    reportStorageError(store, `Failed to cache ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to cache ${store.label}`);
   }
   // The cache is an optimization, not a prerequisite for the durable write.
-  mirrorDurableBlob(store, blob);
+  mirrorDurableBlob(store, blob, onError);
 }
 
-export function clearDurableBlob(store: DurableBlobStore): void {
+export function clearDurableBlob(store: DurableBlobStore, onError?: () => void): void {
   try {
     localStorage.removeItem(store.storageKey);
-  } catch (error) {
-    reportStorageError(store, `Failed to clear cached ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to clear cached ${store.label}`);
   }
   try {
     if (!tauriAvailable()) return;
@@ -99,11 +158,15 @@ export function clearDurableBlob(store: DurableBlobStore): void {
       persistStats(store.clearCommand);
       return;
     }
-    void invoke(store.clearCommand).catch((error) => {
-      reportStorageError(store, `Failed to clear durable ${store.label}:`, error);
+    if (isHistoryStore(store)) {
+      persistHistory(store, store.clearCommand, undefined, onError);
+      return;
+    }
+    void invoke(store.clearCommand).catch(() => {
+      console.error(`Failed to clear durable ${store.label}`);
     });
-  } catch (error) {
-    reportStorageError(store, `Failed to clear durable ${store.label}:`, error);
+  } catch {
+    console.error(`Failed to clear durable ${store.label}`);
   }
 }
 
@@ -123,10 +186,10 @@ export async function hydrateDurableStore(store: DurableBlobStore): Promise<void
     if (cached !== null) {
       await invoke(store.saveCommand, { blob: cached });
     }
-  } catch (error) {
+  } catch {
     // A storage problem must not block startup. Keep the localStorage cache as
     // the session fallback, matching the durable settings contract.
-    reportStorageError(store, `Failed to hydrate ${store.label} from disk:`, error);
+    console.error(`Failed to hydrate ${store.label} from disk`);
   }
 }
 
@@ -134,6 +197,7 @@ export async function hydrateDurableStore(store: DurableBlobStore): Promise<void
 export async function hydrateUserDataFromDisk(): Promise<void> {
   await Promise.all([
     hydrateDurableStore(HISTORY_STORE),
+    hydrateDurableStore(HISTORY_TRASH_STORE),
     hydrateDurableStore(STATS_STORE),
   ]);
 }

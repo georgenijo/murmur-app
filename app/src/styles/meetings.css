@@ -1,6 +1,7 @@
 .meetings-panel { position: relative; container-type: inline-size; }
-/* A toast over the bottom of the panel: it takes no layout space, so nothing moves when it appears or clears, and it never intercepts a click. */
-.meetings-notice { position: absolute; bottom: var(--ui-space-5); left: 50%; z-index: 30; max-width: min(32rem, calc(100% - 32px)); transform: translateX(-50%); pointer-events: none; border: 1px solid color-mix(in srgb, var(--murmur-success) 30%, transparent); border-radius: var(--ui-radius-control); background: var(--murmur-surface-container-lowest); padding: 6px 12px; color: var(--murmur-success); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); box-shadow: var(--ui-shadow-3); }
+/* Keep every notice, including ones with actions, below both scroll panes.
+   Its real height reserves room even when the message wraps. */
+.meetings-notice { flex-shrink: 0; align-self: center; max-width: min(32rem, calc(100% - 32px)); margin: var(--ui-space-2) 0 var(--ui-space-5); border: 1px solid color-mix(in srgb, var(--murmur-success) 30%, transparent); border-radius: var(--ui-radius-control); background: var(--murmur-surface-container-lowest); padding: 6px 12px; color: var(--murmur-success); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); box-shadow: var(--ui-shadow-3); }
 
 /* Notetaker owns its title and capture action so empty and denied states share one source of state. */
 .meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; }

@@ -11,7 +11,7 @@
   --settings-nav-item-gap: 4px;
   --settings-nav-item-height: 32px;
   --settings-nav-item-inset: 10px;
-  --settings-nav-muted: color-mix(in oklab, var(--murmur-on-surface-variant) 80%, transparent);
+  --settings-nav-muted: var(--murmur-on-surface-variant);
   --settings-content-max: 728px;
   --settings-content-x: 24px;
   --settings-content-top: 24px;
@@ -437,9 +437,8 @@
 .settings-reset { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--murmur-on-surface-variant); }
 .settings-reset svg { width: var(--settings-reset-icon); height: var(--settings-reset-icon); }
 .settings-reset:hover { background: var(--murmur-surface-container-high); }
-.settings-setting-row[data-disabled], .settings-dependent-card[data-disabled], .settings-unavailable-rows { opacity: var(--ui-disabled-opacity); color: var(--murmur-on-surface-variant); }
-/* Avoid compounding disabled opacity on controls inside disabled rows. */
-.settings-setting-row[data-disabled] :is(:disabled, [data-disabled]), .settings-dependent-card[data-disabled] :is(:disabled, [data-disabled]) { opacity: 1; }
+/* Dim the disabled controls, not the text that explains why they're disabled. */
+.settings-setting-row[data-disabled], .settings-dependent-card[data-disabled], .settings-unavailable-rows { color: var(--murmur-on-surface-variant); }
 .settings-unavailable { background: var(--settings-unavailable-bg); }
 .settings-unavailable-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px var(--settings-row-x); font-size: 12px; line-height: 18px; color: var(--murmur-on-surface-variant); }
 .settings-unavailable-notice svg { width: 14px; height: 14px; flex: none; color: var(--murmur-warning); margin-top: 2px; }
@@ -494,7 +493,7 @@
 .settings-segmented { --ui-segmented-radius: var(--ui-radius-pill); --ui-segmented-inset: 2px; display: inline-flex; align-items: center; height: var(--ui-control-standard); border-radius: var(--ui-segmented-radius); padding: 1px; gap: 2px; border: 1px solid color-mix(in srgb, var(--murmur-outline-variant) 22%, transparent); background: var(--ui-tint-sunken); }
 .settings-segmented-btn { min-width: 64px; padding-inline: 10px; white-space: nowrap; height: 28px; border: 0; border-radius: calc(var(--ui-segmented-radius) - var(--ui-segmented-inset)); background: transparent; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: var(--ui-weight-label); letter-spacing: var(--ui-track-tight); }
 .settings-segmented-btn[data-selected='true'] { background: var(--ui-tint-raised); color: var(--murmur-on-surface); box-shadow: var(--ui-shadow-1); }
-.settings-segmented-btn[data-selected='true']:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 1px; }
+.settings-segmented-btn:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 1px; }
 .settings-segmented-btn:disabled { opacity: var(--ui-disabled-opacity); }
 /* Two-line options (label plus detail): the track and its buttons grow with their content. */
 .settings-segmented-stacked { display: grid; height: auto; align-items: stretch; --ui-segmented-radius: calc(var(--ui-radius-control) + 2px); }
@@ -555,7 +554,6 @@
 .ui-form-button:active:not(:disabled), .settings-workspace .settings-quiet-btn:active:not(:disabled), .settings-workspace .settings-back-btn:active:not(:disabled) { transform: scale(var(--ui-button-press-scale)); }
 @media (prefers-reduced-motion: reduce) { .settings-target-flash { animation: none; } }
 
-.settings-unavailable-rows .settings-setting-row[data-disabled] { opacity: 1; }
 .settings-setting-row[data-disabled] :is(.settings-row-title, .settings-row-description) { color: var(--murmur-on-surface-variant); }
 .settings-setting-row:not(:has(> .settings-row-layout)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; }
 .ui-switch[data-size='lg'] { width: 56px; height: 32px; }
