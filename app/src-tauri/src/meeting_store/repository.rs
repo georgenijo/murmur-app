@@ -370,6 +370,38 @@ impl MeetingRepository {
         Ok(())
     }
 
+    /// Only call after the capture worker has flushed and stopped writing.
+    /// Count all segments, including pending and failed, under the write lock.
+    pub(crate) fn discard_empty_active_session(&self, id: &str) -> Result<bool, String> {
+        crate::meeting_audio::validate_session_id(id)?;
+        let mut connection = self.open_checked()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let removed = transaction
+            .execute(
+                "DELETE FROM meeting_sessions WHERE id=?1 AND status='active'
+                 AND NOT EXISTS (SELECT 1 FROM meeting_segments WHERE session_id=?1)",
+                [id],
+            )
+            .map_err(db_error)?;
+        if removed == 0 {
+            return Ok(false);
+        }
+        transaction
+            .execute("DELETE FROM meeting_sessions_fts WHERE session_id=?", [id])
+            .map_err(db_error)?;
+        transaction
+            .execute("DELETE FROM meeting_review_fts WHERE session_id=?", [id])
+            .map_err(db_error)?;
+        // A successful flush writes a segment row for every spooled WAV. With
+        // no rows there can only be an empty spool directory; the separately
+        // owned diarization scratch audio is dropped by the supervisor.
+        crate::meeting_audio::remove_empty_session_audio(&self.root, id)?;
+        transaction.commit().map_err(db_error)?;
+        Ok(true)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn insert_pending_segment(
         &self,

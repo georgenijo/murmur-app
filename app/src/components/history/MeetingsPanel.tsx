@@ -211,9 +211,6 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           )}
         </div>
       )}
-      {/* Floats over the panel so it can neither push the list and review down nor swallow a click. */}
-      {notice && <p role="status" className="meetings-notice">{notice}</p>}
-
       {empty ? <section className="meetings-first-meeting"><div>
         <h2>Record your first meeting</h2>
         <p>Capture your microphone and Mac audio in a transcript saved on this Mac.</p>
@@ -348,6 +345,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           )}
         </section>
       </div>}
+      {notice && <p role="status" className="meetings-notice">{notice}</p>}
     </div>
   );
 }
