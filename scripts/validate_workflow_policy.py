@@ -8,6 +8,7 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+MERGE_TRAIN_WORKFLOW = ROOT / ".github/workflows/merge-train.yml"
 RELEASE_BUILD_WORKFLOW = ROOT / ".github/workflows/release-build.yml"
 RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
@@ -330,8 +331,7 @@ def tag_action(existing_sha: Optional[str], source_sha: str) -> str:
 
 
 def validate_ci(ci: str) -> int:
-    assert "push:\n    branches: [main]" in ci
-    assert "\n  pull_request:" in ci
+    assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
     changes = job_block(ci, "changes")
     policy = job_block(ci, "policy")
     rust_lint = job_block(ci, "rust-lint")
@@ -408,6 +408,10 @@ def validate_ci(ci: str) -> int:
     filter_start = changes.index("      - uses: dorny/paths-filter@v3\n")
     filter_end = changes.find("\n      - ", filter_start + 1)
     filter_step = changes[filter_start : filter_end if filter_end >= 0 else len(changes)]
+    assert (
+        "          base: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}\n"
+        in filter_step
+    ), "dispatched CI must filter the train against main"
     assert not re.search(r"^        (if|continue-on-error):", filter_step, re.MULTILINE), (
         "the paths-filter step must run unconditionally"
     )
@@ -672,10 +676,33 @@ def validate_ci(ci: str) -> int:
         ("push", "feat: add a normal feature", True),
         ("pull_request", "chore: bump version to 0.17.0", True),
         ("pull_request", None, True),
+        ("workflow_dispatch", None, True),
     )
     for event_name, message, expected in cases:
         assert should_run_ci(event_name, message) is expected
     return len(cases)
+
+
+def validate_merge_train(workflow: str) -> None:
+    triggers = re.search(r"^on:\n(?P<body>(?: +[^\n]+\n)+)", workflow, re.MULTILINE)
+    assert triggers and re.findall(r"^  ([\w-]+):", triggers["body"], re.MULTILINE) == [
+        "workflow_dispatch"
+    ], "merge train must only run on manual dispatch"
+    assert "\nconcurrency:\n  group: merge-train\n  cancel-in-progress: false\n" in workflow
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: write",
+        "  pull-requests: write",
+        "  actions: write",
+        "  checks: read",
+    }, "merge train must use only the permission scopes needed to publish and verify"
+    assert workflow.count("permissions:") == 1, "merge train permissions must be declared once"
+    assert "secrets." not in workflow, "merge train must use only GITHUB_TOKEN"
+    train = job_block(workflow, "train")
+    assert scalar(train, "runs-on") == "ubuntu-latest"
+    assert "          GH_TOKEN: ${{ github.token }}\n" in train
+    assert "          PR_NUMBERS: ${{ inputs.prs }}\n" in train
+    assert "        run: bash scripts/ci_merge_train.sh\n" in train
 
 
 def _kill_budget(slow_timeout: object, where: str) -> int:
@@ -1051,6 +1078,7 @@ def main() -> None:
     cargo_toml = CARGO_TOML.read_text()
 
     ci_cases = validate_ci(ci)
+    validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
     release_build_cases = validate_release_build(release_build)
     rehearsal_jobs = validate_release_rehearsal(release_rehearsal)

@@ -11,6 +11,7 @@ from scripts.validate_workflow_policy import (
     tag_action,
     validate_ci,
     validate_dev_signing_isolation,
+    validate_merge_train,
     validate_nextest_config,
     validate_promotion_policy,
     validate_release_build,
@@ -708,6 +709,31 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         self.assertNotEqual(workflow, mutated)
         with self.assertRaises(AssertionError):
             validate_ci(mutated)
+
+    def test_dispatched_ci_must_compare_the_train_against_main(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for line in (
+            "  workflow_dispatch:\n",
+            "          base: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}\n",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_ci(workflow.replace(line, "", 1))
+
+    def test_merge_train_requires_manual_dispatch_serial_runs_and_builtin_token(self) -> None:
+        workflow = (ROOT / ".github/workflows/merge-train.yml").read_text()
+        validate_merge_train(workflow)
+        for old, new in (
+            ("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"),
+            ("  cancel-in-progress: false", "  cancel-in-progress: true"),
+            ("  checks: read", "  checks: write"),
+            ("${{ github.token }}", "${{ secrets.MERGE_TRAIN_TOKEN }}"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_merge_train(workflow.replace(old, new, 1))
 
     def test_verified_push_skips_tests_but_not_ci_pass(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

@@ -1,0 +1,37 @@
+# A human/admin reviews the green train and lands it with a merge commit so
+# GitHub recognizes the constituent PRs as merged.
+name: Merge train
+
+on:
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: Space-separated PR numbers in train order (blank uses the merge-train label)
+        type: string
+        required: false
+
+concurrency:
+  group: merge-train
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  checks: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # PRs may have branched before the current tip of main.
+          fetch-depth: 0
+
+      - name: Assemble train and dispatch CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBERS: ${{ inputs.prs }}
+        run: bash scripts/ci_merge_train.sh
