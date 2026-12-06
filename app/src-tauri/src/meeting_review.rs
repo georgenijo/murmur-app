@@ -312,7 +312,10 @@ pub fn render_export(
         output.push('\n');
     }
     let metadata_end = output.len();
-    for (default, label) in [("Me", &workspace.labels.me), ("Them", &workspace.labels.them)] {
+    for (default, label) in [
+        ("Me", &workspace.labels.me),
+        ("Them", &workspace.labels.them),
+    ] {
         if label != default {
             output.push_str(&format!("{default}: {label}\n"));
         }
@@ -456,7 +459,8 @@ mod tests {
         };
 
         let metadata = "Title: Quarterly planning\nAttendees:\n- Casey\n- Morgan\n\nMe: George\nThem: Team\nSpeaker 1: Casey\n\n";
-        let transcript = "[0:00] George [me]: Mic\n[0:01] Casey [them]: Remote\n[0:02] Team [them]: Uncertain\n";
+        let transcript =
+            "[0:00] George [me]: Mic\n[0:01] Casey [them]: Remote\n[0:02] Team [them]: Uncertain\n";
         assert_eq!(
             render_export(&workspace, MeetingReviewExportFormat::Text).unwrap(),
             format!("MEETING REVIEW\n\n{metadata}TRANSCRIPT\n\n{transcript}")
@@ -472,7 +476,8 @@ mod tests {
         untitled.session.attendees.clear();
         untitled.labels = MeetingSpeakerLabels::default();
         untitled.remote_speakers[0].label = "Speaker 1".into();
-        let transcript = "[0:00] Me [me]: Mic\n[0:01] Speaker 1 [them]: Remote\n[0:02] Them [them]: Uncertain\n";
+        let transcript =
+            "[0:00] Me [me]: Mic\n[0:01] Speaker 1 [them]: Remote\n[0:02] Them [them]: Uncertain\n";
         assert_eq!(
             render_export(&untitled, MeetingReviewExportFormat::Text).unwrap(),
             format!("MEETING REVIEW\n\nTRANSCRIPT\n\n{transcript}")
