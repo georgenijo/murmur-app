@@ -26,6 +26,7 @@ use super::lifecycle_tests::{run_with_core, CoreSeed};
 use super::*;
 use crate::dictation_executor::adapter::core_divergences;
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{bridge_span, recording_source};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
 
@@ -77,28 +78,6 @@ fn d_entries() -> Vec<(&'static str, EventMaker, DictationStatus)> {
     ]
 }
 
-/// The span of `handle_audio_lifecycle_events` in `recording.rs`, as `(first, last)` line.
-fn bridge_span(source: &str) -> (usize, usize) {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let function = file
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "handle_audio_lifecycle_events" => {
-                Some(function)
-            }
-            _ => None,
-        })
-        .expect("the lifecycle bridge is in recording.rs");
-    (function.span().start().line, function.span().end().line)
-}
-
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
 /// Tests share the process-global probes; one cutover test at a time. The entry reads are
 /// remembered only while the guard lives (remembering allocates, which the allocation pins
 /// under D must not see), and are cleared when it starts and ends.
@@ -126,7 +105,7 @@ fn serialized() -> Probes {
 fn no_lifecycle_entry_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let (first, last) = bridge_span(&source);
+    let (first, last) = bridge_span();
 
     // By source: the bridge never names the `project()` entry, and names the persisted one
     // once per D entry.

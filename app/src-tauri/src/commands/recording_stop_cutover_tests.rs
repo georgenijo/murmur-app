@@ -43,6 +43,7 @@ use super::pd25_tests::{
 use super::*;
 use crate::dictation_executor::adapter::core_divergences;
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{fn_spans, lines_with, recording_source};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
 use std::cell::RefCell;
@@ -59,64 +60,6 @@ const E301: &str = "process_audio_inner#0";
 const E3016: &str = "process_audio_inner#1";
 
 type Pair = (Status, RecordingId);
-
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
-/// Every free function and method of `recording.rs` (not those of its test modules), as
-/// `(name, first line, last line)`.
-fn fn_spans(source: &str) -> Vec<(String, usize, usize)> {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let mut spans = Vec::new();
-    for item in &file.items {
-        match item {
-            syn::Item::Fn(function) => spans.push((
-                function.sig.ident.to_string(),
-                function.span().start().line,
-                function.span().end().line,
-            )),
-            syn::Item::Impl(implementation) => {
-                for member in &implementation.items {
-                    if let syn::ImplItem::Fn(function) = member {
-                        spans.push((
-                            function.sig.ident.to_string(),
-                            function.span().start().line,
-                            function.span().end().line,
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    spans
-}
-
-/// The lines of `source` (1-based) that hold `needle`, inside the function `name`.
-fn lines_with(
-    source: &str,
-    spans: &[(String, usize, usize)],
-    name: &str,
-    needle: &str,
-) -> Vec<usize> {
-    let (_, first, last) = spans
-        .iter()
-        .find(|(candidate, _, _)| candidate == name)
-        .unwrap_or_else(|| panic!("`{name}` is in recording.rs"));
-    source
-        .lines()
-        .enumerate()
-        // Only the function's own lines: scanning the whole file for every function made
-        // these tests quadratic in the size of `recording.rs`.
-        .skip(first.saturating_sub(1))
-        .take((*last + 1).saturating_sub(*first))
-        .filter(|(_, line)| line.contains(needle))
-        .map(|(at, _)| at + 1)
-        .collect()
-}
 
 /// The entry label of a `stop_view` call at `line`: the enclosing function and the call's
 /// ordinal inside it.
@@ -168,7 +111,7 @@ struct Run {
 
 fn labelled(reads: Vec<probe::StopEntryRead>) -> Vec<(String, Pair, Pair)> {
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
     reads
         .into_iter()
         .map(|((persisted, live), (file, line))| {
@@ -176,7 +119,7 @@ fn labelled(reads: Vec<probe::StopEntryRead>) -> Vec<(String, Pair, Pair)> {
                 file.ends_with("commands/recording.rs"),
                 "a stop entry outside recording.rs: {file}:{line}"
             );
-            (label(&source, &spans, line as usize), persisted, live)
+            (label(source, spans, line as usize), persisted, live)
         })
         .collect()
 }
@@ -560,7 +503,7 @@ fn names(run: &Run) -> Vec<&str> {
 fn no_stop_entry_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
 
     // By source: none of the stop entries names the `project()` entry; each names the
     // persisted one once per D entry it holds. `process_audio_inner` keeps exactly one
@@ -575,16 +518,16 @@ fn no_stop_entry_projects() {
         // `projections` is the most the function may still hold: the import's query 402 moves
         // with the start cutover.
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::stop_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::stop_view(").len(),
             views,
             "`{function}` reads the persisted core once per D entry"
         );
         assert!(
-            lines_with(&source, &spans, function, "project_lifecycle_view").len() <= projections,
+            lines_with(source, spans, function, "project_lifecycle_view").len() <= projections,
             "`{function}` still builds a view with `project()`"
         );
         assert!(
-            lines_with(&source, &spans, function, "DictationCore::project").is_empty(),
+            lines_with(source, spans, function, "DictationCore::project").is_empty(),
             "`{function}` calls `DictationCore::project`"
         );
     }
