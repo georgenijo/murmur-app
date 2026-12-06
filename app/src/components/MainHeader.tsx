@@ -21,6 +21,7 @@ interface MainHeaderProps {
   onRecord: () => void;
   onStop: () => void;
   onOpenSettings: () => void;
+  settingsButtonRef?: Ref<HTMLButtonElement>;
   settingsOpen: boolean;
   updateIndicator?: ReactNode;
   mode?: 'main' | 'settings';
@@ -62,6 +63,7 @@ export function MainHeader({
   onRecord,
   onStop,
   onOpenSettings,
+  settingsButtonRef,
   settingsOpen,
   updateIndicator,
   mode = 'main',
@@ -214,6 +216,7 @@ export function MainHeader({
           {updateIndicator}
 
           <button
+            ref={settingsButtonRef}
             type="button"
             onClick={onOpenSettings}
             aria-label={settingsOpen ? 'Close settings' : 'Open customization and settings'}

@@ -347,6 +347,8 @@ function App() {
 
   const [settingsPageRequest, setSettingsPageRequest] = useState<SettingsPageRequest | null>(null);
   const settingsViewRef = useRef('settings.general');
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreSettingsButtonFocus = useRef(false);
   const settingsActiveRef = useRef(isSettingsOpen);
   settingsActiveRef.current = isSettingsOpen;
   useEffect(() => {
@@ -368,8 +370,15 @@ function App() {
   const closeSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!isSettingsOpen) return;
     beginCurrentUiTransition(`main.${mainDestination}`, trigger);
+    restoreSettingsButtonFocus.current = trigger !== 'programmatic';
     setIsSettingsOpen(false);
   }, [isSettingsOpen, mainDestination]);
+
+  useLayoutEffect(() => {
+    if (isSettingsOpen || !restoreSettingsButtonFocus.current) return;
+    restoreSettingsButtonFocus.current = false;
+    settingsButtonRef.current?.focus({ preventScroll: true });
+  }, [isSettingsOpen]);
 
   const openSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!mainAppReady || isSettingsOpen) return;
@@ -770,6 +779,7 @@ function App() {
           if (isSettingsOpen) closeSettings('pointer');
           else openSettings('pointer');
         }}
+        settingsButtonRef={settingsButtonRef}
         settingsOpen={isSettingsOpen}
         mode={isSettingsOpen ? 'settings' : 'main'}
         buildBadge={PERFORMANCE_BUILD_BADGE}
