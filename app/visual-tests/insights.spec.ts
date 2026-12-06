@@ -40,6 +40,15 @@ const appearance = 'light' as const;
       expect(layout.overflow).toBe(0);
       await view.locator('[data-analytics="activity"]').scrollIntoViewIfNeeded();
       await expect(view.locator('.ui-day-chart-heatmap')).toBeInViewport();
+      // Opt-in cards default to off on the standard Insights page.
+      await expect(view.locator('.insights-goal')).toHaveAttribute('data-goal-state', 'off');
+      await expect(view.locator('.insights-goal').getByRole('progressbar')).toHaveCount(0);
+      await expect(view.locator('.insights-bests')).toHaveAttribute('data-bests-state', 'off');
+      await expect(view.locator('.insights-bests dl')).toHaveCount(0);
+      await expect(view.locator('.insights-hours')).toHaveAttribute('data-hours-state', 'off');
+      await expect(view.locator('.insights-hours .insights-hours-bars')).toHaveCount(0);
+      await expect(view.locator('.insights-pace')).toHaveAttribute('data-pace-state', 'off');
+      await expect(view.locator('.insights-pace .insights-pace-plot')).toHaveCount(0);
 
       await page.goto(`/visual-fixtures.html?state=insights-gap&appearance=${appearance}`);
       await expect(view.locator('.ui-day-chart-line-targets button')).toHaveCount(7);
@@ -64,12 +73,12 @@ const appearance = 'light' as const;
     });
   }
 
-  for (const sidebarWidth of [256, 208]) {
-    test(`Insights calendar containment: ${appearance}, ${sidebarWidth}px sidebar`, async ({ page }) => {
-      await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
-      await page.goto(`/visual-fixtures.html?state=insights-more&appearance=${appearance}`);
-      // Exercise both current and upcoming Home sidebar geometry without owning
-      // its implementation. Standard rendering captures use the real sidebar.
+  test(`Insights calendar containment: ${appearance}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
+    await page.goto(`/visual-fixtures.html?state=insights-more&appearance=${appearance}`);
+    // Exercise both current and upcoming Home sidebar geometry without owning
+    // its implementation. Standard rendering captures use the real sidebar.
+    for (const sidebarWidth of [256, 208]) {
       await page.evaluate(width => {
         (document.querySelector('.main-app-shell') as HTMLElement).style.setProperty('--home-sidebar-width', `${width}px`);
         (document.querySelector('.home-sidebar') as HTMLElement).style.width = `${width}px`;
@@ -92,8 +101,8 @@ const appearance = 'light' as const;
         expect(bounds.calendarLeft).toBeGreaterThan(bounds.cardLeft);
         expect(bounds.detailsRight).toBeCloseTo(bounds.dailyRight, 1);
       }
-    });
-  }
+    }
+  });
 }
 
 {
@@ -101,12 +110,8 @@ const appearance = 'light' as const;
     test(`Insights daily word goal: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
       await page.setViewportSize(viewport);
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
       const view = page.locator('.insights-view');
       const card = view.locator('.insights-goal');
-      await expect(card).toHaveAttribute('data-goal-state', 'off');
-      await expect(card.getByRole('progressbar')).toHaveCount(0);
-
       await page.goto(`/visual-fixtures.html?state=insights-goal&appearance=${appearance}`);
       const bar = card.getByRole('progressbar');
       await expect(bar).toHaveAttribute('aria-valuetext', '760 of 1,000 words today');
@@ -147,12 +152,8 @@ const appearance = 'light' as const;
     test(`Insights personal bests: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
       await page.setViewportSize(viewport);
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
       const view = page.locator('.insights-view');
       const card = view.locator('.insights-bests');
-      await expect(card).toHaveAttribute('data-bests-state', 'off');
-      await expect(card.locator('dl')).toHaveCount(0);
-
       await page.goto(`/visual-fixtures.html?state=insights-bests&appearance=${appearance}`);
       await expect(card).toHaveAttribute('data-bests-state', 'on');
       await card.scrollIntoViewIfNeeded();
@@ -200,12 +201,8 @@ const appearance = 'light' as const;
   for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights time of day: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
       const view = page.locator('.insights-view');
       const card = view.locator('.insights-hours');
-      await expect(card).toHaveAttribute('data-hours-state', 'off');
-      await expect(card.locator('.insights-hours-bars')).toHaveCount(0);
-
       await page.goto(`/visual-fixtures.html?state=insights-hours-empty&appearance=${appearance}`);
       await expect(card).toHaveAttribute('data-hours-state', 'empty');
 
@@ -265,12 +262,8 @@ const appearance = 'light' as const;
   for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights pace trend: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
       const view = page.locator('.insights-view');
       const card = view.locator('.insights-pace');
-      await expect(card).toHaveAttribute('data-pace-state', 'off');
-      await expect(card.locator('.insights-pace-plot')).toHaveCount(0);
-
       await page.goto(`/visual-fixtures.html?state=insights-pace-empty&appearance=${appearance}`);
       await expect(card).toHaveAttribute('data-pace-state', 'empty');
 

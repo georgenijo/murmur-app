@@ -473,4 +473,29 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(order).toEqual(['invalidate', 'remove']);
     expect(remove).toHaveBeenCalledWith('retained-meeting');
   });
+
+  it('disarms destructive confirmation when the menu closes via Escape, trigger toggle, or another action', async () => {
+    const remove = vi.fn().mockResolvedValue(true);
+    await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
+    const more = () => container.querySelector<HTMLButtonElement>('.meeting-more')!;
+    const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === label);
+
+    for (const dismiss of ['escape', 'toggle', 'other'] as const) {
+      await act(async () => more().click());
+      await act(async () => item('Delete meeting…')!.click());
+      expect(item('Confirm delete…')).toBeTruthy();
+      if (dismiss === 'escape') {
+        await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      } else if (dismiss === 'toggle') {
+        await act(async () => more().click());
+      } else {
+        await act(async () => item('Edit speakers…')!.click());
+      }
+      await act(async () => more().click());
+      expect(item('Delete meeting…')).toBeTruthy();
+      expect(item('Confirm delete…')).toBeUndefined();
+      await act(async () => more().click());
+    }
+    expect(remove).not.toHaveBeenCalled();
+  });
 });
