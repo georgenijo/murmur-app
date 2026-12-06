@@ -63,8 +63,7 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
     // Source rate/channels are taken from the decoded buffers (authoritative),
     // falling back to track metadata for the initial values.
     let mut source_rate = codec_params.sample_rate.unwrap_or(WHISPER_SAMPLE_RATE);
-    let mut channels = codec_params.channels.map(|c| c.count()).unwrap_or(1);
-    let mut interleaved: Vec<f32> = Vec::new();
+    let mut mono = Vec::new();
 
     loop {
         let packet = match format.next_packet() {
@@ -85,12 +84,22 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
             Ok(decoded) => {
                 let spec = *decoded.spec();
                 source_rate = spec.rate;
-                channels = spec.channels.count();
 
                 // SampleBuffer<f32> handles conversion from any source sample format.
                 let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
                 buf.copy_interleaved_ref(decoded);
-                interleaved.extend_from_slice(buf.samples());
+                // Keep only mono PCM between packets. Otherwise a long file
+                // holds every channel in memory while allocating the mono copy.
+                let channels = spec.channels.count();
+                if channels <= 1 {
+                    mono.extend_from_slice(buf.samples());
+                } else {
+                    mono.extend(
+                        buf.samples()
+                            .chunks_exact(channels)
+                            .map(|frame| frame.iter().sum::<f32>() / channels as f32),
+                    );
+                }
             }
             // A single bad packet is non-fatal; skip it.
             Err(SymphoniaError::DecodeError(e)) => {
@@ -101,19 +110,9 @@ pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
         }
     }
 
-    if interleaved.is_empty() {
+    if mono.is_empty() {
         return Err("Selected audio track contained no decodable audio".to_string());
     }
-
-    // Downmix to mono by averaging channels.
-    let mono: Vec<f32> = if channels <= 1 {
-        interleaved
-    } else {
-        interleaved
-            .chunks(channels)
-            .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)
-            .collect()
-    };
 
     // Resample to Whisper's required rate if needed.
     let out = if source_rate != WHISPER_SAMPLE_RATE {
@@ -191,6 +190,23 @@ mod tests {
         // Channel average of 2000 and 0 ≈ 1000/32768 ≈ 0.0305.
         let mid = out[out.len() / 2];
         assert!((mid - 0.0305).abs() < 0.01, "got {mid}");
+    }
+
+    #[test]
+    fn downmixes_stereo_across_packet_boundaries_before_resampling() {
+        let frame_count = 10_003;
+        let stereo: Vec<i16> = (0..frame_count)
+            .flat_map(|frame| [frame as i16, -(frame as i16) / 2])
+            .collect();
+        let path = write_wav(&stereo, 2, 32_000);
+        let output = decode_to_mono_16k(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(output.len(), frame_count / 2);
+        for (frame, sample) in output.iter().enumerate() {
+            let left = f32::from(stereo[4 * frame]) / 32768.0;
+            let right = f32::from(stereo[4 * frame + 1]) / 32768.0;
+            assert_eq!(*sample, (left + right) / 2.0);
+        }
     }
 
     #[test]
