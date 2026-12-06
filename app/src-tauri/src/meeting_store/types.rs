@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const MEETING_STORE_SCHEMA_VERSION: u32 = 6;
+pub const MEETING_STORE_SCHEMA_VERSION: u32 = 7;
 pub const MAX_MEETING_PAGE_SIZE: u32 = 100;
 pub const MAX_MEETING_TITLE_CHARS: usize = 200;
 pub const MAX_MEETING_ATTENDEE_CHARS: usize = 200;
@@ -142,6 +142,16 @@ pub struct MeetingSession {
     pub segment_count: u64,
     pub preview: String,
     pub error_code: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedMeeting {
+    pub id: String,
+    pub started_at_ms: u64,
+    pub deleted_at_ms: u64,
+    pub title: Option<String>,
+    pub preview: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

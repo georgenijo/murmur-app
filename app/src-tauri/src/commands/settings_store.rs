@@ -43,6 +43,28 @@ const HISTORY: BlobSpec = BlobSpec {
     shape: JsonShape::Array,
 };
 
+const HISTORY_TRASH: BlobSpec = BlobSpec {
+    label: "Dictation Trash",
+    file_name: "history-trash.json",
+    max_bytes: 64 * 1024 * 1024,
+    shape: JsonShape::Array,
+};
+
+const HISTORY_STAGED: BlobSpec = BlobSpec {
+    file_name: ".history.pending.json",
+    ..HISTORY
+};
+const HISTORY_TRASH_STAGED: BlobSpec = BlobSpec {
+    file_name: ".history-trash.pending.json",
+    ..HISTORY_TRASH
+};
+const HISTORY_COMMIT: BlobSpec = BlobSpec {
+    label: "History commit",
+    file_name: ".history-commit",
+    max_bytes: 2,
+    shape: JsonShape::Object,
+};
+
 const STATS: BlobSpec = BlobSpec {
     label: "Statistics",
     file_name: "stats.json",
@@ -253,10 +275,99 @@ fn write_blob_locked(dir: &Path, spec: BlobSpec, blob: &str) -> Result<(), Strin
 
 fn delete_blob(dir: &Path, spec: BlobSpec) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock_or_recover();
+    delete_blob_locked(dir, spec)
+}
+
+fn delete_blob_locked(dir: &Path, spec: BlobSpec) -> Result<(), String> {
     match std::fs::remove_file(blob_path(dir, spec)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Failed to clear {}: {e}", spec.label)),
+    }
+}
+
+fn clear_rejected_history(dir: &Path, spec: BlobSpec) -> Result<(), String> {
+    let prefix = format!("{}.corrupt-", spec.file_name);
+    for entry in
+        std::fs::read_dir(dir).map_err(|e| format!("Could not find {} copies: {e}", spec.label))?
+    {
+        let entry = entry.map_err(|e| format!("Could not find {} copies: {e}", spec.label))?;
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            std::fs::remove_file(entry.path())
+                .map_err(|e| format!("Could not clear a rejected {} copy: {e}", spec.label))?;
+        }
+    }
+    Ok(())
+}
+
+// Both files are staged before the commit marker is published. A crash
+// between renames is completed by the next history read or write. The
+// active file keeps its legacy schema and contains no trashed entries.
+fn finish_history_commit(dir: &Path) -> Result<(), String> {
+    let committed = blob_path(dir, HISTORY_COMMIT)
+        .try_exists()
+        .map_err(|e| format!("Could not check the pending history commit: {e}"))?;
+    for (staged, live) in [
+        (HISTORY_TRASH_STAGED, HISTORY_TRASH),
+        (HISTORY_STAGED, HISTORY),
+    ] {
+        if !committed {
+            delete_blob_locked(dir, staged)?;
+        } else {
+            match std::fs::rename(blob_path(dir, staged), blob_path(dir, live)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("Could not publish {}: {e}", live.label)),
+            }
+        }
+    }
+    if committed {
+        delete_blob_locked(dir, HISTORY_COMMIT)?;
+    }
+    Ok(())
+}
+
+fn commit_history_blobs(dir: &Path, history: &str, trash: &str) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock_or_recover();
+    finish_history_commit(dir)?;
+    if let Err(error) = write_blob_locked(dir, HISTORY_STAGED, history)
+        .and_then(|_| write_blob_locked(dir, HISTORY_TRASH_STAGED, trash))
+        .and_then(|_| write_blob_locked(dir, HISTORY_COMMIT, "{}"))
+    {
+        let _ = finish_history_commit(dir);
+        return Err(error);
+    }
+    finish_history_commit(dir)?;
+    if history == "[]" && trash == "[]" {
+        clear_rejected_history(dir, HISTORY)?;
+        clear_rejected_history(dir, HISTORY_TRASH)?;
+    }
+    Ok(())
+}
+
+async fn load_history_blob_off_main(
+    app: tauri::AppHandle,
+    spec: BlobSpec,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = data_dir(&app)?;
+        let _guard = WRITE_LOCK.lock_or_recover();
+        finish_history_commit(&dir)?;
+        read_blob(&dir, spec)
+    })
+    .await
+    .map_err(|_| format!("{} could not be read.", spec.label))?
+}
+
+fn mutate_history_blob(dir: &Path, spec: BlobSpec, blob: Option<&str>) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock_or_recover();
+    finish_history_commit(dir)?;
+    match blob {
+        Some(blob) => write_blob_locked(dir, spec, blob),
+        None => {
+            delete_blob_locked(dir, spec)?;
+            clear_rejected_history(dir, spec)
+        }
     }
 }
 
@@ -477,17 +588,55 @@ pub fn patch_overlay_setting(
 
 #[tauri::command]
 pub async fn load_history_blob(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    load_blob_off_main(app, HISTORY).await
+    load_history_blob_off_main(app, HISTORY).await
+}
+
+async fn mutate_history_off_main(
+    app: tauri::AppHandle,
+    spec: BlobSpec,
+    blob: Option<String>,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || mutate_history_blob(&dir, spec, blob.as_deref()))
+        .await
+        .map_err(|_| format!("{} could not be updated.", spec.label))?
 }
 
 #[tauri::command]
-pub fn save_history_blob(app: tauri::AppHandle, blob: String) -> Result<(), String> {
-    write_blob(&data_dir(&app)?, HISTORY, &blob)
+pub async fn save_history_blob(app: tauri::AppHandle, blob: String) -> Result<(), String> {
+    mutate_history_off_main(app, HISTORY, Some(blob)).await
 }
 
 #[tauri::command]
-pub fn clear_history_blob(app: tauri::AppHandle) -> Result<(), String> {
-    delete_blob(&data_dir(&app)?, HISTORY)
+pub async fn clear_history_blob(app: tauri::AppHandle) -> Result<(), String> {
+    mutate_history_off_main(app, HISTORY, None).await
+}
+
+#[tauri::command]
+pub async fn load_history_trash_blob(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    load_history_blob_off_main(app, HISTORY_TRASH).await
+}
+
+#[tauri::command]
+pub async fn save_history_trash_blob(app: tauri::AppHandle, blob: String) -> Result<(), String> {
+    mutate_history_off_main(app, HISTORY_TRASH, Some(blob)).await
+}
+
+#[tauri::command]
+pub async fn clear_history_trash_blob(app: tauri::AppHandle) -> Result<(), String> {
+    mutate_history_off_main(app, HISTORY_TRASH, None).await
+}
+
+#[tauri::command]
+pub async fn commit_history(
+    app: tauri::AppHandle,
+    history: String,
+    trash: String,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || commit_history_blobs(&dir, &history, &trash))
+        .await
+        .map_err(|_| "Could not save dictation history and Trash.".to_string())?
 }
 
 #[tauri::command]
@@ -606,6 +755,39 @@ mod tests {
                 "theme-library.json"
             ]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn history_commit_recovers_between_publishes_and_discards_uncommitted_staging() {
+        let dir = temp_dir("history_commit");
+        let history = r#"[{"id":"fixture"}]"#;
+        let trash = r#"[{"entry":{"id":"fixture"}}]"#;
+        commit_history_blobs(&dir, history, "[]").unwrap();
+        write_blob(&dir, HISTORY_STAGED, "[]").unwrap();
+        write_blob(&dir, HISTORY_TRASH_STAGED, trash).unwrap();
+        finish_history_commit(&dir).unwrap();
+        assert_eq!(read_blob(&dir, HISTORY).unwrap().as_deref(), Some(history));
+        assert_eq!(
+            read_blob(&dir, HISTORY_TRASH).unwrap().as_deref(),
+            Some("[]")
+        );
+
+        write_blob(&dir, HISTORY_STAGED, "[]").unwrap();
+        write_blob(&dir, HISTORY_TRASH_STAGED, trash).unwrap();
+        write_blob(&dir, HISTORY_COMMIT, "{}").unwrap();
+        std::fs::rename(
+            blob_path(&dir, HISTORY_TRASH_STAGED),
+            blob_path(&dir, HISTORY_TRASH),
+        )
+        .unwrap();
+        finish_history_commit(&dir).unwrap();
+        assert_eq!(read_blob(&dir, HISTORY).unwrap().as_deref(), Some("[]"));
+        assert_eq!(
+            read_blob(&dir, HISTORY_TRASH).unwrap().as_deref(),
+            Some(trash)
+        );
+        assert_eq!(entries(&dir), ["history-trash.json", "history.json"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
