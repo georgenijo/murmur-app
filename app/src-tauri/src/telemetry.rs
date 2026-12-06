@@ -91,21 +91,6 @@ pub struct AppEvent {
     pub data: serde_json::Value,
 }
 
-// On-disk only: direct-reading diagnostics tools cannot apply the Rust
-// sanitizer to arbitrary pre-upgrade JSONL. The app can still replay it.
-fn serialize_persisted_event(event: &AppEvent) -> serde_json::Result<String> {
-    #[derive(serde::Serialize)]
-    struct PersistedEvent<'a> {
-        privacy_version: u8,
-        #[serde(flatten)]
-        event: &'a AppEvent,
-    }
-    serde_json::to_string(&PersistedEvent {
-        privacy_version: 1,
-        event,
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Shared ring buffer
 // ---------------------------------------------------------------------------
@@ -2870,6 +2855,21 @@ fn register_writer(writer: &SizeRotatingFile) {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push(writer.clone());
+}
+
+// On-disk only: direct-reading diagnostics tools cannot apply the Rust
+// sanitizer to arbitrary pre-upgrade JSONL. The app can still replay it.
+fn serialize_persisted_event(event: &AppEvent) -> serde_json::Result<String> {
+    #[derive(serde::Serialize)]
+    struct PersistedEvent<'a> {
+        privacy_version: u8,
+        #[serde(flatten)]
+        event: &'a AppEvent,
+    }
+    serde_json::to_string(&PersistedEvent {
+        privacy_version: 1,
+        event,
+    })
 }
 
 /// The line written to `events.jsonl` after it became writable again.
