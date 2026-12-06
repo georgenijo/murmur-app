@@ -156,6 +156,9 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFArray"] }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fluidaudio-rs = { git = "https://github.com/FluidInference/fluidaudio-rs", rev = "2d1083314104c812944b5150866d1e334db8eed7", default-features = false, features = ["asr"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rdev = { git = "https://github.com/georgenijo/rdev", rev = "9f510e406327b797eaf2acdc30adcda3dc1e1bb3", features = ["x11"] }
+
 [profile.release]
 panic = "abort"
 # Parallel codegen without LTO: release CI was dominated by fat LTO + CGU=1

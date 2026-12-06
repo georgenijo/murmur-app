@@ -441,10 +441,12 @@ pub(crate) fn initialize(app: tauri::AppHandle) {
         let app_for_event = app.clone();
         app.listen_any(event, move |_| busy_changed(&app_for_event));
     }
+    #[cfg(target_os = "macos")]
     register_native_observers(&app, &coordinator);
     tauri::async_runtime::spawn(run(app, coordinator));
 }
 
+#[cfg(target_os = "macos")]
 fn register_native_observers(app: &tauri::AppHandle, coordinator: &MeetingSuggestions) {
     use block2::RcBlock;
     use objc2_app_kit::{

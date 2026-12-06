@@ -42,7 +42,9 @@
 //!   [`queued_section`] also queues a marker behind the setter's block and
 //!   records how long the block took to come up.
 
-use std::cell::{Cell, RefCell, UnsafeCell};
+#[cfg(target_os = "macos")]
+use std::cell::RefCell;
+use std::cell::{Cell, UnsafeCell};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -2634,6 +2636,7 @@ mod tests {
         )));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn symbolised_frames_are_bounded_names_without_paths() {
         let addresses = [

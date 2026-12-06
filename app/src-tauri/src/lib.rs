@@ -1,3 +1,7 @@
+// The Linux test build checks the shared library and its native call sites,
+// while platform-gated macOS entry points leave some of those items unused.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 #[cfg(feature = "internal-benchmark")]
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
@@ -202,7 +206,6 @@ use state::AppState;
 use std::sync::{Mutex, MutexGuard};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
 
@@ -301,6 +304,10 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if cfg!(target_os = "linux") {
+        panic!("Murmur app runs on macOS only");
+    }
+
     telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()

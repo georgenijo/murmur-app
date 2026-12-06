@@ -17,6 +17,7 @@ node_modules/
 # Rust / Tauri build artifacts (5.6GB!)
 target/
 app/src-tauri/target/
+/app/src-tauri/gen/schemas/linux-schema.json
 
 # Logs
 *.log

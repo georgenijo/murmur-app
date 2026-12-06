@@ -1605,7 +1605,7 @@ pub fn show_overlay(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = &app;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -1872,12 +1872,12 @@ pub async fn set_overlay_vertical_offset(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = &app;
-        return Ok(AppliedOverlayPosition {
+        Ok(AppliedOverlayPosition {
             requested_offset: offset,
             applied_offset: offset,
             min_offset: MIN_VERTICAL_OFFSET,
             max_offset: MAX_VERTICAL_OFFSET,
-        });
+        })
     }
 
     #[cfg(target_os = "macos")]

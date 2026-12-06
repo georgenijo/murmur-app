@@ -1,26 +1,36 @@
+use crate::meeting_store::{MeetingSession, MeetingSessionStatus};
+#[cfg(any(target_os = "macos", test))]
 use crate::meeting_store::{
-    MeetingSession, MeetingSessionStatus, MAX_MEETING_ATTENDEES, MAX_MEETING_ATTENDEE_CHARS,
-    MAX_MEETING_TITLE_CHARS,
+    MAX_MEETING_ATTENDEES, MAX_MEETING_ATTENDEE_CHARS, MAX_MEETING_TITLE_CHARS,
 };
 use serde::Serialize;
+#[cfg(any(target_os = "macos", test))]
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(target_os = "macos")]
 mod native;
+#[cfg(target_os = "linux")]
+mod unsupported;
+#[cfg(target_os = "linux")]
+use unsupported as native;
 
 pub(crate) use native::{
     permission_status, query_events, query_suggestion_events, request_permission,
     set_suggestion_observation,
 };
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const MAX_CALENDAR_EVENTS: usize = 100;
 const MAX_LOOKUP_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 const MAX_TIMESTAMP_MS: u64 = 253_402_300_799_999;
+#[cfg(any(target_os = "macos", test))]
 const MAX_EVENT_IDENTIFIER_CHARS: usize = 2_048;
 pub(crate) const UNAVAILABLE: &str =
     "Calendar lookup is unavailable. You can name this meeting manually.";
 pub(crate) const ACCESS_REQUIRED: &str =
     "Allow Calendar access in System Settings, or name this meeting manually.";
+#[cfg(any(target_os = "macos", test))]
 const INVALID_EVENT: &str =
     "Calendar details exceed the supported limits. You can name this meeting manually.";
 pub(crate) const STALE_SELECTION: &str =
@@ -37,6 +47,7 @@ pub enum CalendarPermissionStatus {
 }
 
 impl CalendarPermissionStatus {
+    #[cfg(any(target_os = "macos", test))]
     fn from_native(value: isize) -> Self {
         match value {
             0 => Self::NotDetermined,
@@ -47,6 +58,7 @@ impl CalendarPermissionStatus {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn require_read_access(self) -> Result<(), String> {
         if self == Self::Granted {
             Ok(())
@@ -84,12 +96,14 @@ impl CalendarWindow {
         Ok(Self { start_ms, end_ms })
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn overlaps(self, start_ms: u64, end_ms: u64) -> bool {
         start_ms < self.end_ms && end_ms > self.start_ms && start_ms < end_ms
     }
 }
 
 // Private calendar payloads deliberately have no Debug implementation.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) struct CalendarEvent {
     identifier: String,
     occurrence_ms: u64,
@@ -118,6 +132,7 @@ pub(crate) struct SuggestionEvent {
     pub end_ms: u64,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn suggestion_events(
     window: CalendarWindow,
     events: Vec<CalendarEvent>,
@@ -143,6 +158,7 @@ fn suggestion_events(
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn contains_video_link(text: &str) -> bool {
     text.split(|character: char| {
         character.is_whitespace()
@@ -176,6 +192,7 @@ fn contains_video_link(text: &str) -> bool {
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn bounded_text(value: String, maximum: usize) -> Result<String, String> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > maximum || value.chars().any(char::is_control) {
@@ -184,6 +201,7 @@ fn bounded_text(value: String, maximum: usize) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn candidates(
     session_id: &str,
     window: CalendarWindow,
@@ -269,8 +287,10 @@ pub(crate) fn operation_in_progress() -> bool {
     OPERATION_ACTIVE.load(Ordering::Acquire)
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) struct CalendarOperation;
 
+#[cfg(any(target_os = "macos", test))]
 impl CalendarOperation {
     pub(crate) fn acquire() -> Result<Self, String> {
         OPERATION_ACTIVE
@@ -280,6 +300,7 @@ impl CalendarOperation {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Drop for CalendarOperation {
     fn drop(&mut self) {
         OPERATION_ACTIVE.store(false, Ordering::Release);
