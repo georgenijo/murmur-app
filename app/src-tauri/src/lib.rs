@@ -84,6 +84,7 @@ mod homophone_context;
 mod hotkey_release;
 mod ide_context;
 mod injector;
+mod insertion_spacing;
 mod keyboard;
 pub mod launch;
 mod legacy_query_cleanup;
