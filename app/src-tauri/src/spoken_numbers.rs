@@ -748,22 +748,27 @@ fn parse_clock_time(words: &[WordSpan], input: &str, start: usize) -> Option<Par
     }
 }
 
-/// A speech model sometimes writes a spoken time as digits with a space:
-/// `4 30 p.m.` → `4:30 p.m.`. The hour must be 1–12 and the minutes exactly
-/// two digits 00–59, separated by plain spaces, and a meridiem must follow.
-/// A time cue alone (`at 4 30`) is not enough here, because digit pairs are
-/// often unrelated values, and a pair inside a longer digit run is left alone.
+/// A speech model sometimes writes a spoken time as digits separated by a space
+/// or dot: `4 30 p.m.` or `4.30 p.m.` → `4:30 p.m.`. The hour must be 1–12 and
+/// the minutes exactly two digits 00–59, and a meridiem must follow. A time cue
+/// alone (`at 4 30` or `at 4.30`) is not enough here, because digit pairs and
+/// decimals are often unrelated values, and a pair inside a longer digit run or
+/// version number is left alone.
 fn parse_digit_clock_time(words: &[WordSpan], input: &str, start: usize) -> Option<ParsedNumber> {
     let is_digits = |word: &WordSpan| word.lower.bytes().all(|byte| byte.is_ascii_digit());
     let hour_word = &words[start];
     let minute_word = words.get(start + 1)?;
+    let separator = &input[hour_word.end..minute_word.start];
+    let valid_separator = space_between(words, input, start, start + 1) || separator == ".";
     if !is_digits(hour_word)
         || !(1..=2).contains(&hour_word.lower.len())
         || !is_digits(minute_word)
         || minute_word.lower.len() != 2
-        || !space_between(words, input, start, start + 1)
+        || !valid_separator
         || !meridiem_follows(words, input, start + 2)
-        || is_numeric_component(input, hour_word)
+        || has_numeric_prefix(input, hour_word)
+        || has_numeric_suffix(input, minute_word)
+        || (separator == "." && version_label_precedes(words, input, start))
         || currency_precedes(input, hour_word.start)
         || start.checked_sub(1).is_some_and(|previous| {
             is_number_token(&words[previous].lower) && connected(words, input, previous, start)
@@ -1480,20 +1485,27 @@ fn is_value_token(token: &str) -> bool {
     is_number_token(token) && !matches!(token, "point" | "negative" | "minus")
 }
 
-fn is_numeric_component(input: &str, word: &WordSpan) -> bool {
+fn has_numeric_prefix(input: &str, word: &WordSpan) -> bool {
     let before = input[..word.start].chars().next_back();
-    let after = input[word.end..].chars().next();
-    (matches!(before, Some('.' | ','))
+    matches!(before, Some('.' | ','))
         && input[..word.start]
             .chars()
             .rev()
             .nth(1)
-            .is_some_and(|character| character.is_ascii_digit()))
-        || (matches!(after, Some('.' | ','))
-            && input[word.end..]
-                .chars()
-                .nth(1)
-                .is_some_and(|character| character.is_ascii_digit()))
+            .is_some_and(|character| character.is_ascii_digit())
+}
+
+fn has_numeric_suffix(input: &str, word: &WordSpan) -> bool {
+    let after = input[word.end..].chars().next();
+    matches!(after, Some('.' | ','))
+        && input[word.end..]
+            .chars()
+            .nth(1)
+            .is_some_and(|character| character.is_ascii_digit())
+}
+
+fn is_numeric_component(input: &str, word: &WordSpan) -> bool {
+    has_numeric_prefix(input, word) || has_numeric_suffix(input, word)
 }
 
 fn format_integer(value: u128) -> String {
@@ -1939,18 +1951,33 @@ mod tests {
         both("4 30 PM", "4:30 PM");
         both("by 11 05 am", "by 11:05 am");
         both("12 00 pm", "12:00 pm");
+        both("4.30 p.m.", "4:30 p.m.");
+        both("Meet me at 4.30 p.m. today.", "Meet me at 4:30 p.m. today.");
+        both("11.05 am", "11:05 am");
+        both("12.00 PM", "12:00 PM");
         for unrelated in [
             "4 30 people",
             "at 4 30",
+            "at 4.30",
+            "4.30",
             "13 30 p.m.",
+            "13.30 p.m.",
             "0 30 p.m.",
+            "0.30 p.m.",
             "4 60 p.m.",
+            "4.60 p.m.",
             "4 5 p.m.",
+            "4.5 p.m.",
             "4 300 p.m.",
+            "4.300 p.m.",
             "4-30 p.m.",
             "2 4 30 p.m.",
+            "2 4.30 p.m.",
             "1.4 30 p.m.",
+            "1.4.30 p.m.",
+            "version 4.30 p.m.",
             "$4 30 p.m.",
+            "$4.30 p.m.",
         ] {
             both(unrelated, unrelated);
         }
