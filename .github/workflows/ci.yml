@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -47,6 +48,7 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          base: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
           # Docs, scripts, and Python tests are covered by `policy`, which runs
           # on every CI run, so they do not start the frontend or Rust builds.
           filters: |
