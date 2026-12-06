@@ -35,6 +35,7 @@ export type MeetingEchoCancellationRuntime =
 export interface MeetingRuntimeStatus {
   generation: number;
   sessionId: string | null;
+  discardedSessionId?: string;
   phase: MeetingRuntimePhase;
   elapsedMs: number;
   microphoneActive: boolean;
@@ -262,6 +263,30 @@ export async function saveMeetingMetadata(request: SaveMeetingMetadataRequest): 
 
 export async function deleteMeeting(id: string): Promise<void> {
   await invoke('delete_meeting', { id });
+}
+
+export interface TrashedMeeting {
+  id: string;
+  startedAtMs: number;
+  deletedAtMs: number;
+  title: string | null;
+  preview: string;
+}
+
+export async function listMeetingTrash(purgeExpired: boolean): Promise<TrashedMeeting[]> {
+  return invoke('list_meeting_trash', { purgeExpired });
+}
+
+export async function restoreTrashedMeeting(id: string): Promise<void> {
+  await invoke('restore_trashed_meeting', { id });
+}
+
+export async function deleteTrashedMeeting(id: string): Promise<void> {
+  await invoke('delete_trashed_meeting', { id });
+}
+
+export async function emptyMeetingTrash(): Promise<void> {
+  await invoke('empty_meeting_trash');
 }
 
 export async function deleteAllMeetings(): Promise<void> {

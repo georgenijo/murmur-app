@@ -99,6 +99,30 @@ describe('DayChart', () => {
     expect(container.querySelector('figure')?.getAttribute('aria-label')).toContain('speed axis');
   });
 
+  it('roves to the same weekday in the adjoining week even if a week is incomplete', async () => {
+    const weeks = [[day(1), day(2)], [day(8), day(9)]];
+    await act(async () => root.render(
+      <DayChart kind="heatmap" metric="words" weeks={weeks} ariaLabel="Activity heatmap" presentation="insights" />,
+    ));
+    const cells = [...container.querySelectorAll<HTMLButtonElement>('.ui-day-chart-heatmap button')];
+    expect(cells.map(cell => cell.tabIndex)).toEqual([0, -1, -1, -1]);
+    await act(async () => cells[0].focus());
+    const press = async (key: string) => {
+      await act(async () => document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+      ));
+    };
+    await press('ArrowRight');
+    expect(document.activeElement).toBe(cells[2]);
+    expect(cells.map(cell => cell.tabIndex)).toEqual([-1, -1, 0, -1]);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(cells[3]);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(cells[3]);
+    await press('Home');
+    expect(document.activeElement).toBe(cells[0]);
+  });
+
   it('keeps both years visible across a calendar rollover and tolerates empty weeks', async () => {
     const weeks = [[day(0, { date: new Date(2026, 11, 27) })], [day(1, { date: new Date(2027, 0, 3) })]];
     await act(async () => root.render(

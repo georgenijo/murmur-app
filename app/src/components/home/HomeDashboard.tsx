@@ -15,6 +15,9 @@ interface HomeDashboardProps {
   historyEntries: HistoryEntry[];
   onClearHistory: () => void;
   onDeleteHistoryEntries: (entries: readonly HistoryEntry[]) => void;
+  trashCount?: number;
+  dictationTrashCount?: number;
+  onOpenTrash?: () => void;
   onToggleHistoryPinned: (entry: HistoryEntry) => void;
   focusSearchToken?: number;
   onTranscribeFile: () => void;
@@ -37,6 +40,9 @@ export function HomeDashboard({
   historyEntries,
   onClearHistory,
   onDeleteHistoryEntries,
+  trashCount,
+  dictationTrashCount,
+  onOpenTrash,
   onToggleHistoryPinned,
   focusSearchToken,
   onTranscribeFile,
@@ -84,6 +90,9 @@ export function HomeDashboard({
             entries={historyEntries}
             onClear={onClearHistory}
             onDeleteEntries={onDeleteHistoryEntries}
+            trashCount={trashCount}
+            dictationTrashCount={dictationTrashCount}
+            onOpenTrash={onOpenTrash}
             onTogglePinned={onToggleHistoryPinned}
             pinnedCount={historyEntries.filter((entry) => entry.pinned === true).length}
             focusSearchToken={focusSearchToken}

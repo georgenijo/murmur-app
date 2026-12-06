@@ -26,9 +26,10 @@ export function visiblePartial(text: string): string {
  * Above the pill the card wears the pill's Bezel material: `onCardSize` hands
  * its laid-out size to Rust, which clips the native blur to it, and
  * `material` drops the webview's own fill once that blur is in place. */
-export function DictationPreviewCard({ text, stableText = '', above = false, lift = 0, material = false, onCardSize }: {
+export function DictationPreviewCard({ text, stableText = '', above = false, lift = 0, material = false, onCardSize, embedded = false }: {
   text: string; stableText?: string; above?: boolean; lift?: number;
   material?: boolean; onCardSize?: (width: number, height: number) => void;
+  embedded?: boolean;
 }) {
   const card = useRef<HTMLDivElement>(null);
   const visible = Boolean(text || stableText);
@@ -45,7 +46,8 @@ export function DictationPreviewCard({ text, stableText = '', above = false, lif
     return () => { observer.disconnect(); onCardSize(0, 0); };
   }, [onCardSize, visible]);
   if (!visible) return null;
-  return <main className="live-words-window" data-above={above || undefined} aria-label="Live dictation preview">
+  const Container = embedded ? 'section' : 'main';
+  return <Container className="live-words-window" data-above={above || undefined} aria-label="Live dictation preview">
     <div ref={card} className={`live-words-card${above ? ' bezel bezel-surface' : ''}`}
       data-material={above && material ? 'native' : undefined} style={{
       transform: lift ? `translateY(${above ? -lift : lift}px)` : undefined,
@@ -58,7 +60,7 @@ export function DictationPreviewCard({ text, stableText = '', above = false, lif
         </p>
       </div>
     </div>
-  </main>;
+  </Container>;
 }
 
 export function DictationPreviewApp() {

@@ -139,38 +139,11 @@ jobs:
           # worker slot. The tests use ephemeral ports and their own temp dirs.
           python3 -m pytest tests -q -n auto --dist worksteal
 
-  typecheck:
+  unit-tests:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: app/package-lock.json
-
-      - name: Install dependencies
-        run: cd app && npm ci
-
-      - name: TypeScript check
-        if: matrix.shard == 1
-        run: cd app && npx tsc --noEmit
-
-      - name: Unit tests
-        run: cd app && npm test -- --shard=${{ matrix.shard }}/2
-
-  ui-tests:
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'
-    runs-on: ubuntu-latest
-    container: mcr.microsoft.com/playwright:v1.62.1-noble
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -178,17 +151,81 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/setup-frontend
+        timeout-minutes: 4
+
+      - name: TypeScript check
+        if: matrix.shard == 3
+        working-directory: app
+        run: ./node_modules/.bin/tsc --noEmit
+
+      - name: Unit tests
+        working-directory: app
+        run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  ui-tests:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      MURMUR_VISUAL_PREVIEW: '1'
+      # Case ratios balance the shards using the measured Chromium suite.
+      PWTEST_SHARD_WEIGHTS: '32:48:53:53:34'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-frontend
+        timeout-minutes: 4
+        with:
+          chromium: 'true'
+
+      - name: Build visual fixtures
+        working-directory: app
+        # The fixtures exercise development-only UI, such as the DevBadge.
+        run: NODE_ENV=development ./node_modules/.bin/vite build --mode development
+
+      - name: Playwright Chromium UI tests
+        working-directory: app
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium
+        run: npm run test:visual -- --project=chromium --workers=4 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Playwright dev-server checks
+        if: matrix.shard == 4
+        working-directory: app
+        env:
+          MURMUR_VISUAL_PREVIEW: '0'
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium
+        run: npm run test:visual -- --project=chromium-dev --workers=4
+
+  ui-compat:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    # Keep the original browser libraries, fonts and Vite dev server for these specs.
+    container: mcr.microsoft.com/playwright:v1.62.1-noble
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
+        timeout-minutes: 2
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: app/package-lock.json
 
       - name: Install dependencies
-        run: cd app && npm ci
+        timeout-minutes: 2
+        working-directory: app
+        run: npm ci --no-audit --no-fund --fetch-retries=0 --fetch-timeout=30000
 
-      - name: Playwright UI tests
-        run: cd app && npm run test:visual -- --shard=${{ matrix.shard }}/3
+      - name: Playwright compatibility tests
+        working-directory: app
+        run: npm run test:visual -- --project=chromium-container --project=webkit --workers=4
 
   # Formatting and clippy run on their own runner so lint and the test build
   # compile in parallel instead of back to back.
@@ -519,7 +556,7 @@ jobs:
           npm audit --audit-level=high
 
   ci-pass:
-    needs: [changes, policy, typecheck, ui-tests, rust-lint, rust-macos]
+    needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-lint, rust-macos]
     # Keep this guard aligned with `changes`; otherwise the sentinel would turn
     # an intentionally skipped release-bump run into a failure.
     if: "${{ always() && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: bump version')) }}"
@@ -537,8 +574,9 @@ jobs:
           done
 
           for result in \
-            "${{ needs.typecheck.result }}" \
+            "${{ needs.unit-tests.result }}" \
             "${{ needs.ui-tests.result }}" \
+            "${{ needs.ui-compat.result }}" \
             "${{ needs.rust-lint.result }}" \
             "${{ needs.rust-macos.result }}"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
@@ -563,8 +601,9 @@ jobs:
           if [ "${{ needs.changes.outputs.frontend }}" = "true" ] || \
              [ "${{ needs.changes.outputs.github }}" = "true" ]; then
             for result in \
-              "${{ needs.typecheck.result }}" \
-              "${{ needs.ui-tests.result }}"; do
+              "${{ needs.unit-tests.result }}" \
+              "${{ needs.ui-tests.result }}" \
+              "${{ needs.ui-compat.result }}"; do
               if [ "$result" != "success" ]; then
                 echo "a selected frontend job did not succeed: $result"
                 exit 1

@@ -94,10 +94,10 @@ test('light real rows, cards, controls and states have exact geometry', async ({
     await page.mouse.up();
   }
   await css(page.locator('.settings-group-plain'), { gap: '4px' });
-  await css(page.locator('.settings-setting-row[data-disabled]').first(), { opacity: '0.64' });
-  await css(page.locator('.settings-unavailable-rows'), { opacity: '0.64' });
-  await css(page.getByRole('switch', { name: 'Disabled', exact: true }), { opacity: '1' });
-  await css(page.getByRole('switch', { name: 'Unavailable', exact: true }), { opacity: '1' });
+  await css(page.locator('.settings-setting-row[data-disabled]').first(), { opacity: '1' });
+  await css(page.locator('.settings-unavailable-rows'), { opacity: '1' });
+  await css(page.getByRole('switch', { name: 'Disabled', exact: true }), { opacity: '0.64' });
+  await css(page.getByRole('switch', { name: 'Unavailable', exact: true }), { opacity: '0.64' });
   expect(await page.locator('.settings-unavailable').evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/\/ 0\.2\)/);
   await css(page.locator('.settings-unavailable-notice'), { 'font-size': '12px' });
   await css(page.locator('.settings-unavailable-notice svg'), { width: '14px', height: '14px' });
@@ -151,7 +151,8 @@ test('light responsive nav, content, section and row measurements', async ({ pag
     await css(nav, { height: '32px', 'border-radius': '8px', 'padding-left': '10px', gap: '8px', 'font-size': '13px', 'font-weight': '500' });
     await css(nav.locator('svg'), { width: '16px', height: '16px' });
     await css(sidebar.locator('.settings-tools-eyebrow'), { 'font-size': '12px', 'font-weight': '500' });
-    expect(await sidebar.locator('.settings-tools-eyebrow').evaluate(el => getComputedStyle(el).color)).toMatch(/\/ 0\.8\)/);
+    const inactiveNavColor = await sidebar.getByRole('button', { name: 'Delivery', exact: true }).evaluate(el => getComputedStyle(el).color);
+    await expect(sidebar.locator('.settings-tools-eyebrow')).toHaveCSS('color', inactiveNavColor);
     await css(page.getByRole('searchbox'), { height: '32px', 'border-radius': '6px' });
     const content = page.locator('.settings-content-container');
     await css(content, { 'max-width': 'none', width: '728px', 'padding-top': '24px', 'padding-left': '24px', 'padding-bottom': '48px' });

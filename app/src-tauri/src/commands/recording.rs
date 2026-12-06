@@ -4681,7 +4681,7 @@ async fn run_transcription_pipeline(
                             result
                         })
                     }
-                    Err(e) => Err(format!("VAD task panicked: {}", e)),
+                    Err(e) => Err(crate::telemetry::task_failure_kind(&e).into()),
                 };
 
                 match vad_result {
@@ -6602,7 +6602,12 @@ pub async fn scan_code_vocab(
         (prompt, summary)
     })
     .await
-    .map_err(|e| format!("Vocab scan task panicked: {}", e))?;
+    .map_err(|e| {
+        format!(
+            "Vocabulary scan: {}",
+            crate::telemetry::task_failure_kind(&e)
+        )
+    })?;
 
     let mut summary = summary;
     summary.adopted = complete_code_vocab_scan(&state.app_state, &scan_id, &folder_trimmed, prompt);
@@ -10462,9 +10467,10 @@ async fn run_file_vad(
     // Keep the original in the caller for fallback (even if the worker
     // panics), without allocating a file-sized PCM copy for the worker.
     let original = Arc::clone(original);
+    // A panic payload can carry sample-derived values, so report only its kind.
     tokio::task::spawn_blocking(move || filter(&original))
         .await
-        .unwrap_or_else(|error| Err(format!("VAD task panicked: {error}")))
+        .unwrap_or_else(|error| Err(crate::telemetry::task_failure_kind(&error).into()))
 }
 
 /// Transcribe an existing audio file (WAV/MP3/M4A) through the same Whisper
@@ -10524,14 +10530,7 @@ pub async fn transcribe_file(
     );
     let total_started = std::time::Instant::now();
 
-    // Log only the extension as a structured field — never the raw path, which
-    // would carry the user's home dir/username into telemetry (release builds
-    // strip string fields from pipeline events, but not the message text).
-    let ext = std::path::Path::new(&file_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    tracing::info!(target: "pipeline", file_run_id, ext = ext, "transcribe_file: start");
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_started", file_run_id, "File transcription started");
 
     // Phase: decode + downmix + resample to 16kHz mono (off the async runtime).
     let t_decode = std::time::Instant::now();
@@ -10539,15 +10538,19 @@ pub async fn transcribe_file(
     let samples =
         tokio::task::spawn_blocking(move || audio_decode::decode_to_mono_16k(&path_for_decode))
             .await
-            .map_err(|e| format!("Decode task panicked: {}", e))??;
+            .map_err(|e| {
+                format!(
+                    "File audio decoding: {}",
+                    crate::telemetry::task_failure_kind(&e)
+                )
+            })??;
     if samples.is_empty() {
         return Err("No audio samples decoded from file".to_string());
     }
     // Precise seconds (f64): integer division floors sub-second clips to 0.
     let duration_secs = samples.len() as f64 / 16_000.0;
-    tracing::info!(target: "pipeline", "transcribe_file: decoded {} samples (~{:.1}s) in {:?}",
-        samples.len(), duration_secs, t_decode.elapsed());
     let file_decode_ms = t_decode.elapsed().as_millis() as u64;
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_decoded", file_run_id, sample_count = samples.len(), file_decode_ms, "File audio decoded");
     performance_guard.record(StageTimingV1::measured(
         PerformanceStageV1::FileDecode,
         file_decode_ms,
@@ -10727,14 +10730,14 @@ pub async fn transcribe_file(
     };
     tracing::info!(
         target: "pipeline",
+        event_code = "pipeline.file_transcription_completed",
         file_run_id,
         model_load_ms,
         decode_ms,
         inference_ms = t_transcribe.elapsed().as_millis() as u64,
         audio_secs = duration_secs,
-        word_count = word_count,
-        model = model_name.as_str(),
-        "file transcription complete"
+        word_count,
+        "File transcription complete"
     );
 
     let warm_state = if load_report.cache_hit {
@@ -10796,7 +10799,7 @@ pub(crate) mod tests {
             assert!(matches!(filtered, vad::VadResult::Speech(pcm) if pcm == [-0.5]));
 
             let error = run_file_vad(&samples, |_| panic!("synthetic VAD failure")).await;
-            assert!(matches!(error, Err(message) if message.starts_with("VAD task panicked:")));
+            assert!(matches!(error, Err(message) if message == "worker panicked"));
             assert_eq!(Arc::strong_count(&samples), 1);
             assert_eq!(samples.as_slice(), [0.25, -0.5]);
         });

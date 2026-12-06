@@ -118,7 +118,7 @@ impl EventWriter {
                     while let Some(message) = next.take() {
                         match message {
                             Message::Event(event) => {
-                                if let Ok(line) = serde_json::to_string(&*event) {
+                                if let Ok(line) = super::serialize_persisted_event(&event) {
                                     batch.extend_from_slice(line.as_bytes());
                                     batch.push(b'\n');
                                     events += 1;

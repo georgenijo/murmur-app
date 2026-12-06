@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 
+import { activateDestructiveMenuKey } from "@/lib/keyboardShortcuts";
 import { cn } from "@/lib/sona-utils";
 
 export interface SmartOverflowActionProps {
@@ -358,13 +359,10 @@ export default function SmartOverflow({
                               <Menu.Item
                                 disabled={disabled || action.disabled}
                                 closeOnClick={!action.keepOpen}
-                                onClick={action.onSelect}
-                                onKeyDownCapture={(event) => {
-                                  if (action.destructive && event.key === "Enter") {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                  }
+                                onClick={(event) => {
+                                  if (!action.destructive || event.detail <= 1) action.onSelect?.();
                                 }}
+                                onKeyDownCapture={action.destructive ? activateDestructiveMenuKey : undefined}
                                 data-slot="menu-item"
                                 data-variant={
                                   action.destructive ? "destructive" : undefined

@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { saveHistory, type HistoryEntry } from '../history';
+import { loadHistory, saveHistory, type HistoryEntry, type HistoryRetentionDays } from '../history';
+import { loadDictationTrash, saveDictationTrash, TRASH_LIFETIME_MS, DAY_MS } from '../trash';
 import { useHistoryManagement } from './useHistoryManagement';
 
 type HistoryState = ReturnType<typeof useHistoryManagement>;
@@ -27,9 +28,9 @@ describe('useHistoryManagement retention boundary', () => {
     container.remove();
   });
 
-  async function render(retainHistory: boolean) {
+  async function render(retainHistory: boolean, retentionDays: HistoryRetentionDays = 0) {
     function Harness({ retain }: { retain: boolean }) {
-      current = useHistoryManagement(retain);
+      current = useHistoryManagement(retain, retentionDays);
       return null;
     }
     await act(async () => root.render(<Harness retain={retainHistory} />));
@@ -90,5 +91,63 @@ describe('useHistoryManagement retention boundary', () => {
     await act(async () => current.togglePinned(newlyPinned));
     expect(current.historyEntries.filter((entry) => entry.pinned)).toHaveLength(20);
     expect(JSON.parse(localStorage.getItem('dictation-history') ?? '[]')).toEqual(current.historyEntries);
+  });
+
+  it('keeps Trash on disk separately and restores the original order even for duplicate legacy IDs', async () => {
+    saveHistory([
+      storedEntry('same', 'first'),
+      { ...storedEntry('same', 'middle'), pinned: true, rawText: 'synthetic source' },
+      storedEntry('same', 'last'),
+    ]);
+    await render(true);
+    let trashId = '';
+    await act(async () => { trashId = current.deleteEntries([current.historyEntries[1]])[0].id; });
+    expect(loadHistory().map(entry => entry.text)).toEqual(['first', 'last']);
+    expect(loadDictationTrash()[0].entry).toMatchObject({ text: 'middle', pinned: true, rawText: 'synthetic source' });
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    expect(current.dictationTrash[0].id).toBe(trashId);
+    await act(async () => { expect(current.restoreDictation(trashId)).toBe(true); });
+    expect(current.historyEntries.map(entry => entry.text)).toEqual(['first', 'middle', 'last']);
+    expect(current.historyEntries[1]).toMatchObject({ text: 'middle', pinned: true, timestamp: 1 });
+    expect(loadDictationTrash()).toEqual([]);
+  });
+
+  it('moves retention-pruned items to Trash and starts a new retention window on restore', async () => {
+    const now = Date.now();
+    saveHistory([{ ...storedEntry('expired', 'synthetic'), timestamp: now - DAY_MS * 40 }]);
+    await render(true, 30);
+    expect(current.historyEntries).toEqual([]);
+    expect(current.dictationTrash).toHaveLength(1);
+    await act(async () => { expect(current.restoreDictation(current.dictationTrash[0].id)).toBe(true); });
+    expect(current.countExpired(1)).toBe(0);
+    expect(current.historyEntries[0].timestamp).toBe(now - DAY_MS * 40);
+  });
+
+  it('purges expired Trash on launch and does not recreate it when history keeping is off', async () => {
+    const now = Date.now();
+    saveDictationTrash([
+      { id: 'expired', deletedAtMs: now - TRASH_LIFETIME_MS, entry: storedEntry('expired', 'synthetic') },
+      { id: 'fresh', deletedAtMs: now, entry: storedEntry('fresh', 'synthetic') },
+    ]);
+    saveHistory([storedEntry('active', 'synthetic')]);
+    await render(true);
+    expect(loadDictationTrash().map(item => item.id)).toEqual(['fresh']);
+    await render(false);
+    expect(loadDictationTrash()).toEqual([]);
+    await act(async () => { expect(current.deleteEntries(current.historyEntries)).toEqual([]); });
+    expect(loadDictationTrash()).toEqual([]);
+    expect(loadHistory()).toEqual([]);
+  });
+
+  it('privacy clear empties both active history and dictation Trash', async () => {
+    saveHistory([storedEntry('active', 'synthetic'), storedEntry('trash', 'synthetic')]);
+    await render(true);
+    await act(async () => { current.deleteEntries([current.historyEntries[1]]); });
+    expect(loadDictationTrash()).toHaveLength(1);
+    await act(async () => current.clearHistory());
+    expect(loadDictationTrash()).toEqual([]);
+    expect(loadHistory()).toEqual([]);
   });
 });

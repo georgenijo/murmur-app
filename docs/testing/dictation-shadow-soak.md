@@ -135,8 +135,8 @@ summary with `final: false` (or none) is a periodic write left by a crash or a k
 counters stop at the last write and the pass is tainted, so repeat the session. The
 verdict script enforces this in E9.
 
-A **non-shadow panic fails the pass**: if `app.log` in the same directory has a
-`panic` line that is not the shadow's own (the shadow's panics are counted as
+A **non-shadow panic fails the pass**: if the app's stderr has a
+`Murmur panicked` line that is not the shadow's own (the shadow's panics are counted as
 `shadow_panic` and fail E6), report it and repeat the session.
 
 ## Where the files land
@@ -234,7 +234,7 @@ start, or one that happens before the recording starts, does not exercise it.
    R209.5 cannot be driven. Note the setting's previous value and restore it when you have
    finished (step 5). Then make the capture warm: dictate once with BlackHole 2ch as the
    default input and let it finish, then start the next recording within the standby window
-   (hold-to-talk or toggle). Check `app.log` for `audio.capture_ready` with `warm=true` and
+   (hold-to-talk or toggle). Check `app.safe.log` (`app.dev.safe.log` in dev) for `audio.capture_ready` with `warm=true` and
    the message `standby PCM available at press` for **that recording**. A recording whose
    ready line says `warm=false`, or that has no such line, does not count; do not switch
    during it.

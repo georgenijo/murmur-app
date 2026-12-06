@@ -1,6 +1,10 @@
+import type { HTMLAttributes } from 'react';
+
 interface MainErrorBannerProps {
   message: string;
-  onDismiss: () => void;
+  onDismiss?: () => void;
+  tone?: 'error' | 'notice';
+  interaction?: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerEnter' | 'onPointerLeave' | 'onFocus' | 'onBlur'>;
   actionLabel?: string;
   actionBusy?: boolean;
   onAction?: () => void;
@@ -9,18 +13,21 @@ interface MainErrorBannerProps {
 export function MainErrorBanner({
   message,
   onDismiss,
+  tone = 'error',
+  interaction,
   actionLabel,
   actionBusy = false,
   onAction,
 }: MainErrorBannerProps) {
   return (
     <div
-      role="alert"
+      role={tone === 'error' ? 'alert' : 'status'}
+      {...interaction}
       aria-atomic="true"
-      data-testid="main-error-banner"
-      className="main-error-banner"
+      data-testid={tone === 'error' ? 'main-error-banner' : 'trash-undo-notice'}
+      className={tone === 'error' ? 'main-error-banner' : 'trash-undo-notice'}
     >
-      <p className="min-w-0 flex-1 break-words text-xs leading-5 text-error">
+      <p className={`min-w-0 flex-1 break-words text-[length:var(--ui-font-caption)] leading-5 ${tone === 'error' ? 'text-error' : 'text-on-surface'}`}>
         {message}
       </p>
       {actionLabel && onAction && (
@@ -28,12 +35,12 @@ export function MainErrorBanner({
           type="button"
           onClick={onAction}
           disabled={actionBusy}
-          className="ui-dashboard-action h-7 shrink-0 px-2.5 text-xs disabled:cursor-wait disabled:opacity-60"
+          className="ui-dashboard-action h-7 shrink-0 px-2.5 text-[length:var(--ui-font-caption)] disabled:cursor-wait disabled:opacity-60"
         >
           {actionBusy ? 'Trying…' : actionLabel}
         </button>
       )}
-      <button
+      {onDismiss && <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss error"
@@ -42,7 +49,7 @@ export function MainErrorBanner({
         <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
           <path d="M5 5l10 10M15 5L5 15" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
-      </button>
+      </button>}
     </div>
   );
 }

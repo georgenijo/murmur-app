@@ -7,7 +7,42 @@ import {
   clearBenchmarkReports,
   loadBenchmarkReports,
   saveBenchmarkReports,
+  serializeBenchmarkReportForSharing,
 } from './benchmark';
+import benchmarkFixture from './__fixtures__/diagnostic-reports/benchmark-v2.json';
+
+it('keeps private fixture text, labels, identifiers and errors out of shared reports', () => {
+  const marker = 'synthetic-benchmark-private-ff3471';
+  const input = {
+    ...benchmarkFixture,
+    preset: 'quick',
+    reportVersion: 3,
+    corpus: { ...benchmarkFixture.corpus, source: 'personal', fixtureIds: [marker] },
+    results: benchmarkFixture.results.map((model) => ({
+      ...model, error: marker,
+      fixtures: model.fixtures.map((fixture) => ({ ...fixture, fixtureId: marker, label: marker })),
+    })),
+  } satisfies BenchmarkReport;
+  const exported = serializeBenchmarkReportForSharing(input);
+  expect(exported).not.toContain(marker);
+  expect(exported).not.toContain('PRIVATE_');
+  expect(JSON.parse(exported)).toMatchObject({
+    corpus: { source: 'personal', fixtureIds: ['fixture-1'] },
+    results: [{ error: 'Benchmark model run failed.', fixtures: [
+      { fixtureId: 'fixture-1', label: 'fixture-1', warmMedianMs: 110, transcript: '' },
+    ] }],
+  });
+  expect(input.results[0].fixtures[0].transcript).toBe(benchmarkFixture.results[0].fixtures[0].transcript);
+  const bundled = { ...benchmarkFixture, preset: 'quick' as const, corpus: { ...benchmarkFixture.corpus, source: 'bundled' as const } };
+  const bundledJson = serializeBenchmarkReportForSharing(bundled);
+  expect(bundledJson).not.toContain('PRIVATE_');
+  expect(JSON.parse(bundledJson).results[0].fixtures[0]).toMatchObject({
+    fixtureId: benchmarkFixture.results[0].fixtures[0].fixtureId, transcript: '',
+  });
+  const olderJson = serializeBenchmarkReportForSharing({ ...benchmarkFixture, preset: 'quick' });
+  expect(olderJson).not.toContain('PRIVATE_');
+  expect(JSON.parse(olderJson).corpus).not.toHaveProperty('source');
+});
 
 beforeEach(() => localStorage.clear());
 

@@ -78,7 +78,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.searchMatches = { [detail.session.id]: ['decision', 'action_item'] };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.textContent).toContain('Matches: Decision, Action item');
-    const result = container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+    const result = container.querySelector<HTMLButtonElement>('button[aria-current="true"]')!;
     await act(async () => result.click());
     expect(meetings.select).toHaveBeenCalledWith(detail.session.id);
   });
@@ -286,7 +286,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(title?.nextElementSibling?.textContent).toBe('interrupted');
   });
 
-  it('confirms deletion with separate plain Space or Enter presses', async () => {
+  it('moves a meeting to Trash with one plain Space or Enter press', async () => {
     const press = async (item: HTMLElement, key: ' ' | 'Enter') => {
       const down = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
       const up = new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true });
@@ -302,9 +302,7 @@ describe('MeetingsPanel retained audio deletion', () => {
       const remove = vi.fn().mockResolvedValue(true);
       await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
       await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-      await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting…')!, key);
-      expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Confirm delete…')).toBeDefined();
-      await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Confirm delete…')!, key);
+      await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting')!, key);
       expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
       await act(async () => root.render(<div />));
     }
@@ -314,7 +312,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     const remove = vi.fn();
     await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
     await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting…')!;
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting')!;
     for (const options of [
       { key: 'Enter', repeat: true }, { key: 'Enter', isComposing: true },
       { key: ' ', isComposing: true }, { key: ' ', repeat: true }, { key: ' ', shiftKey: true },
@@ -322,126 +320,86 @@ describe('MeetingsPanel retained audio deletion', () => {
       const event = new KeyboardEvent('keydown', { ...options, bubbles: true, cancelable: true });
       await act(async () => item.dispatchEvent(event));
       expect(event.defaultPrevented).toBe(true);
-      expect(item.textContent).toBe('Delete meeting…');
+      expect(item.textContent).toBe('Delete meeting');
       expect(remove).not.toHaveBeenCalled();
     }
-    // Arm deliberately; a held Return must also be inert while armed.
-    await act(async () => item.click());
-    expect(item.textContent).toBe('Confirm delete…');
-    await act(async () => item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
-    expect(remove).not.toHaveBeenCalled();
-    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 501)); });
     await act(async () => item.click());
     expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
   });
 
-  it('disarms synchronously before a departure, re-entry and click in the same batch', async () => {
+  it('pointer departure and re-entry alone never trash a meeting', async () => {
     const remove = vi.fn().mockResolvedValue(true);
     await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
     await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting…')!;
-    await act(async () => item.click());
-    expect(item.textContent).toBe('Confirm delete…');
-
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === 'Delete meeting')!;
     await act(async () => {
-      // Do not yield or flush React between these events: the click still has
-      // the prior render's handler when the pointer-departure update is queued.
       item.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
       item.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
-      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-      expect(remove).not.toHaveBeenCalled();
     });
-
     expect(remove).not.toHaveBeenCalled();
-    expect(item.textContent).toBe('Confirm delete…');
+    await act(async () => item.click());
+    expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
   });
 
-  it('disarms the destructive confirmation after four seconds', async () => {
+  it('does not wait for a confirmation timer to move a meeting to Trash', async () => {
     vi.useFakeTimers();
     try {
       const remove = vi.fn().mockResolvedValue(true);
       await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
       await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === 'Delete meeting…')!;
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === 'Delete meeting')!;
       await act(async () => item.click());
-      expect(item.textContent).toBe('Confirm delete…');
+      expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
       await act(async () => vi.advanceTimersByTime(4_000));
-      expect(item.textContent).toBe('Delete meeting…');
-      expect(remove).not.toHaveBeenCalled();
+      expect(remove).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('requires a fresh pointer confirmation after the macOS double-click window', async () => {
+  it('moves only once during a pointer double-click', async () => {
+    const remove = vi.fn().mockResolvedValue(true);
+    await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === 'Delete meeting')!;
+    await act(async () => {
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
+  });
+
+  it('ignores a repeat pointer press even after a wall-clock change', async () => {
     vi.useFakeTimers();
     try {
       const remove = vi.fn().mockResolvedValue(true);
+      vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
       await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
       await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-      const item = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => /(?:Delete meeting|Confirm delete)…/.test(element.textContent ?? ''))!;
-      const pointerClick = async (detail: number) => {
-        await act(async () => item().dispatchEvent(new Event('pointerdown', { bubbles: true })));
-        await act(async () => item().dispatchEvent(new MouseEvent('click', { bubbles: true, detail })));
-      };
-      await pointerClick(1);
-      expect(item().textContent).toBe('Confirm delete…');
-      await pointerClick(2);
-      await pointerClick(3);
-      expect(item().textContent).toBe('Confirm delete…');
-      expect(remove).not.toHaveBeenCalled();
-      await act(async () => vi.advanceTimersByTime(501));
-      await pointerClick(3);
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === 'Delete meeting')!;
+      await act(async () => {
+        item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        vi.setSystemTime(new Date('2026-11-10T11:00:00Z'));
+        item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      });
       expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('uses monotonic time for the pointer confirmation window despite wall-clock changes', async () => {
-    vi.useFakeTimers();
-    try {
-      const remove = vi.fn().mockResolvedValue(true);
-      const start = new Date('2026-11-10T12:00:00Z');
-      vi.setSystemTime(start);
-      await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
-      await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-      const item = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => /(?:Delete meeting|Confirm delete)…/.test(element.textContent ?? ''))!;
-      const pointerClick = async (detail: number) => {
-        await act(async () => item().dispatchEvent(new Event('pointerdown', { bubbles: true })));
-        await act(async () => item().dispatchEvent(new MouseEvent('click', { bubbles: true, detail })));
-      };
-
-      await pointerClick(1);
-      expect(item().textContent).toBe('Confirm delete…');
-      vi.setSystemTime(new Date(start.getTime() + 60_000));
-      await pointerClick(2);
-      vi.setSystemTime(new Date(start.getTime() - 60_000));
-      await pointerClick(3);
-      expect(item().textContent).toBe('Confirm delete…');
-      expect(remove).not.toHaveBeenCalled();
-
-      await act(async () => vi.advanceTimersByTime(501));
-      await pointerClick(4);
-      expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('re-arms after the four-second timeout instead of deleting', async () => {
+  it('does not trash an item just because the menu has been open for four seconds', async () => {
     vi.useFakeTimers();
     try {
       const remove = vi.fn().mockResolvedValue(true);
       await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
-      await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-      const item = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => /(?:Delete meeting|Confirm delete)…/.test(element.textContent ?? ''))!;
-      await act(async () => item().click());
+      const trigger = container.querySelector<HTMLButtonElement>('.meeting-more')!;
+      await act(async () => trigger.click());
       await act(async () => vi.advanceTimersByTime(4_000));
-      expect(item().textContent).toBe('Delete meeting…');
-      await act(async () => item().click());
-      expect(item().textContent).toBe('Confirm delete…');
       expect(remove).not.toHaveBeenCalled();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === 'Delete meeting')!;
+      await act(async () => item.click());
+      expect(remove).toHaveBeenCalledExactlyOnceWith(detail.session.id);
     } finally {
       vi.useRealTimers();
     }
@@ -466,15 +424,13 @@ describe('MeetingsPanel retained audio deletion', () => {
       await act(async () => button.click());
     };
     await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
-    await click('Delete meeting…');
-    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 501)); });
-    await click('Confirm delete…');
+    await click('Delete meeting');
 
     expect(order).toEqual(['invalidate', 'remove']);
     expect(remove).toHaveBeenCalledWith('retained-meeting');
   });
 
-  it('disarms destructive confirmation when the menu closes via Escape, trigger toggle, or another action', async () => {
+  it('closing the menu via Escape, trigger toggle, or another action never moves a meeting to Trash', async () => {
     const remove = vi.fn().mockResolvedValue(true);
     await act(async () => root.render(<MeetingsPanel meetings={meetingsController(remove)} playbackBusy={false} />));
     const more = () => container.querySelector<HTMLButtonElement>('.meeting-more')!;
@@ -482,8 +438,7 @@ describe('MeetingsPanel retained audio deletion', () => {
 
     for (const dismiss of ['escape', 'toggle', 'other'] as const) {
       await act(async () => more().click());
-      await act(async () => item('Delete meeting…')!.click());
-      expect(item('Confirm delete…')).toBeTruthy();
+      await act(async () => item('Delete meeting')!.focus());
       if (dismiss === 'escape') {
         await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
       } else if (dismiss === 'toggle') {
@@ -491,11 +446,8 @@ describe('MeetingsPanel retained audio deletion', () => {
       } else {
         await act(async () => item('Edit speakers…')!.click());
       }
-      await act(async () => more().click());
-      expect(item('Delete meeting…')).toBeTruthy();
-      expect(item('Confirm delete…')).toBeUndefined();
-      await act(async () => more().click());
+      expect(more().getAttribute('aria-expanded')).toBe('false');
+      expect(remove).not.toHaveBeenCalled();
     }
-    expect(remove).not.toHaveBeenCalled();
   });
 });

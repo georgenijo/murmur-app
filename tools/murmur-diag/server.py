@@ -20,8 +20,8 @@ STRUCTURED_LOG_PATTERNS = (
     "events.dev.jsonl*",
 )
 PRETTY_LOG_PATTERNS = (
-    "app.log*",
-    "app.dev.log*",
+    "app.safe.log*",
+    "app.dev.safe.log*",
 )
 
 # ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def select_log_files(*patterns: str) -> list[Path]:
 
 
 def read_jsonl_files(*patterns: str) -> list[dict[str, Any]]:
-    """Read release and dev JSONL files once, sorted by timestamp."""
+    """Read privacy-filtered release and dev JSONL records, sorted by timestamp."""
     if not patterns:
         patterns = STRUCTURED_LOG_PATTERNS
     events: list[dict[str, Any]] = []
@@ -100,7 +100,8 @@ def read_jsonl_files(*patterns: str) -> list[dict[str, Any]]:
                     continue
                 try:
                     event = json.loads(line)
-                    if isinstance(event, dict):
+                    if isinstance(event, dict) and event.get("privacy_version") == 1:
+                        event.pop("privacy_version")
                         event["diag_source"] = source
                         events.append(event)
                 except json.JSONDecodeError:
@@ -113,6 +114,15 @@ def event_build(event: dict[str, Any]) -> str:
     """Return source build metadata attached during JSONL ingestion."""
     source = event.get("diag_source", {})
     return source.get("build", "unknown") if isinstance(source, dict) else "unknown"
+
+
+def is_recording_request(event: dict[str, Any]) -> bool:
+    data = event.get("data")
+    return (
+        event.get("stream") == "pipeline"
+        and isinstance(data, dict)
+        and data.get("event_code") == "pipeline.dictation_requested"
+    )
 
 
 def parse_pretty_log_line(raw: str) -> tuple[str | None, str | None, str]:
@@ -339,12 +349,7 @@ def correlate_keyboard(
     for source in sorted({event_build(event) for event in filtered}):
         source_events = [event for event in filtered if event_build(event) == source]
         kb_starts = extract_kb_starts(source_events)
-        rec_starts = [
-            event for event in source_events
-            if event.get("stream") == "pipeline"
-            and "start_native_recording" in event.get("summary", "")
-            and "already recording" not in event.get("summary", "").lower()
-        ]
+        rec_starts = [event for event in source_events if is_recording_request(event)]
         overlaps = [
             event for event in source_events
             if "already recording" in event.get("summary", "").lower()
@@ -421,18 +426,14 @@ def session_summary(
             version_match = re.search(r"v([\d.]+)", setup_ev.get("summary", ""))
             version = version_match.group(0) if version_match else "unknown"
 
-            recordings = sum(1 for e in session_events
-                             if "start_native_recording" in e.get("summary", "")
-                             and "already recording" not in e.get("summary", "").lower())
+            recordings = sum(1 for e in session_events if is_recording_request(e))
             kb_events = sum(1 for e in session_events if e.get("stream") == "keyboard")
             errors = sum(1 for e in session_events if e.get("level") == "error")
             warnings = sum(1 for e in session_events if e.get("level") == "warn")
 
             # Missed hotkeys using the same pairing logic as correlate_keyboard
             kb_starts = extract_kb_starts(session_events)
-            rec_starts = [e for e in session_events if e.get("stream") == "pipeline"
-                          and "start_native_recording" in e.get("summary", "")
-                          and "already recording" not in e.get("summary", "").lower()]
+            rec_starts = [e for e in session_events if is_recording_request(e)]
             _, missed_list = pair_keyboard_to_recordings(kb_starts, rec_starts, session_events)
             missed_hotkeys = len(missed_list)
 
@@ -497,8 +498,7 @@ def check_health() -> dict:
         }
 
     last_kb = find_last(lambda e: e.get("stream") == "keyboard")
-    last_rec = find_last(lambda e: "start_native_recording" in e.get("summary", "")
-                         and "already recording" not in e.get("summary", "").lower())
+    last_rec = find_last(is_recording_request)
     last_err = find_last(lambda e: e.get("level") in ("error", "warn"))
 
     # Listener active: last "Keyboard listener started" without a subsequent stop
