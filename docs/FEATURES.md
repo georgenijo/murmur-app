@@ -42,7 +42,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 - Fn / Globe opens the microphone at key-down so the first word is kept. Presses that never become a confirmed dictation are discarded, with no transcription, file, or log content, within a 1.5 s backstop. Other keys never capture before a confirmed start. Murmur does not suppress the system Globe action (details).
 - Shortcut chords during the initial hold window cancel the pending or newly started modifier gesture, so using the trigger as a modifier does not normally produce a dictation.
 - Optional amber overlay flash when a double-tap's second-tap window expires (`hotkeyMissFeedback`, off by default).
-- Global disable from the tray ("Disable Murmur") or the overlay's power button.
+- Global disable from the tray ("Disable Murmur") or the Notch island's power button. If you use the Floating pill, use the tray to re-enable Murmur.
 
 ### Mute speakers while dictating
 
