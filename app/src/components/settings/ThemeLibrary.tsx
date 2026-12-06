@@ -1,5 +1,5 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { useMemo, useState, useRef, type MouseEvent as ReactMouseEvent, type Ref, type CSSProperties } from 'react';
+import { useId, useLayoutEffect, useMemo, useState, useRef, type MouseEvent as ReactMouseEvent, type Ref, type CSSProperties } from 'react';
 import {
   availableThemeId,
   BUILTIN_THEME_LIBRARY_ENTRIES,
@@ -13,6 +13,7 @@ import {
   type ThemeLibraryEntryV1,
 } from '../../lib/appearance';
 import { useAppearance } from '../../lib/hooks/useAppearance';
+import { useDialogFocus } from '../../lib/hooks/useDialogFocus';
 
 interface Props {
   onBrowse: () => void;
@@ -200,7 +201,7 @@ function CollectionCard({
   onExport?: (entry: ThemeLibraryEntryV1) => void;
   onDuplicate?: (entry: ThemeLibraryEntryV1) => void;
   duplicateDisabled?: boolean;
-  onRemove?: () => void;
+  onRemove?: (opener: HTMLButtonElement) => void;
   resolvedAppearance: ResolvedAppearance;
 }) {
   const [radialOpen, setRadialOpen] = useState<ResolvedAppearance | null>(null);
@@ -250,8 +251,8 @@ function CollectionCard({
       onDuplicate(exportEntry);
       if (compact) setActionsOpen(false);
     }}><CopyIcon /></ActionButton>}
-    {onRemove && <ActionButton label={`Remove ${label}`} onClick={() => {
-      onRemove();
+    {onRemove && <ActionButton label={`Remove ${label}`} onClick={event => {
+      onRemove((compact && actionsTriggerRef.current) || event.currentTarget);
       if (compact) setActionsOpen(false);
     }} danger><TrashIcon /></ActionButton>}
   </>;
@@ -340,15 +341,46 @@ function CollectionCard({
   );
 }
 
+function RemoveThemeDialog({ label, opener, onCancel, onRemove }: {
+  label: string;
+  opener: HTMLButtonElement;
+  onCancel: () => void;
+  onRemove: () => void;
+}) {
+  const titleId = useId();
+  const dialogRef = useDialogFocus(onCancel, () => opener, true);
+  return (
+    <div className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-5 settings-theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} className="dialog-popover w-full max-w-sm p-5">
+        <h2 id={titleId} className="text-[length:var(--ui-font-title)] font-semibold text-on-surface">Remove {label}?</h2>
+        <p className="mt-1 text-[length:var(--ui-font-caption)] text-on-surface-variant">Every imported variant in this collection will be removed. You can import it again later.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="settings-quiet-btn px-3 py-1.5 text-[length:var(--ui-font-caption)] text-on-surface">Cancel</button>
+          <button type="button" onClick={onRemove} className="rounded-lg border border-error bg-error/10 px-3 py-1.5 text-[length:var(--ui-font-caption)] font-medium text-error">Remove</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ThemeLibrary({ onBrowse, onImport, onCustomize, createThemeRef }: Props) {
   const appearance = useAppearance();
   const selection = effectiveAppearanceSelection(
     appearance.document,
     appearance.library.document,
   );
-  const [removeTarget, setRemoveTarget] = useState<{ label: string; ids: string[] } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<{ label: string; ids: string[]; opener: HTMLButtonElement } | null>(null);
   const [importMenuOpen, setImportMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const importTrigger = useRef<HTMLButtonElement>(null);
+  const importMenu = useRef<HTMLDivElement>(null);
+  const openImportAtEnd = useRef(false);
+  const importMenuId = useId();
+  useLayoutEffect(() => {
+    if (!importMenuOpen) return;
+    importMenu.current?.querySelector<HTMLButtonElement>(openImportAtEnd.current ? 'button:last-child' : 'button')?.focus();
+    openImportAtEnd.current = false;
+  }, [importMenuOpen]);
 
   const duplicateEntry = async (source: ThemeLibraryEntryV1) => {
     try {
@@ -468,25 +500,46 @@ export function ThemeLibrary({ onBrowse, onImport, onCustomize, createThemeRef }
               const next = event.relatedTarget;
               if (!(next instanceof Node) || !event.currentTarget.contains(next)) setImportMenuOpen(false);
             }}
+            onKeyDown={(event) => {
+              if (!importMenuOpen || event.defaultPrevented) return;
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setImportMenuOpen(false);
+                importTrigger.current?.focus();
+              } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+                event.preventDefault();
+                const items = Array.from(importMenu.current?.querySelectorAll('button') ?? []);
+                const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                  : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                items[next]?.focus();
+              }
+            }}
           >
             <button
+              ref={importTrigger}
               type="button"
               aria-haspopup="menu"
               aria-expanded={importMenuOpen}
+              aria-controls={importMenuOpen ? importMenuId : undefined}
               onClick={() => setImportMenuOpen((open) => !open)}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') setImportMenuOpen(false);
+                if (!importMenuOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                  event.preventDefault();
+                  openImportAtEnd.current = event.key === 'ArrowUp';
+                  setImportMenuOpen(true);
+                }
               }}
               className="settings-quiet-btn inline-flex h-7 items-center gap-1 px-2.5 text-[length:var(--ui-font-caption)] text-on-surface"
             >
               <DownloadIcon /> Import theme
             </button>
             {importMenuOpen && (
-              <div role="menu" className="dialog-popover absolute right-0 top-9 z-40 w-44 overflow-hidden p-1">
-                <button type="button" role="menuitem" onClick={() => { setImportMenuOpen(false); onImport(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[length:var(--ui-font-caption)] text-on-surface hover:bg-surface-container">
+              <div id={importMenuId} ref={importMenu} role="menu" aria-label="Import theme" className="dialog-popover absolute right-0 top-9 z-40 w-44 overflow-hidden p-1">
+                <button type="button" role="menuitem" tabIndex={-1} onClick={() => { importTrigger.current?.focus(); setImportMenuOpen(false); onImport(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[length:var(--ui-font-caption)] text-on-surface hover:bg-surface-container">
                   <DownloadIcon /> Import file
                 </button>
-                <button type="button" role="menuitem" onClick={() => { setImportMenuOpen(false); onBrowse(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[length:var(--ui-font-caption)] text-on-surface hover:bg-surface-container">
+                <button type="button" role="menuitem" tabIndex={-1} onClick={() => { importTrigger.current?.focus(); setImportMenuOpen(false); onBrowse(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[length:var(--ui-font-caption)] text-on-surface hover:bg-surface-container">
                   <span aria-hidden="true" className="text-[length:var(--ui-font-label)]">⌕</span> Browse Open VSX
                 </button>
               </div>
@@ -548,7 +601,7 @@ export function ThemeLibrary({ onBrowse, onImport, onCustomize, createThemeRef }
             onExport={(entry) => void exportEntry(entry)}
             onDuplicate={(entry) => void duplicateEntry(entry)}
             duplicateDisabled={appearance.busy}
-            onRemove={() => setRemoveTarget({ label: group.label, ids: group.entries.map((entry) => entry.id) })}
+            onRemove={(opener) => setRemoveTarget({ label: group.label, ids: group.entries.map((entry) => entry.id), opener })}
             resolvedAppearance={appearance.resolvedAppearance}
           />
         ))}
@@ -557,16 +610,18 @@ export function ThemeLibrary({ onBrowse, onImport, onCustomize, createThemeRef }
       </div>
 
       {removeTarget && (
-        <div className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-5 settings-theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setRemoveTarget(null); }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="remove-theme-title" className="dialog-popover w-full max-w-sm p-5">
-            <h2 id="remove-theme-title" className="text-[length:var(--ui-font-title)] font-semibold text-on-surface">Remove {removeTarget.label}?</h2>
-            <p className="mt-1 text-[length:var(--ui-font-caption)] text-on-surface-variant">Every imported variant in this collection will be removed. You can import it again later.</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setRemoveTarget(null)} className="settings-quiet-btn px-3 py-1.5 text-[length:var(--ui-font-caption)] text-on-surface">Cancel</button>
-              <button type="button" onClick={() => { const target = removeTarget; setRemoveTarget(null); void appearance.library.remove(target.ids).catch((cause) => setError(String(cause))); }} className="rounded-lg border border-error bg-error/10 px-3 py-1.5 text-[length:var(--ui-font-caption)] font-medium text-error">Remove</button>
-            </div>
-          </div>
-        </div>
+        <RemoveThemeDialog label={removeTarget.label} opener={removeTarget.opener}
+          onCancel={() => setRemoveTarget(null)} onRemove={() => {
+            const target = removeTarget;
+            setRemoveTarget(null);
+            void appearance.library.remove(target.ids).then(() => {
+              // The opener belongs to the removed card. Don't move focus if
+              // the user already continued somewhere else while it saved.
+              if (document.activeElement === target.opener || document.activeElement === document.body) {
+                importTrigger.current?.focus();
+              }
+            }).catch((cause) => setError(String(cause)));
+          }} />
       )}
 
       {(error || appearance.library.error) && (

@@ -15,7 +15,6 @@ import {
   type SettingsPageRequest,
 } from './components/settings/settingsPages';
 import { CommandPalette } from './components/CommandPalette';
-import { DevBadge } from './components/DevBadge';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
 import { settingsPaletteCommands } from './lib/paletteSettings';
 import { useNotchPillInstalled } from './lib/hooks/useNotchPillInstalled';
@@ -357,6 +356,8 @@ function App() {
 
   const [settingsPageRequest, setSettingsPageRequest] = useState<SettingsPageRequest | null>(null);
   const settingsViewRef = useRef('settings.general');
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreSettingsButtonFocus = useRef(false);
   const settingsActiveRef = useRef(isSettingsOpen);
   settingsActiveRef.current = isSettingsOpen;
   useEffect(() => {
@@ -378,8 +379,15 @@ function App() {
   const closeSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!isSettingsOpen) return;
     beginCurrentUiTransition(`main.${mainDestination}`, trigger);
+    restoreSettingsButtonFocus.current = trigger !== 'programmatic';
     setIsSettingsOpen(false);
   }, [isSettingsOpen, mainDestination]);
+
+  useLayoutEffect(() => {
+    if (isSettingsOpen || !restoreSettingsButtonFocus.current) return;
+    restoreSettingsButtonFocus.current = false;
+    settingsButtonRef.current?.focus({ preventScroll: true });
+  }, [isSettingsOpen]);
 
   const openSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!mainAppReady || isSettingsOpen) return;
@@ -745,30 +753,29 @@ function App() {
   }
   if (onboardingState === 'needed') {
     return (
-      <div className="main-first-run main-first-run-onboarding">
+      <main className="main-first-run main-first-run-onboarding">
         <OnboardingFlow
           initialModel={settings.model}
           recordingMode={settings.recordingMode}
           triggerKey={settings.doubleTapKey}
           onComplete={completeOnboarding}
         />
-      </div>
+      </main>
     );
   }
   if (modelReady === false) {
     return (
-      <div className="main-first-run main-first-run-model">
+      <main className="main-first-run main-first-run-model">
         <ModelDownloader
           initialModel={settings.model}
           onComplete={markModelReady}
         />
-      </div>
+      </main>
     );
   }
 
   return (
     <AppSurface data-home-sidebar-collapsed={homeSidebar.collapsed} onKeyDown={defaultButtonKeyDown} surface="main" style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as CSSProperties} className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
-      <DevBadge />
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}
@@ -783,6 +790,7 @@ function App() {
           if (isSettingsOpen) closeSettings('pointer');
           else openSettings('pointer');
         }}
+        settingsButtonRef={settingsButtonRef}
         settingsOpen={isSettingsOpen}
         mode={isSettingsOpen ? 'settings' : 'main'}
         buildBadge={PERFORMANCE_BUILD_BADGE}

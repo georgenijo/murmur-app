@@ -3,6 +3,7 @@ import type { HTMLAttributes, ReactNode } from 'react';
 interface WindowHeaderProps extends HTMLAttributes<HTMLElement> {
   contextLabel?: string;
   children?: ReactNode;
+  decoration?: ReactNode;
   showWordmark?: boolean;
 }
 
@@ -13,6 +14,7 @@ interface WindowHeaderProps extends HTMLAttributes<HTMLElement> {
 export function WindowHeader({
   contextLabel,
   children,
+  decoration,
   showWordmark = true,
   className = '',
   ...props
@@ -35,6 +37,7 @@ export function WindowHeader({
         )}
         {children}
       </div>
+      {decoration}
     </header>
   );
 }

@@ -258,7 +258,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
                   <button
                     type="button"
                     onClick={() => void meetings.select(session.id)}
-                    aria-pressed={selected}
+                    aria-current={selected || undefined}
                     className="meetings-row" data-live={capture !== null}
                   >
                     <span className="meetings-row-title" data-untitled={!session.title}>
