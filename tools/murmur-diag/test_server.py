@@ -85,11 +85,11 @@ class LogIngestionTests(unittest.TestCase):
         )
         self.write_events(
             "events.dev.jsonl",
-            self.event(
+            {**self.event(
                 "2026-07-18T12:00:00.100Z",
-                "start_native_recording",
+                "Dictation reliability event",
                 "pipeline",
-            ),
+            ), "data": {"event_code": "pipeline.dictation_requested"}},
         )
 
         result = server.correlate_keyboard(since=None)

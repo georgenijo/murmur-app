@@ -94,7 +94,7 @@ pub struct AppEvent {
 // On-disk only: direct-reading diagnostics tools cannot apply the Rust
 // sanitizer to arbitrary pre-upgrade JSONL. The app can still replay it.
 fn serialize_persisted_event(event: &AppEvent) -> serde_json::Result<String> {
-    #[derive(Serialize)]
+    #[derive(serde::Serialize)]
     struct PersistedEvent<'a> {
         privacy_version: u8,
         #[serde(flatten)]
