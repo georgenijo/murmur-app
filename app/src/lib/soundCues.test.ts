@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { CUE_PLAYOUT_MARGIN_MS, clampCueVolume, cueDurationMs, playSoundCue } from './soundCues';
 
