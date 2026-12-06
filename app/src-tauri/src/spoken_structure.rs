@@ -735,10 +735,7 @@ mod tests {
                 "First sentence. Third sentence."
             );
             assert_eq!(
-                apply_spoken_structure(
-                    "First sentence. Second sentence, scratch that.",
-                    policy,
-                ),
+                apply_spoken_structure("First sentence. Second sentence, scratch that.", policy,),
                 "First sentence."
             );
             assert_eq!(

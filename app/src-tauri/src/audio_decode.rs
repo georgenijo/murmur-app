@@ -228,10 +228,8 @@ mod tests {
 
     #[test]
     fn corrupt_media_returns_user_facing_error_without_probe_internals() {
-        let path = std::env::temp_dir().join(format!(
-            "murmur_decode_corrupt_{}.wav",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("murmur_decode_corrupt_{}.wav", std::process::id()));
         std::fs::write(&path, b"not a valid media container").unwrap();
         let err = decode_to_mono_16k(path.to_str().unwrap()).unwrap_err();
         let _ = std::fs::remove_file(&path);
