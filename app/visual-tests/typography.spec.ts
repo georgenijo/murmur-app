@@ -71,8 +71,8 @@ for (const appearance of ['light', 'dark']) {
     await compact.click();
     await expect(compact).not.toHaveCSS('outline-style', 'solid');
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'Fixture menu' })).toBeFocused();
-    await expect(page.getByRole('button', { name: 'Fixture menu' })).toHaveCSS('box-shadow', /0px 0px 0px 2px/);
+    await expect(page.getByRole('button', { name: 'Open menu' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Open menu' })).toHaveCSS('box-shadow', /0px 0px 0px 2px/);
     await page.keyboard.press('Enter');
     const menu = page.getByRole('menu');
     await expect(menu).not.toHaveAttribute('data-starting-style');
@@ -152,7 +152,7 @@ for (const appearance of ['light', 'dark']) {
   test(`${appearance} real microphone popover uses the shared glass contract`, async ({ page }) => {
     await open(page, 'settings-general', appearance);
     await page.getByRole('button', { name: 'Recording', exact: true }).click();
-    await page.getByRole('button', { name: 'Microphone input', exact: true }).click();
+    await page.getByRole('button', { name: /^Microphone input / }).click();
     const popup = page.getByRole('dialog', { name: 'Choose microphone mode' });
     await expect(popup).toBeVisible();
     await expect(popup).toHaveCSS('border-radius', '8px');

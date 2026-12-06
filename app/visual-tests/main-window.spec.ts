@@ -241,7 +241,7 @@ test('update discovery cannot expand or wrap the recovering header', async ({ pa
 
   await expect(header).toBeVisible();
   await expect(update).toHaveAccessibleName('View update. Murmur v0.27.1 is available');
-  await expect(record).toHaveAccessibleName('Reconnecting your microphone…');
+  await expect(record).toHaveAccessibleName('Reconnecting your microphone… This can take a moment');
   await expect(record).toBeDisabled();
 
   const geometry = await Promise.all([
@@ -978,10 +978,11 @@ test('cumulative update notes retain version and category hierarchy compactly', 
   await page.goto('/visual-fixtures.html?state=update-dialog-cumulative&appearance=light');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: /What.s (Changed|new)/ })).toHaveCount(0);
-  await expect(dialog.locator('h1')).toHaveCount(2);
-  await expect(dialog.locator('h3')).toHaveCount(2);
+  const versions = dialog.getByRole('heading', { level: 3, name: /^v\d/ });
+  await expect(versions).toHaveCount(2);
+  await expect(dialog.getByRole('heading', { level: 4, name: 'Other Changes' })).toHaveCount(2);
   await expect(dialog.getByText('Full Changelog', { exact: false })).toHaveCount(2);
-  const gaps = await dialog.locator('h1').first().evaluate(h => {
+  const gaps = await versions.first().evaluate(h => {
     const category = h.nextElementSibling!;
     const list = category.nextElementSibling!;
     const items = list.querySelectorAll('li');

@@ -48,6 +48,7 @@ vi.mock('./components/history/HistoryPanel', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/history/HistoryPanel')>();
   return { ...real, HistoryPanel: counted('HistoryPanel', real.HistoryPanel) };
 });
+
 vi.mock('./components/home/HomeSidebar', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/home/HomeSidebar')>();
   return { ...real, HomeSidebar: counted('HomeSidebar', real.HomeSidebar) };
@@ -166,4 +167,25 @@ describe('App render counts while recording with the window visible', () => {
     expect(delta.PermissionsBanner ?? 0).toBe(0);
     expect(delta.HistoryPanel ?? 0).toBe(0);
   });
+});
+
+it.each(['Escape', 'Done'])('returns keyboard focus to the main Settings button after %s', async (method) => {
+  localStorage.setItem(ONBOARDING_KEY, 'true');
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    ...DEFAULT_SETTINGS, model: 'base.en', microphoneIdMigrationComplete: true,
+  }));
+  await import('./components/settings/SettingsPanel');
+  await act(async () => root.render(<App />));
+  await settle();
+  const settingsButton = () => container.querySelector<HTMLButtonElement>('[aria-label="Open customization and settings"]');
+  expect(settingsButton()).not.toBeNull();
+  await act(async () => settingsButton()?.click());
+  const done = container.querySelector<HTMLButtonElement>('.settings-done')!;
+  await act(async () => {
+    done.focus();
+    if (method === 'Escape') done.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    else done.click();
+  });
+  expect(settingsButton()).not.toBeNull();
+  expect(document.activeElement).toBe(settingsButton());
 });
