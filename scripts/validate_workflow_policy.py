@@ -409,19 +409,25 @@ def validate_linux_ci(job: str) -> None:
         "env": 'MURMUR_GOLDEN_REPEAT: "100"',
         "run": f"{metadata} -E 'kind(lib) & test(/golden_tests::golden_/)'",
     })
-    for step, suite, command in (
-        ("Check Rust formatting", "default", "cargo fmt --all -- --check"),
-        ("Lint Rust", "dictation-shadow", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
-        ("Lint Rust with the dictation shadow", "dictation-shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
-        (
-            "Build and run deterministic dictation evaluation",
-            "internal-benchmark",
-            "cargo build --locked --example murmur-eval"
-            " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
-        ),
-    ):
-        validate_exact_step(job, step, {"if": suite_condition(suite), "run": command})
+    validate_exact_step(job, "Build and run deterministic dictation evaluation", {
+        "if": suite_condition("internal-benchmark"),
+        "run": "cargo build --locked --example murmur-eval"
+        " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
+    })
     needs_cache = "steps.rust-cache-lookup.outputs.cache-hit != 'true'"
+    validate_exact_step(job, "Check Rust formatting", {
+        "if": suite_condition("default"), "run": "cargo fmt --all -- --check",
+    })
+    lint_or_seed = (
+        f"({suite_condition('internal-benchmark')}) || "
+        "(github.ref == 'refs/heads/main' && matrix.suite == 'default' && "
+        f"{needs_cache} && steps.rust-cache.outputs.cache-hit != 'true')"
+    )
+    for step, command in (
+        ("Lint Rust", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
+        ("Lint Rust with the dictation shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
+    ):
+        validate_exact_step(job, step, {"if": lint_or_seed, "run": command})
     build = step_fields(named_step_block(job, "Build test binaries", 6), 6)
     assert set(build) == {"if", "env", "run"}
     assert build["if"] == needs_cache, "an exact cache miss on main must build even on a verified push"
@@ -438,8 +444,9 @@ def validate_linux_ci(job: str) -> None:
     for step in (lookup, cache):
         assert step["uses"] == "swatinem/rust-cache@v2"
         assert "add-rust-environment-hash-key: false" in step["with"]
-        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v1-${{ steps.native-deps.outputs.cache }}" in step["with"]
+        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}" in step["with"]
     assert cache["if"] == needs_cache
+    assert cache["id"] == "rust-cache"
     assert "save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}" in cache["with"]
     assert lookup["id"] == "rust-cache-lookup"
     assert lookup["if"] == "needs.changes.outputs.cache_only == 'true'"

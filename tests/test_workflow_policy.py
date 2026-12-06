@@ -620,6 +620,22 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
 
+    def test_linux_lint_runs_on_prs_and_seeds_the_main_cache(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for old, new in (
+            (
+                "          (needs.changes.outputs.cache_only != 'true' && matrix.suite == 'internal-benchmark') ||\n",
+                "          (needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow') ||\n",
+            ),
+            ("          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&\n", "          (false &&\n"),
+            ("        id: rust-cache\n", "        id: renamed-cache\n"),
+            ("-v2-${{ steps.native-deps.outputs.cache }}", "-v1-${{ steps.native-deps.outputs.cache }}"),
+        ):
+            with self.subTest(mutation=old):
+                self.assertIn(old, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_ci(workflow.replace(old, new, 1))
+
     def test_the_filter_step_cannot_be_skipped_and_its_result_is_required(self) -> None:
         # Sol round 4, finding 2: `if: github.event_name == 'push'` on the paths-filter step
         # skips it on a PR and leaves the Rust and GitHub selectors false.
