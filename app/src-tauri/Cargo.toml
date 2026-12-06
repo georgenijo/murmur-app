@@ -130,6 +130,9 @@ quote = "1"
 # The SP5 ratchet parses this manifest to check the production targets. Resolves to the
 # `toml` 1.0.6 already in the lockfile (through tauri-utils).
 toml = "1"
+# Throwaway Ed25519 keys for the updater signature tests
+# (`commands/updater_signature_tests.rs`). Already in the lockfile through rustls.
+ring = "0.17"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.15", features = ["metal"] }

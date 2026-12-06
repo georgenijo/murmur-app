@@ -166,3 +166,7 @@ mod tests {
         assert!(canary_dry_run_from_env(|_| Some("1".into())));
     }
 }
+
+#[cfg(test)]
+#[path = "updater_signature_tests.rs"]
+mod signature_tests;

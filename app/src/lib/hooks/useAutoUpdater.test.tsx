@@ -212,6 +212,33 @@ describe('useAutoUpdater presentation state', () => {
     expect(calls).toEqual([true, false, true, false]);
   });
 
+  it('never installs or relaunches after the download fails signature verification', async () => {
+    // The plugin verifies the minisign signature inside download() and rejects
+    // without returning bytes; install() needs those bytes.
+    const download = vi.fn().mockRejectedValue(new Error('InvalidSignature'));
+    const install = vi.fn();
+    mocks.check.mockResolvedValueOnce({
+      available: true, version: '0.23.0', body: '', rawJson: {}, download, install,
+    });
+    await act(async () => current.checkForUpdate());
+
+    let outcome: Awaited<ReturnType<UseAutoUpdaterReturn['startDownload']>>;
+    await act(async () => { outcome = await current.startDownload(); });
+    expect(outcome!).toEqual(expect.objectContaining({ kind: 'failed', stage: 'download' }));
+    expect(current.updateStatus).toEqual(expect.objectContaining({ phase: 'error', stage: 'install' }));
+
+    let restarted: Awaited<ReturnType<UseAutoUpdaterReturn['restartUpdate']>>;
+    await act(async () => { restarted = await current.restartUpdate(); });
+    expect(restarted!).toBeUndefined();
+    expect(install).not.toHaveBeenCalled();
+    expect(mocks.relaunch).not.toHaveBeenCalled();
+
+    // Trying again downloads (and so verifies) again rather than reusing anything.
+    await act(async () => { await current.startDownload(); });
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(install).not.toHaveBeenCalled();
+  });
+
   async function relaunchWithPendingUpdate(version: string) {
     await act(async () => root.unmount());
     localStorage.setItem('pending-update-release-notes', JSON.stringify({
