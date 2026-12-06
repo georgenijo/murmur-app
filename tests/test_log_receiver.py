@@ -1404,8 +1404,14 @@ class LogReceiverExportTests(unittest.TestCase):
                     "total_ms": 31,
                 },
             ),
+            event(
+                f"legacy IPC error: {marker}",
+                timestamp="2026-08-05T00:06:01Z",
+                stream="system",
+                data={"nested": [{"clipboardText": marker}], "error": marker},
+            ),
         ]
-        report = receiver.render_llm_report("12345678-abcd", "prod", events, 1, {}, {})
+        report = receiver.render_llm_report("12345678-abcd", "prod", events, len(events), {}, {})
         self.assertNotIn(marker, report)
         self.assertNotIn('"pcm"', report)
         self.assertIn('"total_ms":31', report)

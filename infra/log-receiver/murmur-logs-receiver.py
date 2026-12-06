@@ -3194,8 +3194,28 @@ def llm_compatibility_mapping(event):
     return None
 
 
+_LLM_PRIVATE_FIELDS = {
+    "text", "transcript", "rawtext", "finaltext", "selectedtext", "selectiontext",
+    "clipboard", "clipboardtext", "pcm", "audiodata", "audiobase64",
+    "deliveredtranscript", "referencetext", "title", "attendees",
+}
+
+
+def has_private_diagnostic_fields(value):
+    # Iterate rather than adding recursion on top of the JSON parser's depth.
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            if any(key.replace("_", "").lower() in _LLM_PRIVATE_FIELDS for key in current):
+                return True
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+    return False
+
+
 def llm_event_record(event):
-    classified = classify_event(event)
     level = str(event.get("level", "info"))[:20] or "info"
     stream = re.sub(
         r"\s+", " ", str(event.get("stream", "technical"))
@@ -3204,7 +3224,15 @@ def llm_event_record(event):
     data = event.get("data")
     # Archives can predate the client sanitizer. Do not copy their arbitrary
     # summaries, nested values, or string fields into the shareable report.
-    content_path = stream in {"pipeline", "recording", "transform", "meeting"}
+    content_path = stream in {"pipeline", "recording", "transform", "meeting"} or (
+        has_private_diagnostic_fields(data)
+    )
+    classified = None
+    if not content_path or code in {
+        "pipeline.dictation_completed", "pipeline.dictation_failed",
+        "pipeline.dictation_terminal", "transform.pass_outcome",
+    }:
+        classified = classify_event(event)
     if content_path and not classified:
         code = None  # The legacy field has not been through the event-code allowlist.
     if classified:
