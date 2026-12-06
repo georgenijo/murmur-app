@@ -1,18 +1,13 @@
 //! Read-time detection of remote speech that the microphone re-recorded.
 //!
 //! When a meeting plays through the Mac's speakers and echo cancellation is
-//! off, the microphone hears every remote line, so the Me channel transcribes
-//! a second copy of each Them passage. This module marks such a Me segment
-//! with the Them segment it repeats. Nothing is stored or deleted: the raw
-//! segment, its text, and its audio stay as recorded, and the mark is
-//! recomputed from finalized text each time a transcript is read.
-//!
-//! The rule is deliberately narrow so genuine speech survives. A Me segment is
-//! an echo only when it overlaps Them speech in time and almost every one of
-//! its words appears, in order, in that overlapping Them text. Talking over
-//! the remote side, answering right after it, or repeating it later keeps the
-//! Me segment visible.
+//! off, the microphone hears remote speech too. An echo link is derived from
+//! finalized text and capture timing. The original segment, text and audio
+//! stay as recorded.
 
+use std::cmp::Reverse;
+
+use crate::meeting_audio::MAX_CHUNK_DURATION_MS;
 use crate::meeting_store::{MeetingSegment, MeetingSegmentStatus, MeetingSpeaker};
 
 /// Slack for chunk boundaries that VAD places independently on each channel.
@@ -20,81 +15,262 @@ pub(crate) const ECHO_TIME_TOLERANCE_MS: u64 = 1_500;
 /// Extra time around a segment that can hold every segment its echo decision
 /// depends on: one chunk (about 15.5 s) on each side plus the tolerance.
 pub(crate) const ECHO_CONTEXT_MARGIN_MS: u64 = 40_000;
-/// Short replies ("yes", "sounds good") are too easy to say at the same moment
-/// as the remote side, so they are never hidden.
-const MIN_ECHO_WORDS: usize = 3;
-/// At least 80% of the Me words must be found in order in the Them text.
-const MATCH_NUMERATOR: usize = 4;
-const MATCH_DENOMINATOR: usize = 5;
-/// Bounds the quadratic comparison for pathological segments.
+/// Short replies are common in double-talk. Require exact normalized text,
+/// at least one tightly aligned boundary, and strong overlap. Allow the
+/// other boundary to differ by one VAD analysis frame.
+const SHORT_ANCHOR_SLACK_MS: u64 = 250;
+const SHORT_BOUNDARY_SLACK_MS: u64 = 500;
+/// Longer echoes may have less consistent VAD boundaries. Use tighter slack
+/// for the onset so a later read-back does not match a whole remote line.
+const LONG_START_SLACK_MS: u64 = 650;
+const LONG_END_SLACK_MS: u64 = 1_000;
+/// Word positions inside a chunk are estimates, not ASR timestamps.
+const MAX_INTERIOR_SLACK_MS: u64 = 1_800;
+/// Join nearby VAD chunks, not separate turns with a substantial gap.
+const MAX_CHUNK_GAP_MS: u64 = 750;
+/// Bound the work per Me segment, even for abnormally dense or long input.
+const MAX_CANDIDATE_CHUNKS: usize = 64;
 const MAX_COMPARED_WORDS: usize = 512;
-/// Two words this long or longer match when one starts with the other, so a
-/// re-recorded "check list" still lines up with "checklist".
-const MIN_PREFIX_MATCH_CHARS: usize = 4;
 
-/// Sets `echo_of_segment_id` on every Me segment that repeats overlapping Them
+struct RemoteChunk {
+    id: i64,
+    start_ms: u64,
+    end_ms: u64,
+    words: Vec<String>,
+}
+
+/// Sets `echo_of_segment_id` on every Me segment that repeats simultaneous Them
 /// speech, and clears it everywhere else.
 pub(crate) fn mark_speaker_echoes(segments: &mut [MeetingSegment]) {
-    let remote: Vec<(i64, u64, u64, Vec<String>)> = segments
-        .iter()
-        .filter(|segment| {
-            segment.speaker == MeetingSpeaker::Them && segment.status == MeetingSegmentStatus::Final
-        })
-        .map(|segment| {
-            (
-                segment.id,
-                segment.start_ms,
-                segment.end_ms,
-                words(&segment.text),
-            )
-        })
-        .collect();
+    let remote = index_remote_chunks(segments);
     for segment in segments.iter_mut() {
         segment.echo_of_segment_id = None;
-        if segment.speaker != MeetingSpeaker::Me || segment.status != MeetingSegmentStatus::Final {
+        if segment.speaker != MeetingSpeaker::Me || !comparable(segment) {
+            continue;
+        }
+        let window = remote_window(&remote, segment);
+        if window.is_empty() || window.len() > MAX_CANDIDATE_CHUNKS {
             continue;
         }
         let spoken = words(&segment.text);
-        if spoken.len() < MIN_ECHO_WORDS {
-            continue;
-        }
-        let window_start = segment.start_ms.saturating_sub(ECHO_TIME_TOLERANCE_MS);
-        let window_end = segment.end_ms.saturating_add(ECHO_TIME_TOLERANCE_MS);
-        let mut overlapping: Vec<&(i64, u64, u64, Vec<String>)> = remote
-            .iter()
-            .filter(|(_, start, end, _)| *start <= window_end && *end >= window_start)
-            .collect();
-        if overlapping.is_empty() {
-            continue;
-        }
-        overlapping.sort_by_key(|(id, start, _, _)| (*start, *id));
-        let heard: Vec<&str> = overlapping
-            .iter()
-            .flat_map(|(_, _, _, words)| words.iter().map(String::as_str))
-            .collect();
-        let spoken: Vec<&str> = spoken.iter().map(String::as_str).collect();
-        let matched = ordered_matches(&spoken, &heard);
-        if matched * MATCH_DENOMINATOR < spoken.len() * MATCH_NUMERATOR {
-            continue;
-        }
-        segment.echo_of_segment_id = overlapping
-            .iter()
-            .max_by_key(|(id, start, end, _)| {
-                let overlap = (*end)
-                    .min(segment.end_ms)
-                    .saturating_sub((*start).max(segment.start_ms));
-                (overlap, std::cmp::Reverse(*id))
-            })
-            .map(|(id, _, _, _)| *id);
+        segment.echo_of_segment_id = match spoken.len() {
+            1 | 2 => short_echo(segment, &spoken, window),
+            3..=MAX_COMPARED_WORDS => long_echo(segment, &spoken, window),
+            _ => None,
+        };
     }
+}
+
+fn index_remote_chunks(segments: &[MeetingSegment]) -> Vec<RemoteChunk> {
+    let mut remote: Vec<_> = segments
+        .iter()
+        .filter(|segment| segment.speaker == MeetingSpeaker::Them && comparable(segment))
+        .filter_map(|segment| {
+            let words = words(&segment.text);
+            (!words.is_empty() && words.len() <= MAX_COMPARED_WORDS).then_some(RemoteChunk {
+                id: segment.id,
+                start_ms: segment.start_ms,
+                end_ms: segment.end_ms,
+                words,
+            })
+        })
+        .collect();
+    remote.sort_unstable_by_key(|chunk| (chunk.start_ms, chunk.id));
+    remote
+}
+
+fn comparable(segment: &MeetingSegment) -> bool {
+    segment.status == MeetingSegmentStatus::Final
+        && (1..=MAX_CHUNK_DURATION_MS).contains(&segment.end_ms.saturating_sub(segment.start_ms))
+}
+
+/// All indexed chunks have a bounded duration. Binary searches on start times
+/// avoid scanning the entire transcript for each Me segment.
+fn remote_window<'a>(remote: &'a [RemoteChunk], segment: &MeetingSegment) -> &'a [RemoteChunk] {
+    let earliest = segment
+        .start_ms
+        .saturating_sub(ECHO_TIME_TOLERANCE_MS + MAX_CHUNK_DURATION_MS);
+    let latest = segment.end_ms.saturating_add(ECHO_TIME_TOLERANCE_MS);
+    let first = remote.partition_point(|chunk| chunk.start_ms < earliest);
+    let last = remote.partition_point(|chunk| chunk.start_ms <= latest);
+    &remote[first..last]
 }
 
 fn words(text: &str) -> Vec<String> {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .take(MAX_COMPARED_WORDS)
+        .take(MAX_COMPARED_WORDS + 1)
         .map(str::to_lowercase)
         .collect()
+}
+
+fn overlap_ms(segment: &MeetingSegment, start_ms: u64, end_ms: u64) -> u64 {
+    end_ms
+        .min(segment.end_ms)
+        .saturating_sub(start_ms.max(segment.start_ms))
+}
+
+fn longer_span_ms(segment: &MeetingSegment, start_ms: u64, end_ms: u64) -> u64 {
+    (segment.end_ms - segment.start_ms).max(end_ms - start_ms)
+}
+
+fn short_echo(segment: &MeetingSegment, spoken: &[String], window: &[RemoteChunk]) -> Option<i64> {
+    window
+        .iter()
+        .filter_map(|chunk| {
+            let start_error = segment.start_ms.abs_diff(chunk.start_ms);
+            let end_error = segment.end_ms.abs_diff(chunk.end_ms);
+            (start_error <= SHORT_BOUNDARY_SLACK_MS
+                && end_error <= SHORT_BOUNDARY_SLACK_MS
+                && start_error.min(end_error) <= SHORT_ANCHOR_SLACK_MS
+                && overlap_ms(segment, chunk.start_ms, chunk.end_ms) * 3
+                    >= longer_span_ms(segment, chunk.start_ms, chunk.end_ms) * 2
+                && spoken == chunk.words)
+                .then_some((start_error + end_error, chunk.id))
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
+fn long_echo(segment: &MeetingSegment, spoken: &[String], window: &[RemoteChunk]) -> Option<i64> {
+    let earliest = segment.start_ms.saturating_sub(ECHO_TIME_TOLERANCE_MS);
+    let nearby: Vec<_> = window
+        .iter()
+        .filter(|chunk| chunk.end_ms >= earliest)
+        .collect();
+    if nearby.iter().map(|chunk| chunk.words.len()).sum::<usize>() > MAX_COMPARED_WORDS {
+        return None;
+    }
+    nearby
+        .chunk_by(|left, right| right.start_ms <= left.end_ms.saturating_add(MAX_CHUNK_GAP_MS))
+        .filter_map(|run| match_run(segment, spoken, run))
+        .max()
+        .map(|(_, _, Reverse(id))| id)
+}
+
+struct HeardWord<'a> {
+    source: (u64, Reverse<i64>),
+    text: &'a str,
+    start_ms: u64,
+    end_ms: u64,
+    start_error: u64,
+    can_start: bool,
+    can_end: bool,
+}
+
+fn timed_words<'a>(segment: &MeetingSegment, run: &[&'a RemoteChunk]) -> Vec<HeardWord<'a>> {
+    let mut heard = Vec::new();
+    for &chunk in run {
+        // Meeting segments carry VAD chunk boundaries, not per-word timing.
+        // Interpolate only to locate partial matches in differently split
+        // chunks. Give those estimates more slack than actual boundaries.
+        let duration = chunk.end_ms - chunk.start_ms;
+        let count = chunk.words.len() as u64;
+        let source = (
+            overlap_ms(segment, chunk.start_ms, chunk.end_ms),
+            Reverse(chunk.id),
+        );
+        let interior_slack = (duration / count).min(MAX_INTERIOR_SLACK_MS);
+        for (index, text) in chunk.words.iter().enumerate() {
+            let index = index as u64;
+            let start_ms = chunk.start_ms + duration * index / count;
+            let end_ms = chunk.start_ms + duration * (index + 1) / count;
+            let start_error = segment.start_ms.abs_diff(start_ms);
+            let start_slack = if index == 0 {
+                LONG_START_SLACK_MS
+            } else {
+                LONG_START_SLACK_MS.max(interior_slack)
+            };
+            let end_slack = if index + 1 == count {
+                LONG_END_SLACK_MS
+            } else {
+                LONG_END_SLACK_MS.max(interior_slack)
+            };
+            heard.push(HeardWord {
+                source,
+                text,
+                start_ms,
+                end_ms,
+                start_error,
+                can_start: start_error <= start_slack,
+                can_end: segment.end_ms.abs_diff(end_ms) <= end_slack,
+            });
+        }
+    }
+    heard
+}
+
+#[derive(Clone, Copy, Default)]
+struct Match {
+    len: usize,
+    first: usize,
+    // Among chunks that supply matched words, cite the largest overlap.
+    source: (u64, Reverse<i64>),
+}
+
+/// Longest common subsequence anchored to plausible starts and ends of the
+/// matched Them span. Requiring 60% overlap relative to the longer span also
+/// rejects similar text spoken at substantially different speeds.
+fn match_run(
+    segment: &MeetingSegment,
+    spoken: &[String],
+    run: &[&RemoteChunk],
+) -> Option<(usize, Reverse<u64>, Reverse<i64>)> {
+    let word_count = run.iter().map(|chunk| chunk.words.len()).sum::<usize>();
+    if word_count * 5 < spoken.len() * 4 {
+        return None;
+    }
+    let heard = timed_words(segment, run);
+    let rank = |matched: Match| {
+        (
+            matched.len,
+            Reverse(heard[matched.first].start_error),
+            matched.source,
+        )
+    };
+    let mut previous = vec![Match::default(); heard.len() + 1];
+    let mut current = previous.clone();
+    let mut best = None;
+    for word in spoken {
+        for (index, candidate) in heard.iter().enumerate() {
+            let mut choices = [previous[index + 1], current[index], Match::default()];
+            if same_word(word, candidate.text) {
+                let prefix = previous[index];
+                let matched = if prefix.len > 0 {
+                    Match {
+                        len: prefix.len + 1,
+                        first: prefix.first,
+                        source: prefix.source.max(candidate.source),
+                    }
+                } else if candidate.can_start {
+                    Match {
+                        len: 1,
+                        first: index,
+                        source: candidate.source,
+                    }
+                } else {
+                    Match::default()
+                };
+                choices[2] = matched;
+                if candidate.can_end && matched.len * 5 >= spoken.len() * 4 {
+                    let start = &heard[matched.first];
+                    if start.start_ms < candidate.end_ms
+                        && overlap_ms(segment, start.start_ms, candidate.end_ms) * 5
+                            >= longer_span_ms(segment, start.start_ms, candidate.end_ms) * 3
+                    {
+                        let error = start.start_error + segment.end_ms.abs_diff(candidate.end_ms);
+                        best = best.max(Some((matched.len, Reverse(error), matched.source.1)));
+                    }
+                }
+            }
+            current[index + 1] = choices
+                .into_iter()
+                .max_by_key(|&matched| rank(matched))
+                .unwrap();
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    best
 }
 
 fn same_word(left: &str, right: &str) -> bool {
@@ -106,31 +282,18 @@ fn same_word(left: &str, right: &str) -> bool {
     } else {
         (right, left)
     };
-    short.chars().count() >= MIN_PREFIX_MATCH_CHARS && long.starts_with(short)
+    // A split compound such as "check list" still lines up with "checklist".
+    short.chars().count() >= 4 && long.starts_with(short)
 }
 
-/// Longest common subsequence length of two word lists.
-fn ordered_matches(spoken: &[&str], heard: &[&str]) -> usize {
-    let mut previous = vec![0usize; heard.len() + 1];
-    let mut current = vec![0usize; heard.len() + 1];
-    for word in spoken {
-        for (index, candidate) in heard.iter().enumerate() {
-            current[index + 1] = if same_word(word, candidate) {
-                previous[index] + 1
-            } else {
-                previous[index + 1].max(current[index])
-            };
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    previous[heard.len()]
-}
+#[cfg(test)]
+mod fixtures;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn segment(
+    pub(super) fn segment(
         id: i64,
         speaker: MeetingSpeaker,
         start_ms: u64,
@@ -294,12 +457,12 @@ mod tests {
     }
 
     #[test]
-    fn short_replies_are_never_hidden() {
+    fn short_replies_with_exact_text_and_aligned_boundaries_are_hidden() {
         let mut segments = vec![
             segment(1, MeetingSpeaker::Them, 1_000, 2_000, "Sounds good."),
             segment(2, MeetingSpeaker::Me, 1_100, 2_100, "Sounds good."),
         ];
-        assert_eq!(echoes(&mut segments), vec![(1, None), (2, None)]);
+        assert_eq!(echoes(&mut segments), vec![(1, None), (2, Some(1))]);
     }
 
     #[test]
@@ -332,6 +495,10 @@ mod tests {
         assert!(same_word("launched", "launch"));
         assert!(!same_word("the", "then"));
         assert!(!same_word("in", "into"));
-        assert_eq!(ordered_matches(&["a", "b", "c"], &["c", "b", "a"]), 1);
+        let mut segments = vec![
+            segment(1, MeetingSpeaker::Them, 1_000, 3_000, "red yellow green"),
+            segment(2, MeetingSpeaker::Me, 1_000, 3_000, "green yellow red"),
+        ];
+        assert_eq!(echoes(&mut segments), vec![(1, None), (2, None)]);
     }
 }

@@ -38,6 +38,20 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null;
 }
 
+/** Destructive menu commands act once on a plain Enter or Space press. */
+export function activateDestructiveMenuKey(event: {
+  key: string; repeat: boolean; nativeEvent: KeyboardEvent;
+  altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean;
+  currentTarget: HTMLElement; preventDefault: () => void; stopPropagation: () => void;
+}) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat && !event.nativeEvent.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.currentTarget.click();
+  }
+}
+
 /**
  * Map a keydown to a main-window action, or `null` when it should pass through.
  *

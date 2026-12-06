@@ -298,30 +298,35 @@ pub fn render_export(
     } else {
         "MEETING REVIEW\n\n".to_string()
     };
-    output.push_str(&format!(
-        "Title: {}\n",
-        workspace.session.title.as_deref().unwrap_or("None")
-    ));
-    if workspace.session.attendees.is_empty() {
-        output.push_str("Attendees: None\n");
-    } else {
+    let header_end = output.len();
+    if let Some(title) = &workspace.session.title {
+        output.push_str(&format!("Title: {title}\n"));
+    }
+    if !workspace.session.attendees.is_empty() {
         output.push_str("Attendees:\n");
         for attendee in &workspace.session.attendees {
             output.push_str(&format!("- {attendee}\n"));
         }
     }
-    output.push('\n');
-    output.push_str(&format!(
-        "Me: {}\nThem: {}\n\n",
-        workspace.labels.me, workspace.labels.them
-    ));
-    for speaker in &workspace.remote_speakers {
-        output.push_str(&format!(
-            "Speaker {}: {}\n",
-            speaker.speaker_id, speaker.label
-        ));
+    if output.len() != header_end {
+        output.push('\n');
     }
-    if !workspace.remote_speakers.is_empty() {
+    let metadata_end = output.len();
+    for (default, label) in [
+        ("Me", &workspace.labels.me),
+        ("Them", &workspace.labels.them),
+    ] {
+        if label != default {
+            output.push_str(&format!("{default}: {label}\n"));
+        }
+    }
+    for speaker in &workspace.remote_speakers {
+        let default = format!("Speaker {}", speaker.speaker_id);
+        if speaker.label != default {
+            output.push_str(&format!("{default}: {}\n", speaker.label));
+        }
+    }
+    if output.len() != metadata_end {
         output.push('\n');
     }
     output.push_str(if markdown {
@@ -336,9 +341,6 @@ pub fn render_export(
             MeetingSegmentStatus::Pending => "[pending]",
             MeetingSegmentStatus::Failed => "[transcription failed]",
         };
-        if markdown {
-            output.push_str(&format!("<a id=\"segment-{}\"></a>\n", segment.id));
-        }
         output.push_str(&format!(
             "[{}] {} [{}]: {}\n",
             timestamp(segment.start_ms),
@@ -456,15 +458,34 @@ mod tests {
             active_origin: None,
         };
 
-        let text = render_export(&workspace, MeetingReviewExportFormat::Text).unwrap();
-        assert!(text.contains("Title: Quarterly planning"));
-        assert!(text.contains("Attendees:\n- Casey\n- Morgan"));
-        assert!(text.contains("[0:00] George [me]: Mic"));
-        assert!(text.contains("[0:01] Casey [them]: Remote"));
-        assert!(text.contains("[0:02] Team [them]: Uncertain"));
-        let markdown = render_export(&workspace, MeetingReviewExportFormat::Markdown).unwrap();
-        assert!(markdown.contains("Title: Quarterly planning"));
-        assert!(markdown.contains("Attendees:\n- Casey\n- Morgan"));
+        let metadata = "Title: Quarterly planning\nAttendees:\n- Casey\n- Morgan\n\nMe: George\nThem: Team\nSpeaker 1: Casey\n\n";
+        let transcript =
+            "[0:00] George [me]: Mic\n[0:01] Casey [them]: Remote\n[0:02] Team [them]: Uncertain\n";
+        assert_eq!(
+            render_export(&workspace, MeetingReviewExportFormat::Text).unwrap(),
+            format!("MEETING REVIEW\n\n{metadata}TRANSCRIPT\n\n{transcript}")
+        );
+        assert_eq!(
+            render_export(&workspace, MeetingReviewExportFormat::Markdown).unwrap(),
+            format!("# Meeting review\n\n{metadata}## Transcript\n\n{transcript}")
+        );
+
+        let mut untitled = workspace.clone();
+        untitled.session.title = None;
+        untitled.session.title_source = None;
+        untitled.session.attendees.clear();
+        untitled.labels = MeetingSpeakerLabels::default();
+        untitled.remote_speakers[0].label = "Speaker 1".into();
+        let transcript =
+            "[0:00] Me [me]: Mic\n[0:01] Speaker 1 [them]: Remote\n[0:02] Them [them]: Uncertain\n";
+        assert_eq!(
+            render_export(&untitled, MeetingReviewExportFormat::Text).unwrap(),
+            format!("MEETING REVIEW\n\nTRANSCRIPT\n\n{transcript}")
+        );
+        assert_eq!(
+            render_export(&untitled, MeetingReviewExportFormat::Markdown).unwrap(),
+            format!("# Meeting review\n\n## Transcript\n\n{transcript}")
+        );
         let json = render_export(&workspace, MeetingReviewExportFormat::Json).unwrap();
         assert!(json.contains(MEETING_REVIEW_EXPORT_SCHEMA));
         assert!(json.contains("\"title\": \"Quarterly planning\""));

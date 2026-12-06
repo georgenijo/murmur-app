@@ -879,18 +879,24 @@ test('meeting transcripts and speaker labels remain usable at normal and narrow 
   await page.mouse.move(0, 0);
 });
 
-test('meeting captions explain segment timing and keep copy and export reachable', async ({ page }) => {
+test('meeting captions explain segment timing only while the export menu is open', async ({ page }) => {
   for (const [appearance, width, height, format] of [
     ['light', 880, 720, 'srt'],
     ['dark', 720, 560, 'vtt'],
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`/visual-fixtures.html?state=meetings-review&appearance=${appearance}`);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    const hint = page.getByText('One caption per recorded speech segment', { exact: false });
+    await expect(hint).toBeHidden();
+    await exportButton.click();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(hint).toBeHidden();
+    await exportButton.click();
     await page.getByRole('menuitem', { name: format === 'srt' ? 'SubRip (.srt)' : 'WebVTT (.vtt)', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Copy transcript' })).toBeVisible();
-    await expect(page.getByText('One caption per recorded speech segment', { exact: false })).toBeVisible();
-    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    await expect(hint).toBeHidden();
     await expect(exportButton).toBeVisible();
     const bounds = await exportButton.boundingBox();
     expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(width);

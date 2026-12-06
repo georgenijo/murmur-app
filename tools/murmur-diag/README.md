@@ -32,8 +32,11 @@ four:
 
 | Build | Bundle ID | Structured events | Human-readable log |
 |-------|-----------|-------------------|--------------------|
-| Release | `com.localdictation` | `events.jsonl*` | `app.log*` |
-| Dev/debug | `com.localdictation.dev` | `events.dev.jsonl*` | `app.dev.log*` |
+| Release | `com.localdictation` | `events.jsonl*` | `app.safe.log*` |
+| Dev/debug | `com.localdictation.dev` | `events.dev.jsonl*` | `app.dev.safe.log*` |
+
+The server skips unmarked legacy JSONL records and the old unstructured text
+logs instead of surfacing potentially private diagnostics from an older build.
 
 Results identify their origin. Structured events include `diag_source` with
 `build` and `file` fields; log matches include `source` and `file`. Session and

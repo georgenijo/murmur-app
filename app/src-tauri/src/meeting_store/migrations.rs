@@ -268,6 +268,21 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), MeetingDatabaseErro
         }
         upgrade?;
     }
+    if schema_version(connection)? == 6 {
+        let upgrade = connection.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE meeting_sessions ADD COLUMN deleted_at_ms INTEGER;
+             ALTER TABLE meeting_sessions ADD COLUMN restored_at_ms INTEGER;
+             CREATE INDEX meeting_sessions_trash ON meeting_sessions(deleted_at_ms)
+                 WHERE deleted_at_ms IS NOT NULL;
+             PRAGMA user_version=7;
+             COMMIT;",
+        );
+        if upgrade.is_err() {
+            let _ = connection.execute_batch("ROLLBACK;");
+        }
+        upgrade?;
+    }
     validate_schema(connection)
 }
 
@@ -413,6 +428,13 @@ pub(super) fn validate_supported_schema(
             connection,
             "meeting_sessions",
             &["title", "title_source", "attendees_json"],
+        )?;
+    }
+    if version >= 7 {
+        require_columns(
+            connection,
+            "meeting_sessions",
+            &["deleted_at_ms", "restored_at_ms"],
         )?;
     }
     let mut statement = connection

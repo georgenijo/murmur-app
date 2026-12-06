@@ -1,6 +1,6 @@
 # Tauri Commands Reference
 
-The API reference covers 161 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
+The API reference covers 169 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
 
 Parameters are listed with their Rust names; the frontend passes them camelCased (`model_name` → `modelName`). `app_handle` / `state` / `window` injections are omitted — they are supplied by Tauri, not by the caller.
 
@@ -78,9 +78,13 @@ For Rust → frontend events see [events.md](events.md). For the hooks that call
 | `save_meeting_review` | `request` | `Result<MeetingWorkspace, String>` | Revision-checks and saves speaker labels only; document edits and new claims are rejected. |
 | `get_meeting_review_export` | `id`, `format` | `Result<String, String>` | Renders the meeting transcript for explicit clipboard copy as Markdown, plain text, JSON, SRT, or VTT. |
 | `save_meeting_review_export` | `id`, `format`, `path` | `Result<u64, String>` | Renders and atomically saves the same meeting transcript after enforcing the matching `.md`, `.txt`, `.json`, `.srt`, or `.vtt` extension. |
-| `delete_meeting` | `id` | `Result<(), String>` | Main-window-only deletion of one inactive session, segments/FTS rows, and owned chunk audio. Invalidates playback before deletion. File cleanup failures preserve the session row so deletion can be retried. |
+| `delete_meeting` | `id` | `Result<(), String>` | Main-window-only move of one inactive session to Trash: the row, segments and chunk audio stay on disk and every read path hides it. Refused while that meeting is active. Invalidates its playback. |
+| `list_meeting_trash` | `purgeExpired: bool` | `Result<Vec<TrashedMeeting>, String>` | Main-window-only list of trashed sessions (id, start, deletion time, title and preview), newest deletion first. With `purgeExpired`, first permanently deletes sessions trashed more than 30 days ago. |
+| `restore_trashed_meeting` | `id` | `Result<(), String>` | Main-window-only restore of a session trashed within the last 30 days. Records the restore time so count-based pruning treats it as new. |
+| `delete_trashed_meeting` | `id` | `Result<(), String>` | Main-window-only permanent deletion of one trashed session, its segments/FTS rows and owned chunk audio. Errors if the session is no longer in Trash. |
+| `empty_meeting_trash` | — | `Result<(), String>` | Main-window-only permanent deletion of every trashed session and its owned chunk audio. |
 | `delete_all_meetings` | — | `Result<(), String>` | Main-window-only deletion of sessions and owned chunk audio; refused while a meeting is active. Invalidates all playback and preserves database rows if audio cleanup fails. |
-| `prune_meetings` | `retentionDays?`, `maxSessions` | `Result<u64, String>` | Main-window-only deletion of finished sessions beyond the bounded age/count policy. Invalidates playback only for sessions selected for removal; a no-op prune emits nothing. |
+| `prune_meetings` | `retentionDays?`, `maxSessions` | `Result<u64, String>` | Main-window-only move to Trash of finished sessions beyond the bounded age/count policy. Trashed sessions do not count toward the limit, and pruning never bypasses Trash. Invalidates playback only for sessions selected; a no-op prune emits nothing. |
 
 ## Calendar naming (`commands/meeting_calendar.rs`)
 
@@ -291,6 +295,10 @@ without logging their content.
 | `load_history_blob` | — | `Result<Option<String>, String>` | Reads `history.json` on the blocking pool without the writer lock; a rejected file is quarantined only if it is still the file that was rejected. `None` means absent or quarantined; the 8 MiB JSON-array bound is checked before returning content. |
 | `save_history_blob` | `blob: String` | `Result<(), String>` | Atomically publishes a history JSON array up to 8 MiB. |
 | `clear_history_blob` | — | `Result<(), String>` | Idempotently removes `history.json` without touching settings or stats. |
+| `load_history_trash_blob` | — | `Result<Option<String>, String>` | Reads `history-trash.json` (deleted dictations kept for 30 days) under the same rules as `load_history_blob`, with a 64 MiB JSON-array bound. |
+| `save_history_trash_blob` | `blob: String` | `Result<(), String>` | Atomically publishes the dictation Trash JSON array up to 64 MiB. |
+| `clear_history_trash_blob` | — | `Result<(), String>` | Idempotently removes `history-trash.json`. |
+| `commit_history` | `history: String`, `trash: String` | `Result<(), String>` | Publishes `history.json` and `history-trash.json` together: both are staged, a commit marker is written, then both are moved into place, so a delete or restore never leaves an entry in both files or in neither after a crash. |
 | `load_stats_blob` | — | `Result<Option<String>, String>` | Reads `stats.json` on the blocking pool without the writer lock; a rejected file is quarantined only if it is still the file that was rejected. `None` means absent or quarantined; the 1 MiB JSON-object bound is checked before returning content. |
 | `save_stats_blob` | `blob: String` | `Result<(), String>` | Atomically publishes a statistics JSON object up to 1 MiB. |
 | `clear_stats_blob` | — | `Result<(), String>` | Idempotently removes `stats.json` without touching settings or history. |

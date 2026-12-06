@@ -171,6 +171,7 @@ export function useMeetings(settings: Settings) {
   }, [hasMore]);
 
   const select = useCallback(async (id: string | null) => {
+    if (id && runtimeStatusRef.current.discardedSessionId === id) return;
     const ticket = ++selectionTicketRef.current;
     const requestTicket = ++detailRequestTicketRef.current;
     selectedIdRef.current = id;
@@ -254,6 +255,14 @@ export function useMeetings(settings: Settings) {
         if (event.payload.errorCode === 'unsupported_os') setPermission('unsupported');
         if (event.payload.phase === 'idle' || event.payload.phase === 'failed') {
           void refresh();
+          const discarded = event.payload.discardedSessionId;
+          if (discarded) {
+            // Invalidate any outstanding selection read for the removed
+            // session, without disturbing a request for a different meeting.
+            if (selectedIdRef.current === discarded) void select(null);
+            else setDetail((current) => current?.session.id === discarded ? null : current);
+            return;
+          }
           // Successful idle drops sessionId; only the same generation's last
           // runtime status identifies the session that actually just finished.
           const id = event.payload.sessionId
@@ -329,6 +338,9 @@ export function useMeetings(settings: Settings) {
       // Capture can insert/prune rows and move every offset. Rebase the list
       // using its current search instead of prepending into a paginated prefix.
       await refresh();
+      const current = runtimeStatusRef.current;
+      if (current.discardedSessionId === session.id
+        || (current.sessionId !== null && current.sessionId !== session.id)) return;
       await select(session.id);
     } catch (cause) {
       if (suggestionToken) {

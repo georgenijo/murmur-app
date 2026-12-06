@@ -22,6 +22,7 @@ import {
   runBenchmark,
   saveBenchmarkReport,
   saveBenchmarkReports,
+  serializeBenchmarkReportForSharing,
 } from '../../lib/benchmark';
 import { downloadModel } from '../../lib/dictation';
 import {
@@ -327,7 +328,7 @@ export function PerformanceLab({ status, settings, onUpdateSettings, audioInvent
   const copyReport = async () => {
     if (!report) return;
     try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      await navigator.clipboard.writeText(serializeBenchmarkReportForSharing(report));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch (reason) {

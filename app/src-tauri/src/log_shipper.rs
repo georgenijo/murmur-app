@@ -779,6 +779,27 @@ mod tests {
     }
 
     #[test]
+    fn backlog_content_is_removed_before_replay_and_upload() {
+        const MARKER: &str = "synthetic-backlog-text-609e34";
+        let old = serde_json::json!({
+            "timestamp": "t", "stream": "pipeline", "level": "warn",
+            "summary": format!("failed processing {MARKER}"),
+            "data": {"event_code": "pipeline.dictation_completed", "recording_id": 7,
+                     "clipboardText": MARKER, "payload": {"selectedText": MARKER}, "detail": MARKER}
+        });
+        let line = old.to_string();
+        let replay = crate::telemetry::sanitize_persisted_line(&line);
+        let payload = shippable_payload(format!("{line}\n").as_bytes());
+        for output in [replay.as_bytes(), &payload] {
+            let text = std::str::from_utf8(output).unwrap();
+            assert!(!text.contains(MARKER));
+            let record: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(record["summary"], "pipeline.dictation_completed");
+            assert_eq!(record["data"]["recording_id"], 7);
+        }
+    }
+
+    #[test]
     fn meeting_sessions_and_malformed_lines_are_excluded_from_shipper_output() {
         const TRANSCRIPT_SENTINEL: &str = "PRIVATE MEETING TRANSCRIPT SENTINEL";
         const TITLE_SENTINEL: &str = "PRIVATE MEETING TITLE SENTINEL";

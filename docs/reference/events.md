@@ -47,7 +47,7 @@ sanitized, and the fleet log shipper drops the entire `meeting` stream.
 
 | Event | Payload | Source | When it fires | Listeners |
 |-------|---------|--------|---------------|-----------|
-| `meeting-status-changed` | `MeetingRuntimeStatus {generation, sessionId, phase, elapsedMs, microphoneActive, systemAudioActive, errorCode}` | `meeting_capture.rs` | On start/setup/channel-ready/stop/processing/failure transitions. Contains no transcript or path. | Main (`useMeetings`), overlay (distinct meeting state). |
+| `meeting-status-changed` | `MeetingRuntimeStatus {generation, sessionId, phase, elapsedMs, microphoneActive, systemAudioActive, echoCancellation, errorCode, discardedSessionId?}` | `meeting_capture.rs` | On start/setup/channel-ready/stop/processing/failure transitions. Successful idle may carry the ID of an empty short session just removed. Contains no transcript or path. | Main (`useMeetings`), overlay (distinct meeting state). |
 | `meeting-segment-finalized` | `MeetingSegment` | `meeting_capture.rs` | After a pending chunk transcribes and its final segment transaction commits. | Main (`useMeetings` bounded live transcript). |
 | `meeting-speakers-updated` | `{sessionId}` | `meeting_diarization.rs` | The current idle-only speaker pass commits conservative remote-speaker assignments for the exact meeting session. Contains no transcript, speaker name, or turn data. | Main (`useMeetings` refreshes meeting detail). |
 | `meeting-segment-failed` | `{sessionId, segmentId, errorCode}` | `meeting_capture.rs` | A durable pending chunk could not be read or transcribed and transitioned to failed. Contains no text/path. | Main (`useMeetings` actionable warning). |

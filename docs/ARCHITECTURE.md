@@ -216,7 +216,7 @@ stay local and never reach logs or telemetry.
 
 | Module | Purpose |
 |--------|---------|
-| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 161 registered commands, setup, tray, run loop |
+| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 169 registered commands, setup, tray, run loop |
 | `alloc.rs` | Custom macOS malloc zone ("RustHeapZone") so Rust heap is accounted separately from whisper.cpp's FFI heap |
 | `audio.rs` | AUHAL/CPAL capture-worker supervision, stable device-ID selection, bounded pinned-input re-resolution, durable per-device backend/retry-budget memo, typed resolution/error/phase telemetry, first-buffer readiness, mono mix, 16kHz resample, `audio-level` emission |
 | `audio_inventory.rs` | App-lifetime versioned microphone inventory; supervised passive-worker invalidation, coalesced startup/five-minute fallback refresh, idle-HAL deferral, stale-cache policy, local-only change events, and privacy-safe shipper aggregate |
@@ -389,7 +389,7 @@ Focused-field role checks use native AX with a per-element messaging timeout and
 ```text
 tracing event
     |
-    +--> Pretty text file (app.log / app.dev.log): warn and above, plus info and debug while debug logging is on
+    +--> Sanitized text file (app.safe.log / app.dev.safe.log): warn and above, plus info and debug while debug logging is on
     |
     +--> TauriEmitterLayer
              |
@@ -481,7 +481,7 @@ Two rules keep the multi-window state coherent:
 
 ## Tauri Commands
 
-161 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
+169 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
 
 ## Events
 
@@ -508,7 +508,7 @@ Murmur uses two roots — a legacy one from before the rename, and the Tauri app
 ```text
 ~/Library/Application Support/local-dictation/
 ├── models/                    # whisper .bin files, Silero VAD, sherpa-onnx bundle
-└── logs/                      # app.log, events.jsonl (+ .dev variants)
+└── logs/                      # app.safe.log, events.jsonl (+ .dev variants)
 
 ~/Library/Application Support/com.localdictation/        (com.localdictation.dev in dev)
 ├── diagnostics/               # performance.sqlite3
