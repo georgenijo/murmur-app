@@ -1454,11 +1454,11 @@ mod tests {
             .text
         };
         assert_eq!(run(live_context(numbers)), "Meet at 4:30 p.m.");
-        // Verbatim dictation and imported files stay literal.
+        // Verbatim dictation stays literal; imported files format numbers too.
         assert_eq!(run(live_context(TranscriptStageConfig::verbatim())), raw);
         let mut imported = live_context(numbers);
         imported.source = TranscriptSource::File;
-        assert_eq!(run(imported), raw);
+        assert_eq!(run(imported), "Meet at 4:30 p.m.");
     }
 
     #[test]
