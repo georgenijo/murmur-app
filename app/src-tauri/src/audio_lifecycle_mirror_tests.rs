@@ -1059,7 +1059,7 @@ const NOT_MODELED: &[(&str, &str)] = &[
 const AUDIO_PINS: &[(&str, u64)] = &[("spawn_capture_worker", 0x18d7e43cb5dc29ce)];
 
 /// The whole production source of `audio_lifecycle.rs` (D-S2b-17 (a)).
-const LIFECYCLE_FILE_PIN: u64 = 0x6f306b1fe4ba53ae;
+const LIFECYCLE_FILE_PIN: u64 = 0xc9495953f76a20b5;
 
 /// Every production function, method, constant and static of `audio_lifecycle.rs`.
 const LIFECYCLE_PINS: &[(&str, u64)] = &[
@@ -1125,7 +1125,7 @@ const LIFECYCLE_PINS: &[(&str, u64)] = &[
     ("hal_boundary", 0x240c020aba7a7079),
     ("supervisor", 0x786873c48abe172e),
     ("spawn_supervisor", 0x41f455dfa7e57327),
-    ("run_supervisor", 0x5d4b34895a9c5d33),
+    ("run_supervisor", 0x34e09b2855bb18ca),
     ("deadline_wait", 0xbd355e4aaeb8fe2b),
     ("handle_message", 0xfcb0d2e39a716eb5),
     ("handle_start", 0x32b7acb2718dbb75),

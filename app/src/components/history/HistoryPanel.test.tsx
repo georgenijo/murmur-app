@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HistoryPanel } from './HistoryPanel';
 import { POINTER_DELETE_CONFIRMATION_WINDOW_MS } from './MeetingHeaderActions';
-import { type HistoryEntry } from '../../lib/history';
+import * as transcriptActions from '@/components/ui/smart-overflow/smart-overflow';
+import * as history from '../../lib/history';
+import type { HistoryEntry } from '../../lib/history';
 
 const invoke = vi.fn().mockResolvedValue(0);
 const save = vi.fn().mockResolvedValue('/Users/me/Documents/murmur-history.md');
@@ -121,28 +123,37 @@ describe('HistoryPanel', () => {
   });
 
   it('renders long history in bounded batches without hiding older entries', async () => {
-    const entries = Array.from({ length: 35 }, (_, index) => entry({
+    // Keep the transcript rows and export menu real. Per-row menus and locale
+    // formatting are exercised by the smaller interaction tests.
+    vi.spyOn(transcriptActions, 'default').mockReturnValue(null);
+    vi.spyOn(history, 'formatTimestamp').mockReturnValue('12:00 PM');
+    const entries = Array.from({ length: 31 }, (_, index) => entry({
       id: `entry-${index}`,
       text: `transcript ${index}`,
       timestamp: Date.UTC(2026, 6, 18, 12, index),
     }));
     await render({ entries });
 
-    expect(cardText()).toHaveLength(30);
-    expect(byText('Show 5 older')).toBeTruthy();
+    const initialCards = cardText();
+    expect(initialCards).toHaveLength(30);
+    expect(initialCards[29]).toMatch(/transcript 1\b/);
+    expect(byText('Show 1 older')).toBeTruthy();
 
     await act(async () => moreActions().click());
     const copyJson = document.querySelector(
-      '[aria-label="Copy 35 shown as JSON"]',
+      '[aria-label="Copy 31 shown as JSON"]',
     ) as HTMLElement;
     await act(async () => copyJson.click());
     const lastCall = writeText.mock.calls[writeText.mock.calls.length - 1];
-    const exported = JSON.parse(lastCall[0] as string) as { count: number };
-    expect(exported.count).toBe(35);
+    const exported = JSON.parse(lastCall[0] as string) as { count: number; entries: { id: string }[] };
+    expect(exported.count).toBe(31);
+    expect(exported.entries).toContainEqual(expect.objectContaining({ id: 'entry-0' }));
 
-    await act(async () => byText('Show 5 older')!.click());
-    expect(cardText()).toHaveLength(35);
-    expect(byText('Show 5 older')).toBeUndefined();
+    await act(async () => byText('Show 1 older')!.click());
+    const expandedCards = cardText();
+    expect(expandedCards).toHaveLength(31);
+    expect(expandedCards[30]).toContain('transcript 0');
+    expect(byText('Show 1 older')).toBeUndefined();
   });
 
   it('expands and collapses only overflowing transcripts', async () => {
