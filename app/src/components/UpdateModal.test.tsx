@@ -68,6 +68,20 @@ describe('UpdateModal', () => {
     expect(callbacks.onDismiss).toHaveBeenCalledOnce();
   });
 
+  it('strips both straight and curly apostrophe What’s New headings from release notes', async () => {
+    await render({
+      phase: 'available',
+      version: '0.71.0',
+      notes: '## What’s New\n\n- Curly heading stripped.\n\n### What\'s Changed\n\n- Straight heading stripped.',
+      isForced: false,
+    });
+
+    expect(container.textContent).not.toContain('What’s New');
+    expect(container.textContent).not.toContain("What's Changed");
+    expect(container.textContent).toContain('Curly heading stripped.');
+    expect(container.textContent).toContain('Straight heading stripped.');
+  });
+
   it('sanitizes release notes and keeps keyboard focus inside the dialog', async () => {
     vi.useFakeTimers();
     await render({

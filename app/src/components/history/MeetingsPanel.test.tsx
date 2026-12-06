@@ -450,4 +450,22 @@ describe('MeetingsPanel retained audio deletion', () => {
       expect(remove).not.toHaveBeenCalled();
     }
   });
+
+  it('pluralizes the meetings count status and avoids claiming audio is kept when retained audio is unavailable', async () => {
+    const meetings = meetingsController(vi.fn());
+    audioMocks.controller = {
+      ...audioController(vi.fn()),
+      status: 'unavailable',
+      unavailableReason: 'noAudio',
+    };
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('aside [role="status"]')?.textContent).toBe('1 meeting shown');
+    expect(container.querySelector('.meeting-detail-meta p')?.textContent).toContain('No retained audio');
+    expect(container.querySelector('.meeting-detail-meta p')?.textContent).not.toContain('Audio kept');
+
+    const secondSession = { ...detail.session, id: 'second-meeting', title: 'Second meeting' };
+    meetings.page = { ...meetings.page, sessions: [detail.session, secondSession], total: 2 };
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('aside [role="status"]')?.textContent).toBe('2 meetings shown');
+  });
 });

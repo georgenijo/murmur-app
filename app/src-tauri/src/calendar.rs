@@ -68,6 +68,19 @@ impl CalendarPermissionStatus {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_request_permission_result(
+    granted: bool,
+    has_error: bool,
+    status: CalendarPermissionStatus,
+) -> Result<CalendarPermissionStatus, String> {
+    if has_error || (!granted && status == CalendarPermissionStatus::NotDetermined) {
+        Err(UNAVAILABLE.to_string())
+    } else {
+        Ok(status)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct CalendarWindow {
     pub start_ms: u64,
@@ -452,6 +465,34 @@ mod tests {
                 .unwrap()
                 .len(),
             2
+        );
+    }
+
+    #[test]
+    fn calendar_permission_request_errors_when_ungranted_and_still_not_determined() {
+        assert_eq!(
+            resolve_request_permission_result(true, false, CalendarPermissionStatus::Granted),
+            Ok(CalendarPermissionStatus::Granted)
+        );
+        assert_eq!(
+            resolve_request_permission_result(false, false, CalendarPermissionStatus::Denied),
+            Ok(CalendarPermissionStatus::Denied)
+        );
+        assert_eq!(
+            resolve_request_permission_result(false, false, CalendarPermissionStatus::Restricted),
+            Ok(CalendarPermissionStatus::Restricted)
+        );
+        assert_eq!(
+            resolve_request_permission_result(
+                false,
+                false,
+                CalendarPermissionStatus::NotDetermined,
+            ),
+            Err(UNAVAILABLE.to_string())
+        );
+        assert_eq!(
+            resolve_request_permission_result(true, true, CalendarPermissionStatus::Granted),
+            Err(UNAVAILABLE.to_string())
         );
     }
 }

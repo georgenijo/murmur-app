@@ -520,4 +520,22 @@ describe('useMeetings remote speaker refresh', () => {
       smartAuto: null,
     }));
   });
+
+  it('clears the dictation-conflict start error once dictation returns to idle', async () => {
+    meetingMocks.startMeeting.mockRejectedValueOnce(
+      new Error('Wait for dictation to finish before starting a meeting.'),
+    );
+    await act(async () => controller().start());
+    expect(controller().error).toContain('Wait for dictation to finish before starting a meeting.');
+
+    await act(async () => {
+      eventMocks.listeners.get('recording-status-changed')?.({ payload: 'processing' });
+    });
+    expect(controller().error).toContain('Wait for dictation to finish before starting a meeting.');
+
+    await act(async () => {
+      eventMocks.listeners.get('recording-status-changed')?.({ payload: 'idle' });
+    });
+    expect(controller().error).toBeNull();
+  });
 });

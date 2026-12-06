@@ -293,7 +293,9 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               </button>
             )}
             <p role="status" className="ui-visually-hidden">
-              {meetings.loadingMore ? 'Loading more meetings…' : `${sessions.length} meetings shown`}
+              {meetings.loadingMore
+                ? 'Loading more meetings…'
+                : `${sessions.length} ${sessions.length === 1 ? 'meeting' : 'meetings'} shown`}
             </p>
           </div>
         </aside>
@@ -309,7 +311,12 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               headerMeta={detailCapture
                 ? detailCapture.summary
                 : [detail.session.title ? new Date(detail.session.startedAtMs).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null,
-                  formatMeetingDuration(detail.session.durationMs), detail.session.retainAudio ? 'Audio kept' : 'Transcript only'].filter(Boolean).join(' · ')}
+                  formatMeetingDuration(detail.session.durationMs),
+                  !detail.session.retainAudio
+                    ? 'Transcript only'
+                    : meetingAudio.status === 'unavailable' && meetingAudio.unavailableReason !== 'notFinished'
+                      ? 'No retained audio'
+                      : 'Audio kept'].filter(Boolean).join(' · ')}
               onDelete={() => void deleteSelected()}
             />
           ) : (

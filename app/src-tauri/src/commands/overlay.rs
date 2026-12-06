@@ -1147,6 +1147,14 @@ fn apply_placement(
         placement_event!(debug);
     }
     if !changed {
+        if trigger == PlacementTrigger::SpaceChange {
+            if let Some(overlay) = handle.get_webview_window("overlay") {
+                super::native_window::order_front_if_visible(&overlay);
+            }
+            if let Some(preview) = handle.get_webview_window("dictation-preview") {
+                super::native_window::order_front_if_visible(&preview);
+            }
+        }
         return;
     }
     // A concealed popover stays ordered in, so a display change can move it
@@ -1272,6 +1280,7 @@ pub(crate) fn register_screen_change_observer(_app_handle: tauri::AppHandle) {}
 /// shared with the transform review popover.
 #[cfg(target_os = "macos")]
 fn raise_window_above_menubar(overlay: &tauri::WebviewWindow) {
+    super::native_window::apply_always_ordered_in_behavior(overlay);
     super::native_window::set_window_level_and_activation(
         overlay,
         super::native_window::ABOVE_MENU_BAR_LEVEL,
@@ -1281,28 +1290,17 @@ fn raise_window_above_menubar(overlay: &tauri::WebviewWindow) {
     // off-main), same as `set_window_level_and_activation` (issue #325).
     let overlay = overlay.clone();
     let handle = overlay.app_handle().clone();
-    if let Err(e) = handle.run_on_main_thread(crate::main_thread_watch::job(
+    let clear_shadow = move || {
+        if let Ok(ptr) = overlay.ns_window() {
+            let ns_window: &objc2_app_kit::NSWindow = unsafe { &*(ptr.cast()) };
+            ns_window.setHasShadow(false);
+        }
+    };
+    if objc2_foundation::MainThreadMarker::new().is_some() {
+        crate::main_thread_watch::job("overlay.raise_above_menubar", clear_shadow)();
+    } else if let Err(e) = handle.run_on_main_thread(crate::main_thread_watch::job(
         "overlay.raise_above_menubar",
-        move || {
-            if let Ok(ptr) = overlay.ns_window() {
-                let ns_window: &objc2_app_kit::NSWindow = unsafe { &*(ptr.cast()) };
-                ns_window.setHasShadow(false);
-
-                // Tauri's `visibleOnAllWorkspaces` only adds CanJoinAllSpaces.
-                // Keep this status surface stationary across Mission Control,
-                // allow it into full-screen spaces, and let it join every Stage
-                // Manager application set. Without CanJoinAllApplications on
-                // macOS 26, WindowServer can leave the overlay attached to
-                // Murmur's previous set even though the window still exists.
-                let mut behavior = ns_window.collectionBehavior();
-                behavior |= objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces;
-                behavior |= objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllApplications;
-                behavior |= objc2_app_kit::NSWindowCollectionBehavior::Stationary;
-                behavior |= objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle;
-                behavior |= objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
-                ns_window.setCollectionBehavior(behavior);
-            }
-        },
+        clear_shadow,
     )) {
         tracing::warn!(target: "system", "raise_window_above_menubar: run_on_main_thread failed: {}", e);
     }

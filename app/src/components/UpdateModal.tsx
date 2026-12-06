@@ -202,7 +202,7 @@ export function UpdateModal({
                 h4: ({ children }) => <NoteSection>{children}</NoteSection>,
                 h5: ({ children }) => <NoteSection>{children}</NoteSection>,
                 h6: ({ children }) => <NoteSection>{children}</NoteSection>,
-              }}>{status.notes.replace(/^#{1,6}[ \t]+What's (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
+              }}>{status.notes.replace(/^#{1,6}[ \t]+What['’]s (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
             </div>
           )}
 

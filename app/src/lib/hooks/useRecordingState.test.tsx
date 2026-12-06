@@ -832,6 +832,41 @@ describe('useRecordingState transition ordering', () => {
     expect(current.error).toBe('Saving the transcript failed.');
   });
 
+  it('clears the busy-meeting conflict error once meeting capture returns to idle, without clearing unrelated errors', async () => {
+    const busyContainer = document.createElement('div');
+    const busyRoot = createRoot(busyContainer);
+    let busyState!: RecordingState;
+    function BusyHarness({ meetingBusy }: { meetingBusy: boolean }) {
+      busyState = useRecordingState({
+        addEntry: mocks.addEntry,
+        microphone: 'system_default',
+        meetingBusy,
+      });
+      return null;
+    }
+
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={true} />));
+    mocks.startRecording.mockResolvedValueOnce({ type: 'busy_meeting', state: 'idle' });
+    await act(async () => {
+      await busyState.handleStart();
+    });
+    expect(busyState.error).toBe('Stop the meeting capture before starting dictation.');
+
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={false} />));
+    expect(busyState.error).toBe('');
+
+    // Unrelated errors must stay visible when meetingBusy toggles to false.
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={true} />));
+    mocks.startRecording.mockResolvedValueOnce({ type: 'error', state: 'idle', error: 'Microphone unavailable' });
+    await act(async () => {
+      await busyState.handleStart();
+    });
+    expect(busyState.error).toBe('Microphone unavailable');
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={false} />));
+    expect(busyState.error).toBe('Microphone unavailable');
+    await act(async () => busyRoot.unmount());
+  });
+
   describe('audio level while the window is hidden', () => {
     let visibility: PropertyDescriptor | undefined;
     const setVisibility = (state: 'visible' | 'hidden') => {
