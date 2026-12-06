@@ -10,6 +10,8 @@ import {
 
 interface UseDiscoveryOptions {
   enabled: boolean;
+  /** Suppresses the double-tap timing feedback hint when visual timing feedback is already enabled. */
+  hotkeyMissFeedbackEnabled?: boolean;
 }
 
 function isSecondTapExpired(value: unknown): boolean {
@@ -17,7 +19,7 @@ function isSecondTapExpired(value: unknown): boolean {
     && value.reason === 'second_tap_expired';
 }
 
-export function useDiscovery({ enabled }: UseDiscoveryOptions) {
+export function useDiscovery({ enabled, hotkeyMissFeedbackEnabled = false }: UseDiscoveryOptions) {
   const [state, setState] = useState(loadDiscoveryState);
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export function useDiscovery({ enabled }: UseDiscoveryOptions) {
     const unlisteners: Array<() => void> = [];
     const subscriptions = [
       listen<unknown>('hotkey-tap-rejected', ({ payload }) => {
-        if (!disposed && isSecondTapExpired(payload)) {
+        if (!disposed && !hotkeyMissFeedbackEnabled && isSecondTapExpired(payload)) {
           setState(enqueueDiscoveryHint('double_tap_timing'));
         }
       }),
@@ -47,9 +49,12 @@ export function useDiscovery({ enabled }: UseDiscoveryOptions) {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [enabled]);
+  }, [enabled, hotkeyMissFeedbackEnabled]);
 
   const dismissHint = useCallback((id: DiscoveryHintId) => setState(dismissDiscoveryHint(id)), []);
+  const activeHint = state?.pendingHints.find(
+    (id) => !(id === 'double_tap_timing' && hotkeyMissFeedbackEnabled),
+  ) ?? null;
 
-  return { state, dismissHint };
+  return { state, activeHint, dismissHint };
 }
