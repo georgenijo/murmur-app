@@ -37,14 +37,19 @@ for (const appearance of ['light', 'dark'] as const) {
       expect(fill).not.toBe('rgba(0, 0, 0, 0)');
     });
     test('real General actions and the editor close action use the shared control boundary', async ({ page }) => {
+      await page.clock.install();
       await page.goto(`/visual-fixtures.html?state=settings-general&appearance=${appearance}`);
       const setup = page.getByRole('button', { name: 'Open setup assistant', exact: true });
       await expect(setup).toHaveCSS('border-top-color', await semanticColor(setup, '--ui-control-border'));
       await page.getByRole('button', { name: /^Advanced/ }).click();
       const reset = page.getByRole('button', { name: 'Reset statistics', exact: true });
       await expect(reset).toHaveCSS('border-top-color', await semanticColor(reset, '--ui-control-border'));
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
       await reset.click();
       await danger(page.getByRole('button', { name: 'Confirm reset statistics', exact: true }));
+      await page.clock.fastForward(3000);
+      await expect(reset).toBeVisible();
+      await page.clock.resume();
       await page.goto(`/visual-fixtures.html?state=settings-copy&page=text&editor=aliases&appearance=${appearance}`);
       const close = page.getByRole('button', { name: 'Close editor', exact: true });
       await expect(close).toBeVisible();

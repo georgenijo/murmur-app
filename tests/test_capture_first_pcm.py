@@ -6,7 +6,16 @@ import stat
 import tempfile
 import time
 import unittest
-from scripts.smoke_test_capture_first_pcm import SmokeError, run_backend, select_builtin_input
+from scripts.smoke_test_capture_first_pcm import (
+    CLEANUP_SECONDS, SmokeError, run_backend, select_builtin_input,
+)
+
+
+SESSION_TIMEOUT = 1.5
+# The subprocess handshake and capture share the session budget. Killing,
+# reaping, and observing the process group have a separate cleanup budget.
+# Allow 0.5 s for fixture setup and scheduling around those bounded operations.
+SESSION_WALL_LIMIT = SESSION_TIMEOUT + CLEANUP_SECONDS + 0.5
 
 
 WORKER = r'''#!/usr/bin/env python3
@@ -95,7 +104,7 @@ class FirstPcmSmokeTests(unittest.TestCase):
 
     def run_backend(self, scenario='ok', backend='auhal', **kwargs):
         return run_backend(self.fixture(scenario), backend, 'private-built-in-uid',
-                           timeout=1.5, first_pcm_limit=.15, stop_limit=.15, **kwargs)
+                           timeout=SESSION_TIMEOUT, first_pcm_limit=.15, stop_limit=.15, **kwargs)
 
     def test_both_backends_require_real_framing_and_balanced_steps(self):
         for backend, count in [('auhal', 9), ('cpal', 5)]:
@@ -157,11 +166,17 @@ class FirstPcmSmokeTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 3)
 
     def test_startup_stop_and_exit_deadlines(self):
-        for scenario in ['late_pcm', 'no_stop', 'no_exit']:
-            started = time.monotonic()
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
-                self.run_backend(scenario)
-            self.assertLess(time.monotonic() - started, 2)
+        response_timeout = 'capture worker response timed out'
+        for scenario, error in [
+            ('late_pcm', f'({response_timeout}|first PCM exceeded startup bound)'),
+            ('no_stop', response_timeout),
+            ('no_exit', 'worker did not exit after stop acknowledgment'),
+        ]:
+            with self.subTest(scenario=scenario):
+                started = time.monotonic()
+                with self.assertRaisesRegex(SmokeError, f'^{error}$'):
+                    self.run_backend(scenario)
+                self.assertLess(time.monotonic() - started, SESSION_WALL_LIMIT)
 
     def test_process_observation_timeouts_use_fixed_errors(self):
         import subprocess
@@ -187,7 +202,7 @@ class FirstPcmSmokeTests(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(SmokeError):
             self.run_backend('hang')
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, SESSION_WALL_LIMIT)
         pid = int(self.pidfile.read_text())
         # A killed orphan may remain a zombie briefly; it must not be executing.
         import subprocess
