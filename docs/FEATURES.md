@@ -14,7 +14,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 ## 1. Core dictation
 
 - Hold a key, speak, release — text lands on the clipboard and (optionally) pastes into the focused app.
-- Murmur's dictation pipeline is fully offline: no cloud calls or API keys. Release builds send only privacy-stripped diagnostic metadata—never audio or text.
+- Speech recognition and text processing run offline, without an API key. Production builds ship [structured diagnostics](features/log-shipping.md), not dictation audio or text. The separate one-shot dictation diagnostic can send text only after you arm it, review the capture, and confirm upload.
 - Seven models across three local engines, all from one catalog (see [Models](#3-models-and-runtime)).
 - One final-after-stop transcription path for every backend. Delivery happens exactly once.
 - Recordings under 0.3s are discarded as phantom triggers.
@@ -25,9 +25,9 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 
 ### Voice activity detection
 
-- Silero VAD v5.1.2 trims silence before inference, preventing whisper hallucination loops.
-- Sensitivity 0–100 (default 50) → threshold `1.0 - sensitivity/100`.
-- No speech detected → transcription is skipped entirely.
+- Silero VAD v5.1.2 trims silence before inference to reduce Whisper hallucinations.
+- Sensitivity 0–100 (default 50). Zero turns VAD off; otherwise the threshold is `1.0 - sensitivity/100`.
+- With VAD on, no detected speech means transcription is skipped.
 - Context is cached per blocking worker rather than rebuilt per utterance.
 
 ### Recording modes
@@ -35,12 +35,12 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 | Mode | Behavior |
 |------|----------|
 | Hold Down | Hold the trigger key to record; release to stop and transcribe |
-| Double-Tap | Two taps (each <200ms, gap <400ms) start; single tap stops |
+| Double-Tap | Two taps (up to 200ms each, within 400ms of each other) start; single tap stops |
 | Both | Both at once, via 200ms deferred hold promotion |
 
 - Trigger keys: Left Shift, Left Option, Right Control, Fn / Globe, or F1–F20.
 - Fn / Globe opens the microphone at key-down so the first word is kept. Presses that never become a confirmed dictation are discarded, with no transcription, file, or log content, within a 1.5 s backstop. Other keys never capture before a confirmed start. Murmur does not suppress the system Globe action (details).
-- Modifier+letter combos are rejected so normal typing never triggers recording.
+- Shortcut chords during the initial hold window cancel the pending or newly started modifier gesture, so using the trigger as a modifier does not normally produce a dictation.
 - Optional amber overlay flash when a double-tap's second-tap window expires (`hotkeyMissFeedback`, off by default).
 - Global disable from the tray ("Disable Murmur") or the overlay's power button.
 
@@ -62,7 +62,8 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 ### Meeting Capture — [features/meeting-capture.md](features/meeting-capture.md)
 
 - Explicit long-form sessions capture microphone as **Me** and Mac playback as
-  **Them** on separate native channels; no diarization or cloud processing.
+  **Them** on separate native channels. Optional remote-speaker labeling runs
+  locally after capture; there is no cloud transcription.
 - VAD-sized chunks transcribe incrementally through the selected shared model,
   with a distinct meeting overlay and mutual exclusion from dictation,
   imported files, corpus capture, and benchmarks.
@@ -111,12 +112,12 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 | Parakeet v3 | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
 | Parakeet v2 | sherpa-onnx | CPU | ~1.2 GB |
 | Whisper Tiny / Base / Small / Medium (`.en`) | whisper.cpp | Metal GPU | 75 MB – 1.5 GB |
-| Whisper Large v3 Turbo | whisper.cpp | Metal GPU | ~3 GB |
+| Whisper Large v3 Turbo | whisper.cpp | Metal GPU | ~1.6 GB |
 
 - One catalog declares backend, accelerator, capabilities, install kind, and platform requirement per model. Unknown identifiers fail closed — no silent cross-model fallback.
 - Serialized load / warm / readiness / unload lifecycle with generation-ordered status events.
 - **Warm-on-record**: the model begins loading the moment recording starts, overlapping load with speech.
-- Configurable idle release (5 min / 15 min / never).
+- Configurable idle release (5 min / 15 min / never on power adapter / never).
 - Streaming downloads with progress, atomic temp-then-rename publication, resumable Core ML extraction, and automatic Silero VAD co-download.
 
 ---
@@ -139,7 +140,7 @@ Single owner for spoken punctuation, lines, paragraphs, quotes, parentheses, sla
 
 ### Spoken numbers
 
-Renders English cardinals as digits under a register-aware policy. Prose registers keep small counts such as "two of them" as words. Technical and Terminal convert eagerly and join digit runs (`8080`) and dotted versions. Every policy renders times (`4:30 PM`, including a model's digit form `4 30 PM`), dates and years (`September 17, 2026`), labels (`step 3`), and versions (`2.17.2`), and leaves hyphenated compounds (`two-factor`) alone. Invalid scale order fails closed at the last unambiguous group. Verbatim and imported audio remain literal.
+Renders English cardinals as digits under a register-aware policy. Prose registers keep small counts such as "two of them" as words. Technical and Terminal convert eagerly and join digit runs (`8080`) and dotted versions. Non-verbatim policies render times (`4:30 PM`, including a model's digit form `4 30 PM`), dates and years (`September 17, 2026`), labels (`step 3`), and versions (`2.17.2`), and leave hyphenated compounds (`two-factor`) alone. Invalid scale order fails closed at the last unambiguous group. Verbatim stays literal; imported audio uses the global, non-profile policy.
 
 ### CLI command formatting
 
@@ -210,11 +211,17 @@ file-transcription toasts remain available.
 
 ### History workspace
 
-The Transcripts tab provides match highlighting and Mic/File filters over a
-rolling 200-entry history. The Meetings tab lists and searches durable Me/Them
-sessions, supports copy/text export, and deletes one or all sessions locally.
+Home provides match highlighting and Mic/File filters over a rolling 200-entry
+history. Notetaker lists and searches durable Me/Them sessions and supports
+copy and export. Individual removals move items to a shared Trash, accessible
+from either list's More menu. Dictations only go to Trash while **Save
+transcription history** is on. The list-wide delete actions permanently clear
+their respective history and Trash. Trash keeps items for 30 days and supports **Restore**,
+**Delete now**, and **Empty Trash…**. Retained meeting audio moves with the
+meeting. Individual moves offer Undo.
 Opt-in **Delete transcripts automatically** (Never by default; 1/7/30/90 days)
-removes unpinned transcripts past that age, after confirming any immediate deletion.
+removes unpinned transcripts past that age after confirming any immediate
+removal. The same Trash rule applies.
 Opt-in **Show what Murmur changed** (off by default) adds a per-transcript
 comparison of the raw recognition with the delivered text: a word diff, the
 stages that changed it, and Copy what was heard. Display-only.
@@ -225,14 +232,20 @@ Select transcripts to combine (overflow menu) copies several takes as one
 plain-text block, oldest first, without changing stored history.
 ### Command palette
 
-`⌘K` opens a keyboard-first launcher for every settings page and the common main-window actions, with deterministic tiered ranking. `⌘F` focuses transcript search, `⌘,` opens Settings → General, and `⌘L` opens Settings → Performance.
+`⌘K` opens a keyboard-first launcher for every settings page and the common main-window actions, with deterministic tiered ranking. `⌘F` focuses transcript search, `⌘,` opens Settings → General, and `⌘L` opens Settings → Performance Lab.
 Opt-in **Find transcripts in the command palette** (off by default) also lists
 up to five matching saved transcripts under the commands; Enter copies one.
 Display-only.
 
 ### Overlay
 
-Notch-anchored Dynamic Island. Idle sits flush with the notch showing a small mic tab; recording expands with a red dot and a 7-bar waveform driven by real audio levels at 60fps via direct DOM writes; processing shows a spinner. Hover for 150ms opens a compact quick-settings card (intent-gated, so a graze doesn't pop it). Single click stops; double-click toggles locked mode. Non-activating — clicks never steal focus. Geometry comes entirely from Rust and re-derives on display changes. Settings provides a native live calibration preview with one-point controls, explicit Save/Cancel, Reset, and a bounded ±12pt durable offset.
+Choose Notch island or Floating pill in Settings → General. The notch island
+shows a small mic tab while idle, expands with a red dot and waveform during
+recording, and shows a spinner while processing. Hovering over the island for
+150ms opens quick settings. The floating pill stays hidden when idle and can
+show provisional Live words while dictating. The overlay does not activate the
+app when clicked. Settings provides a native live calibration preview with
+one-point controls, explicit Save/Cancel, Reset, and a bounded ±12pt durable offset.
 
 ### Settings — [reference/settings.md](reference/settings.md)
 
@@ -240,11 +253,11 @@ Settings opens on **General**. The **Customize** page is a compact hub of
 independent destinations: **Text & vocabulary** and **App overrides**. Every hub destination has
 a visible route back. Returning restores keyboard focus to the destination that
 opened it. The persistent Settings navigation also exposes
-General, Recording, Delivery, Meetings, Text & Vocabulary, AI & Models,
+General, Recording, Delivery, Meetings, Text & vocabulary, AI & models,
 Appearance, Performance Lab, and Diagnostics directly. Search spans those
 pages. Power-user controls live in Advanced disclosures.
 
-Dictation Settings also includes a local-only
+Recording Settings also includes a local-only
 live microphone input test with RMS/peak
 metering, quiet/clipping guidance, automatic pause/resume around dictation,
 exact device switching, and no retained PCM.
@@ -281,7 +294,7 @@ the native macOS prompt in-app; permission steps update when the user returns
 from System Settings; denied/stale-TCC states get inline reset-and-retry.
 Already-downloaded models are detected and badged. The chosen recording mode and trigger key are saved at
 completion. Existing installs with permissions and a model are grandfathered.
-Re-runnable from Settings → App.
+Re-runnable from Settings → General → Setup assistant.
 
 ### System tray
 
@@ -293,8 +306,8 @@ Static white waveform icon. Menu: Show Murmur, Disable Murmur (check item), Quit
 
 ### Performance workspace
 
-Embedded under Settings → Model → Advanced with **Events**, **Runs**,
-**Performance**, **Compare** tabs. Stream chips (`pipeline`,
+Embedded under Settings → Diagnostics with **Events**, **Runs**,
+**Performance**, **Latency**, **Compare**, and **Dictation** tabs. Stream chips (`pipeline`,
 `audio`, `keyboard`, `transform`, `system`) and level filters, expandable JSON
 rows, auto-scroll that disengages on manual scroll, copy-all and clear.
 
@@ -331,8 +344,8 @@ headless runner, and regression gate are excluded from normal distribution.
 - Developer ID signed and notarized; hardened runtime; capture helpers ship with dedicated entitlements; release finalization fails closed on any unexpected bundle executable.
 - Release builds use `opt-level = "s"`, LTO off, 16 parallel codegen units, and panic abort; stripping remains disabled so Tauri can patch the updater bundle-type marker.
 - **Auto-updater**: Due-gated checks on launch, every six hours, foreground activation, and macOS wake against `latest-v2.json`; passive homepage/menu-bar availability indicators; ed25519 signatures; required-version enforcement; progress and auto-relaunch.
-- **Privacy boundaries**: release `pipeline` events drop all strings; `transform` and `meeting` events are restricted to explicit stable vocabularies in *all* builds; the remote log shipper excludes the entire meeting stream; selected paths are excluded from logs; instructions never enter history or stats. Meeting transcripts always persist locally in SQLite; meeting audio persists only when explicitly retained, apart from disclosed bounded temporary system audio for opted-in speaker refinement.
-- All local data is inspectable and deletable from within the app.
+- **Privacy boundaries**: structured pipeline, transform and meeting events strip content and retain only allowed diagnostic fields. The remote log shipper excludes the entire meeting stream. Meeting transcripts persist locally in SQLite; pending chunks use temporary WAVs, and completed audio is kept only for sessions with retention enabled, apart from bounded temporary system audio for opted-in speaker refinement.
+- The app provides controls to delete saved transcripts and meetings, empty Trash, clear logs, and reset usage statistics.
 
 ---
 
@@ -348,4 +361,4 @@ headless runner, and regression gate are excluded from normal distribution.
 | Release/packaging scripts | `scripts/` |
 | Workflow/artifact policy tests | `tests/` |
 
-Tests: Rust unit and integration (`cargo test -- --test-threads=1`), frontend vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs all of these plus Omen code-quality analysis and automated PR review.
+Tests: Rust unit and integration (`cargo test -- --test-threads=1`), frontend Vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs the Rust workspace library tests with nextest and runs frontend and policy checks.

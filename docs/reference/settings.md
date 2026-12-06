@@ -22,9 +22,9 @@ Each destination opens its owning page or editor, shows **Back to Customize**,
 and restores focus to its source row on return. Contextual links from Home use
 the same routes, so they cannot leave the user trapped in a detail page.
 
-The persistent navigation (`SETTINGS_CATEGORIES` in `SettingsPanel.tsx`) keeps
-the complete workspace available: Customize, General, Recording,
-Delivery, Meetings, Text & Vocabulary, AI & Models, and Appearance. Performance
+The persistent navigation (`SETTINGS_CATEGORIES` in `settingsPages.ts`) keeps
+the complete workspace available: General, Recording, Customize,
+Delivery, Meetings, Text & vocabulary, AI & models, and Appearance. Performance
 Lab and Diagnostics remain in the Tools group. The search field routes matching
 rows to their owning page. Power-user controls are collapsed under **Advanced**
 disclosures.
@@ -48,7 +48,7 @@ IDE roots.
 
 The live microphone monitor is operational state, not a setting. It starts
 automatically on Recording Settings, uses the persisted `microphone` ID, keeps
-no audio, yields to real dictation, resumes afterward, and stops when Dictation
+no audio, yields to real dictation, resumes afterward, and stops when Recording
 Settings is left or hidden.
 
 The microphone list is operational state too. One Rust-owned schema-v2 snapshot
@@ -73,7 +73,7 @@ interface Settings {
 
   // Recording
   recordingMode: RecordingMode;
-  doubleTapKey: DoubleTapKey;
+  doubleTapKey: DictationKey;
   hotkeyMissFeedback: boolean;
   dailyWordGoal: number;                   // 0 = off (default)
   showPersonalBests: boolean;              // off by default
@@ -84,9 +84,14 @@ interface Settings {
   microphone: string;
   microphoneIdMigrationComplete: boolean;  // durable proof marker
   smartAutoMicrophoneEnabled: boolean;
+  smartAutoProbeEnabled: boolean;
   smartAutoApprovedDeviceIds: string[];
   smartAutoPreferredDeviceIds: string[];
   smartAutoAllowContinuity: boolean;
+  captureStandbyEnabled: boolean;
+  captureStandbySeconds: number;
+  capturePreRollMs: number;
+  muteSpeakersWhileDictating: boolean;
   disabled: boolean;
 
   // Delivery
@@ -103,6 +108,7 @@ interface Settings {
   meetingRetainAudio: boolean;
   meetingDiarization: boolean;
   meetingEchoCancellationEnabled: boolean;
+  meetingSuggestionsEnabled: boolean;
   meetingRetentionDays: number;            // 0 = no age limit
   meetingMaxSessions: number;
   soundCuesEnabled: boolean;
@@ -121,6 +127,7 @@ interface Settings {
   smartFormattingEnabled: boolean;
   correctionEnabled: boolean;
   correctionFuzzy: boolean;
+  homophoneContextEnabled: boolean;
   streamingPipelineEnabled: boolean;       // experimental; Settings → Recording → Advanced
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
@@ -139,6 +146,8 @@ interface Settings {
   // System
   launchAtLogin: boolean;
   overlayVerticalOffset: number;           // integer points, -12 through +12
+  overlayPlacement: 'notch' | 'floating_pill';
+  overlayLiveWords: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -146,7 +155,6 @@ export const DEFAULT_SETTINGS: Settings = {
   // Whisper and sherpa selections remain valid and are never force-migrated.
   model: 'parakeet-tdt-0.6b-v3-coreml',
   doubleTapKey: 'shift_l',
-  // Disabled by default — no settings UI to configure it yet (Phase D).
   // 'auto' lets Whisper auto-detect the spoken language ("just works"); the
   // non-Whisper models may auto-detect or ignore this value.
   language: 'auto',
@@ -171,13 +179,19 @@ export const DEFAULT_SETTINGS: Settings = {
   microphone: 'system_default',
   microphoneIdMigrationComplete: true,
   smartAutoMicrophoneEnabled: false,
+  smartAutoProbeEnabled: false,
   smartAutoApprovedDeviceIds: [],
   smartAutoPreferredDeviceIds: [],
   smartAutoAllowContinuity: false,
   launchAtLogin: false,
   overlayVerticalOffset: 0,
+  overlayPlacement: 'notch',
+  overlayLiveWords: true,
   vadSensitivity: 50,
   idleTimeoutMinutes: 5,
+  captureStandbyEnabled: false,
+  captureStandbySeconds: 300,
+  capturePreRollMs: 450,
   customVocabulary: '',
   vocabularyEntries: [],
   vocabularySuggestions: false,
@@ -191,6 +205,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingRetainAudio: false,
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
+  meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
   saveTranscript: false,
@@ -212,7 +227,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // non-Whisper engines. A no-op when there's no vocabulary configured.
   correctionEnabled: true,
   correctionFuzzy: true,
+  homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
+  muteSpeakersWhileDictating: false,
 };
 ```
 
@@ -223,7 +240,7 @@ export const DEFAULT_SETTINGS: Settings = {
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
 | `model` | `ModelOption` | Core ML Parakeet v3 | Seven catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
-| `language` | `string` | `'auto'` | Any language code string | Transcription language. `'auto'` lets multilingual models detect the language; the runtime capability catalog disables language selection for English-only models. |
+| `language` | `string` | `'auto'` | A value from `LANGUAGE_OPTIONS` | Transcription language. `'auto'` lets multilingual models detect the language; the runtime capability catalog disables language selection for English-only models. |
 
 ### Model Options
 
@@ -235,7 +252,7 @@ export const DEFAULT_SETTINGS: Settings = {
 | `base.en` | Whisper Base (English) | ~150 MB | Whisper (Metal GPU) |
 | `small.en` | Whisper Small (English) | ~500 MB | Whisper (Metal GPU) |
 | `medium.en` | Whisper Medium (English) | ~1.5 GB | Whisper (Metal GPU) |
-| `large-v3-turbo` | Whisper Large Turbo | ~3 GB | Whisper (Metal GPU) |
+| `large-v3-turbo` | Whisper Large Turbo | ~1.6 GB | Whisper (Metal GPU) |
 
 New installs default to Core ML. Rust initializes `base.en` until the frontend
 applies the persisted default. Runtime capabilities, install state, and
@@ -251,7 +268,7 @@ model-selection side effects.
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
 | `recordingMode` | `RecordingMode` | `'hold_down'` | `'hold_down'`, `'double_tap'`, `'both'` | How recording is triggered via keyboard. Hold-down: press-and-hold to record. Double-tap: double-tap to start, single-tap to stop. Both: combined mode with deferred hold promotion. |
-| `doubleTapKey` | `DoubleTapKey` | `'shift_l'` | `'shift_l'` (Shift), `'alt_l'` (Option), `'ctrl_r'` (Control), `'fn'` (Fn / Globe), `'f1'`–`'f20'` | The key used for recording triggers. `'fn'` also enables key-down capture. Used by all three recording modes as the trigger key. Label in the settings UI changes based on `recordingMode`. |
+| `doubleTapKey` | `DictationKey` | `'shift_l'` | `'shift_l'` (Left Shift), `'alt_l'` (Left Option), `'ctrl_r'` (Right Control), `'fn'` (Fn / Globe), `'f1'`–`'f20'` | The key used for recording triggers. `'fn'` also enables key-down capture. Used by all three recording modes as the trigger key. Label in the settings UI changes based on `recordingMode`. |
 | `hotkeyMissFeedback` | `boolean` | `false` | `true` / `false` | In Double-Tap or Both mode, briefly flashes the overlay amber when the 400ms second-tap window expires. It does not fire for holds, modifier shortcuts, processing skips, or successful gestures. Frontend/overlay only. |
 | `dailyWordGoal` | `number` | `0` | `0` (off) or a whole number of words, capped at 100,000 | Insights daily word goal, set from the Insights page (Off, 250, 500, 1,000, 2,000, 5,000). Shows today's progress, days met in the last 7, and a goal streak from local daily word counts. Display only; never changes transcription or delivery. Invalid values load as off. |
 | `showPersonalBests` | `boolean` | `false` | `true` / `false` | Insights Personal bests card, switched on from the Insights page. Shows most words in a day, best calendar week, most dictations in a day and longest recording streak from local daily statistics. Display only; never changes transcription or delivery. Only an explicit `true` enables it. |
@@ -265,8 +282,9 @@ model-selection side effects.
 | `meetingRetainAudio` | `boolean` | `false` | `true` / `false` | Keeps each meeting chunk WAV after its transcript commits. Off deletes the WAV only after the corresponding SQLite transaction succeeds. |
 | `meetingDiarization` | `boolean` | `false` | `true` / `false` | Captures a private bounded copy of the Them channel and runs local post-meeting speaker refinement when the auxiliary model is installed. The temporary WAV is independent of `meetingRetainAudio` and is removed after every terminal path. |
 | `meetingEchoCancellationEnabled` | `boolean` | `false` | `true` / `false` | Experimental helper-side speaker-echo reduction for the Me channel. Processing failures bypass to the original microphone stream; Them remains unchanged. |
-| `meetingRetentionDays` | `number` | `0` | `0` or 1–3650 days | Age cap applied before starting a meeting; `0` preserves completed sessions by age. |
-| `meetingMaxSessions` | `number` | `100` | 1–10,000 | Maximum completed/interrupted sessions retained when pruning before a new meeting. |
+| `meetingRetentionDays` | `number` | `0` | 0–3650; UI offers No age limit, 30 days, 90 days, and 1 year | Older meetings move to Trash for 30 days when retention runs before a new meeting. `0` turns off age-based moves. A restore restarts the age clock. |
+| `meetingMaxSessions` | `number` | `100` | 1–10,000 | Pruning before a new meeting moves excess non-active sessions to Trash for 30 days. Restored meetings are ordered by restore time for this limit. |
+| `meetingSuggestionsEnabled` | `boolean` | `false` | `true` / `false` | Offers to start Notetaker for supported Calendar calls. Capture starts only after you accept. |
 | `soundCuesEnabled` | `boolean` | `true` | `true` / `false` | Plays output-only start, stop, delivery-success, and failure cues for dictation. |
 | `soundCueVolume` | `number` | `45` | Integer 0–100 | Volume used for runtime cues and Settings previews. |
 | `meetingSoundCuesEnabled` | `boolean` | `false` | `true` / `false` | Opts meeting capture into lifecycle cues; recurring meeting cues are suppressed by default. |
@@ -287,11 +305,11 @@ model-selection side effects.
 |---------|------|---------|-------------------|-------------|
 | `autoPaste` | `boolean` | `false` | `true` / `false` | Stored preference for automatically pasting transcribed text after clipboard copy. Requires macOS Accessibility permission. Text is always copied. When either file-output toggle is on, the UI shows auto-paste unavailable without overwriting this preference. An enabled preference is labeled paused and resumes when file output is off; a disabled preference remains off. |
 | `smartDestinationEnabled` | `boolean` | `false` | `true` / `false` | macOS-only opt-in that keeps dictation associated with the recent text field while supported media controls are used. The switch is available only while auto-paste is active and file output is off. If auto-paste or file output makes it unavailable, the enabled preference remains stored and resumes when delivery is eligible again. If no field can be proven, delivery uses normal auto-paste; secure fields, media without a retained field, and changed destinations stay on the clipboard. Missing or malformed persisted values fail closed to `false`. |
-| `autoPasteDelayMs` | `number` | `0` | 0-500 ms, step 10 in UI | Delay in milliseconds before auto-paste fires, to allow window focus to settle. Zero uses the immediate native-paste fast path; increase it only for apps that move focus asynchronously. The backend clamps this value to the 0-500 range. The UI slider only appears when `autoPaste` is enabled. |
+| `autoPasteDelayMs` | `number` | `0` | 0–500 ms, step 10 in UI | Delay in milliseconds before auto-paste fires, to allow window focus to settle. Zero uses the immediate native-paste fast path; increase it only for apps that move focus asynchronously. The backend clamps this value to the 0–500 range. The slider is shown when auto-paste is on and file output is off. |
 | `pasteLastShortcut` | `PasteLastShortcut \| null` | `null` | `'command_shift_v'` (⌘⇧V), `'command_option_v'` (⌘⌥V), `'command_control_v'` (⌘⌃V), or `null` to disable | Configures the global Paste Last / Retry Delivery chord. Changes take effect immediately; invalid or Murmur-owned conflicting identifiers fail closed, and native registration failure leaves the last working value selected. Retried text stays memory-only and uses the normal secure delivery checks. Settings v4 migrates the former `pasteLastShortcutEnabled: true` to ⌘⇧V and `false`/absent to Disabled. |
-| `retainHistory` | `boolean` | `true` | `true` / `false` | Persist new microphone and imported-file transcripts in the local History workspace. When false, delivery and content-free statistics continue but new transcript content is discarded at the history boundary. Existing entries remain until explicitly cleared. |
+| `retainHistory` | `boolean` | `true` | `true` / `false` | Persist new microphone and imported-file transcripts in local History. Turning it off leaves active History in place, empties Dictation Trash, and prevents new entries and recoverable dictation deletions. Delivery and content-free statistics continue. |
 | `vocabularySuggestions` | `boolean` | `false` | `true` / `false` | Shows the opt-in **Suggestions from history** card in the Aliases editor. When on, recurring names and identifiers from local saved transcripts are listed in memory for an explicit Add or Dismiss. It never changes delivered text by itself. |
-| `historyRetentionDays` | `0 \| 1 \| 7 \| 30 \| 90` | `0` | `0` (Never), `1`, `7`, `30`, `90` | Opt-in automatic deletion of transcript History. When non-zero, unpinned entries whose timestamp is more than that many days old are removed on enable, at launch, and hourly while the app is open. Pinned entries, future-dated entries, and entries with unusable timestamps are kept. Choosing a window that would delete existing entries asks for confirmation naming the count. Statistics, meetings, and transcript/audio files written by file output are not affected. Any other stored value falls back to `0`. |
+| `historyRetentionDays` | `0 \| 1 \| 7 \| 30 \| 90` | `0` | `0` (Never), `1`, `7`, `30`, `90` | When non-zero, old unpinned entries leave History on enable, at launch, and hourly while the app is open. They move to Trash for 30 days if Save transcription history is on; otherwise they are removed directly. Age runs from the original timestamp or the most recent restore. Pinned, future-dated, and unusably dated entries are kept. Choosing a window that removes existing entries asks for confirmation naming the count. Statistics, meetings, and files written by file output are not affected. Invalid values fall back to `0`. |
 | `saveTranscript` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's transcript is written to a sequentially numbered `.txt` (`murmur-0001`, `murmur-0002`, …) in the output folder. When `saveTranscript` or `saveAudio` is on, auto-paste is suppressed (clipboard copy still happens). |
 | `saveAudio` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's audio is written to a matching `.wav` (16kHz mono, 16-bit PCM) in the output folder. |
 | `mirrorToNotchPill` | `boolean` | `false` | `true` / `false` | When enabled, the final transcript of each dictation is mirrored to `~/Library/Application Support/local-dictation/latest-caption.json` as `{text, timestamp}`, so NotchPill can display what was just said. The toggle is shown only when macOS Launch Services finds NotchPill's `com.local.notchpill` bundle. If NotchPill is removed, mirroring becomes dormant and the caption file is deleted without overwriting the saved preference; reinstalling the app restores the prior choice. Off by default. The file is owner-only (`0600`), holds only the most recent caption — each write replaces the last — and is written after the clipboard, best-effort, so it can never delay or affect dictation output. Nothing leaves the device. Switching the setting off deletes the file. |
@@ -364,6 +382,8 @@ retired: the field is dropped when settings load and nothing reads it.
 | `smartAutoAllowContinuity` | `boolean` | `false` | `true` / `false` | Allows an already-approved Continuity Capture microphone. It remains excluded by default. |
 | `launchAtLogin` | `boolean` | `false` | `true` / `false` | Whether the app starts automatically on macOS login. Uses `@tauri-apps/plugin-autostart` with `MacosLauncher::LaunchAgent`. On mount, the hook checks the actual OS autostart state and reconciles with the stored setting (handles the case where the user removed the login item from System Settings). |
 | `overlayVerticalOffset` | `number` | `0` | Integer `-12` through `12` | Confirmed native overlay fine-tuning in logical points. Settings previews the real window; Cancel restores the baseline, Preview default is transient, and Save or inactive Reset persists. Schema v2 resets offsets from the former broken drag flow once. |
+| `overlayPlacement` | `string` | `'notch'` | `'notch'`, `'floating_pill'` | Chooses the Notch island or Floating pill. The floating pill is hidden when idle. |
+| `overlayLiveWords` | `boolean` | `true` | `true` / `false` | Shows provisional words in the Floating pill during dictation when partial text is available. The Notch island does not show Live words. |
 
 ---
 
@@ -444,7 +464,7 @@ the recorded pre-removal outputs for every field that kept a home.
 
 ### Saving
 
-`saveSettings()` (and the migration re-persist inside `loadSettings()`) serializes once, writes `localStorage` synchronously, then fires `save_settings_blob` without awaiting it. A rejected or unavailable backend is logged and never fails the save — the cache is already written and the next boot repairs the durable copy.
+`saveSettings()` (and the migration re-persist inside `loadSettings()`) writes `localStorage` synchronously, then calls the durable save without awaiting it. A rejected backend write is logged. The change remains in the current cache, but an older durable copy wins at the next boot if it can be read.
 
 ### Corruption
 
@@ -501,8 +521,8 @@ When settings change, `useSettings.updateSettings` pushes the following fields t
 
 History, usage statistics, and the saved theme library are not part of the
 `Settings` object, but use the same durable-source/localStorage-cache contract.
-On main-window boot, hydration loads `history.json`, `stats.json`, and
-`theme-library.json` before React renders. Disk wins over stale caches; when a
+On main-window boot, hydration loads `history.json`, `history-trash.json`,
+`stats.json`, and `theme-library.json` before React renders. Disk wins over stale caches; when a
 durable file is absent, the corresponding existing localStorage blob migrates
 to disk once. Failures are isolated per file and never block boot. Theme-library
 disk commands are additionally restricted to the main window.
@@ -512,6 +532,7 @@ Other localStorage caches and browser-scoped state:
 | Key | Purpose | Used By |
 |-----|---------|---------|
 | `dictation-history` | Synchronous cache for durable `history.json` entries (rolling max 200) | `useHistoryManagement` |
+| `dictation-history-trash` | Synchronous cache for durable `history-trash.json` entries (30-day Trash) | `useHistoryManagement` |
 | `murmur-appearance` | Versioned appearance mode/theme configuration plus a strictly validated derived light/dark token cache. Independent from `Settings`; imports discard and regenerate revision/cache data. | Main appearance controller (writer/native theme) |
 | `murmur-theme-library` | Versioned, revisioned saved-theme collection with stable IDs, supported appearance variants, and local or Open VSX provenance. Mirrored to main-window-only durable `theme-library.json`; bounded to 1 MiB and 128 entries. | Main appearance controller and Appearance Settings |
 | `dictation-stats` | Synchronous cache for durable `stats.json` usage aggregates | `lib/stats.ts` |

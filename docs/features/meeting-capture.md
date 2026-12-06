@@ -1,4 +1,4 @@
-# Meeting Capture (Phase 1)
+# Meeting Capture
 
 Meeting Capture is an explicit, local-only long-form recording mode for macOS
 14.2 and newer. It records the selected microphone and Mac playback as separate
@@ -23,13 +23,13 @@ display labels, copy or export the transcript, and play retained audio.
   AEC3 path has no recorded acceptance gate for enabling it by default. The
   offline evaluation found that it ducks the user
   during double-talk, so the shipped configuration should not be enabled by default.
-- Without echo reduction, a meeting on the Mac's speakers lets the microphone
-  hear every remote line. Review therefore hides a **speaker echo**: a finished
+- On the Mac's speakers, the microphone can also hear remote speech.
+  Independently of the experimental setting, review hides a **speaker echo**: a finished
   Me segment whose text and timing match finished Them speech. One- or two-word
-  segments must match exactly after normalization and have tightly aligned
-  boundaries. Longer segments must match at least 80% of their words in order
-  and line up in time with the matching Them passage, even if it was split
-  differently. The mark is computed when the transcript is read, so stored
+  segments must match exactly after normalization, with strong overlap and
+  at least one tightly aligned boundary. Longer segments must match at least 80%
+  of their words in order and line up in time with a matching Them passage,
+  even across nearby chunks. The mark is computed when the transcript is read, so stored
   segments, audio, and search stay unchanged. A
   **Show N speaker echoes** toggle reveals them dimmed. Text, Markdown, SRT,
   and VTT exports and the copied transcript leave them out; JSON keeps every
@@ -43,6 +43,9 @@ display labels, copy or export the transcript, and play retained audio.
   over one another instead of contending for Core Audio or the model.
 - Audio retention is off by default. A chunk WAV is deleted only after its
   transcript commits. Users may retain audio and set age/session-count caps.
+- Deleted meetings, including meetings removed by the age or session-count
+  cap, move to Trash for 30 days with any retained audio. They can be restored
+  or permanently deleted from Trash.
 
 ## Capture boundary
 
@@ -123,11 +126,12 @@ live or recovery inference owns the meeting flag.
 
 The store lives under the app data directory in `meetings/`:
 
-- `meetings.sqlite3` uses WAL, `synchronous=FULL`, foreign keys, and schema v5.
+- `meetings.sqlite3` uses WAL, `synchronous=FULL`, foreign keys, and schema v7.
 - `meeting_sessions` stores start/end, status, selected model/language, frozen
   punctuation/audio policy, optional title and title source, the ordered attendee
-  list, and a stable content-free failure code. Existing sessions migrate with no
-  title, no title source, and an empty attendee list.
+  list, a stable content-free failure code, and optional Trash and restore
+  timestamps. Sessions from before the metadata migration have no title or title
+  source and an empty attendee list.
 - `meeting_segments` stores speaker, per-channel sequence, relative timing,
   pending/final/failed status, text, and an optional relative spool path.
 - `meeting_artifacts` stores one validated schema-v1 derived result plus its
@@ -207,14 +211,14 @@ Mac.
 
 - `cargo test meeting -- --test-threads=1` covers the store, recovery,
   rendering, privacy sanitizer, and accelerated bounded-memory chunking.
-- Protocol/helper tests cover v7 framing, channel identity, overflow, two
+- Protocol/helper tests cover v11 framing, channel identity, overflow, two
   independent rings under Loom, macOS gating, and typed permission failures.
 - The native gate exercises signed-app permission attribution, start → first
   PCM on both channels → stop, and confirmed tap destruction.
 
 ## Non-goals
 
-System-channel diarization is a separate optional phase-2 feature. Auto-start,
+System-channel speaker refinement is optional and runs after capture. Auto-start,
 cloud sync, translation, and caption overlays are not
 part of meeting capture. Action items are derived
 text only; Murmur does not execute, send, or sync them.
