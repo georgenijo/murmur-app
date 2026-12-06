@@ -816,6 +816,17 @@ describe('SettingsPanel information architecture', () => {
       expect(onUpdateSettings).toHaveBeenLastCalledWith({ meetingMaxSessions: 10000 });
       expect(input.value).toBe('10000');
     });
+
+    it('never commits a limit below the minimum, which would prune saved meetings', async () => {
+      const input = await openSessionLimit();
+      for (const below of ['0', '-5', '0.5']) {
+        await type(input, below);
+        await act(async () => input.blur());
+        expect(input.value).toBe('100');
+        await act(async () => input.focus());
+      }
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps Meetings copy compact and reveals Calendar details only when requested', async () => {

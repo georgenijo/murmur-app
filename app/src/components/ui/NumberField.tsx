@@ -12,9 +12,10 @@ type NumberFieldProps = Omit<BaseInput.Props, 'value' | 'defaultValue' | 'onChan
 
 /**
  * A whole-number setting typed as text. Keystrokes only edit a local draft;
- * the value is clamped and committed on blur or Enter. An empty or
- * non-numeric draft reverts to the saved value, so clearing the field to
- * retype never saves a transient number. Escape discards the draft.
+ * the value is clamped to `max` and committed on blur or Enter. An empty,
+ * non-numeric, or below-`min` draft reverts to the saved value, so clearing
+ * the field to retype, or typing 0 for "no limit", never saves a smaller
+ * number the user didn't type. Escape discards the draft.
  */
 export function NumberField({ value, min, max, onCommit, onBlur, onKeyDown, ...props }: NumberFieldProps) {
   const [draft, setDraft] = useState(String(value));
@@ -23,11 +24,11 @@ export function NumberField({ value, min, max, onCommit, onBlur, onKeyDown, ...p
   const commit = () => {
     const trimmed = draft.trim();
     const parsed = trimmed === '' ? Number.NaN : Number(trimmed);
-    if (!Number.isFinite(parsed)) {
+    if (!Number.isFinite(parsed) || Math.trunc(parsed) < min) {
       setDraft(String(value));
       return;
     }
-    const next = Math.max(min, Math.min(max, Math.trunc(parsed)));
+    const next = Math.min(max, Math.trunc(parsed));
     setDraft(String(next));
     if (next !== value) onCommit(next);
   };
