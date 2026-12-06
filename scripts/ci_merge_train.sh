@@ -84,8 +84,6 @@ commit_url="$GITHUB_SERVER_URL/$repo/commit/$head/checks"
 printf '## %s\n\n%s\n[Train head checks](%s)\n' \
   "$title" "$body" "$commit_url" >> "$GITHUB_STEP_SUMMARY"
 timeout 60s git push origin "HEAD:refs/heads/$branch"
-# Bot-created PRs cannot start their own regular CI without human approval.
-timeout 30s gh workflow run ci.yml --repo "$repo" --ref "$branch"
 
 if pr_url=$(timeout 30s gh api --method POST "repos/$repo/pulls" \
   -f base=main -f head="$branch" -f title="$title" -f body="$body" --jq .html_url 2>&1); then
@@ -98,3 +96,6 @@ else
   printf '%s\n' "$pr_url" >&2
   exit 1
 fi
+
+# Bot-created PRs cannot start their own regular CI without human approval.
+timeout 30s gh workflow run ci.yml --repo "$repo" --ref "$branch"
