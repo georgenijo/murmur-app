@@ -80,6 +80,7 @@ impl TranscriptStageConfig {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn verbatim() -> Self {
         Self {
             cleanup_enabled: false,
@@ -576,7 +577,7 @@ impl TranscriptTransform for SpokenNumbersStage {
     }
 
     fn enabled(&self, context: &TranscriptContext) -> bool {
-        context.source == TranscriptSource::Live && context.stages.spoken_numbers_enabled
+        context.stages.spoken_numbers_enabled
     }
 
     fn transform(&self, text: &str, context: &TranscriptContext) -> Result<String, StageError> {
@@ -1191,6 +1192,61 @@ mod tests {
             .stages
             .iter()
             .all(|stage| stage.outcome == StageOutcome::Skipped));
+    }
+
+    #[test]
+    fn file_source_normalizes_content_but_never_runs_dictation_command_stages() {
+        // Settings that would enable every stage for live dictation.
+        let stages = TranscriptStageConfig {
+            smart_formatting_enabled: true,
+            homophone_context_enabled: true,
+            ide_context_enabled: true,
+            ..all_stages()
+        };
+        let context = TranscriptContext {
+            source: TranscriptSource::File,
+            ..live_context(stages)
+        };
+        let matcher = Arc::new(CorrectionMatcher::build(
+            &[],
+            &[("pineapple".to_string(), "Widgetron".to_string())],
+            false,
+            false,
+        ));
+        let resources = TranscriptTransformResources {
+            correction_matcher: Some(matcher),
+            ..resources(false)
+        };
+        // Spoken commands and a restatement cue are content in a recording,
+        // not instructions: they must survive. Aliases, times and fillers are
+        // normalized as in dictation.
+        let raw = "um meet at four thirty p.m. on Tuesday, I mean, I love pineapple pizza, new line, npm run dev";
+        let output = transform_transcript(raw.to_string(), &context, resources).unwrap();
+        assert_eq!(
+            output.text,
+            "Meet at 4:30 p.m. on Tuesday, I mean, I love Widgetron pizza, new line, npm run dev"
+        );
+        assert_eq!(output.original_text, raw);
+        let outcome = |name: &str| {
+            output
+                .stages
+                .iter()
+                .find(|stage| stage.stage == name)
+                .unwrap()
+                .outcome
+        };
+        for name in [CLEANUP_STAGE, SMART_CORRECTION_STAGE, SPOKEN_NUMBERS_STAGE] {
+            assert_eq!(outcome(name), StageOutcome::Applied, "{name}");
+        }
+        for name in [
+            HOMOPHONE_CONTEXT_STAGE,
+            SMART_FORMATTING_STAGE,
+            SPOKEN_STRUCTURE_STAGE,
+            IDE_CONTEXT_STAGE,
+            CLI_COMMAND_STAGE,
+        ] {
+            assert_eq!(outcome(name), StageOutcome::Skipped, "{name}");
+        }
     }
 
     #[test]

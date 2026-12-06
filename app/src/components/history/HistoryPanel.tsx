@@ -33,6 +33,7 @@ import {
 import HoldToDeleteButton from '@/components/ui/hold-to-delete-button/hold-to-delete-button';
 import SmartOverflow, { SmartOverflowAction } from '@/components/ui/smart-overflow/smart-overflow';
 import { HistoryFilterMenu } from './HistoryFilterMenu';
+import { POINTER_DELETE_CONFIRMATION_WINDOW_MS } from './MeetingHeaderActions';
 
 interface HistoryPanelProps {
   /** Optional heading rendered at the start of the toolbar row. */
@@ -55,6 +56,8 @@ interface HistoryPanelProps {
 }
 
 const HISTORY_RENDER_BATCH = 30;
+/** Matches the meeting delete confirmation. */
+const DELETE_CONFIRMATION_TIMEOUT_MS = 4000;
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const segments = useMemo(() => matchSegments(text, query), [text, query]);
@@ -171,6 +174,13 @@ function HistoryPanelComponent({
 }: HistoryPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<HistoryEntry | null>(null);
+  const deleteArmedAtRef = useRef(0);
+  // The menu stays open while armed, so an untouched confirmation expires.
+  useEffect(() => {
+    if (!confirmDeleteEntry) return;
+    const timer = window.setTimeout(() => setConfirmDeleteEntry(null), DELETE_CONFIRMATION_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteEntry]);
   // Keyed by object identity: legacy history permits duplicate ids.
   const [comparedEntry, setComparedEntry] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState('');
@@ -686,6 +696,7 @@ function HistoryPanelComponent({
                   actionClassName="transcript-action"
                   moreButtonClassName="transcript-more"
                   menuClassName="transcript-overflow-menu"
+                  onMenuOpenChange={(open) => { if (!open) setConfirmDeleteEntry(null); }}
                 >
                   <SmartOverflowAction
                     id="copy"
@@ -725,12 +736,16 @@ function HistoryPanelComponent({
                     id="delete"
                     priority="overflow"
                     destructive
+                    keepOpen
                     icon={<Trash2 />}
                     onSelect={() => {
                       if (confirmDeleteEntry !== entry) {
+                        deleteArmedAtRef.current = performance.now();
                         setConfirmDeleteEntry(entry);
                         return;
                       }
+                      // A double-click's second press must not confirm.
+                      if (performance.now() - deleteArmedAtRef.current < POINTER_DELETE_CONFIRMATION_WINDOW_MS) return;
                       onDeleteEntries([entry]);
                       setConfirmDeleteEntry(null);
                       showNotice('Deleted transcript.');

@@ -4838,19 +4838,7 @@ async fn run_transcription_pipeline(
         source: crate::transcript_transform::TranscriptSource::Live,
         context_handle: Some(format!("recording:{recording_id}")),
         cli_formatting_mode: transformations.cli_formatting_mode,
-        stages: crate::transcript_transform::TranscriptStageConfig {
-            cleanup_enabled: transformations.cleanup_enabled,
-            cleanup_remove_filler: transformations.cleanup_remove_filler,
-            cleanup_capitalize: transformations.cleanup_capitalize,
-            smart_correction_enabled: transformations.correction_enabled,
-            homophone_context_enabled: transformations.homophone_context_enabled,
-            smart_formatting_enabled: transformations.smart_formatting_enabled,
-            spoken_structure_policy: transformations.spoken_structure_policy,
-            spoken_numbers_enabled: transformations.spoken_numbers_enabled,
-            ide_context_enabled: transformations.ide_context_enabled,
-            cli_command_enabled: transformations.cli_formatting_enabled,
-            text_register: transformations.text_register,
-        },
+        stages: transformations.stage_config(),
     };
     let cli_lexicon =
         crate::cli_command::CliLexicon::from_context(transcription.prompt.as_deref(), &[]);
@@ -10656,22 +10644,37 @@ pub async fn transcribe_file(
         },
     )?;
     let model_load_ms = load_report.load_ms;
-    // Imported files retain their existing raw-ASR output. They still pass through
-    // the same authoritative transformation entry point with every stage disabled,
-    // leaving delivery/UI behavior byte-for-byte unchanged.
+    // An imported file has no destination app, so it takes the global settings
+    // (no per-app profile, no project context). Which stages then run is the
+    // pipeline's `TranscriptSource::File` rule: cleanup, preferred spellings
+    // and spoken numbers apply; dictation-command and live-context stages do
+    // not (see `docs/FEATURES.md`).
+    let file_context = resolve_live_context(
+        &state.app_state,
+        &crate::frontmost::FrontmostAppIdentity {
+            bundle_id: None,
+            process_id: None,
+        },
+        &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
+    );
+    let transformations = &file_context.transformations;
     let transform_context = crate::transcript_transform::TranscriptContext {
         session_id: state.app_state.next_transcript_session_id(),
         source: crate::transcript_transform::TranscriptSource::File,
         context_handle: None,
-        cli_formatting_mode: crate::cli_command::CliFormattingMode::Auto,
-        stages: crate::transcript_transform::TranscriptStageConfig::verbatim(),
+        cli_formatting_mode: transformations.cli_formatting_mode,
+        stages: transformations.stage_config(),
+    };
+    let transform_resources = crate::transcript_transform::TranscriptTransformResources {
+        correction_matcher: transformations.correction_matcher.clone(),
+        ..crate::transcript_transform::TranscriptTransformResources::empty()
     };
     performance_guard.enter(PerformanceStageV1::TranscriptTransform);
     let transform_started = std::time::Instant::now();
     let transformed = crate::transcript_transform::transform_transcript(
         text,
         &transform_context,
-        crate::transcript_transform::TranscriptTransformResources::empty(),
+        transform_resources,
     )
     .map_err(|error| error.to_string())?;
     let transform_ms = transform_started.elapsed().as_millis() as u64;
@@ -10679,6 +10682,16 @@ pub async fn transcribe_file(
         .stages
         .iter()
         .filter_map(transcript_stage_timing)
+        .collect::<Vec<_>>();
+    let raw_text = transformed.original_text.clone();
+    let history_stages = transformed
+        .stages
+        .iter()
+        .map(|stage| HistoryStageResult {
+            stage: stage.stage,
+            outcome: stage.outcome.as_str(),
+            changed: stage.changed,
+        })
         .collect::<Vec<_>>();
     let text = transformed.text;
 
@@ -10734,6 +10747,9 @@ pub async fn transcribe_file(
         "type": "file_transcription",
         "fileRunId": file_run_id,
         "text": text,
+        "rawText": raw_text,
+        "model": model_name,
+        "stages": history_stages,
         "duration": duration_secs
     }))
 }
