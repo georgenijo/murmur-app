@@ -11,6 +11,7 @@ from scripts.validate_workflow_policy import (
     tag_action,
     validate_ci,
     validate_dev_signing_isolation,
+    validate_frontend_cache,
     validate_merge_train,
     validate_nextest_config,
     validate_promotion_policy,
@@ -572,7 +573,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
 
     def test_ci_pass_requires_every_parallel_job(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for job in ("policy", "ui-tests", "rust-lint"):
+        for job in ("policy", "unit-tests", "ui-tests", "ui-compat", "rust-lint"):
             with self.subTest(job=job):
                 result = f"needs.{job}.result"
                 mutated = "".join(
@@ -580,11 +581,38 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 )
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
-                needs = "needs: [changes, policy, typecheck, ui-tests, rust-lint, rust-macos]"
+                needs = "needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-lint, rust-macos]"
                 dropped = workflow.replace(needs, needs.replace(f", {job}", ""), 1)
                 self.assertNotEqual(workflow, dropped)
                 with self.assertRaises(AssertionError):
                     validate_ci(dropped)
+
+    def test_frontend_checks_keep_all_shards_and_browsers(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for old, new in (
+            ("shard: [1, 2", "shard: [1, 1"),
+            ("${{ strategy.job-total }}", "3"),
+            ("--project=webkit", "--project=chromium"),
+            ("if: matrix.shard == 3", "if: false"),
+        ):
+            with self.subTest(old=old):
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(workflow, mutated)
+                with self.assertRaises(AssertionError):
+                    validate_ci(mutated)
+
+    def test_only_main_warms_frontend_caches(self) -> None:
+        workflow = (ROOT / ".github/workflows/frontend-cache.yml").read_text()
+        action = (ROOT / ".github/actions/setup-frontend/action.yml").read_text()
+        validate_frontend_cache(workflow, action)
+        with self.assertRaises(AssertionError):
+            validate_frontend_cache(workflow.replace("on:\n", "on:\n  pull_request:\n", 1), action)
+        for old, new in (
+            ("github.ref == 'refs/heads/main' && ", ""),
+            ("uses: actions/cache/restore@v4", "uses: actions/cache@v4"),
+        ):
+            with self.subTest(old=old), self.assertRaises(AssertionError):
+                validate_frontend_cache(workflow, action.replace(old, new, 1))
 
     def test_build_jobs_run_under_the_filters_that_select_them(self) -> None:
         # Sol round 2, finding 5: a Rust job that runs only on workflow changes skips on a

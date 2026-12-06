@@ -4,6 +4,8 @@ import tailwindcss from "@tailwindcss/vite";
 import { execFileSync } from "node:child_process";
 import { resolve } from "path";
 
+const visualPreview = process.env.MURMUR_VISUAL_PREVIEW === "1";
+
 function uiLatencyBuildId(): string {
   const explicit = process.env.MURMUR_BUILD_ID?.trim();
   if (explicit) return explicit;
@@ -55,11 +57,13 @@ export default defineConfig(async () => ({
   optimizeDeps: {
     entries: ["*.html"],
   },
-  // Multi-page production windows. Vite serves visual-fixtures.html in dev for
-  // Playwright, but it is deliberately excluded from packaged builds.
+  // Keep the Playwright fixture bundle separate from the packaged windows.
   build: {
+    outDir: visualPreview ? "node_modules/.cache/murmur-visual" : "dist",
     rollupOptions: {
-      input: {
+      input: visualPreview ? {
+        "visual-fixtures": resolve(__dirname, "visual-fixtures.html"),
+      } : {
         main: resolve(__dirname, "index.html"),
         diagnostics: resolve(__dirname, "diagnostics.html"),
         overlay: resolve(__dirname, "overlay.html"),
