@@ -6,6 +6,22 @@ include!("src/dictation_shadow/site_rules.in");
 
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // Cargo runs the same build script for checks, tests and ordinary builds.
+    // Opt in to Linux debug builds for CI; the app entry point still refuses
+    // to start on Linux, and release profiles never get this exception.
+    if target_os == "linux" {
+        println!("cargo:rerun-if-env-changed=MURMUR_LINUX_HOST_TESTS");
+        if std::env::var("PROFILE").as_deref() == Ok("debug")
+            && std::env::var("MURMUR_LINUX_HOST_TESTS").as_deref() == Ok("1")
+        {
+            if std::env::var_os("CARGO_FEATURE_DICTATION_SHADOW").is_some() {
+                export_build_identity();
+                generate_lock_site_map();
+            }
+            tauri_build::build();
+            return;
+        }
+    }
     if target_os != "macos" {
         panic!("Murmur app builds support macOS only (target OS: {target_os})");
     }

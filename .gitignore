@@ -17,6 +17,7 @@ node_modules/
 # Rust / Tauri build artifacts (5.6GB!)
 target/
 app/src-tauri/target/
+/app/src-tauri/gen/schemas/linux-schema.json
 
 # Logs
 *.log
@@ -35,6 +36,9 @@ dictation_log.jsonl
 # Audio files
 *.wav
 !bench/audio/*.wav
+# Synthetic `say` seeds and fuzzed regressions for the importer robustness harness.
+!app/src-tauri/tests/fixtures/audio_decode/robustness/*.wav
+!app/src-tauri/tests/fixtures/audio_decode/robustness/regressions/*.wav
 
 # Build artifacts
 app/dist/

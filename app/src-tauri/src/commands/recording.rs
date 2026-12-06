@@ -10460,6 +10460,19 @@ pub async fn preview_vocabulary_aliases(
     }
 }
 
+async fn run_file_vad(
+    original: &Arc<Vec<f32>>,
+    filter: impl FnOnce(&[f32]) -> Result<vad::VadResult, String> + Send + 'static,
+) -> Result<vad::VadResult, String> {
+    // Keep the original in the caller for fallback (even if the worker
+    // panics), without allocating a file-sized PCM copy for the worker.
+    let original = Arc::clone(original);
+    // A panic payload can carry sample-derived values, so report only its kind.
+    tokio::task::spawn_blocking(move || filter(&original))
+        .await
+        .unwrap_or_else(|error| Err(crate::telemetry::task_failure_kind(&error).into()))
+}
+
 /// Transcribe an existing audio file (WAV/MP3/M4A) through the same Whisper
 /// backend and settings as live dictation.
 ///
@@ -10519,11 +10532,12 @@ pub async fn transcribe_file(
 
     tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_started", file_run_id, "File transcription started");
 
-    // Phase: decode + downmix + resample to 16kHz mono (off the async runtime).
+    // Phase: decode + downmix + resample to 16kHz mono. On macOS, a sandboxed
+    // worker keeps damaged files from crashing, hanging or exhausting the app.
     let t_decode = std::time::Instant::now();
     let path_for_decode = file_path.clone();
     let samples =
-        tokio::task::spawn_blocking(move || audio_decode::decode_to_mono_16k(&path_for_decode))
+        tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
             .await
             .map_err(|e| {
                 format!(
@@ -10564,20 +10578,19 @@ pub async fn transcribe_file(
     // Phase: VAD — skip silence, best-effort with fallback to full audio (mirrors live).
     performance_guard.enter(PerformanceStageV1::Vad);
     let vad_started = std::time::Instant::now();
-    let (samples_for_transcription, vad_trimmed) = if !vad::is_enabled(vad_sensitivity) {
+    let samples = Arc::new(samples);
+    let filtered_samples = if !vad::is_enabled(vad_sensitivity) {
         tracing::info!(target: "pipeline", "transcribe_file: VAD disabled for lowest-latency transcription");
-        (samples.clone(), false)
+        None
     } else {
         let vad_threshold = vad::threshold_for_sensitivity(vad_sensitivity);
         match vad::vad_model_path() {
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
-                let samples_owned = samples.clone();
-                let vad_result = tokio::task::spawn_blocking(move || {
-                    vad::filter_speech(&vad_path_str, &samples_owned, vad_threshold)
+                let vad_result = run_file_vad(&samples, move |original| {
+                    vad::filter_speech(&vad_path_str, original, vad_threshold)
                 })
-                .await
-                .unwrap_or_else(|e| Err(crate::telemetry::task_failure_kind(&e).into()));
+                .await;
 
                 match vad_result {
                     Ok(vad::VadResult::NoSpeech) => {
@@ -10603,13 +10616,10 @@ pub async fn transcribe_file(
                             "type": "file_transcription", "text": "", "duration": duration_secs
                         }));
                     }
-                    Ok(vad::VadResult::Speech(trimmed)) => {
-                        let vad_trimmed = trimmed.len() != samples.len();
-                        (trimmed, vad_trimmed)
-                    }
+                    Ok(vad::VadResult::Speech(trimmed)) => Some(trimmed),
                     Err(e) => {
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD failed ({}), proceeding without filtering", e);
-                        (samples.clone(), false)
+                        None
                     }
                 }
             }
@@ -10621,11 +10631,13 @@ pub async fn transcribe_file(
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD model download failed ({})", e);
                     }
                 });
-                (samples.clone(), false)
+                None
             }
         }
     };
     let vad_ms = vad_started.elapsed().as_millis() as u64;
+    let samples_for_transcription = filtered_samples.as_deref().unwrap_or(&samples);
+    let vad_trimmed = samples_for_transcription.len() != samples.len();
 
     // Phase: transcription (lazy model load), mirroring run_transcription_pipeline.
     performance_guard.enter(PerformanceStageV1::InferenceDecode);
@@ -10645,7 +10657,7 @@ pub async fn transcribe_file(
             let result = transcribe_with_coreml_vad_retry(
                 backend,
                 &model_name,
-                &samples_for_transcription,
+                samples_for_transcription,
                 &samples,
                 vad_trimmed,
                 &language,
@@ -10657,6 +10669,8 @@ pub async fn transcribe_file(
         },
     )?;
     let model_load_ms = load_report.load_ms;
+    drop(filtered_samples);
+    drop(samples);
     // An imported file has no destination app, so it takes the global settings
     // (no per-app profile, no project context). Which stages then run is the
     // pipeline's `TranscriptSource::File` rule: cleanup, preferred spellings
@@ -10771,6 +10785,26 @@ pub async fn transcribe_file(
 pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn file_vad_shares_pcm_and_leaves_the_original_available_on_failure() {
+        tauri::async_runtime::block_on(async {
+            let samples = Arc::new(vec![0.25, -0.5]);
+            let original_address = samples.as_ptr() as usize;
+            let filtered = run_file_vad(&samples, move |pcm| {
+                assert_eq!(pcm.as_ptr() as usize, original_address);
+                Ok(vad::VadResult::Speech(pcm[1..].to_vec()))
+            })
+            .await
+            .unwrap();
+            assert!(matches!(filtered, vad::VadResult::Speech(pcm) if pcm == [-0.5]));
+
+            let error = run_file_vad(&samples, |_| panic!("synthetic VAD failure")).await;
+            assert!(matches!(error, Err(message) if message == "worker panicked"));
+            assert_eq!(Arc::strong_count(&samples), 1);
+            assert_eq!(samples.as_slice(), [0.25, -0.5]);
+        });
+    }
 
     #[test]
     fn fn_key_down_takes_over_an_open_mic_test_instead_of_skipping() {

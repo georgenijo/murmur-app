@@ -1,7 +1,24 @@
+// The Linux test build checks the shared library and its native call sites,
+// while platform-gated macOS entry points leave some of those items unused.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 #[cfg(feature = "internal-benchmark")]
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+#[cfg(all(test, target_os = "macos"))]
+mod alloc_watch;
+
+/// `main` hands the process to the file importer's decode worker when it was
+/// started as one (`audio_decode/worker.rs`).
+#[cfg(target_os = "macos")]
+pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_audio_decode_worker_if_requested() -> Option<i32> {
+    None
+}
+
 mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;
@@ -189,7 +206,6 @@ use state::AppState;
 use std::sync::{Mutex, MutexGuard};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
 
@@ -288,6 +304,10 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if cfg!(target_os = "linux") {
+        panic!("Murmur app runs on macOS only");
+    }
+
     telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()

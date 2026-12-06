@@ -269,6 +269,7 @@ fn drained_clip_len(audio_len: usize, stop: usize) -> usize {
         .min(audio_len)
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PHRASES: [&str; 6] = [
     "Please send me the latest report.",
     "We should ship this on Thursday.",
@@ -277,15 +278,21 @@ const PHRASES: [&str; 6] = [
     "Can you check the logs first?",
     "That sounds great, thanks.",
 ];
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const VOICES: [&str; 3] = ["Samantha", "Daniel", "Karen"];
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const RELEASE_OFFSETS_MS: [i64; 11] = [-300, -250, -200, -150, -100, -50, 0, 50, 100, 150, 200];
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const TAILS_MS: [u64; 8] = [0, 25, 50, 75, 100, 125, 150, 200];
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const LEAD_MS: usize = 400;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn samples_for_ms(ms: i64) -> i64 {
     ms * i64::from(RATE) / 1_000
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 /// End of the last 10 ms window louder than -45 dBFS (Hex's boundary).
 fn speech_end(samples: &[f32]) -> usize {
     let window = RATE as usize / 100;
@@ -301,6 +308,7 @@ fn speech_end(samples: &[f32]) -> usize {
         .unwrap_or(samples.len())
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn synthesize(dir: &std::path::Path, voice: &str, phrase: &str, index: usize) -> Vec<f32> {
     let path = dir.join(format!("phrase-{index}.wav"));
     let status = std::process::Command::new("say")
@@ -318,6 +326,7 @@ fn synthesize(dir: &std::path::Path, voice: &str, phrase: &str, index: usize) ->
     audio
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn normalized_words(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|word| {
@@ -330,6 +339,7 @@ fn normalized_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn transcribe(
     backend: &mut dyn crate::transcriber::TranscriptionBackend,
     vad_path: Option<&str>,
@@ -353,6 +363,7 @@ fn transcribe(
         .unwrap_or_default()
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 /// Opt-in: `MURMUR_TAIL_DISPATCH_MS` is the measured release-to-helper-stop
 /// latency (default 0, the conservative case) and `MURMUR_TAIL_MODELS`
 /// selects installed models (default: the Core ML Parakeet model).
@@ -455,6 +466,7 @@ fn release_tail_sweep() {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 /// Offline start-boundary experiment. Cold initialization is MODELLED at the
 /// issue's observed 204ms median; this is not a live microphone timing result.
 /// `say -o` renders only synthetic fixtures, never routes audio to BlackHole.

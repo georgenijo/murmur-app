@@ -1946,15 +1946,22 @@ pub(super) mod under_d {
 
     /// What each refusal allocates while D is held in the default build (counted on a
     /// feature build with the shadow disarmed, where every shadow read is gated off).
-    /// An intended change to a refusal's own D section re-pins its line.
+    /// Counts that differ by test host are pinned on each target. An intended change
+    /// to a refusal's own D section re-pins its line.
     const DEFAULT_BUILD_ALLOCATIONS_UNDER_D: [(&str, u64); 10] = [
         ("start refused before D (Smart Auto with a fixed device)", 0),
         ("start refused under D (a meeting is active)", 6),
+        #[cfg(target_os = "macos")]
         ("start refused under D (already recording)", 21),
+        #[cfg(target_os = "linux")]
+        ("start refused under D (already recording)", 20),
         ("stop refused (stale, R201.1)", 0),
         ("stop refused (processing, R201.2)", 5),
         ("stop refused (idle, R201.3)", 5),
+        #[cfg(target_os = "macos")]
         ("stop refused (recovering, nothing preserved, R201.6)", 11),
+        #[cfg(target_os = "linux")]
+        ("stop refused (recovering, nothing preserved, R201.6)", 8),
         ("cancel refused (stale, R205.1)", 0),
         ("cancel no-op (idle, R205.2)", 0),
         ("cancel no-op (recovering, R205.3)", 0),
@@ -2110,11 +2117,23 @@ pub(super) mod under_d {
     /// pays must not hide behind a later one (D-S2c-9 f).
     const DEFAULT_BUILD_BRIDGE_ALLOCATIONS_UNDER_D: [(&str, u64, u64); 6] = [
         ("bridge Ready while starting (R207)", 2, 2),
+        #[cfg(target_os = "macos")]
         ("bridge StillConnecting while starting (R208)", 20, 19),
+        #[cfg(target_os = "linux")]
+        ("bridge StillConnecting while starting (R208)", 16, 15),
         ("bridge Recovering while recording (R209)", 9, 9),
+        #[cfg(target_os = "macos")]
         ("bridge CleanupFinished while recovering (R210)", 30, 30),
+        #[cfg(target_os = "linux")]
+        ("bridge CleanupFinished while recovering (R210)", 26, 26),
+        #[cfg(target_os = "macos")]
         ("bridge Idle while recording (R211)", 26, 26),
+        #[cfg(target_os = "linux")]
+        ("bridge Idle while recording (R211)", 21, 21),
+        #[cfg(target_os = "macos")]
         ("bridge Idle while idle (short idle, R215.3/R216)", 6, 5),
+        #[cfg(target_os = "linux")]
+        ("bridge Idle while idle (short idle, R215.3/R216)", 4, 3),
     ];
 
     /// The blocking threads the pool is warmed to hold idle before a measured delivery.

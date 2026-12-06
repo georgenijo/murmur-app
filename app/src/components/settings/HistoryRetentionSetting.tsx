@@ -25,11 +25,12 @@ function transcriptsLabel(count: number): string {
  * explicit confirmation that names how many; a choice that deletes nothing
  * right now (including "Never") applies immediately.
  */
-export function HistoryRetentionSetting({ value, onChange, countExpired }: {
+export function HistoryRetentionSetting({ value, onChange, countExpired, retainHistory = true }: {
   value: HistoryRetentionDays;
   onChange: (days: HistoryRetentionDays) => void;
   /** Entries the given window would delete now. Absent means none can be counted. */
   countExpired?: (days: HistoryRetentionDays) => number;
+  retainHistory?: boolean;
 }) {
   const [pending, setPending] = useState<{ days: HistoryRetentionDays; count: number } | null>(null);
 
@@ -52,8 +53,8 @@ export function HistoryRetentionSetting({ value, onChange, countExpired }: {
   };
 
   const description = value === 0
-    ? 'Keep transcripts until you delete them. Trash keeps deleted transcripts for 30 days.'
-    : `Transcripts older than ${ageLabel(value)} move to Trash for 30 days. Pinned transcripts are always kept.`;
+    ? `Don’t remove transcripts by age.${retainHistory ? ' Trash keeps removed transcripts for 30 days.' : ''}`
+    : `Transcripts older than ${ageLabel(value)} ${retainHistory ? 'move to Trash for 30 days' : 'are permanently deleted'}. Pinned transcripts are kept.`;
 
   return (
     <SettingsRow
@@ -66,11 +67,13 @@ export function HistoryRetentionSetting({ value, onChange, countExpired }: {
       {pending && (
         <div role="alert" data-testid="history-retention-confirm" className="mt-2 flex flex-wrap items-center gap-2 text-[length:var(--ui-font-caption)] text-on-surface">
           <span>
-            {`This moves ${transcriptsLabel(pending.count)} older than ${ageLabel(pending.days)} to Trash for 30 days. Pinned transcripts are kept.`}
+            {retainHistory
+              ? `This moves ${transcriptsLabel(pending.count)} older than ${ageLabel(pending.days)} to Trash for 30 days. Pinned transcripts are kept.`
+              : `This permanently deletes ${transcriptsLabel(pending.count)} older than ${ageLabel(pending.days)}. Pinned transcripts are kept.`}
           </span>
           <span className="flex gap-2">
             <Button type="button" size="xs" variant="primary" onClick={confirm}>
-              {`Move ${transcriptsLabel(pending.count)} to Trash`}
+              {retainHistory ? `Move ${transcriptsLabel(pending.count)} to Trash` : `Delete ${transcriptsLabel(pending.count)}`}
             </Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setPending(null)}>Cancel</Button>
           </span>

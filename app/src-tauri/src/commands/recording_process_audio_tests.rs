@@ -1371,7 +1371,10 @@ fn the_armed_shadow_adds_nothing_under_d_at_a_process_audio_refusal() {
         ("a meeting is active (before D)", 0),
         ("a file transcription (under D)", 1),
         ("a benchmark (under D)", 1),
+        #[cfg(target_os = "macos")]
         ("a live dictation (under D)", 2),
+        #[cfg(target_os = "linux")]
+        ("a live dictation (under D)", 1),
     ];
     let mut counted = 0;
     for (title, setup) in scenarios {

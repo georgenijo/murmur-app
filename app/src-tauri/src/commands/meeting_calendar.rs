@@ -1,6 +1,6 @@
-use crate::calendar::{
-    self, CalendarEventCandidate, CalendarOperation, CalendarPermissionStatus, CalendarWindow,
-};
+#[cfg(target_os = "macos")]
+use crate::calendar::CalendarOperation;
+use crate::calendar::{self, CalendarEventCandidate, CalendarPermissionStatus, CalendarWindow};
 use crate::meeting_review::MeetingWorkspace;
 use crate::meeting_store::{MeetingRepository, SaveMeetingMetadataRequest};
 use crate::State;
@@ -56,6 +56,7 @@ pub async fn request_calendar_permission(
     calendar::request_permission(&app).await
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn reset_calendar_permission(window: tauri::WebviewWindow) -> Result<(), String> {
     require_main_window(window.label())?;
@@ -90,6 +91,7 @@ pub async fn reset_calendar_permission(window: tauri::WebviewWindow) -> Result<(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn open_calendar_preferences(window: tauri::WebviewWindow) -> Result<(), String> {
     require_main_window(window.label())?;
@@ -103,6 +105,20 @@ pub fn open_calendar_preferences(window: tauri::WebviewWindow) -> Result<(), Str
     }
     super::permissions::open_system_preference_pane("Privacy_Calendars")
         .map_err(|_| "Open System Settings, then Privacy & Security, then Calendars.".into())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn reset_calendar_permission(window: tauri::WebviewWindow) -> Result<(), String> {
+    require_main_window(window.label())?;
+    Err(calendar::UNAVAILABLE.into())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub fn open_calendar_preferences(window: tauri::WebviewWindow) -> Result<(), String> {
+    require_main_window(window.label())?;
+    Err(calendar::UNAVAILABLE.into())
 }
 
 #[tauri::command]

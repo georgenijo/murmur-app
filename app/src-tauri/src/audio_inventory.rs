@@ -466,7 +466,7 @@ fn request_refresh(reason: &'static str) {
     spawn_pending_refresh(reason, false);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn topology_changed() {
     crate::audio_lifecycle::input_topology_changed();
     let Some((snapshot, changed)) = coordinator().invalidate() else {
