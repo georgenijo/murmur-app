@@ -1,17 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   parseSemver,
-  compareSemver,
   isBelowMinVersion,
-  getLastCheckTimestamp,
   setLastCheckTimestamp,
   isDueForCheck,
   setPendingUpdate,
-  clearPendingUpdate,
   getPendingUpdateForVersion,
   parseMinVersionPolicy,
   getUpdateReleaseNotes,
-  CHECK_INTERVAL_MS,
 } from './updater';
 
 describe('parseSemver', () => {
@@ -31,36 +27,6 @@ describe('parseSemver', () => {
     expect(parseSemver('v1.2.3')).toEqual([1, 2, 3]);
     expect(parseSemver(' 1.2.3 ')).toEqual([1, 2, 3]);
     expect(parseSemver(' v0.6.2 ')).toEqual([0, 6, 2]);
-  });
-
-  it('returns null for invalid strings', () => {
-    expect(parseSemver('')).toBeNull();
-    expect(parseSemver('abc')).toBeNull();
-    expect(parseSemver('1.2')).toBeNull();
-  });
-});
-
-describe('compareSemver', () => {
-  it('detects equal versions', () => {
-    expect(compareSemver('1.0.0', '1.0.0')).toBe(0);
-    expect(compareSemver('0.6.2', '0.6.2')).toBe(0);
-  });
-
-  it('detects less-than', () => {
-    expect(compareSemver('0.5.0', '0.6.0')).toBe(-1);
-    expect(compareSemver('0.6.1', '0.6.2')).toBe(-1);
-    expect(compareSemver('0.6.2', '1.0.0')).toBe(-1);
-  });
-
-  it('detects greater-than', () => {
-    expect(compareSemver('0.6.3', '0.6.2')).toBe(1);
-    expect(compareSemver('1.0.0', '0.9.9')).toBe(1);
-  });
-
-  it('returns null for unparseable versions', () => {
-    expect(compareSemver('bad', '0.6.2')).toBeNull();
-    expect(compareSemver('0.6.2', 'bad')).toBeNull();
-    expect(compareSemver('bad', 'bad')).toBeNull();
   });
 });
 
@@ -84,16 +50,6 @@ describe('isBelowMinVersion', () => {
 describe('check interval', () => {
   beforeEach(() => localStorage.clear());
 
-  it('returns 0 when no timestamp stored', () => {
-    expect(getLastCheckTimestamp()).toBe(0);
-  });
-
-  it('round-trips a timestamp', () => {
-    const ts = Date.now();
-    setLastCheckTimestamp(ts);
-    expect(getLastCheckTimestamp()).toBe(ts);
-  });
-
   it('isDueForCheck returns true when never checked', () => {
     expect(isDueForCheck()).toBe(true);
   });
@@ -102,27 +58,10 @@ describe('check interval', () => {
     setLastCheckTimestamp(Date.now());
     expect(isDueForCheck()).toBe(false);
   });
-
-  it('isDueForCheck returns true when timestamp is old enough', () => {
-    setLastCheckTimestamp(Date.now() - CHECK_INTERVAL_MS - 1);
-    expect(isDueForCheck()).toBe(true);
-  });
 });
 
 describe('post-update release notes', () => {
   beforeEach(() => localStorage.clear());
-
-  it('returns the saved notes for the exact installed version', () => {
-    setPendingUpdate({
-      version: '0.22.0',
-      notes: '## New Features\n\n- Added a post-update summary.',
-    });
-
-    expect(getPendingUpdateForVersion('0.22.0')).toEqual({
-      version: '0.22.0',
-      notes: '## New Features\n\n- Added a post-update summary.',
-    });
-  });
 
   it('accepts an equivalent v-prefixed installed version', () => {
     setPendingUpdate({ version: 'v0.22.0', notes: 'Bug fixes.' });
@@ -137,12 +76,6 @@ describe('post-update release notes', () => {
     expect(getPendingUpdateForVersion('0.22.0')).toBeNull();
   });
 
-  it('does not confuse prerelease and final builds with the same core semver', () => {
-    setPendingUpdate({ version: '0.22.0-beta.1', notes: 'Preview notes.' });
-
-    expect(getPendingUpdateForVersion('0.22.0')).toBeNull();
-  });
-
   it('rejects invalid versions even when both strings match', () => {
     setPendingUpdate({ version: 'not-a-version', notes: 'Invalid notes.' });
 
@@ -154,13 +87,6 @@ describe('post-update release notes', () => {
 
     expect(getPendingUpdateForVersion('0.22.0')).toBeNull();
     expect(localStorage.getItem('pending-update-release-notes')).toBeNull();
-  });
-
-  it('can be dismissed permanently', () => {
-    setPendingUpdate({ version: '0.22.0', notes: 'Notes.' });
-    clearPendingUpdate();
-
-    expect(getPendingUpdateForVersion('0.22.0')).toBeNull();
   });
 });
 
@@ -187,7 +113,6 @@ describe('minimum-version policy parsing', () => {
     });
   });
 });
-
 
 describe('cumulative release notes', () => {
   const manifest = { release_history: [

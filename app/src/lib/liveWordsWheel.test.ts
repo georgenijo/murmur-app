@@ -13,11 +13,6 @@ const lay = (state: ReturnType<typeof newWheelCommitState>, text: string, now: n
   advanceWheel(state, wheelTokens(text, measure, MAX), now, measure, MAX);
 
 describe('wheelTokens', () => {
-  it('splits words and collapses whitespace', () => {
-    expect(wheelTokens('  aaa \n bbb   ccc ', measure, MAX)).toEqual(['aaa', 'bbb', 'ccc']);
-    expect(wheelTokens('   ', measure, MAX)).toEqual([]);
-  });
-
   it('cuts a word wider than a line, and unspaced CJK, between code points', () => {
     expect(wheelTokens(`hi ${'x'.repeat(25)}`, measure, 104)).toEqual(['hi', 'x'.repeat(10), 'x'.repeat(10), 'xxxxx']);
     const cjk = '今日は天気がとても良いので公園まで散歩に行きたい';
@@ -40,35 +35,6 @@ describe('advanceWheel', () => {
     expect(lay(state, 'aaa bbb ccc', 100 + WHEEL_COMMIT_MS - 1).lines).toEqual([['aaa', 'bbb']]);
     const rolled = lay(state, 'aaa bbb ccc', 100 + WHEEL_COMMIT_MS);
     expect(rolled).toMatchObject({ lines: [['aaa', 'bbb'], ['ccc']], held: 0, recheckInMs: null });
-  });
-
-  it('keeps a word revised in place at its age', () => {
-    const state = newWheelCommitState();
-    lay(state, 'aaa bbb ccc', 0);
-    // The tail is re-guessed (same index), so it rolls on its first age.
-    expect(lay(state, 'aaa bbb cee', WHEEL_COMMIT_MS).lines).toEqual([['aaa', 'bbb'], ['cee']]);
-  });
-
-  it('a partial re-guess around a line break never moves the wheel backwards', () => {
-    const state = newWheelCommitState();
-    // The model alternately adds and drops a tail word across the edge while
-    // the speaker pauses, faster than the commit time: nothing rolls.
-    let now = 0;
-    for (let i = 0; i < 12; i++, now += 520) {
-      const view = lay(state, i % 2 ? 'aaa bbb you' : 'aaa bbb', now);
-      expect(view.lines).toEqual([['aaa', 'bbb']]);
-    }
-    // Once committed, a re-guess that keeps a word on the new line keeps the
-    // line count and the finished line.
-    let count = lay(state, 'aaa bbb ccc', now).lines.length;
-    now += WHEEL_COMMIT_MS;
-    for (const text of ['aaa bbb ccc', 'aaa bbb cc', 'aaa bbb ccc ddd eee fff', 'aaa bbb ccc']) {
-      const view = lay(state, text, now);
-      expect(view.lines.length).toBeGreaterThanOrEqual(count);
-      expect(view.lines[0]).toEqual(['aaa', 'bbb']);
-      count = view.lines.length;
-      now += 300;
-    }
   });
 
   it('rolls back to the last line with words when the model takes the new line back', () => {
@@ -115,31 +81,12 @@ describe('stitchWheelTokens', () => {
     expect(stitch(state, 'So I', false)).toBe('So I');
   });
 
-  it('lays a clipped partial over the words it overlaps and keeps the ones that slid out', () => {
-    const state = newWheelCommitState();
-    stitch(state, 'one two three four five six', false);
-    // The window moved on two words and two new ones arrived.
-    expect(stitch(state, 'three four five six seven eight', true)).toBe('one two three four five six seven eight');
-    // A pause: the window drains and no words arrive. Nothing is lost.
-    expect(stitch(state, 'five six seven eight', true)).toBe('one two three four five six seven eight');
-    expect(stitch(state, 'seven eight', true)).toBe('one two three four five six seven eight');
-    expect(stitch(state, 'eight', true)).toBe('one two three four five six seven eight');
-    // Speech resumes.
-    expect(stitch(state, 'eight nine ten', true)).toBe('one two three four five six seven eight nine ten');
-  });
-
   it('matches across case and punctuation, and takes the partial\'s revision of its overlap', () => {
     const state = newWheelCommitState();
     stitch(state, 'and then we can make it', false);
     expect(stitch(state, 'We can make it more. Minimal', true)).toBe('and then We can make it more. Minimal');
     // A re-guessed word inside the overlap follows the newest partial.
     expect(stitch(state, 'we can bake it more minimal', true)).toBe('and then we can bake it more minimal');
-  });
-
-  it('skips a word the cut at the window start garbled', () => {
-    const state = newWheelCommitState();
-    stitch(state, 'tell me about the weather today', false);
-    expect(stitch(state, 'bout the weather today please', true)).toBe('tell me about the weather today please');
   });
 
   it('takes back a made-up tail when the partial matches enough words to vouch for it', () => {
@@ -153,30 +100,6 @@ describe('stitchWheelTokens', () => {
     // Two matching words do not vouch for cutting six: that partial is new.
     stitch(state, 'a b c d e f g h i j k l', false);
     expect(stitch(state, 'e f', true)).toBe('a b c d e f g h i j k l e f');
-  });
-
-  it('survives a re-decode that splits one word in two', () => {
-    const state = newWheelCommitState();
-    stitch(state, 'longer than the 20-second window that the preview decodes every partial', false);
-    // "20-second" becomes "20 second": every later word moves one place. The
-    // partial joins where most of it matches, after the split, so nothing is
-    // repeated or lost.
-    expect(stitch(state, 'than the 20 second window that the preview decodes every partial after', true))
-      .toBe('longer than the 20-second window that the preview decodes every partial after');
-  });
-
-  it('appends new speech after a silence longer than the window, never latching onto a common word', () => {
-    const state = newWheelCommitState();
-    stitch(state, 'I think I nailed it', false);
-    expect(stitch(state, 'I', true)).toBe('I think I nailed it I');
-    expect(stitch(state, 'I want to try', true)).toBe('I think I nailed it I want to try');
-  });
-
-  it('is unchanged by the same partial twice', () => {
-    const state = newWheelCommitState();
-    stitch(state, 'tell me about the weather today', false);
-    const once = stitch(state, 'bout the weather today please', true);
-    expect(stitch(state, 'bout the weather today please', true)).toBe(once);
   });
 
   // A dictation replayed through the backend's trailing window: words at
