@@ -842,6 +842,78 @@ describe('SettingsPanel information architecture', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
   });
 
+  describe('meeting session limit', () => {
+    async function openSessionLimit() {
+      const meetings = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
+        .find((button) => button.textContent === 'Meetings')!;
+      await act(async () => meetings.click());
+      const advanced = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-advanced-toggle'))
+        .find((button) => button.textContent?.includes('Echo and retention'))!;
+      if (advanced.getAttribute('aria-expanded') !== 'true') await act(async () => advanced.click());
+      const input = container.querySelector<HTMLInputElement>('input[aria-label="Session limit"]')!;
+      await act(async () => input.focus());
+      return input;
+    }
+
+    async function type(input: HTMLInputElement, value: string) {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+
+    it('lets the field be cleared and retyped, committing once on Enter', async () => {
+      const input = await openSessionLimit();
+      expect(input.value).toBe('100');
+      await type(input, '10');
+      await type(input, '1');
+      await type(input, '');
+      expect(input.value).toBe('');
+      await type(input, '5');
+      await type(input, '50');
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(onUpdateSettings).toHaveBeenCalledTimes(1);
+      expect(onUpdateSettings).toHaveBeenCalledWith({ meetingMaxSessions: 50 });
+      expect(input.value).toBe('50');
+    });
+
+    it('reverts an empty or invalid draft on blur without saving', async () => {
+      const input = await openSessionLimit();
+      await type(input, '');
+      await act(async () => input.blur());
+      expect(input.value).toBe('100');
+      await act(async () => input.focus());
+      await type(input, 'abc');
+      await act(async () => input.blur());
+      expect(input.value).toBe('100');
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+    });
+
+    it('clamps out-of-range values only when committed', async () => {
+      const input = await openSessionLimit();
+      await type(input, '20000');
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+      await act(async () => input.blur());
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({ meetingMaxSessions: 10000 });
+      expect(input.value).toBe('10000');
+    });
+
+    it('never commits a limit below the minimum, which would prune saved meetings', async () => {
+      const input = await openSessionLimit();
+      for (const below of ['0', '-5', '0.5']) {
+        await type(input, below);
+        await act(async () => input.blur());
+        expect(input.value).toBe('100');
+        await act(async () => input.focus());
+      }
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+    });
+  });
+
   it('keeps Meetings copy compact and reveals Calendar details only when requested', async () => {
     const meetings = Array.from(container.querySelectorAll('nav button')).find(
       (button) => button.textContent === 'Meetings',

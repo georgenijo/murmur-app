@@ -21,7 +21,7 @@ for (const appearance of ['light', 'dark'] as const) {
       expect(rightEdges).toHaveLength(5);
       await expect(page.locator('[data-shortcut-id="paste-last"] .settings-shortcut-state')).toHaveText('Off');
       expect(Math.max(...rightEdges) - Math.min(...rightEdges)).toBeLessThan(1);
-      await expect(page.locator('.settings-shortcut-hold')).toHaveText('Hold');
+      await expect(page.locator('.settings-shortcut-gesture')).toHaveText('Hold');
       await page.getByRole('button', { name: 'Configure in Recording' }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Recording');
       await expect(page.locator('[data-setting-target="trigger-key"]')).toBeVisible();
