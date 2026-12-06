@@ -269,3 +269,4 @@ class CaptureAgentMatrixTests(unittest.TestCase):
         mutated["observations"]["previous_capture_agent_sha256"] = "9" * 64
         with self.assertRaises(MatrixError):
             validate_matrix(mutated)
+# train demo 6
