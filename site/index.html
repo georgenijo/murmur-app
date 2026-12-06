@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f11">
+<title>Murmur · Dictation for macOS</title>
+<meta name="description" content="Murmur is dictation for macOS. Hold a key, talk, let go. Speech recognition runs on your Mac, so there is no account and no API key.">
+<link rel="icon" type="image/png" href="assets/icon.png">
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top" data-top>
+  <div class="wrap top-row">
+    <a class="brand" href="#top" aria-label="Murmur, back to top">
+      <img src="assets/icon.png" width="28" height="28" alt="">
+      <span>Murmur</span>
+    </a>
+    <nav aria-label="Sections" class="top-nav">
+      <a href="#words">Your words</a>
+      <a href="#features">Features</a>
+      <a href="#meetings">Meetings</a>
+      <a href="#how">How it works</a>
+      <a href="#privacy">Privacy</a>
+    </nav>
+    <a class="btn btn-primary btn-sm" href="https://github.com/georgenijo/murmur-app/releases/latest">Download</a>
+  </div>
+</header>
+
+<main id="main">
+  <!-- Hero -->
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Dictation for macOS</p>
+        <h1 id="hero-title">Hold a key.<br>Talk. Let go.</h1>
+        <p class="lede">Murmur turns your voice into text in whatever app you are using. Speech recognition runs on your Mac, so there is no account and no API key.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/georgenijo/murmur-app/releases/latest">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+            Download for Mac
+          </a>
+          <a class="btn btn-outline" href="https://github.com/georgenijo/murmur-app">View source</a>
+        </div>
+        <p class="meta">Apple Silicon · macOS 14 or later · Free and MIT licensed</p>
+      </div>
+
+      <figure class="stage" aria-labelledby="stage-caption">
+        <div class="desk" data-stage data-phase="pasted">
+          <div class="win">
+            <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>Notes</span></div>
+            <div class="win-body">
+              <p class="win-who">Release plan</p>
+              <p class="win-text"><span class="typed">Ship the beta on Friday at 4:30 PM, after the port 8080 smoke test passes.</span><span class="caret" aria-hidden="true"></span></p>
+            </div>
+          </div>
+          <div class="pill" aria-hidden="true">
+            <span class="pill-dot"></span><span class="pill-spin"></span><span class="pill-check">✓</span>
+            <span class="pill-label" data-pill-label>Pasted</span>
+            <span class="wave"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></span>
+          </div>
+          <kbd class="hold-key" aria-hidden="true">⌥ Left Option</kbd>
+        </div>
+        <figcaption id="stage-caption" class="stage-cap">
+          <span>Hold the key and talk. A small pill shows Murmur is listening. Let go, and the sentence lands in the app you were using.</span>
+          <button type="button" class="link-btn" data-stage-toggle hidden>Pause</button>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- What it does to your words -->
+  <section class="section" id="words" aria-labelledby="words-title">
+    <div class="wrap split">
+      <div class="split-copy reveal">
+        <p class="eyebrow">What it does to your words</p>
+        <h2 id="words-title">Say it the way you talk. Get it the way you would type it.</h2>
+        <p>After the speech model, the text goes through a fixed set of rules. There is no language model in this step, so the same words give the same result every time.</p>
+        <p class="soft">Command formatting only applies where you would type a command, such as a terminal. Filler words like “um” are dropped, and “new paragraph” or “scratch that” do what you would expect.</p>
+      </div>
+      <div class="card says reveal" role="table" aria-label="Examples of spoken input and the text Murmur produces">
+        <div class="says-head" role="row"><span role="columnheader">You say</span><span role="columnheader">You get</span></div>
+        <div class="says-row" role="row"><span role="cell">port eight zero eight zero</span><code role="cell">port 8080</code></div>
+        <div class="says-row" role="row"><span role="cell">four thirty PM</span><code role="cell">4:30 PM</code></div>
+        <div class="says-row" role="row"><span role="cell">September seventeenth twenty twenty six</span><code role="cell">September 17, 2026</code></div>
+        <div class="says-row" role="row"><span role="cell">version two point seventeen point two</span><code role="cell">version 2.17.2</code></div>
+        <div class="says-row" role="row"><span role="cell">cargo test dash dash dash test threads equals one</span><code role="cell">cargo test -- --test-threads=1</code></div>
+        <div class="says-row" role="row"><span role="cell">npx create vite at latest my app dash dash template react typescript</span><code role="cell">npx create-vite@latest my-app --template react-ts</code></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main window -->
+  <section class="section" aria-labelledby="window-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">The main window</p>
+        <h2 id="window-title">Everything you said, searchable.</h2>
+        <p>The main window keeps a searchable history of your last 200 dictations. Drop a WAV, MP3, M4A, MP4, or MOV file on it to transcribe a recording.</p>
+      </div>
+      <figure class="shot reveal">
+        <img src="assets/app-home.png" width="2360" height="1480" loading="lazy" decoding="async"
+             alt="Murmur's Home window in dark appearance. A sidebar lists Home, Notetaker and Insights. A talk card reads Click to start dictating, or hold Left Shift in any app, with this month's word count. Below, dictations are grouped by day with their times, including two imported audio files.">
+        <figcaption>Murmur's Home window, rendered from the app's test fixtures with sample dictations.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="section" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">Features</p>
+        <h2 id="features-title">Built to stay out of your way.</h2>
+      </div>
+      <ul class="grid" role="list">
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/></svg></span>
+          <h3>Your key, your way</h3>
+          <p>Left Shift, Left Option, Right Control, Fn, or any of F1–F20. Hold it while you talk, or double-tap to start and tap once to stop. You can have both.</p>
+        </li>
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg></span>
+          <h3>Clipboard first</h3>
+          <p>The text always lands on your clipboard. Auto-paste into the app you were using is optional, and a failed paste offers to try again.</p>
+        </li>
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="15" width="12" height="5" rx="2.5"/><path d="M3 4h18v8H3z"/></svg></span>
+          <h3>Never takes focus</h3>
+          <p>While you talk, a small overlay shows Murmur is listening, either in the notch or as a pill above the Dock. It never takes focus from what you were doing.</p>
+        </li>
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM8 7h6M8 11h4"/></svg></span>
+          <h3>Teach it your words</h3>
+          <p>Vocabulary scanned from a project folder, aliases (“Tori” means “Tauri”), snippets, per-app writing styles, and corrections: fix a transcript and Murmur offers to remember the fix. All stored locally.</p>
+        </li>
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M10 12v5M13 14v3M7 15v2M16 13v4"/></svg></span>
+          <h3>Transcribe recordings</h3>
+          <p>Drop an audio or video file on the window, or pick one from the command palette. It runs through the same local pipeline as a dictation.</p>
+        </li>
+        <li class="card feature reveal">
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+          <h3>Stops when you do</h3>
+          <p>If you like, a recording started with a double-tap ends on its own after a few seconds of silence. Holding the key always leaves the stop to you.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- Meetings -->
+  <section class="section" id="meetings" aria-labelledby="meetings-title">
+    <div class="wrap split split-media">
+      <div class="split-copy reveal">
+        <p class="eyebrow">Notetaker</p>
+        <h2 id="meetings-title">Meetings, transcribed while they happen.</h2>
+        <p>The Notetaker records a call on two channels: your microphone as <strong class="me">Me</strong> and the Mac's audio as <strong class="them">Them</strong>. It transcribes while the meeting is running, on your Mac.</p>
+        <ul class="ticks" role="list">
+          <li>Searchable sessions and transcripts</li>
+          <li>Export as text, or as SRT and WebVTT captions</li>
+          <li>Needs macOS 14.2 or later and System Audio permission</li>
+        </ul>
+      </div>
+      <figure class="shot shot-tilt reveal">
+        <img src="assets/app-notetaker.png" width="2360" height="1480" loading="lazy" decoding="async"
+             alt="Murmur's Notetaker during a meeting. A status row shows Recording 4:33 with Microphone and System audio active. The transcript lists timestamped lines labelled Me and Them, ending with Listening.">
+        <figcaption>Notetaker mid-meeting, from the app's test fixtures.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- Insights -->
+  <section class="section" aria-labelledby="insights-title">
+    <div class="wrap split split-media split-flip">
+      <div class="split-copy reveal">
+        <p class="eyebrow">Insights</p>
+        <h2 id="insights-title">See how much typing you skipped.</h2>
+        <p>Words, speaking speed, and an estimate of the typing time you saved, computed on this Mac from local statistics. A daily word goal and personal bests are there if you want them, and off if you don't.</p>
+      </div>
+      <figure class="shot reveal">
+        <img src="assets/app-insights.png" width="2360" height="1480" loading="lazy" decoding="async"
+             alt="Murmur's Insights page: total words, average speed in words per minute, dictations, and estimated typing time saved, above a daily activity bar chart and an eight-week activity calendar.">
+        <figcaption>Insights, from the app's test fixtures.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section class="section" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">Every step runs on your Mac.</h2>
+        <p>The model starts loading when you press the key, so it is usually ready by the time you finish talking.</p>
+      </div>
+      <ol class="pipe reveal" role="list">
+        <li><span class="n">1</span><strong>Hotkey</strong><span>You press your trigger key.</span></li>
+        <li><span class="n">2</span><strong>Capture helper</strong><span>A small signed helper owns the microphone. If Core Audio hangs, Murmur can kill the helper and carry on.</span></li>
+        <li><span class="n">3</span><strong>Silero VAD</strong><span>Silence is trimmed before the model sees it.</span></li>
+        <li><span class="n">4</span><strong>Speech model</strong><span>Parakeet or Whisper turns speech into text.</span></li>
+        <li><span class="n">5</span><strong>Text rules</strong><span>Numbers, punctuation, commands, and your vocabulary.</span></li>
+        <li><span class="n">6</span><strong>Clipboard</strong><span>Then, if you want, a paste into the focused app.</span></li>
+      </ol>
+
+      <div class="models reveal">
+        <h3 id="models-title">Pick a model</h3>
+        <p class="soft">Models download on demand and can be switched in Settings. The Performance Lab benchmarks the ones you have installed.</p>
+        <div class="table-scroll" role="region" aria-labelledby="models-title" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Model</th><th scope="col">Runs on</th><th scope="col" class="num">Size</th><th scope="col">Language</th></tr></thead>
+            <tbody>
+              <tr><td>Parakeet TDT 0.6B v3 <span class="tag">Default</span></td><td>Apple Neural Engine</td><td class="num">~470 MB</td><td>Multilingual</td></tr>
+              <tr><td>Parakeet TDT 0.6B v2</td><td>CPU</td><td class="num">~1.2 GB</td><td>English</td></tr>
+              <tr><td>Whisper Tiny</td><td>Metal GPU</td><td class="num">~75 MB</td><td>English</td></tr>
+              <tr><td>Whisper Base</td><td>Metal GPU</td><td class="num">~150 MB</td><td>English</td></tr>
+              <tr><td>Whisper Small</td><td>Metal GPU</td><td class="num">~500 MB</td><td>English</td></tr>
+              <tr><td>Whisper Medium</td><td>Metal GPU</td><td class="num">~1.5 GB</td><td>English</td></tr>
+              <tr><td>Whisper Large v3 Turbo</td><td>Metal GPU</td><td class="num">~1.6 GB</td><td>Multilingual</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Privacy -->
+  <section class="section" id="privacy" aria-labelledby="privacy-title">
+    <div class="wrap split">
+      <div class="split-copy reveal">
+        <p class="eyebrow">Privacy</p>
+        <h2 id="privacy-title">Your audio and your text never leave your Mac.</h2>
+        <p>Transcription, cleanup, history, vocabulary, and meeting transcripts are all local. Recordings are kept on disk only if you ask for that.</p>
+      </div>
+      <div class="card net reveal">
+        <h3>Murmur uses the network for three things</h3>
+        <ul role="list">
+          <li><strong>Downloading models</strong>, from pinned sources.</li>
+          <li><strong>Signed app updates</strong>, checked and downloaded automatically.</li>
+          <li><strong>Diagnostics.</strong> Release builds upload events for support: timings, states, error codes, a random install ID, the computer name, the macOS version, and basic hardware facts. Never audio, transcripts, clipboard contents, or project paths. Launch with <code>MURMUR_LOG_SHIPPER=off</code> to turn it off.</li>
+        </ul>
+        <a class="text-link" href="https://github.com/georgenijo/murmur-app/blob/main/docs/features/log-shipping.md">Read the exact contract</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="section cta" id="download" aria-labelledby="cta-title">
+    <div class="wrap">
+      <div class="card cta-card reveal">
+        <img src="assets/icon.png" width="64" height="64" alt="" class="cta-icon">
+        <h2 id="cta-title">Try Murmur.</h2>
+        <p>Download the .dmg, drag Murmur into Applications, and open it from there. The setup assistant asks for Microphone and Accessibility access, downloads a speech model of about 470 MB, and lets you pick a trigger key. It updates itself.</p>
+        <div class="cta-row cta-center">
+          <a class="btn btn-primary" href="https://github.com/georgenijo/murmur-app/releases/latest">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+            Download for Mac
+          </a>
+          <a class="btn btn-outline" href="https://github.com/georgenijo/murmur-app#build-from-source">Build from source</a>
+        </div>
+        <p class="meta">Needs an Apple Silicon Mac on macOS 14 or later.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <span class="brand brand-sm"><img src="assets/icon.png" width="20" height="20" alt=""><span>Murmur</span></span>
+    <nav aria-label="Project links" class="foot-nav">
+      <a href="https://github.com/georgenijo/murmur-app">GitHub</a>
+      <a href="https://github.com/georgenijo/murmur-app/blob/main/docs/FEATURES.md">Features</a>
+      <a href="https://github.com/georgenijo/murmur-app/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/georgenijo/murmur-app/blob/main/LICENSE">MIT License</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
