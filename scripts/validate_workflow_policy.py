@@ -78,7 +78,7 @@ CI_CHANGES_OUTPUTS = {
     'github': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}",
     'linux': "${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}",
     'native': '${{ steps.native.outputs.native }}',
-    'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","dictation-shadow"]\' }}',
+    'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","dictation-shadow","lint"]\' }}',
 }
 CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
         env:
@@ -130,7 +130,7 @@ CI_REQUIRED_RESULTS = """          if [ "${{ needs.changes.result }}" != "succes
             echo "$job did not succeed: $result"
             exit 1
           }"""
-CI_RUST_SUITES = ("default", "internal-benchmark", "dictation-shadow")
+CI_RUST_SUITES = ("default", "internal-benchmark", "dictation-shadow", "lint")
 
 
 def suite_condition(suite: str) -> str:
@@ -409,22 +409,28 @@ def validate_linux_ci(job: str) -> None:
         "env": 'MURMUR_GOLDEN_REPEAT: "100"',
         "run": f"{metadata} -E 'kind(lib) & test(/golden_tests::golden_/)'",
     })
-    for step, suite, command in (
-        ("Check Rust formatting", "default", "cargo fmt --all -- --check"),
-        ("Lint Rust", "dictation-shadow", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
-        ("Lint Rust with the dictation shadow", "dictation-shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
-        (
-            "Build and run deterministic dictation evaluation",
-            "internal-benchmark",
-            "cargo build --locked --example murmur-eval"
-            " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
-        ),
-    ):
-        validate_exact_step(job, step, {"if": suite_condition(suite), "run": command})
+    validate_exact_step(job, "Build and run deterministic dictation evaluation", {
+        "if": suite_condition("internal-benchmark"),
+        "run": "cargo build --locked --example murmur-eval"
+        " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
+    })
     needs_cache = "steps.rust-cache-lookup.outputs.cache-hit != 'true'"
+    lint = "matrix.suite == 'lint'"
+    validate_exact_step(job, "Check Rust formatting", {"if": lint, "run": "cargo fmt --all -- --check"})
+    lint_or_seed = (
+        f"{lint} || (github.ref == 'refs/heads/main' && matrix.suite == 'default' && "
+        f"{needs_cache} && steps.rust-cache.outputs.cache-hit != 'true')"
+    )
+    for step, command in (
+        ("Lint Rust", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
+        ("Lint Rust with the dictation shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
+    ):
+        validate_exact_step(job, step, {"if": lint_or_seed, "run": command})
+    test_setup = f"{needs_cache} && matrix.suite != 'lint'"
+    assert step_fields(named_step_block(job, "Install cargo-nextest", 6), 6)["if"] == test_setup
     build = step_fields(named_step_block(job, "Build test binaries", 6), 6)
     assert set(build) == {"if", "env", "run"}
-    assert build["if"] == needs_cache, "an exact cache miss on main must build even on a verified push"
+    assert build["if"] == test_setup, "a cache miss must build test binaries outside the lint job"
     assert build["env"] == "SUITE: ${{ matrix.suite }}"
     for command in (
         "default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;",
@@ -438,8 +444,9 @@ def validate_linux_ci(job: str) -> None:
     for step in (lookup, cache):
         assert step["uses"] == "swatinem/rust-cache@v2"
         assert "add-rust-environment-hash-key: false" in step["with"]
-        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v1-${{ steps.native-deps.outputs.cache }}" in step["with"]
+        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}" in step["with"]
     assert cache["if"] == needs_cache
+    assert cache["id"] == "rust-cache"
     assert "save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}" in cache["with"]
     assert lookup["id"] == "rust-cache-lookup"
     assert lookup["if"] == "needs.changes.outputs.cache_only == 'true'"
@@ -597,7 +604,7 @@ def validate_ci(ci: str) -> None:
         r"        suite: \$\{\{ fromJSON\(needs\.changes\.outputs\.rust_suites\) \}\}\n",
         rust_linux,
         re.MULTILINE,
-    ), "Linux must run one job per feature set from the rust_suites output"
+    ), "Linux must run the selected test and lint jobs from the rust_suites output"
     validate_linux_ci(rust_linux)
     validate_native_ci(rust_macos)
     assert not re.search(r"^  rust-lint:", ci, re.MULTILINE), "macOS lint belongs in the single native job"
