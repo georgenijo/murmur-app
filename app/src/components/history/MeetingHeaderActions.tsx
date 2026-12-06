@@ -15,6 +15,7 @@ interface MeetingHeaderActionsProps {
   onRename: () => void;
   onCalendar: () => void;
   onSpeakers: () => void;
+  onCopyTranscript: () => void;
   onCopy: (format: MeetingReviewExportFormat) => void;
   onExport: (format: MeetingReviewExportFormat) => void;
   onBundle: () => void;
@@ -60,7 +61,7 @@ export function MeetingHeaderActions(props: MeetingHeaderActionsProps) {
     <Menu.Item key={format.value} className="ui-menu-item" disabled={props.active && (format.value === 'srt' || format.value === 'vtt')} onClick={() => action(format.value)}>{format.label}</Menu.Item>
   ));
   return <div ref={actionsRef} className="meeting-header-actions">
-    <Button size="sm" className="meeting-header-action meeting-copy" aria-label="Copy transcript" onClick={() => props.onCopy('markdown')}>
+    <Button size="sm" className="meeting-header-action meeting-copy" aria-label="Copy transcript" onClick={props.onCopyTranscript}>
       <Copy aria-hidden="true" className="meeting-copy-icon h-3.5 w-3.5" /><span className="meeting-copy-label">Copy transcript</span>
     </Button>
     <Menu.Root>

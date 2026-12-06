@@ -5,6 +5,7 @@ import { smartAutoMicrophoneRequest, type Settings } from '../settings';
 import {
   IDLE_MEETING_STATUS,
   copyMeeting,
+  copyMeetingTranscript,
   deleteAllMeetings,
   deleteMeeting,
   getMeeting,
@@ -416,6 +417,17 @@ export function useMeetings(settings: Settings) {
     }
   }, []);
 
+  const copyTranscript = useCallback(async (text: string) => {
+    setError(null);
+    try {
+      await copyMeetingTranscript(text);
+      return true;
+    } catch (cause) {
+      setError(String(cause));
+      return false;
+    }
+  }, []);
+
   const exportReview = useCallback(async (
     id: string,
     startedAtMs: number,
@@ -551,6 +563,7 @@ export function useMeetings(settings: Settings) {
     requestPermission,
     openSystemAudioPreferences: openPreferences,
     copy,
+    copyTranscript,
     exportReview,
     previewBundle,
     exportBundle,

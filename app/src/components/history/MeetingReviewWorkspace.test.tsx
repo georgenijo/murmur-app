@@ -30,6 +30,7 @@ function controller(overrides: Partial<ReturnType<typeof useMeetings>> = {}): Re
     saveMetadata: vi.fn().mockResolvedValue(true),
     saveReview: vi.fn().mockResolvedValue(true),
     copy: vi.fn().mockResolvedValue(true),
+    copyTranscript: vi.fn().mockResolvedValue(true),
     exportReview: vi.fn().mockResolvedValue('/tmp/review.md'),
     previewBundle: vi.fn().mockResolvedValue({ audioSegments: 3, audioBytes: 3 * 1024 * 1024, unavailableSegments: 0, maxAudioBytes: 2 * 1024 * 1024 * 1024 }),
     exportBundle: vi.fn().mockResolvedValue({ path: '/tmp/meeting.zip', receipt: { bytes: 10, includedSegments: 3, omittedSegments: 0 } }),
@@ -122,7 +123,10 @@ describe('MeetingReviewWorkspace', () => {
     expect(onNotice).toHaveBeenCalledWith('Meeting captions exported as vtt.');
     expect(container.textContent).toContain('One caption per recorded speech segment');
     await click('Copy transcript');
-    expect(meetings.copy).toHaveBeenCalledWith('meeting', 'markdown');
+    expect(meetings.copy).not.toHaveBeenCalled();
+    expect(meetings.copyTranscript).toHaveBeenCalledWith(
+      '[0:01] George: Raw evidence\n[0:02] Casey: Remote evidence\n[0:03] Team: Uncertain evidence\n',
+    );
   });
 
   it('opens naming and speaker editing from the More menu', async () => {
@@ -150,7 +154,7 @@ describe('MeetingReviewWorkspace', () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy onNotice={() => {}} />));
     expect(container.querySelector('.meeting-more')).toBeNull();
     await click('Copy transcript');
-    expect(meetings.copy).toHaveBeenCalledWith('meeting', 'markdown');
+    expect(meetings.copyTranscript).toHaveBeenCalledTimes(1);
     await openExport();
     const captions = [...document.querySelectorAll('[role="menuitem"]')].filter((item) => ['SubRip (.srt)', 'WebVTT (.vtt)'].includes(item.textContent ?? ''));
     expect(captions).toHaveLength(2);

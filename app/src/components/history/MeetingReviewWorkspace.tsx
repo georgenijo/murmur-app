@@ -6,6 +6,7 @@ import { meetingCapturePresentation } from './meetingCapturePresentation';
 import { MeetingMetadataEditor } from './MeetingMetadataEditor';
 import {
   formatBundleSize,
+  formatMeetingTranscript,
   formatMeetingTimestamp,
   MEETING_EXPORT_FORMATS,
   meetingSegmentDisplayLabel,
@@ -162,6 +163,12 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
     }
   };
 
+  const copyTranscript = async () => {
+    const activation = activeWorkspace.current;
+    const text = formatMeetingTranscript(detail.session.title, segments, labels, remoteSpeakers);
+    if (await meetings.copyTranscript(text) && isCurrentWorkspace(activation)) onNotice('Meeting transcript copied.');
+  };
+
   const exportReview = async (selectedFormat: MeetingReviewExportFormat) => {
     setFormat(selectedFormat);
     const activation = activeWorkspace.current;
@@ -216,7 +223,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
           deleteArmedAt={deleteArmedAt}
           onRename={rename} onCalendar={calendar} onDelete={onDelete} onDisarmDelete={onDisarmDelete}
           onSpeakers={() => { if (speakersRef.current) { speakersRef.current.open = true; speakersRef.current.querySelector('input')?.focus(); } }}
-          onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
+          onCopyTranscript={() => void copyTranscript()} onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
         />}
       />
 
