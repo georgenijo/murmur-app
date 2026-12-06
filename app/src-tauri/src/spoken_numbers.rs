@@ -2237,3 +2237,4 @@ mod tests {
         assert!(technical(&long_run).len() < long_run.len());
     }
 }
+// ci soak
