@@ -968,9 +968,9 @@ export const SettingsPanel = memo(function SettingsPanel({
               targetId="recording-trigger"
               disabled={isRecording}
               onReset={settings.recordingMode !== DEFAULT_SETTINGS.recordingMode ? () => onUpdateSettings({ recordingMode: DEFAULT_SETTINGS.recordingMode }) : undefined}
-              control={<div className="settings-segmented">
+              control={<div className="settings-segmented" role="group" aria-label="Recording trigger">
                 {RECORDING_MODE_OPTIONS.map((option) => (
-                  <button key={option.value} type="button" disabled={isRecording} data-selected={settings.recordingMode === option.value} onClick={() => onUpdateSettings({ recordingMode: option.value as RecordingMode })} className="settings-segmented-btn">{option.label}</button>
+                  <button key={option.value} type="button" disabled={isRecording} aria-pressed={settings.recordingMode === option.value} data-selected={settings.recordingMode === option.value} onClick={() => onUpdateSettings({ recordingMode: option.value as RecordingMode })} className="settings-segmented-btn">{option.label}</button>
                 ))}
               </div>}
             >
@@ -1008,7 +1008,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               targetId="stop-on-silence"
               disabled={isRecording}
               onReset={settings.autoStopSilenceMs !== DEFAULT_SETTINGS.autoStopSilenceMs ? () => onUpdateSettings({ autoStopSilenceMs: DEFAULT_SETTINGS.autoStopSilenceMs }) : undefined}
-              control={<div className="settings-segmented">
+              control={<div className="settings-segmented" role="group" aria-label="Stop on silence">
                 {AUTO_STOP_SILENCE_OPTIONS.map((option) => (
                   <button
                     key={option.value}

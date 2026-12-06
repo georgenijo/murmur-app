@@ -7,7 +7,6 @@ import { useAutoUpdater } from './lib/hooks/useAutoUpdater';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { MainHeader } from './components/MainHeader';
-import { DevBadge } from './components/DevBadge';
 import { ModelDownloader } from './components/ModelDownloader';
 import { DictationDiagnosticsView } from './components/log-viewer/DictationDiagnosticsView';
 import { RunsView } from './components/log-viewer/RunsView';
@@ -767,18 +766,19 @@ function VisualFixture() {
     return () => cancelAnimationFrame(frame);
   }, [meetings.detail]);
 
-  if (requestedState === 'copy-diagnostics') return <div data-visual-ready="true" className="h-full overflow-auto bg-background text-on-surface">
+  if (requestedState === 'copy-diagnostics') return <main data-visual-ready="true" className="h-full overflow-auto bg-background text-on-surface">
+    <h1 className="sr-only">Diagnostics</h1>
     {query.get('panel') === 'runs' ? <RunsView runs={[]} loading={false} error={null} cleared={false} clearing={false} clearError={null} onRetry={() => {}}
         onClear={async () => { document.documentElement.setAttribute('data-copy-cleared-runs', 'true'); }} onShowEvents={() => {}} />
       : <DictationDiagnosticsView />}
-  </div>;
+  </main>;
 
-  if (requestedState === 'first-run-model') return <div className="main-first-run main-first-run-model">
+  if (requestedState === 'first-run-model') return <main className="main-first-run main-first-run-model">
     <ModelDownloader initialModel={fixtureSettings.model} onComplete={() => {}} />
-  </div>;
-  if (requestedState === 'first-run-onboarding' || requestedState === 'copy-onboarding') return <div className="main-first-run main-first-run-onboarding">
+  </main>;
+  if (requestedState === 'first-run-onboarding' || requestedState === 'copy-onboarding') return <main className="main-first-run main-first-run-onboarding">
     <OnboardingFlow initialModel={fixtureSettings.model} recordingMode="both" triggerKey="shift_l" onComplete={() => {}} />
-  </div>;
+  </main>;
 
   return (
     <div
@@ -789,7 +789,6 @@ function VisualFixture() {
       data-visual-ready="true"
       className="main-app-shell relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
     >
-      <DevBadge />
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}
@@ -852,7 +851,7 @@ function VisualFixture() {
                         : undefined}
         />
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="flex min-h-0 flex-1 overflow-hidden">
           <HomeSidebar
             sidebar={homeSidebar}
             navId={homeNavId}
@@ -903,7 +902,7 @@ function VisualFixture() {
               />
             )}
           </div>
-        </div>
+        </main>
       )}
       <CommandPalette
         isOpen={requestedState === 'palette' || requestedState === 'palette-transcripts'}
@@ -1006,6 +1005,7 @@ function MeetingSuggestionOverlayFixture() {
 function SettingsGeometryFixture() {
   const [changed, setChanged] = React.useState(true);
   return <main data-visual-ready="true" className="settings-workspace" style={{ padding: 24, display: 'block', overflow: 'auto', height: '100%' }}>
+    <h1 className="sr-only">Settings geometry</h1>
     <SettingsSection pageId="geometry" title="Delivery geometry">
       <SettingToggle title="Clipboard delivery" description="Copy the complete transcript locally. A long description remains readable at every width without clamping." checked={changed} defaultChecked={false} onChange={() => setChanged(!changed)} />
       <SettingsRow title="Language" description="Choose the language for recognition." control={<Select value="auto" onChange={() => {}} items={[{ value: 'auto', label: 'Automatic' }]} />} />
@@ -1039,7 +1039,7 @@ function TypographyFixture() {
       <DashboardAction variant="primary" onActivate={() => {}}>Primary action</DashboardAction>
       <button type="button" className="ui-icon-button" aria-label="Copy"><Copy /></button>
       <AnimatedDropdown>
-        <AnimatedDropdownTrigger aria-label="Fixture menu">Open menu</AnimatedDropdownTrigger>
+        <AnimatedDropdownTrigger>Open menu</AnimatedDropdownTrigger>
         <AnimatedDropdownContent>
           <AnimatedDropdownItem icon={<Folder />}>Open folder <span className="ui-menu-shortcut">⌘O</span></AnimatedDropdownItem>
           <AnimatedDropdownSeparator />
@@ -1060,6 +1060,7 @@ function SelectFoldReviewFixture() {
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState('30');
   return <main style={{ width: 360, margin: '80px auto' }}>
+    <h1 className="sr-only">Select folding</h1>
     <button type="button" onClick={() => setOpen(true)}>Expand timeout</button>
     <SettingsBranch open={open}>
       <SettingsRow title="Timeout" control={<Select value={value} onChange={setValue}
@@ -1074,6 +1075,7 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
       <SettingsGeometryFixture />
     ) : requestedState === 'production-font-roots' ? (
       <main data-visual-ready="true">
+        <h1 className="sr-only">Production typography</h1>
         {(['main', 'onboarding', 'diagnostics'] as const).map(surface => (
           <AppSurface key={surface} surface={surface} className="font-serif"><p>{surface} production text</p></AppSurface>
         ))}

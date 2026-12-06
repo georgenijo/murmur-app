@@ -244,7 +244,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
             </label>
             {sessions.length > 0 && !active && !processing && (
               <AnimatedDropdown open={listMenuOpen} onOpenChange={setListMenuOpen}>
-                <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More meeting actions">
+                <AnimatedDropdownTrigger className="history-export-trigger" aria-label="Saved meeting actions">
                   <span aria-hidden="true" className="text-base leading-none">···</span>
                 </AnimatedDropdownTrigger>
                 <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
@@ -279,7 +279,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
                   <button
                     type="button"
                     onClick={() => void meetings.select(session.id)}
-                    aria-pressed={selected}
+                    aria-current={selected || undefined}
                     className="meetings-row" data-live={capture !== null}
                   >
                     <span className="meetings-row-title" data-untitled={!session.title}>

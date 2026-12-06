@@ -73,7 +73,7 @@ export function HomeRecordingBar({
     title = 'Connecting to your microphone…';
     hint = 'Click to cancel';
   } else if (status === 'recording') {
-    title = `Listening · ${timer(recordingDuration)}`;
+    title = 'Listening';
     hint = 'Click to stop';
   } else if (status === 'processing') {
     title = 'Writing it out…';
@@ -118,7 +118,6 @@ export function HomeRecordingBar({
         className="home-talk-action"
         onClick={() => void (isCapturing ? onStop() : onRecord())}
         disabled={waiting}
-        aria-label={isCapturing ? 'Stop dictation' : waiting ? title : 'Start dictation'}
       >
         <span className="home-talk-button" aria-hidden="true">
           {isCapturing
@@ -130,7 +129,7 @@ export function HomeRecordingBar({
 
         <span className="home-talk-text" aria-live="polite">
           <span className="home-talk-title">
-            <strong>{title}</strong>
+            <strong>{title}{status === 'recording' && <span aria-hidden="true"> · {timer(recordingDuration)}</span>}</strong>
             {status === 'recording' && (
               <span className="home-record-waveform" aria-hidden="true">
                 {envelopes.map((envelope, index) => (
@@ -140,14 +139,15 @@ export function HomeRecordingBar({
             )}
           </span>
           <span className="home-talk-hint">
-            {destinationLabel ? (
+            {destinationLabel ? <>
               <span
                 className="home-talk-destination"
                 aria-label={`Destination: ${destinationLabel}`}
               >
                 {destinationLabel}
               </span>
-            ) : hint}
+              {isCapturing && <span className="sr-only">. Stop dictation</span>}
+            </> : hint}
           </span>
         </span>
       </button>}

@@ -79,7 +79,7 @@ describe('MeetingReviewWorkspace', () => {
     const saveMetadata = vi.fn().mockResolvedValue(true);
     const saveReview = vi.fn();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata, saveReview })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Name meeting"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
     const title = container.querySelector<HTMLInputElement>('form[aria-label="Name meeting"] input');
     const attendees = container.querySelector<HTMLTextAreaElement>('form[aria-label="Name meeting"] textarea');
     if (!title || !attendees) throw new Error('Missing meeting metadata fields');
@@ -97,13 +97,25 @@ describe('MeetingReviewWorkspace', () => {
   it('keeps naming input after a failed save and clears it when selecting another meeting', async () => {
     const saveMetadata = vi.fn().mockResolvedValue(false);
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Name meeting"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
     await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save details')?.click());
     expect(container.querySelector('form[aria-label="Name meeting"]')).not.toBeNull();
     const other: MeetingDetail = { ...detail, session: { ...detail.session, id: 'other', title: 'Other meeting', titleSource: 'manual' } };
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: other, saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
     expect(container.querySelector('form[aria-label="Name meeting"]')).toBeNull();
     expect(container.textContent).toContain('Other meeting');
+  });
+
+  it('returns keyboard focus to the meeting title when exiting inline naming', async () => {
+    const saveMetadata = vi.fn();
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
+    const rename = () => container.querySelector<HTMLButtonElement>('.meeting-detail-title')!;
+    await act(async () => rename().click());
+    const title = container.querySelector<HTMLInputElement>('form[aria-label="Name meeting"] input')!;
+    expect(document.activeElement).toBe(title);
+    await act(async () => title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(rename());
+    expect(saveMetadata).not.toHaveBeenCalled();
   });
 
   const click = async (label: string) => {

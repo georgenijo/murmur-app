@@ -618,7 +618,6 @@ function HistoryPanelComponent({
                 data-newest={isNewest}
                 data-selecting={selecting || undefined}
                 data-selected={selecting ? selected.has(entry) : undefined}
-                role="group"
                 tabIndex={0}
                 aria-label={selecting
                   ? `Transcription from ${formatTimestamp(entry.timestamp)}, ${selected.has(entry) ? 'selected' : 'not selected'}. Press Space to ${selected.has(entry) ? 'deselect' : 'select'}.`
@@ -631,7 +630,7 @@ function HistoryPanelComponent({
                     exitSelection();
                     return;
                   }
-                  if (event.key !== ' ' && !(selecting && event.key === 'Enter')) return;
+                  if (event.key !== ' ' && event.key !== 'Enter') return;
                   event.preventDefault();
                   if (selecting) toggleSelected(entry);
                   else void handleCopy(entry);

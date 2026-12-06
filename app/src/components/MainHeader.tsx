@@ -7,6 +7,7 @@ import type { DictationStatus } from '../lib/types';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { WindowHeader } from './ui/WindowHeader';
+import { DevBadge } from './DevBadge';
 import type { MeetingRuntimePhase } from '../lib/meetings';
 
 interface MainHeaderProps {
@@ -89,6 +90,7 @@ export function MainHeader({
     <WindowHeader
       className={mode === 'settings' ? 'settings-window-header' : ''}
       showWordmark={false}
+      decoration={<DevBadge />}
     >
       {mode === 'settings' && <span className="settings-window-title">Settings</span>}
       {mode === 'main' && sidebar && (

@@ -681,7 +681,7 @@ describe('HistoryPanel', () => {
     expect(middleCard.querySelector('[data-action-id="copy"]')?.textContent).toBe('Copied');
   });
 
-  it.each([' '])('copies the focused row with %j', async (key) => {
+  it.each([' ', 'Enter'])('copies the focused row with %j', async (key) => {
     await render({ entries: [entry({ id: 'keyboard', text: 'keyboard copy' })] });
     const card = container.querySelector('[data-testid="transcript-card"]') as HTMLElement;
     await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));

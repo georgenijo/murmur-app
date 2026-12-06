@@ -78,7 +78,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.searchMatches = { [detail.session.id]: ['decision', 'action_item'] };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.textContent).toContain('Matches: Decision, Action item');
-    const result = container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+    const result = container.querySelector<HTMLButtonElement>('button[aria-current="true"]')!;
     await act(async () => result.click());
     expect(meetings.select).toHaveBeenCalledWith(detail.session.id);
   });
