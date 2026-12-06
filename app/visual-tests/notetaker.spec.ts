@@ -48,33 +48,39 @@ test('Notetaker state geometry across desktop and compact widths', async ({ page
   }
 });
 
-test('Notetaker notice floats without moving the review', async ({ page }) => {
+test('Notetaker notice leaves the last saved meeting and transcript row visible', async ({ page }) => {
   await page.clock.install();
-  await page.setViewportSize({ width: 1100, height: 780 });
+  await page.setViewportSize({ width: 840, height: 520 });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} }, configurable: true });
   });
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
-  const measure = () => page.evaluate(() => ['.meetings-list-column', '.meeting-workspace', '.meeting-header-actions', '.meeting-transcript'].map((selector) => {
-    const box = document.querySelector(selector)!.getBoundingClientRect();
-    return [selector, box.x, box.y, box.width, box.height];
-  }));
   const copy = page.getByRole('button', { name: 'Copy transcript', exact: true });
   await expect(copy).toBeVisible();
-  await expect(page.locator('.meeting-transcript-row').first()).toBeVisible();
-  const before = await measure();
+  const split = page.locator('.meetings-split');
+  const before = (await split.boundingBox())!;
   await copy.click();
   const notice = page.locator('.meetings-notice');
   await expect(notice).toHaveText(/copied/);
-  expect(await measure()).toEqual(before);
-  // The toast never covers the header actions that are clicked next, and never intercepts a click.
-  const toast = (await notice.boundingBox())!;
-  const actions = (await page.locator('.meeting-header-actions').boundingBox())!;
-  expect(toast.y).toBeGreaterThan(actions.y + actions.height);
-  await expect(notice).toHaveCSS('pointer-events', 'none');
+
+  for (const [scrollport, row] of [['.meetings-list', '.meetings-row'], ['.meeting-workspace', '.meeting-transcript-row']]) {
+    const bounds = await page.locator(scrollport).evaluate((element) => {
+      const overflow = element.scrollHeight - element.clientHeight;
+      element.scrollTop = element.scrollHeight;
+      return { overflow, bottom: element.getBoundingClientRect().bottom };
+    });
+    expect(bounds.overflow).toBeGreaterThan(0);
+    const last = (await page.locator(row).last().boundingBox())!;
+    const toast = (await notice.boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(bounds.bottom);
+    expect(last.y + last.height).toBeLessThanOrEqual(toast.y);
+  }
+
+  // The notice doesn't shift the top of either pane and gives the space back when it clears.
+  expect((await split.boundingBox())!.y).toBe(before.y);
   await page.clock.runFor(5000);
   await expect(notice).toBeHidden();
-  expect(await measure()).toEqual(before);
+  expect(await split.boundingBox()).toEqual(before);
 });
 
 test(`Notetaker transcript hints never start with a separator ${appearance}`, async ({ page }) => {

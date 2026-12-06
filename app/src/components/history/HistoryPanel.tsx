@@ -34,7 +34,6 @@ import {
 import HoldToDeleteButton from '@/components/ui/hold-to-delete-button/hold-to-delete-button';
 import SmartOverflow, { SmartOverflowAction } from '@/components/ui/smart-overflow/smart-overflow';
 import { HistoryFilterMenu } from './HistoryFilterMenu';
-import { POINTER_DELETE_CONFIRMATION_WINDOW_MS } from './MeetingHeaderActions';
 
 interface HistoryPanelProps {
   /** Optional heading rendered at the start of the toolbar row. */
@@ -45,6 +44,9 @@ interface HistoryPanelProps {
   onClear: () => void;
   /** Delete a narrowed set of history entries. */
   onDeleteEntries: (entries: readonly HistoryEntry[]) => void;
+  trashCount?: number;
+  dictationTrashCount?: number;
+  onOpenTrash?: () => void;
   onTogglePinned?: (entry: HistoryEntry) => void;
   pinnedCount?: number;
   /** Bumped by the command palette to move focus into the search box. */
@@ -57,8 +59,6 @@ interface HistoryPanelProps {
 }
 
 const HISTORY_RENDER_BATCH = 30;
-/** Matches the meeting delete confirmation. */
-const DELETE_CONFIRMATION_TIMEOUT_MS = 4000;
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const segments = useMemo(() => matchSegments(text, query), [text, query]);
@@ -166,6 +166,9 @@ function HistoryPanelComponent({
   entries,
   onClear,
   onDeleteEntries,
+  trashCount = 0,
+  dictationTrashCount = 0,
+  onOpenTrash,
   onTogglePinned = () => {},
   pinnedCount = 0,
   focusSearchToken,
@@ -174,14 +177,6 @@ function HistoryPanelComponent({
   showProfile = false,
 }: HistoryPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<HistoryEntry | null>(null);
-  const deleteArmedAtRef = useRef(0);
-  // The menu stays open while armed, so an untouched confirmation expires.
-  useEffect(() => {
-    if (!confirmDeleteEntry) return;
-    const timer = window.setTimeout(() => setConfirmDeleteEntry(null), DELETE_CONFIRMATION_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [confirmDeleteEntry]);
   // Keyed by object identity: legacy history permits duplicate ids.
   const [comparedEntry, setComparedEntry] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState('');
@@ -438,7 +433,7 @@ function HistoryPanelComponent({
         <div className="history-toolbar">
           <div className="history-heading">
           {title && <h2 id={titleId} className="history-title">{title}</h2>}
-          <AnimatedDropdown disabled={entries.length === 0} open={exportOpen} onOpenChange={setExportOpen}>
+          <AnimatedDropdown disabled={entries.length === 0 && !onOpenTrash} open={exportOpen} onOpenChange={setExportOpen}>
             <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More history actions">
               <span aria-hidden="true" className="leading-none">···</span>
             </AnimatedDropdownTrigger>
@@ -461,6 +456,10 @@ function HistoryPanelComponent({
                 {selecting ? 'Done selecting' : 'Select transcripts to combine…'}
               </AnimatedDropdownItem>
               <AnimatedDropdownSeparator />
+              {onOpenTrash && <>
+                <AnimatedDropdownItem onClick={() => { setExportOpen(false); onOpenTrash(); }}>Trash ({trashCount})</AnimatedDropdownItem>
+                <AnimatedDropdownSeparator />
+              </>}
               <p className="ui-menu-label">
                 Copy {visible.length} shown
               </p>
@@ -496,7 +495,7 @@ function HistoryPanelComponent({
                       const count = visible.length;
                       onDeleteEntries(visible);
                       setExportOpen(false);
-                      showNotice(`Deleted ${count} ${count === 1 ? 'entry' : 'entries'}.`);
+                      showNotice(`Removed ${count} ${count === 1 ? 'entry' : 'entries'}.`);
                     }}
                     disabled={visible.length === 0}
                     className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
@@ -512,7 +511,7 @@ function HistoryPanelComponent({
                   onClear();
                   setExportOpen(false);
                 }}
-                disabled={entries.length === 0}
+                disabled={entries.length === 0 && dictationTrashCount === 0}
                 className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
               />
             </AnimatedDropdownContent>
@@ -697,7 +696,6 @@ function HistoryPanelComponent({
                   actionClassName="transcript-action"
                   moreButtonClassName="transcript-more"
                   menuClassName="transcript-overflow-menu"
-                  onMenuOpenChange={(open) => { if (!open) setConfirmDeleteEntry(null); }}
                 >
                   <SmartOverflowAction
                     id="copy"
@@ -737,22 +735,10 @@ function HistoryPanelComponent({
                     id="delete"
                     priority="overflow"
                     destructive
-                    keepOpen
                     icon={<Trash2 />}
-                    onSelect={() => {
-                      if (confirmDeleteEntry !== entry) {
-                        deleteArmedAtRef.current = performance.now();
-                        setConfirmDeleteEntry(entry);
-                        return;
-                      }
-                      // A double-click's second press must not confirm.
-                      if (performance.now() - deleteArmedAtRef.current < POINTER_DELETE_CONFIRMATION_WINDOW_MS) return;
-                      onDeleteEntries([entry]);
-                      setConfirmDeleteEntry(null);
-                      showNotice('Deleted transcript.');
-                    }}
+                    onSelect={() => onDeleteEntries([entry])}
                   >
-                    {confirmDeleteEntry === entry ? 'Confirm delete…' : 'Delete…'}
+                    Delete
                   </SmartOverflowAction>
                 </SmartOverflow>
               </div>

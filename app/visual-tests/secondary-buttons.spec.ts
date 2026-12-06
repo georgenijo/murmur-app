@@ -21,19 +21,12 @@ async function sharedHoverFill(control: Locator) {
 for (const appearance of ['light', 'dark'] as const) {
   test.describe(`Shared secondary buttons ${appearance}`, () => {
     test.use({ colorScheme: appearance, reducedMotion: 'reduce' });
-    test('meeting deletion retains its danger tone at rest, on hover and while confirming', async ({ page }) => {
+    test('meeting deletion retains its danger tone at rest and on hover', async ({ page }) => {
       await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
       await page.getByRole('region', { name: 'Meeting details' }).getByRole('button', { name: 'More meeting actions', exact: true }).click();
-      const remove = page.getByRole('menuitem', { name: 'Delete meeting…', exact: true });
+      const remove = page.getByRole('menuitem', { name: 'Delete meeting', exact: true });
       await danger(remove);
-      // Leaving the destructive item disarms it, so arm from keyboard with
-      // the pointer already away to check confirmation paint before hover.
-      await page.mouse.move(0, 0);
-      await remove.focus();
-      await remove.press('Space');
-      const confirm = page.getByRole('menuitem', { name: 'Confirm delete…', exact: true });
-      await danger(confirm);
-      const fill = await confirm.evaluate(n => getComputedStyle(n).backgroundColor);
+      const fill = await remove.evaluate(n => getComputedStyle(n).backgroundColor);
       expect(fill).not.toBe('rgba(0, 0, 0, 0)');
     });
     test('real General actions and the editor close action use the shared control boundary', async ({ page }) => {

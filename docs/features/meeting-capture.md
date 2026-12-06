@@ -25,15 +25,17 @@ display labels, copy or export the transcript, and play retained audio.
   during double-talk, so the shipped configuration should not be enabled by default.
 - Without echo reduction, a meeting on the Mac's speakers lets the microphone
   hear every remote line. Review therefore hides a **speaker echo**: a finished
-  Me segment of at least three words that overlaps finished Them speech (within
-  1.5 seconds) and whose words appear, at least 80% of them and in order, in
-  that Them text. The mark is computed from text each time a transcript is
-  read, so stored segments, audio, and search stay unchanged. A
+  Me segment whose text and timing match finished Them speech. One- or two-word
+  segments must match exactly after normalization and have tightly aligned
+  boundaries. Longer segments must match at least 80% of their words in order
+  and line up in time with the matching Them passage, even if it was split
+  differently. The mark is computed when the transcript is read, so stored
+  segments, audio, and search stay unchanged. A
   **Show N speaker echoes** toggle reveals them dimmed. Text, Markdown, SRT,
   and VTT exports and the copied transcript leave them out; JSON keeps every
-  segment with `echoOfSegmentId`. Talking over the remote side, answering right
-  after it, or short replies stay visible. Reading the remote line aloud while
-  it plays can be hidden too, which the toggle recovers.
+  segment with `echoOfSegmentId`. Different words and clearly delayed
+  read-backs stay visible. Identical replies spoken at nearly the same time
+  can still be marked as echoes; the toggle reveals them.
 - The overlay shows a persistent two-dot meeting state from accepted start
   through capture stop. A spinner remains while final durable chunks transcribe.
 - Dictation, file transcription, benchmarks, corpus capture, selected-text

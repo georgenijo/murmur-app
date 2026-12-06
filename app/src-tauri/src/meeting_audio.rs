@@ -1023,7 +1023,7 @@ mod tests {
         );
         assert_eq!(invalidated.len(), 1);
         assert!(repository.get_session(&invalidated[0]).is_err());
-        assert!(!repository
+        assert!(repository
             .root()
             .join("audio")
             .join(&invalidated[0])

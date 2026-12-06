@@ -85,3 +85,37 @@ for (const appearance of ['light', 'dark']) {
     });
   }
 }
+
+// The Trash flow renders the real App, so it is audited by driving it rather
+// than through the static fixture matrix above.
+for (const appearance of ['light', 'dark']) {
+  test(`axe: Trash undo notice and Trash dialog in ${appearance}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: appearance === 'dark' ? 'dark' : 'light', reducedMotion: 'reduce' });
+    await page.goto(`/visual-fixtures.html?state=trash-flow&appearance=${appearance}`);
+    const row = page.getByTestId('transcript-card').first();
+    await expect(row).toBeVisible();
+    await row.hover();
+    await row.getByRole('button', { name: 'More transcript actions' }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const notice = page.getByTestId('trash-undo-notice');
+    await expect(notice).toBeVisible();
+    const audit = async (label: string) => {
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.allSettled(document.getAnimations()
+          .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+          .map(animation => animation.finished));
+      });
+      await page.addScriptTag({ content: axe.source });
+      const results = await page.evaluate(() => (window as Window & { axe: typeof axe }).axe.run());
+      const failures = results.violations.flatMap(({ id, nodes }) =>
+        nodes.map(({ target, failureSummary }) => ({ rule: id, target, failureSummary })));
+      expect.soft(failures, `${label} / ${appearance}`).toEqual([]);
+    };
+    await audit('undo notice');
+    await page.getByRole('button', { name: 'More history actions' }).click();
+    await page.getByRole('menuitem', { name: /^Trash \(\d+\)$/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Trash', exact: true })).toBeVisible();
+    await audit('Trash dialog');
+  });
+}

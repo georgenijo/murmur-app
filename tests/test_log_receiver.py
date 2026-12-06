@@ -1388,6 +1388,34 @@ class LogReceiverExportTests(unittest.TestCase):
             report.rindex("2026-08-05T00:06:00Z"),
         )
 
+    def test_llm_report_omits_legacy_content_path_strings_and_audio(self) -> None:
+        marker = "synthetic-fleet-selection-dac6"
+        events = [
+            event(
+                f"transform failed: {marker}",
+                timestamp="2026-08-05T00:06:00Z",
+                stream="transform",
+                data={
+                    "event_code": marker,
+                    "error": marker,
+                    "selection": marker,
+                    "pcm": [0.125, -0.25],
+                    "nested": {"transcript": marker},
+                    "total_ms": 31,
+                },
+            ),
+            event(
+                f"legacy IPC error: {marker}",
+                timestamp="2026-08-05T00:06:01Z",
+                stream="system",
+                data={"nested": [{"clipboardText": marker}], "error": marker},
+            ),
+        ]
+        report = receiver.render_llm_report("12345678-abcd", "prod", events, len(events), {}, {})
+        self.assertNotIn(marker, report)
+        self.assertNotIn('"pcm"', report)
+        self.assertIn('"total_ms":31', report)
+
     def test_export_limit_accepts_only_supported_windows(self) -> None:
         self.assertEqual(receiver.export_limit({"limit": ["200"]}), 200)
         self.assertEqual(receiver.export_limit({"limit": ["500"]}), 500)

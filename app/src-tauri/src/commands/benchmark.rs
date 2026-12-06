@@ -79,7 +79,7 @@ pub async fn run_benchmark(
         benchmark::run(&app_handle, &coordinator, request)
     })
     .await
-    .map_err(|error| format!("Benchmark task failed: {error}"))?
+    .map_err(|error| format!("Benchmark: {}", crate::telemetry::task_failure_kind(&error)))?
 }
 
 #[tauri::command]

@@ -47,8 +47,8 @@ test('Notetaker tabs from saved meetings to review controls and dismisses the sp
   await open(page, 'meetings-list');
   const meeting = page.locator('.meetings-row').first();
   await tabThrough(page, [
-    ...mainNavigation(page), button(page, 'Start meeting'), page.getByRole('searchbox', { name: 'Search meetings' }),
-    button(page, 'Saved meeting actions'), meeting,
+    ...mainNavigation(page), button(page, 'Start meeting'), button(page, 'More meeting history actions'),
+    page.getByRole('searchbox', { name: 'Search meetings' }), meeting,
   ]);
   await page.keyboard.press('Space');
   await expect(meeting).toHaveAttribute('aria-current', 'true');

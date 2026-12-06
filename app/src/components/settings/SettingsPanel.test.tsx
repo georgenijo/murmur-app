@@ -1106,6 +1106,42 @@ describe('SettingsPanel information architecture', () => {
     expect(container.textContent).toContain('Appearance settings');
   });
 
+  const typeSettingsSearch = async (query: string) => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, query);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    return input;
+  };
+  const searchResultsRegion = () => container.querySelector<HTMLElement>('section[aria-label="Settings search results"]');
+  const pressEnter = (input: HTMLInputElement) => act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+
+  it('opens the sole sidebar search result with Enter', async () => {
+    const input = await typeSettingsSearch('appearance');
+    const results = searchResultsRegion();
+    expect(results?.querySelectorAll('button')).toHaveLength(1);
+    await pressEnter(input);
+    expect(searchResultsRegion()).toBeNull();
+    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toBe('Appearance');
+    expect(container.textContent).toContain('Appearance settings');
+  });
+
+  it.each([['no', 'xyznotasetting'], ['multiple', 'audio']])('leaves %s sidebar results alone on Enter', async (count, query) => {
+    const input = await typeSettingsSearch(query);
+    const results = searchResultsRegion();
+    expect(results).not.toBeNull();
+    const buttons = results!.querySelectorAll('button');
+    if (count === 'no') expect(buttons).toHaveLength(0);
+    else expect(buttons.length).toBeGreaterThan(1);
+    await pressEnter(input);
+    expect(searchResultsRegion()).toBe(results);
+    expect(input.value).toBe(query);
+  });
+
   it('keeps the search name separate from its clear action and returns focus after clearing', async () => {
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     expect(input.labels?.[0]?.textContent).toBe('Search all settings');
