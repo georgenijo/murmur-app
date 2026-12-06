@@ -310,7 +310,9 @@ pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
         changed |= event.len() != len;
     }
     let summary = event.get("summary").and_then(serde_json::Value::as_str);
-    let bounded = if strict {
+    // Older versions emitted this content-free fallback for some known events.
+    // Keep it verbatim to avoid changing otherwise identical queued records.
+    let bounded = if strict && summary != Some("Structured event") {
         Some(super::sanitized_summary(
             &stream,
             None,
