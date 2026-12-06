@@ -150,7 +150,11 @@ test('Notetaker dismissal and item movement never activate Delete', async ({ pag
     await more.click();
     await deletion.focus();
     if (dismissal === 'Escape') await page.keyboard.press('Escape');
-    if (dismissal === 'outside click') await page.getByRole('heading', { name: 'Notetaker', exact: true }).click();
+    if (dismissal === 'outside click') {
+      // The modal menu temporarily hides its background from role locators.
+      const heading = await page.locator('#meetings-view-title').boundingBox();
+      await page.mouse.click(heading!.x + heading!.width / 2, heading!.y + heading!.height / 2);
+    }
     if (dismissal === 'trigger toggle') await more.click();
     if (dismissal === 'another action') await page.getByRole('menuitem', { name: 'Edit speakers…', exact: true }).click();
     await expect(more).toHaveAttribute('aria-expanded', 'false');
