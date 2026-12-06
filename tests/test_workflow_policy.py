@@ -387,7 +387,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         native, rest = native_and_rest.split("  rust-linux:\n", 1)
         for original, replacement in (
             ("add-rust-environment-hash-key: false", "add-rust-environment-hash-key: true"),
-            ("save-if: ${{ github.ref == 'refs/heads/main' || (github.repository == 'georgenijo/murmur-app' && github.head_ref == 'ci/macos-warm') }}", 'save-if: "true"'),
+            ("save-if: ${{ github.ref == 'refs/heads/main' }}", 'save-if: "true"'),
             ("steps.rust-cache.outputs.cache-hit != 'true'", "always()"),
             ("CARGO_NET_OFFLINE=true", "CARGO_NET_OFFLINE=false"),
             ("GIT_ALLOW_PROTOCOL=file", "GIT_ALLOW_PROTOCOL=https"),
@@ -746,7 +746,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
     def test_rust_caches_are_saved_only_from_main(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         lines = (
-            "          save-if: ${{ github.ref == 'refs/heads/main' || (github.repository == 'georgenijo/murmur-app' && github.head_ref == 'ci/macos-warm') }}\n",
+            "          save-if: ${{ github.ref == 'refs/heads/main' }}\n",
             "          save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}\n",
         )
         for line in lines:
