@@ -136,8 +136,7 @@ fn run_on_main_now_or_dispatch(
 /// before applying `CanJoinAllSpaces | Stationary | IgnoresCycle |
 /// FullScreenAuxiliary | CanJoinAllApplications`.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize =
-    (1 << 1) // MoveToActiveSpace
+pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize = (1 << 1) // MoveToActiveSpace
     | (1 << 2) // Managed
     | (1 << 3) // Transient
     | (1 << 5) // ParticipatesInCycle
@@ -149,8 +148,7 @@ pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize =
     | (1 << 17); // Auxiliary
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_SET_MASK: usize =
-    (1 << 0) // CanJoinAllSpaces
+pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_SET_MASK: usize = (1 << 0) // CanJoinAllSpaces
     | (1 << 4) // Stationary
     | (1 << 6) // IgnoresCycle
     | (1 << 8) // FullScreenAuxiliary
@@ -374,7 +372,8 @@ pub(crate) fn apply_always_ordered_in_behavior(window: &tauri::WebviewWindow) {
             if let Ok(ptr) = window.ns_window() {
                 let native: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
                 ensure_nonactivating_panel_on_main(native);
-                let sanitized = sanitize_overlay_collection_behavior_bits(native.collectionBehavior().0);
+                let sanitized =
+                    sanitize_overlay_collection_behavior_bits(native.collectionBehavior().0);
                 native.setCollectionBehavior(Behavior(sanitized));
                 if native.isVisible() {
                     native.orderFrontRegardless();
@@ -397,10 +396,8 @@ pub(crate) fn order_front_if_visible(window: &tauri::WebviewWindow) {
     use tauri::Manager;
     let window = window.clone();
     let handle = window.app_handle().clone();
-    if let Err(e) = run_on_main_now_or_dispatch(
-        &handle,
-        "native_window.order_front_if_visible",
-        move || {
+    if let Err(e) =
+        run_on_main_now_or_dispatch(&handle, "native_window.order_front_if_visible", move || {
             debug_assert!(objc2_foundation::MainThreadMarker::new().is_some());
             if let Ok(ptr) = window.ns_window() {
                 let native: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
@@ -408,8 +405,8 @@ pub(crate) fn order_front_if_visible(window: &tauri::WebviewWindow) {
                     native.orderFrontRegardless();
                 }
             }
-        },
-    ) {
+        })
+    {
         tracing::warn!(target: "system", "order_front_if_visible: run_on_main_thread failed: {}", e);
     }
 }
