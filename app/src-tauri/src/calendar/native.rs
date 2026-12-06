@@ -58,18 +58,6 @@ pub(crate) fn permission_status() -> CalendarPermissionStatus {
     .unwrap_or(CalendarPermissionStatus::Unsupported)
 }
 
-pub(crate) fn resolve_request_permission_result(
-    granted: bool,
-    has_error: bool,
-    status: CalendarPermissionStatus,
-) -> Result<CalendarPermissionStatus, String> {
-    if has_error || (!granted && status == CalendarPermissionStatus::NotDetermined) {
-        Err(UNAVAILABLE.to_string())
-    } else {
-        Ok(status)
-    }
-}
-
 pub(crate) async fn request_permission(
     app: &tauri::AppHandle,
 ) -> Result<CalendarPermissionStatus, String> {
@@ -89,7 +77,7 @@ pub(crate) async fn request_permission(
                 let pending = Mutex::new(Some((store.clone(), operation, sender)));
                 let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
                     if let Some((_store, _operation, sender)) = pending.lock_or_recover().take() {
-                        let result = resolve_request_permission_result(
+                        let result = super::resolve_request_permission_result(
                             granted.as_bool(),
                             !error.is_null(),
                             permission_status(),
