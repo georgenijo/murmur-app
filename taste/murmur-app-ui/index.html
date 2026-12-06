@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Murmur app UI</title>
+<style>
+  /* The canvas around the pieces, never the pieces themselves. Dark source, dark canvas. */
+  :root { --canvas: #141414; --canvas-ink: #8a8a8a; --canvas-ink-strong: #ededed; --canvas-panel: rgba(28,28,28,.92); --canvas-line: rgba(255,255,255,.1); }
+  /* The taste's values, named by role. Read from app/src/styles.css (dark tokens). */
+  :root {
+    --taste-ground: #0b0f11;
+    --taste-panel: #0f1315;
+    --taste-rail: #151a1e;
+    --taste-raised: #1e2529;
+    --taste-ink: #dbe4e9;
+    --taste-ink-soft: #abb3b9;
+    --taste-line: rgba(171, 179, 185, .17);
+    --taste-accent: #92dbfe;
+    --taste-accent-dim: #84cdef;
+    --taste-on-accent: #00394b;
+    --taste-rec: #fa746f;
+    --taste-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --taste-mono: Menlo, monospace;
+    --taste-radius: 8px;
+    --taste-ease: cubic-bezier(.2, .86, .24, 1);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Murmur app UI
+Source:   Murmur's own main window, rendered from app/visual-fixtures.html (mocked IPC, dark) at 1440 wide · captured 2026-12-06
+          Values read from app/src/styles.css and app/src/styles/overlay.css, which beat any measurement.
+          source.png is the reference: not committed, remove it before sharing
+Feels:    calm native macOS utility; ink-dark slate, one icy-blue accent; dense small type; motion is state, not decoration
+Rules:    - Ink #dbe4e9 / #abb3b9 on #0b0f11; cards #0f1315, rail #151a1e; never pure white text outside the HUD pill
+          - System sans: titles 600, labels 500, body 400 at 14/20, labels 13/18, captions 12/16; 0 tracking under 18px, −0.01em above
+          - One accent #92dbfe (light theme #036785) on the primary key, the brand mark and selected data only; red #fa746f means recording
+          - Hairlines 1px rgba(171,179,185,.17); radius 8 on controls, 12 on cards, 4 on keycaps, 999 on pills; shadow only under accent
+          - Hover is colour only at 120ms; layout moves at 200ms cubic-bezier(.2,.86,.24,1); press scales to 0.97, nothing travels > 4px
+          - A rail ≈ 15% of the width beside one content column; cards stack 12px apart inside a 16px inset
+Swaps:    SF Pro stays (the -apple-system stack, system-ui elsewhere); SF Mono → Menlo: SF Mono is not addressable by name in a browser
+Avoid:    gradients beyond the 140° brand mark, drop shadows on dark cards, weights above 600, saturated colour as decoration
+-->
+
+<template id="source" data-name="Source · Murmur main window, Home (fixture, 1440×900)" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink-soft); font: 12px/16px var(--taste-sans); }
+    img { display: block; width: 100%; height: auto; }
+    p { margin: 0; padding: 10px 14px; }
+  </style>
+  <img src="source.png" alt="Murmur's Home window in dark appearance: a sidebar with Home, Notetaker and Insights, a talk card, and a list of dictations grouped by day.">
+  <p>1440×900 · app/visual-fixtures.html?state=idle · fixture data, mocked IPC</p>
+</template>
+
+<template id="palette" data-name="Palette · slate ground, two inks, one icy accent" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 120px; border-radius: 12px; overflow: hidden; outline: 1px solid var(--taste-line); }
+    .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 14px 16px; margin-top: 20px; }
+    .keys i { display: block; width: 14px; height: 14px; border-radius: 4px; margin-bottom: 8px; outline: 1px solid var(--taste-line); }
+    .role { color: var(--taste-ink-soft); font-size: 12px; line-height: 16px; }
+    h3 { margin: 24px 0 10px; font: 500 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    .light { display: flex; height: 36px; border-radius: 8px; overflow: hidden; outline: 1px solid var(--taste-line); }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:74;background:#0b0f11"></div><div style="flex:9;background:#0f1315"></div><div style="flex:6;background:#151a1e"></div><div style="flex:6;background:#dbe4e9"></div><div style="flex:3;background:#abb3b9"></div><div style="flex:1.2;background:#92dbfe"></div><div style="flex:.5;background:#fa746f"></div><div style="flex:.3;background:#66d99a"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#0b0f11"></i>#0b0f11<div class="role">ground · window, 74%</div></div>
+      <div><i style="background:#0f1315"></i>#0f1315<div class="role">cards · talk card, panels</div></div>
+      <div><i style="background:#151a1e"></i>#151a1e<div class="role">rail · sidebar</div></div>
+      <div><i style="background:#1e2529"></i>#1e2529<div class="role">raised · hover, selected</div></div>
+      <div><i style="background:#dbe4e9"></i>#dbe4e9<div class="role">ink · transcripts, titles</div></div>
+      <div><i style="background:#abb3b9"></i>#abb3b9<div class="role">ink soft · times, captions</div></div>
+      <div><i style="background:#92dbfe"></i>#92dbfe<div class="role">accent · talk key, brand, charts</div></div>
+      <div><i style="background:#fa746f"></i>#fa746f<div class="role">recording · dot, stop</div></div>
+      <div><i style="background:#66d99a"></i>#66d99a<div class="role">ready · status, “Them”</div></div>
+      <div><i style="background:#f4bd65"></i>#f4bd65<div class="role">warning · missed tap</div></div>
+    </div>
+    <h3>Light appearance, same roles</h3>
+    <div class="light">
+      <div style="flex:70;background:#f7fafc"></div><div style="flex:10;background:#ffffff"></div><div style="flex:10;background:#2b3438"></div><div style="flex:6;background:#586065"></div><div style="flex:4;background:#036785"></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · system sans in three weights, SF Mono for keys" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; grid-template-columns: auto 1fr; gap: 6px 28px; align-items: end; }
+    .aa { font-size: 120px; line-height: .8; letter-spacing: -0.02em; font-weight: 600; }
+    .set { font-size: 14px; line-height: 20px; color: var(--taste-ink-soft); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 22px; border-top: 1px solid var(--taste-line); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--taste-line); font-size: 20px; }
+    .weights span { font-size: 12px; font-weight: 400; color: var(--taste-ink-soft); }
+    .mono { font-family: var(--taste-mono); font-size: 15px !important; }
+    .name { grid-column: 1 / -1; margin-top: 14px; font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="weights">
+      <div style="font-weight:600">Say it, let go <span>600 · titles, statistics</span></div>
+      <div style="font-weight:500">Say it, let go <span>500 · labels, controls, nav</span></div>
+      <div style="font-weight:400">Say it, let go <span>400 · transcripts, body</span></div>
+      <div class="mono">cargo test -- --nocapture <span>Menlo 400 · file chips, commands (app: SF Mono)</span></div>
+    </div>
+    <div class="name">SF Pro via -apple-system → system-ui off Apple · SF Mono → Menlo (swap)</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · page title to micro" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 230px; align-items: baseline; gap: 24px; padding: 12px 28px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border-top: 0; padding-top: 28px; }
+    .row:last-child { padding-bottom: 28px; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+    .soft { color: var(--taste-ink-soft); }
+  </style>
+  <div class="row"><span style="font: 600 28px/32px var(--taste-sans); font-variant-numeric: tabular-nums">4,812</span><span class="label">statistic · 600 · 28/32 · 0</span></div>
+  <div class="row"><span style="font: 600 24px/28px var(--taste-sans)">Pick your trigger key</span><span class="label">onboarding title · 600 · 24/28 · 0</span></div>
+  <div class="row"><span style="font: 600 20px/26px var(--taste-sans); letter-spacing: -0.01em">Notetaker</span><span class="label">page title · 600 · 20/26 · −0.01em</span></div>
+  <div class="row"><span style="font: 600 15px/20px var(--taste-sans)">Your dictations</span><span class="label">section · 600 · 15/20 · 0</span></div>
+  <div class="row"><span style="font: 400 14px/20px var(--taste-sans)">Moved the standup to Thursday so the build can land first.</span><span class="label">body · 400 · 14/20 · 0</span></div>
+  <div class="row"><span style="font: 500 13px/18px var(--taste-sans)">Home</span><span class="label">label · 500 · 13/18 · 0</span></div>
+  <div class="row"><span class="soft" style="font: 400 12px/16px var(--taste-sans); font-variant-numeric: tabular-nums">11:42 AM</span><span class="label">caption · 400 · 12/16 · tabular</span></div>
+  <div class="row"><span class="soft" style="font: 500 11px/16px var(--taste-sans)">Yesterday</span><span class="label">micro · 500 · 11/16 · 0</span></div>
+</template>
+
+<template id="signature" data-name="Signature · hold the key, the pill listens, the words land" data-w="960">
+  <style>
+    :host { display: block; position: relative; background: #0b0f11; color: var(--taste-ink); font-family: var(--taste-sans); overflow: hidden; }
+    .desk { position: relative; height: 420px; margin: 28px; border-radius: 14px; overflow: hidden;
+            background: radial-gradient(120% 90% at 20% 0%, #1b2a33 0%, #10171b 55%, #0b0f11 100%); outline: 1px solid var(--taste-line); }
+    .win { position: absolute; left: 50%; top: 44px; width: 560px; transform: translateX(-50%); border-radius: 12px; background: #0f1315;
+           outline: 1px solid var(--taste-line); box-shadow: 0 2px 4px rgb(0 0 0 / 28%), 0 16px 40px -16px rgb(0 0 0 / 60%); }
+    .bar { display: flex; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--taste-line); }
+    .bar i { width: 12px; height: 12px; border-radius: 50%; background: #283035; }
+    .body { padding: 18px 20px 22px; font: 400 14px/20px var(--taste-sans); min-height: 120px; }
+    .who { font: 500 12px/16px var(--taste-sans); color: var(--taste-ink-soft); margin-bottom: 8px; }
+    .typed { opacity: 0; transition: opacity 260ms ease-out; }
+    .caret { display: inline-block; width: 1.5px; height: 17px; vertical-align: -3px; background: var(--taste-accent); margin-left: 1px; animation: blink 1.1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+    .pill { position: absolute; left: 50%; bottom: 34px; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; min-width: 196px;
+            transform: translateX(-50%) translateY(6px); opacity: 0; border-radius: 10px; background: rgb(28 28 30); border: 1px solid rgba(255,255,255,.16);
+            color: #fff; font: 500 12px/1 var(--taste-sans); transition: opacity 200ms var(--taste-ease), transform 200ms var(--taste-ease); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ff453a; }
+    .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .wave { display: flex; align-items: center; gap: 2px; height: 16px; margin-left: auto; }
+    .wave b { width: 2px; height: 16px; border-radius: 1px; background: #fff; transform: scaleY(.14); }
+    .rec .wave b { animation: bar .7s ease-in-out infinite alternate; }
+    .wave b:nth-child(3n) { animation-duration: .52s; animation-delay: -.2s; }
+    .wave b:nth-child(3n+1) { animation-duration: .83s; animation-delay: -.5s; }
+    .wave b:nth-child(4n) { animation-duration: .61s; animation-delay: -.1s; }
+    @keyframes bar { to { transform: scaleY(1); } }
+    .key { position: absolute; left: 32px; bottom: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px;
+           background: #1e2529; border: 1px solid #323b41; box-shadow: 0 3px 0 #283035; font: 500 12px/16px var(--taste-sans); color: var(--taste-ink);
+           transition: transform 120ms var(--taste-ease), box-shadow 120ms var(--taste-ease), background-color 120ms; }
+    .down .key { transform: translateY(3px); box-shadow: 0 0 0 #283035; background: #151a1e; }
+    .show .pill { opacity: 1; transform: translateX(-50%); }
+    .busy .dot, .busy .wave { display: none; } .busy .spin { display: block; }
+    .done .typed { opacity: 1; }
+    .pause { position: absolute; right: 40px; bottom: 40px; font: 12px var(--taste-sans); background: none; border: 0; color: #abb3b9; cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; border-radius: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      .pill, .typed, .key { transition: none; } .wave b, .spin, .caret { animation: none; }
+    }
+  </style>
+  <div class="desk" role="img" aria-label="A dark Mac desktop. Holding the Left Option key shows a small pill with a red dot and a waveform at the bottom; on release the pill spins, then the sentence appears in the open window.">
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i></div>
+      <div class="body">
+        <div class="who">Notes · Release plan</div>
+        <span class="typed">Ship the beta on Friday at 4:30 PM, after the port 8080 smoke test passes.</span><span class="caret"></span>
+      </div>
+    </div>
+    <div class="pill"><span class="dot"></span><span class="spin"></span><span class="label">Listening</span>
+      <span class="wave"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></span></div>
+    <span class="key">⌥ Left Option</span>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('signature', (root) => {
+    const desk = root.querySelector('.desk'), label = root.querySelector('.label'), btn = root.querySelector('.pause')
+    const set = (cls, text) => { desk.className = 'desk ' + cls; if (text) label.textContent = text }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { set('done'); btn.hidden = true; return }
+    const steps = [[0, '', ''], [900, 'show down rec', 'Listening'], [4200, 'show busy', 'Transcribing'], [4900, 'show done', 'Pasted'], [6400, 'done', ''], [9000, '', '']]
+    let paused = false, timers = []
+    const run = () => { timers = steps.map(([t, c, l]) => setTimeout(() => !paused && set(c, l), t)); timers.push(setTimeout(() => !paused && run(), 9000)) }
+    run()
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause'; if (!paused) { timers.forEach(clearTimeout); run() } })
+    return () => timers.forEach(clearTimeout)
+  })
+</script>
+
+<template id="talk-key" data-name="Button · talk key and outline button, every state" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-ink); }
+    .grid { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 14px 28px; padding: 28px; align-items: center; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); }
+    .key { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; cursor: pointer; background: var(--taste-accent);
+           color: var(--taste-on-accent); box-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 5%);
+           transition: transform 120ms var(--taste-ease), background-color 200ms; }
+    .key:hover, .key.is-hover { background: var(--taste-accent-dim); }
+    .key:active, .key.is-press { transform: scale(.97); }
+    .key:focus-visible, .key.is-focus, .out:focus-visible, .out.is-focus { outline: 2px solid var(--taste-accent); outline-offset: 2px; }
+    .key svg { width: 15px; height: 15px; }
+    .out { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(171,179,185,.3); background: transparent; color: var(--taste-ink);
+           font: 500 13px/1 var(--taste-sans); cursor: pointer; transition: background-color 120ms ease, transform 120ms var(--taste-ease); }
+    .out:hover, .out.is-hover { background: #1e2529; }
+    .out:active, .out.is-press { background: #283035; transform: scale(.97); }
+    @media (prefers-reduced-motion: reduce) { .key, .out { transition: none; } }
+  </style>
+  <div class="grid">
+    <span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span>
+    <button class="key" type="button" aria-label="Start dictating"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="key is-hover" type="button" aria-label="Start dictating, hover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="key is-press" type="button" aria-label="Start dictating, pressed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="key is-focus" type="button" aria-label="Start dictating, focused"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="out" type="button">Export</button><button class="out is-hover" type="button">Export</button><button class="out is-press" type="button">Export</button><button class="out is-focus" type="button">Export</button>
+  </div>
+</template>
+
+<template id="keycap" data-name="Keycap · trigger key in a sentence" data-w="420">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink-soft); font: 400 13px/18px var(--taste-sans); }
+    p { margin: 0; padding: 32px 28px; }
+    strong { display: block; color: var(--taste-ink); font: 600 14px/18px var(--taste-sans); margin-bottom: 4px; }
+    kbd { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--taste-line);
+          background: #151a1e; color: var(--taste-ink); font: 500 11px/18px var(--taste-sans); vertical-align: 1px; }
+  </style>
+  <p><strong>Say what you would type</strong>or hold <kbd>⌃ Right Control</kbd> in any app</p>
+</template>
+
+<template id="history-row" data-name="List row · a day of dictations, hover reveals actions" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 20px 24px 24px; }
+    .day { font: 500 11px/16px var(--taste-sans); color: var(--taste-ink-soft); margin: 8px 0 8px; }
+    .row { display: grid; grid-template-columns: 64px 1fr 56px; gap: 12px; align-items: baseline; padding: 8px 11px 8px 0; border-radius: 8px;
+           transition: background-color 120ms ease; }
+    .row + .row { border-top: 1px solid var(--taste-line); border-radius: 0; }
+    .row:hover, .row.is-hover { background: #0f1315; }
+    time { text-align: right; font: 400 12px/16px var(--taste-sans); color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+    .text { font: 400 14px/20px var(--taste-sans); }
+    .chip { display: inline-block; margin-bottom: 4px; padding: 0 6px; border-radius: 999px; background: rgba(146,219,254,.11); color: var(--taste-accent);
+            font: 600 10.5px/16px var(--taste-sans); }
+    .acts { display: flex; gap: 4px; opacity: 0; transition: opacity 120ms ease; }
+    .row:hover .acts, .row.is-hover .acts, .row:focus-within .acts { opacity: 1; }
+    .acts button { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--taste-ink-soft); cursor: pointer; }
+    .acts button:hover { background: #1e2529; color: var(--taste-ink); }
+    .acts button:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 1px; }
+    svg { width: 14px; height: 14px; }
+    @media (prefers-reduced-motion: reduce) { .row, .acts { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="day">Today</div>
+    <div class="row"><time>4:12 PM</time><div class="text">Pushed the fix to the branch and asked Priya for a second look.</div><div class="acts"><button type="button" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>
+    <div class="row is-hover"><time>2:05 PM</time><div class="text"><span class="chip">standup.m4a</span><br>Recap: onboarding copy is final, the installer still needs a signed build.</div><div class="acts"><button type="button" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>
+    <div class="row"><time>9:40 AM</time><div class="text">npm run build -- --watch</div><div class="acts"><button type="button" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>
+  </div>
+</template>
+
+<template id="segmented" data-name="Segmented control · two choices, selected and focus" data-w="360">
+  <style>
+    :host { display: grid; place-items: center; padding: 32px 0; background: #0f1315; font-family: var(--taste-sans); }
+    .seg { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--taste-line); background: #0b0f11; }
+    button { height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--taste-ink-soft); font: 500 13px/1 var(--taste-sans);
+             cursor: pointer; transition: background-color 200ms var(--taste-ease), color 120ms ease; }
+    button:hover { color: var(--taste-ink); }
+    button[aria-pressed="true"] { background: #1e2529; color: var(--taste-ink); }
+    button:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 1px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="seg" role="group" aria-label="Chart metric"><button type="button" aria-pressed="true">Words</button><button type="button" aria-pressed="false">Speed</button></div>
+</template>
+<script>
+  taste.setup('segmented', (root) => {
+    const bs = [...root.querySelectorAll('button')]
+    bs.forEach((b) => b.addEventListener('click', () => bs.forEach((o) => o.setAttribute('aria-pressed', String(o === b)))))
+  })
+</script>
+
+<template id="status" data-name="Status pills · ready, recording, sources" data-w="480">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: center; padding: 28px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border-radius: 999px; border: 1px solid var(--taste-line);
+            background: #0f1315; font: 500 13px/1 var(--taste-sans); }
+    .src { display: inline-flex; align-items: center; gap: 6px; font: 400 13px/18px var(--taste-sans); color: var(--taste-ink-soft); }
+    i { width: 8px; height: 8px; border-radius: 50%; }
+    .time { color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; font-weight: 400; }
+  </style>
+  <div class="wrap">
+    <span class="pill"><i style="background:#66d99a"></i>Ready</span>
+    <span class="pill"><i style="background:#fa746f"></i>Recording <span class="time">12:07</span></span>
+    <span class="src"><i style="background:#92dbfe"></i>Microphone</span>
+    <span class="src"><i style="background:#66d99a"></i>System audio</span>
+  </div>
+</template>
+
+<template id="motion-wave" data-name="Motion · waveform bars while listening" data-w="320" data-h="160">
+  <style>
+    :host { display: grid; place-items: center; position: relative; height: 100%; background: var(--taste-ground); }
+    .wave { display: flex; align-items: center; gap: 3px; height: 40px; }
+    b { width: 3px; height: 40px; border-radius: 2px; background: var(--taste-accent); transform: scaleY(.14); animation: bar .7s ease-in-out infinite alternate; }
+    b:nth-child(3n) { animation-duration: .52s; animation-delay: -.2s; }
+    b:nth-child(3n+1) { animation-duration: .83s; animation-delay: -.5s; }
+    b:nth-child(4n) { animation-duration: .61s; animation-delay: -.1s; }
+    b:nth-child(5n) { animation-duration: .47s; animation-delay: -.35s; }
+    @keyframes bar { to { transform: scaleY(1); } }
+    .paused b { animation-play-state: paused; }
+    .pause { position: absolute; right: 12px; bottom: 10px; font: 12px var(--taste-sans); background: none; border: 0; color: #abb3b9; cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; border-radius: 2px; }
+    @media (prefers-reduced-motion: reduce) { b { animation: none; transform: scaleY(.5); } .pause { display: none; } }
+  </style>
+  <div class="wave" role="img" aria-label="Waveform"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('motion-wave', (root) => {
+    const w = root.querySelector('.wave'), btn = root.querySelector('.pause')
+    btn.addEventListener('click', () => { const p = w.classList.toggle('paused'); btn.textContent = p ? 'Play' : 'Pause' })
+  })
+</script>
+
+<template id="application" data-name="Application · a download card for the website" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); padding: 28px; }
+    .card { border: 1px solid var(--taste-line); border-radius: 12px; background: #0f1315; padding: 20px; }
+    .head { display: flex; align-items: center; gap: 12px; }
+    .mark { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(140deg, #92dbfe, #84cdef);
+            color: #00394b; box-shadow: 0 6px 16px -8px rgba(146,219,254,.55); }
+    h3 { margin: 0; font: 600 20px/26px var(--taste-sans); letter-spacing: -0.01em; }
+    .sub { font: 400 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    ul { list-style: none; margin: 16px 0; padding: 0; border-top: 1px solid var(--taste-line); }
+    li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--taste-line); font: 400 13px/18px var(--taste-sans); color: var(--taste-ink-soft); }
+    li span:last-child { color: var(--taste-ink); }
+    .cta { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px; background: var(--taste-accent); color: var(--taste-on-accent);
+           font: 500 13px/1 var(--taste-sans); text-decoration: none; box-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 5%);
+           transition: background-color 120ms ease, transform 120ms var(--taste-ease); }
+    .cta:hover { background: var(--taste-accent-dim); } .cta:active { transform: scale(.97); }
+    .cta:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { .cta { transition: none; } }
+  </style>
+  <div class="card">
+    <div class="head">
+      <span class="mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></span>
+      <div><h3>Lark for Mac</h3><div class="sub">Version 2.4 · signed and notarized</div></div>
+    </div>
+    <ul><li><span>Requires</span><span>Apple Silicon, macOS 14</span></li><li><span>First download</span><span>About 470 MB of model</span></li><li><span>Account</span><span>None</span></li></ul>
+    <a class="cta" href="#" onclick="return false">Download the .dmg</a>
+  </div>
+</template>
+</body>
+</html>
