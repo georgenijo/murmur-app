@@ -1138,6 +1138,7 @@ export const SettingsPanel = memo(function SettingsPanel({
           </SettingsSection>
 
           <SettingsSection hideHeading card={false} pageId="ai" activePage={activeCat} title="AI & models">
+            <div className="settings-groups">
             <SettingsGroup>
               <button
                 type="button"
@@ -1151,7 +1152,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsChevron direction="right" />
               </button>
             </SettingsGroup>
-
+            </div>
           </SettingsSection>
 
           <SettingsSection hideHeading pageId="ai-transcription" activePage={activeCat} title="Speech-to-text">
