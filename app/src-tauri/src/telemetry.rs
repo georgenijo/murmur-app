@@ -91,6 +91,21 @@ pub struct AppEvent {
     pub data: serde_json::Value,
 }
 
+// On-disk only: direct-reading diagnostics tools cannot apply the Rust
+// sanitizer to arbitrary pre-upgrade JSONL. The app can still replay it.
+fn serialize_persisted_event(event: &AppEvent) -> serde_json::Result<String> {
+    #[derive(Serialize)]
+    struct PersistedEvent<'a> {
+        privacy_version: u8,
+        #[serde(flatten)]
+        event: &'a AppEvent,
+    }
+    serde_json::to_string(&PersistedEvent {
+        privacy_version: 1,
+        event,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Shared ring buffer
 // ---------------------------------------------------------------------------
@@ -134,13 +149,15 @@ pub(crate) fn is_internal_bundle(app_handle: &tauri::AppHandle) -> bool {
 struct JsonVisitor {
     fields: serde_json::Map<String, serde_json::Value>,
     message: Option<String>,
+    capture_message: bool,
 }
 
 impl JsonVisitor {
-    fn new() -> Self {
+    fn new(capture_message: bool) -> Self {
         Self {
             fields: serde_json::Map::new(),
             message: None,
+            capture_message,
         }
     }
 }
@@ -148,7 +165,9 @@ impl JsonVisitor {
 impl tracing::field::Visit for JsonVisitor {
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
         if field.name() == "message" {
-            self.message = Some(value.to_string());
+            if self.capture_message {
+                self.message = Some(value.to_string());
+            }
         } else {
             self.fields.insert(
                 field.name().to_string(),
@@ -184,12 +203,15 @@ impl tracing::field::Visit for JsonVisitor {
     }
 
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        let s = format!("{:?}", value);
         if field.name() == "message" {
-            self.message = Some(s);
+            if self.capture_message {
+                self.message = Some(format!("{value:?}"));
+            }
         } else {
-            self.fields
-                .insert(field.name().to_string(), serde_json::Value::String(s));
+            self.fields.insert(
+                field.name().to_string(),
+                serde_json::Value::String(format!("{value:?}")),
+            );
         }
     }
 }
@@ -313,34 +335,26 @@ fn local_log_line(
     line
 }
 
-/// Summary and fields for a debug line in the local `app.log`. Fields go through
-/// the release-strength structured-event sanitizer in every build, so `pipeline`
-/// strings and anything outside a schema's allowlist are dropped. Events without
-/// an allowlisted summary keep their message, with key identity redacted, which
-/// is what `app.log` has always held for info lines.
-///
-/// `None` when the event is a malformed shadow mismatch record: the sanitizer drops
-/// those whole, and the caller rejects the event before any summary is formatted.
+/// Every level of the text log uses the same content boundary as JSONL.
 fn local_log_payload(
     stream: &str,
     event: &tracing::Event<'_>,
 ) -> Option<(String, serde_json::Value)> {
-    let mut visitor = JsonVisitor::new();
-    event.record(&mut visitor);
-    let message = visitor.message;
-    let was_shadow_mismatch = is_dictation_shadow_mismatch_event(&visitor.fields);
-    let mut data = serde_json::Value::Object(visitor.fields);
-    sanitize_event_data(stream, &mut data, false);
-    if rejected_by_sanitizer(was_shadow_mismatch, &data) {
-        return None;
+    let (mut summary, data) = sanitized_event_payload(stream, event, true)?;
+    if summary == "Structured event" && content_stream(stream) {
+        // An uncoded content-path event still has a useful, code-owned origin.
+        let meta = event.metadata();
+        if let (Some(file), Some(line)) = (meta.file(), meta.line()) {
+            summary = format!("Structured event ({file}:{line})");
+        }
     }
-    let summary = sanitized_summary(stream, message.clone(), &data, false);
-    let summary = if summary == "Structured event" {
-        key_identity::bounded_summary(stream, message.unwrap_or_default())
-    } else {
-        summary
-    };
     Some((summary, data))
+}
+
+/// These producers operate directly on dictated audio, clipboard/selection
+/// text, or meeting content. Free-form messages and fields are not diagnostics.
+fn content_stream(stream: &str) -> bool {
+    matches!(stream, "pipeline" | "recording" | "transform" | "meeting")
 }
 
 /// A shadow mismatch record the sanitizer emptied (a missing, malformed or
@@ -356,17 +370,17 @@ fn sanitized_event_payload(
     event: &tracing::Event<'_>,
     debug_build: bool,
 ) -> Option<(String, serde_json::Value)> {
-    let mut visitor = JsonVisitor::new();
+    let mut visitor = JsonVisitor::new(debug_build && !content_stream(stream));
     event.record(&mut visitor);
     let was_shadow_mismatch = is_dictation_shadow_mismatch_event(&visitor.fields);
     let mut data = serde_json::Value::Object(visitor.fields);
-    sanitize_event_data(stream, &mut data, debug_build);
+    let had_content = sanitize_content_and_fields(stream, &mut data, false);
     // Rejected before the summary: a debug build reuses the caller's message for an
     // event it does not recognise, and a rejected record must not reach that path.
     if rejected_by_sanitizer(was_shadow_mismatch, &data) {
         return None;
     }
-    let summary = sanitized_summary(stream, visitor.message, &data, debug_build);
+    let summary = sanitized_summary(stream, visitor.message, &data, debug_build && !had_content);
     Some((summary, data))
 }
 
@@ -382,6 +396,9 @@ pub(crate) fn canonical_event_code(value: &str) -> Option<&'static str> {
         "system.launch_model_ready" => Some("system.launch_model_ready"),
         "system.launch_frontend_hydrated" => Some("system.launch_frontend_hydrated"),
         "system.debug_logging_changed" => Some("system.debug_logging_changed"),
+        "pipeline.file_transcription_started" => Some("pipeline.file_transcription_started"),
+        "pipeline.file_transcription_decoded" => Some("pipeline.file_transcription_decoded"),
+        "pipeline.file_transcription_completed" => Some("pipeline.file_transcription_completed"),
         "system.session_started" => Some("system.session_started"),
         "keyboard.listener_started" => Some("keyboard.listener_started"),
         "keyboard.listener_silent" => Some("keyboard.listener_silent"),
@@ -2007,9 +2024,9 @@ fn sanitized_summary(
             .as_str()
             .unwrap_or("Structured event")
             .to_string()
-    } else if !debug_build {
-        // Release summaries must never depend on caller-provided text. Retain
-        // useful semantics only through the exact event-code allowlist.
+    } else if !debug_build || content_stream(stream) {
+        // Release summaries and content-path summaries must not depend on
+        // caller-provided text. Retain semantics through the event-code allowlist.
         data.get("event_code")
             .and_then(serde_json::Value::as_str)
             .and_then(canonical_event_code)
@@ -2223,8 +2240,74 @@ pub(crate) fn strip_private_meeting_metadata(data: &mut serde_json::Value) -> bo
     }
 }
 
-fn sanitize_event_data(stream: &str, data: &mut serde_json::Value, debug_build: bool) {
-    strip_private_meeting_metadata(data);
+/// Explicit content-bearing field names, including legacy camelCase payloads.
+/// This is a backstop for non-content streams, not a free-text recognizer.
+fn strip_content_fields(data: &mut serde_json::Value) -> bool {
+    match data {
+        serde_json::Value::Object(fields) => strip_content_object(fields),
+        serde_json::Value::Array(items) => items.iter_mut().fold(false, |changed, child| {
+            strip_content_fields(child) | changed
+        }),
+        _ => false,
+    }
+}
+
+fn strip_content_object(fields: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    let len = fields.len();
+    fields.retain(|key, _| {
+        !matches!(
+            key.as_str(),
+            "text"
+                | "transcript"
+                | "raw_text"
+                | "rawText"
+                | "final_text"
+                | "finalText"
+                | "selected_text"
+                | "selectedText"
+                | "clipboard"
+                | "clipboard_text"
+                | "clipboardText"
+                | "pcm"
+                | "audio_data"
+                | "audioData"
+                | "audio_base64"
+                | "audioBase64"
+                | "delivered_transcript"
+                | "deliveredTranscript"
+                | "reference_text"
+                | "referenceText"
+        )
+    });
+    let removed = fields.len() != len;
+    fields.values_mut().fold(removed, |changed, child| {
+        strip_content_fields(child) | changed
+    })
+}
+
+/// Removes private fields before running per-event schemas. If any were
+/// present, treat the rest of the payload as untrusted as well: old producers
+/// could duplicate the content in `error`, `detail`, or in the summary.
+fn sanitize_content_and_fields(
+    stream: &str,
+    data: &mut serde_json::Value,
+    content_found: bool,
+) -> bool {
+    let had_content =
+        strip_private_meeting_metadata(data) | strip_content_fields(data) | content_found;
+    if (had_content || content_stream(stream)) && !data.is_object() {
+        *data = serde_json::Value::Object(Default::default());
+    }
+    sanitize_event_fields(stream, data, had_content);
+    had_content
+}
+
+#[cfg(test)]
+fn sanitize_event_data(stream: &str, data: &mut serde_json::Value, _debug_build: bool) {
+    sanitize_content_and_fields(stream, data, false);
+}
+
+fn sanitize_event_fields(stream: &str, data: &mut serde_json::Value, had_content: bool) {
     let Some(obj) = data.as_object_mut() else {
         return;
     };
@@ -2405,9 +2488,13 @@ fn sanitize_event_data(stream: &str, data: &mut serde_json::Value, debug_build: 
     }
     // `recording` is the old name of a call-site target that now logs as
     // `pipeline`; treating a straggler the same keeps its strings out.
-    if !debug_build && (stream == "pipeline" || stream == "recording") {
+    if content_stream(stream) {
+        obj.retain(|_, value| value.is_number() || value.is_boolean() || value.is_string());
+    }
+    if matches!(stream, "pipeline" | "recording") || (had_content && !content_stream(stream)) {
         obj.retain(|key, value| {
-            !value.is_string()
+            value.is_number()
+                || value.is_boolean()
                 || value.as_str().is_some_and(|value| match key.as_str() {
                     "event_code" => canonical_event_code(value).is_some(),
                     "outcome" => is_safe_dictation_outcome(value),
@@ -2794,7 +2881,7 @@ fn event_drop_note(dropped: u64) -> String {
         summary: "Log events dropped".to_string(),
         data: serde_json::json!({ "dropped_events": dropped }),
     };
-    serde_json::to_string(&event).unwrap_or_default() + "\n"
+    serialize_persisted_event(&event).unwrap_or_default() + "\n"
 }
 
 /// Delete each writer's live file and rotated generations and reopen it on a
@@ -2894,6 +2981,13 @@ fn pretty_log_admits(level: tracing::Level, debug: bool) -> bool {
 /// panic paths can flush them.
 static EVENT_WRITER: OnceLock<writer::EventWriter> = OnceLock::new();
 static PRETTY_GUARD: Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> = Mutex::new(None);
+// Old formatted logs have no field boundaries we can reliably sanitize. Keep
+// the files on disk until Clear logs, but don't append to or serve them.
+const SAFE_PRETTY_LOG: &str = if cfg!(debug_assertions) {
+    "app.dev.safe.log"
+} else {
+    "app.safe.log"
+};
 /// How long Clear logs waits for the writer to start the reset before it
 /// cancels it. The command is synchronous, so this bounds a wait on the caller.
 const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -2931,13 +3025,39 @@ pub(crate) fn live_flush_allowed() -> bool {
     !on_comparison_thread()
 }
 
-/// Chain a panic hook that flushes the log tail. A release build aborts on
-/// panic, so `app.log` is flushed too; a dev build unwinds and keeps logging.
-fn install_panic_flush() {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        previous(info);
-        if !live_flush_allowed() {
+/// `JoinError`'s Display and Debug can print the panic payload even when the
+/// panic hook does not. Project it to a stable, content-free failure class.
+pub(crate) fn task_failure_kind(error: &tokio::task::JoinError) -> &'static str {
+    if error.is_panic() {
+        "worker panicked"
+    } else {
+        "worker cancelled"
+    }
+}
+
+/// The default hook prints arbitrary panic payloads (including `unwrap` error
+/// details and assertion values). Report only the code-owned location, then
+/// flush the tail. Do not forward the original payload to another hook.
+pub(crate) fn install_panic_flush() {
+    std::panic::set_hook(Box::new(|info| {
+        let flush_live = live_flush_allowed();
+        let origin = if flush_live {
+            "Murmur"
+        } else {
+            "Murmur shadow"
+        };
+        let mut stderr = std::io::stderr().lock();
+        if let Some(location) = info.location() {
+            let _ = writeln!(stderr, "{origin} panicked at {location} (details withheld)");
+        } else {
+            let _ = writeln!(stderr, "{origin} panicked (details withheld)");
+        }
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            let _ = writeln!(stderr, "{backtrace}");
+        }
+        drop(stderr);
+        if !flush_live {
             return;
         }
         if let Some(writer) = EVENT_WRITER.get() {
@@ -2964,12 +3084,6 @@ pub fn init(app_handle: tauri::AppHandle) {
     let _ = LOG_DIRECTORY.set(log_dir.clone());
     std::fs::create_dir_all(&log_dir).ok();
 
-    let log_file_name = if cfg!(debug_assertions) {
-        "app.dev.log"
-    } else {
-        "app.log"
-    };
-
     // Seed ring buffer from existing JSONL before subscribing
     let buffer = get_event_buffer();
     seed_buffer_from_jsonl(&buffer, 500);
@@ -2989,7 +3103,7 @@ pub fn init(app_handle: tauri::AppHandle) {
     // Layer 1: Pretty file. Size-capped; the non-blocking worker thread does
     // the rotation, so logging call sites never wait on it.
     let pretty_file = SizeRotatingFile::open(
-        log_dir.join(log_file_name),
+        log_dir.join(SAFE_PRETTY_LOG),
         APP_LOG_MAX_BYTES,
         APP_LOG_GENERATIONS,
     )
@@ -3051,7 +3165,6 @@ pub fn init(app_handle: tauri::AppHandle) {
 
     // Held for the app's lifetime; `flush_on_exit` drops it to flush `app.log`.
     *PRETTY_GUARD.lock().unwrap_or_else(|p| p.into_inner()) = Some(pretty_guard);
-    install_panic_flush();
 }
 
 // ---------------------------------------------------------------------------
@@ -3063,12 +3176,11 @@ pub fn read_pretty_log_tail(n: usize) -> String {
         Some(d) => d,
         None => return String::new(),
     };
-    let log_file = if cfg!(debug_assertions) {
-        "app.dev.log"
-    } else {
-        "app.log"
-    };
-    let path = dir.join(log_file);
+    read_pretty_log_tail_in(&dir, n)
+}
+
+fn read_pretty_log_tail_in(dir: &Path, n: usize) -> String {
+    let path = dir.join(SAFE_PRETTY_LOG);
     let content = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(_) => return String::new(),
@@ -3089,6 +3201,10 @@ pub fn clear_all_logs() -> Result<(), String> {
         "app.log.1",
         "app.dev.log",
         "app.dev.log.1",
+        "app.safe.log",
+        "app.safe.log.1",
+        "app.dev.safe.log",
+        "app.dev.safe.log.1",
         "frontend.log",
         "frontend.log.1",
         "frontend.dev.log",
@@ -3168,6 +3284,31 @@ pub fn clear_event_history() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pretty_tail_does_not_read_legacy_unstructured_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join(if cfg!(debug_assertions) {
+            "app.dev.log"
+        } else {
+            "app.log"
+        });
+        std::fs::write(legacy, "synthetic legacy text").unwrap();
+        assert!(read_pretty_log_tail_in(dir.path(), 10).is_empty());
+        std::fs::write(dir.path().join(SAFE_PRETTY_LOG), "safe event\n").unwrap();
+        assert_eq!(read_pretty_log_tail_in(dir.path(), 10), "safe event");
+    }
+
+    #[test]
+    fn persisted_privacy_version_is_local_only() {
+        let line = event_drop_note(2);
+        let disk: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(disk["privacy_version"], 1);
+        let replay: serde_json::Value =
+            serde_json::from_str(&sanitize_persisted_line(line.trim_end())).unwrap();
+        assert!(replay.get("privacy_version").is_none());
+        assert_eq!(replay["data"]["dropped_events"], 2);
+    }
+
     /// Run `emit` under a subscriber that records each event's local `app.log`
     /// line and whether it would reach the structured sinks.
     fn local_lines(emit: impl FnOnce()) -> Vec<String> {
@@ -3203,6 +3344,85 @@ mod tests {
         );
         let lines = lines.lock().unwrap().clone();
         lines
+    }
+
+    #[test]
+    fn content_path_discards_dynamic_messages_at_every_level() {
+        const MARKER: &str = "synthetic-content-8acf19";
+        use tracing_subscriber::prelude::*;
+        struct NeverFormat;
+        impl std::fmt::Debug for NeverFormat {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                panic!("content-path message was formatted")
+            }
+        }
+        struct AssertPrivate;
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AssertPrivate {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                let stream = event.metadata().target();
+                for debug in [false, true] {
+                    let (summary, fields) = sanitized_event_payload(stream, event, debug).unwrap();
+                    assert!(!summary.contains(MARKER));
+                    assert!(!fields.to_string().contains(MARKER));
+                    assert_eq!(fields["recording_id"], 7);
+                }
+                let (summary, fields) = local_log_payload(stream, event).unwrap();
+                assert!(!local_log_line("T", "warn", stream, &summary, &fields).contains(MARKER));
+            }
+        }
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(AssertPrivate),
+            || {
+                tracing::warn!(target: "pipeline", recording_id = 7u64, detail = MARKER, "failure: {MARKER}");
+                tracing::debug!(target: "transform", recording_id = 7u64, selected_text = MARKER, "snippet: {MARKER}");
+                tracing::error!(target: "recording", recording_id = 7u64, "payload: {NeverFormat:?}");
+                tracing::info!(target: "system", recording_id = 7u64, clipboardText = MARKER, detail = MARKER, "oops: {MARKER}");
+            },
+        );
+    }
+
+    #[test]
+    fn panic_stderr_never_formats_the_payload() {
+        const CHILD: &str = "MURMUR_PRIVACY_PANIC_TEST_CHILD";
+        const MARKER: &str = "synthetic-panic-payload-aa397f";
+        if std::env::var_os(CHILD).is_some() {
+            install_panic_flush();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let error = tokio::spawn(async { panic!("{MARKER}") })
+                    .await
+                    .unwrap_err();
+                assert_eq!(task_failure_kind(&error), "worker panicked");
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                assert_eq!(
+                    task_failure_kind(&task.await.unwrap_err()),
+                    "worker cancelled"
+                );
+            });
+            return;
+        }
+        // Run the real hook without changing the parent test runner's global hook.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "telemetry::tests::panic_stderr_never_formats_the_payload",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Murmur panicked at"));
+        assert!(!stderr.contains(MARKER));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(MARKER));
     }
 
     #[test]

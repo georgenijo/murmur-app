@@ -20,8 +20,8 @@ STRUCTURED_LOG_PATTERNS = (
     "events.dev.jsonl*",
 )
 PRETTY_LOG_PATTERNS = (
-    "app.log*",
-    "app.dev.log*",
+    "app.safe.log*",
+    "app.dev.safe.log*",
 )
 
 # ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def select_log_files(*patterns: str) -> list[Path]:
 
 
 def read_jsonl_files(*patterns: str) -> list[dict[str, Any]]:
-    """Read release and dev JSONL files once, sorted by timestamp."""
+    """Read privacy-filtered release and dev JSONL records, sorted by timestamp."""
     if not patterns:
         patterns = STRUCTURED_LOG_PATTERNS
     events: list[dict[str, Any]] = []
@@ -100,7 +100,8 @@ def read_jsonl_files(*patterns: str) -> list[dict[str, Any]]:
                     continue
                 try:
                     event = json.loads(line)
-                    if isinstance(event, dict):
+                    if isinstance(event, dict) and event.get("privacy_version") == 1:
+                        event.pop("privacy_version")
                         event["diag_source"] = source
                         events.append(event)
                 except json.JSONDecodeError:

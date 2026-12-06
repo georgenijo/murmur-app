@@ -125,7 +125,7 @@ retains the in-app Reset actions.
 
 Release and dev builds write to the same local directory:
 `~/Library/Application Support/local-dictation/logs/`. Release files are
-`app.log` and `events.jsonl`; debug files are `app.dev.log` and
+`app.safe.log` and `events.jsonl`; debug files are `app.dev.safe.log` and
 `events.dev.jsonl`. Structured logs rotate at 5 MB. See
 [`tools/murmur-diag/README.md`](../tools/murmur-diag/README.md) for local MCP
 diagnostics.

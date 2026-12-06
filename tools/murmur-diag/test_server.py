@@ -29,6 +29,7 @@ class LogIngestionTests(unittest.TestCase):
     @staticmethod
     def event(timestamp: str, summary: str, stream: str = "system") -> dict:
         return {
+            "privacy_version": 1,
             "timestamp": timestamp,
             "stream": stream,
             "level": "info",
@@ -98,8 +99,8 @@ class LogIngestionTests(unittest.TestCase):
         self.assertEqual(result["sources"]["dev"]["recording_starts"], 1)
 
     def test_search_logs_includes_release_and_dev_files(self) -> None:
-        self.write_log("app.log", "release needle\n")
-        self.write_log("app.dev.log", "dev needle\n")
+        self.write_log("app.safe.log", "release needle\n")
+        self.write_log("app.dev.safe.log", "dev needle\n")
 
         result = server.search_logs("needle")
 
@@ -107,12 +108,12 @@ class LogIngestionTests(unittest.TestCase):
         self.assertEqual(result["sources"], ["dev", "release"])
         self.assertEqual(
             {(match["file"], match["source"]) for match in result["matches"]},
-            {("app.log", "release"), ("app.dev.log", "dev")},
+            {("app.safe.log", "release"), ("app.dev.safe.log", "dev")},
         )
 
     def test_search_logs_parses_tracing_format_and_applies_time_range(self) -> None:
         self.write_log(
-            "app.dev.log",
+            "app.dev.safe.log",
             "2026-07-18T12:00:00.000000Z  INFO system: old needle\n"
             "2026-07-18T12:05:00.000000Z  WARN keyboard: recent needle\n",
         )
@@ -127,6 +128,15 @@ class LogIngestionTests(unittest.TestCase):
         self.assertEqual(result["matches"][0]["timestamp"], "2026-07-18T12:05:00.000000Z")
         self.assertEqual(result["matches"][0]["level"], "WARN")
         self.assertEqual(result["matches"][0]["message"], "recent needle")
+
+    def test_does_not_read_legacy_unfiltered_logs(self) -> None:
+        marker = "synthetic-legacy-diagnostic-text"
+        legacy = self.event("2026-07-18T12:00:00Z", marker, "pipeline")
+        del legacy["privacy_version"]
+        self.write_events("events.dev.jsonl", legacy)
+        self.write_log("app.dev.log", marker + "\n")
+        self.assertEqual(server.read_jsonl_files(), [])
+        self.assertEqual(server.search_logs(marker)["total_matched"], 0)
 
 
 if __name__ == "__main__":

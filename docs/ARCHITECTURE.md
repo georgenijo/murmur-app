@@ -389,7 +389,7 @@ Focused-field role checks use native AX with a per-element messaging timeout and
 ```text
 tracing event
     |
-    +--> Pretty text file (app.log / app.dev.log): warn and above, plus info and debug while debug logging is on
+    +--> Sanitized text file (app.safe.log / app.dev.safe.log): warn and above, plus info and debug while debug logging is on
     |
     +--> TauriEmitterLayer
              |
@@ -508,7 +508,7 @@ Murmur uses two roots — a legacy one from before the rename, and the Tauri app
 ```text
 ~/Library/Application Support/local-dictation/
 ├── models/                    # whisper .bin files, Silero VAD, sherpa-onnx bundle
-└── logs/                      # app.log, events.jsonl (+ .dev variants)
+└── logs/                      # app.safe.log, events.jsonl (+ .dev variants)
 
 ~/Library/Application Support/com.localdictation/        (com.localdictation.dev in dev)
 ├── diagnostics/               # performance.sqlite3
