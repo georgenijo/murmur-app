@@ -622,13 +622,15 @@
 .settings-workspace .settings-reset { width: 28px; height: 28px; }
 .settings-reset-slot { position: relative; }
 .settings-workspace .settings-reset { position: absolute; left: -4px; top: -4px; }
-.settings-shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 96px; align-items: center; gap: 12px; min-height: var(--settings-row-height); padding: 7px 16px; border-bottom: 1px solid var(--settings-divider); }
+/* The binding column grows to fit "Hold or double-tap" + the widest key; keys keep a shared right edge. */
+.settings-shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, max-content) 96px; align-items: center; gap: 12px; min-height: var(--settings-row-height); padding: 7px 16px; border-bottom: 1px solid var(--settings-divider); }
 .settings-shortcut-row:last-child { border-bottom: 0; }
 .settings-shortcut-label { min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 500; }
 .settings-shortcut-binding { grid-column: 2; display: flex; align-items: center; justify-self: end; gap: 8px; }
-.settings-shortcut-key { min-width: 48px; padding: 4px 8px; border: 1px solid var(--ui-hairline); border-radius: 6px; background: var(--murmur-surface-container-lowest); color: var(--murmur-on-surface); font-family: var(--ui-font-sans); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: 600; white-space: nowrap; text-align: center; }
+.settings-shortcut-key { flex-shrink: 0; min-width: 48px; padding: 4px 8px; border: 1px solid var(--ui-hairline); border-radius: 6px; background: var(--murmur-surface-container-lowest); color: var(--murmur-on-surface); font-family: var(--ui-font-sans); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: 600; white-space: nowrap; text-align: center; }
 .settings-shortcut-gesture, .settings-shortcut-state, .settings-shortcuts-context { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: 400; }
 .settings-shortcuts-context { margin: -2px 16px 8px; }
+.settings-shortcut-gesture { white-space: nowrap; }
 .settings-workspace .settings-shortcut-row > button { grid-column: 3; width: 96px; height: 28px; min-height: 28px; padding-block: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); box-shadow: none; }
 .settings-workspace [data-setting-target='shortcuts'].settings-stack { display: flex; flex-direction: column; gap: 12px; }
 .settings-workspace [data-setting-target='shortcuts'].settings-stack > * { margin: 0; }

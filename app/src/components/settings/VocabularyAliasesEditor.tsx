@@ -272,6 +272,10 @@ export function VocabularyAliasesEditor({
                 aria-label="Alias preview input"
                 value={previewInput}
                 onChange={(event) => { setPreviewInput(event.target.value); setPreviewOutput(''); }}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="min-w-0 flex-1"
               />
               <Button

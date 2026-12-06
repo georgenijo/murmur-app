@@ -106,7 +106,12 @@ describe('VocabularyAliasesEditor', () => {
     expect(previewButton.getAttribute('aria-expanded')).toBe('false');
     await act(async () => previewButton.click());
     expect(container.textContent).toContain('Nothing is copied or logged.');
-    expect(container.querySelector('[aria-label="Alias preview input"]')).not.toBeNull();
+    const phrase = container.querySelector('[aria-label="Alias preview input"]') as HTMLInputElement;
+    // The phrase under test must reach the preview exactly as typed.
+    expect(phrase.getAttribute('autocorrect')).toBe('off');
+    expect(phrase.getAttribute('autocomplete')).toBe('off');
+    expect(phrase.getAttribute('autocapitalize')).toBe('off');
+    expect(phrase.getAttribute('spellcheck')).toBe('false');
   });
 
   it('caps the visible list height so saved spellings do not grow the settings page forever', () => {
