@@ -135,6 +135,7 @@ fn run_on_main_now_or_dispatch(
 /// exclusive space, Exposé, window-cycle, full-screen, and Stage Manager bits
 /// before applying `CanJoinAllSpaces | Stationary | IgnoresCycle |
 /// FullScreenAuxiliary | CanJoinAllApplications`.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize =
     (1 << 1) // MoveToActiveSpace
     | (1 << 2) // Managed
@@ -147,6 +148,7 @@ pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK: usize =
     | (1 << 16) // Primary
     | (1 << 17); // Auxiliary
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_SET_MASK: usize =
     (1 << 0) // CanJoinAllSpaces
     | (1 << 4) // Stationary
@@ -154,6 +156,7 @@ pub(crate) const OVERLAY_COLLECTION_BEHAVIOR_SET_MASK: usize =
     | (1 << 8) // FullScreenAuxiliary
     | (1 << 18); // CanJoinAllApplications
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn sanitize_overlay_collection_behavior_bits(current: usize) -> usize {
     (current & !OVERLAY_COLLECTION_BEHAVIOR_CLEAR_MASK) | OVERLAY_COLLECTION_BEHAVIOR_SET_MASK
 }
@@ -410,9 +413,6 @@ pub(crate) fn order_front_if_visible(window: &tauri::WebviewWindow) {
         tracing::warn!(target: "system", "order_front_if_visible: run_on_main_thread failed: {}", e);
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn order_front_if_visible(_window: &tauri::WebviewWindow) {}
 
 /// NSMainMenuWindowLevel = 24, so +1 = 25 puts a window just above the menu
 /// bar. This is what boring.notch, mew-notch, and Murmur's own overlay use.
