@@ -64,6 +64,17 @@ describe('WRITING_STYLE_VALUES', () => {
   });
 });
 
+it('logs malformed settings without quoting private cached input', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  localStorage.setItem(STORAGE_KEY, 'synthetic-private-vocabulary-16d935');
+  try {
+    expect(loadSettings()).toBe(DEFAULT_SETTINGS);
+    expect(log.mock.calls).toEqual([['Failed to load settings']]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 describe('dictation keys', () => {
   it('keeps the three existing modifiers and F1 through F20 in one catalog', () => {
     expect(DICTATION_KEY_OPTIONS.map((option) => option.value)).toEqual([

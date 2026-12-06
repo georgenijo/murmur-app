@@ -682,11 +682,12 @@ type PersistedSettings = Omit<Partial<Settings>, 'overlayPlacement'> & {
  * bridge (plain browser, tests) must never surface as a settings-save failure.
  */
 function mirrorToDisk(blob: string): void {
+  const reportFailure = () => console.error('Failed to persist settings to disk');
   try {
     if (!isTauri()) return;
-    void invoke('save_settings_blob', { blob }).catch(console.error);
-  } catch (e) {
-    console.error('Failed to persist settings to disk:', e);
+    void invoke('save_settings_blob', { blob }).catch(reportFailure);
+  } catch {
+    reportFailure();
   }
 }
 
@@ -733,8 +734,8 @@ async function prepareLegacyModeMigration(blob: string): Promise<void> {
     installedModelIdsForLegacyMigration = new Set(
       catalog.filter((model) => model.installState === 'installed').map((model) => model.modelName),
     );
-  } catch (e) {
-    console.error('Failed to read installed models for the Modes migration:', e);
+  } catch {
+    console.error('Failed to prepare the Modes migration');
   }
 }
 
@@ -786,10 +787,10 @@ export async function hydrateSettingsFromDisk(): Promise<void> {
       localStorage.setItem(STORAGE_KEY, defaults);
       await invoke('save_settings_blob', { blob: defaults });
     }
-  } catch (e) {
+  } catch {
     // Boot must never block on the settings store; localStorage stays the
     // fallback for this session.
-    console.error('Failed to hydrate settings from disk:', e);
+    console.error('Failed to hydrate settings from disk');
   }
 }
 
@@ -865,7 +866,7 @@ export function parseSettingsBlob(blob: string | null): Settings {
 
 export function loadSettings(): Settings {
   try { return settingsFromBlob(localStorage.getItem(STORAGE_KEY), true); }
-  catch (e) { console.error('Failed to load settings:', e); return DEFAULT_SETTINGS; }
+  catch { console.error('Failed to load settings'); return DEFAULT_SETTINGS; }
 }
 
 function settingsFromBlob(stored: string | null, repairCache: boolean): Settings {
@@ -1269,15 +1270,16 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       ) {
         try {
           writePersistedSettings(settings);
-        } catch (e) {
-          console.error('Failed to persist settings migration:', e);
+        } catch {
+          console.error('Failed to persist settings migration');
         }
       }
       return settings;
     }
     if (repairCache) localStorage.removeItem(LEGACY_OVERLAY_OFFSET_KEY);
-  } catch (e) {
-    console.error('Failed to load settings:', e);
+  } catch {
+    // Parse errors may quote settings containing private vocabulary or paths.
+    console.error('Failed to load settings');
   }
   return DEFAULT_SETTINGS;
 }
@@ -1286,15 +1288,15 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
 export function cacheSettings(settings: Settings): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, settingsVersion: SETTINGS_VERSION }));
-  } catch (e) {
-    console.error('Failed to cache settings:', e);
+  } catch {
+    console.error('Failed to cache settings');
   }
 }
 
 export function saveSettings(settings: Settings): void {
   try {
     writePersistedSettings(settings);
-  } catch (e) {
-    console.error('Failed to save settings:', e);
+  } catch {
+    console.error('Failed to save settings');
   }
 }
