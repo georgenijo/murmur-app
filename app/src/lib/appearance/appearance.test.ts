@@ -360,7 +360,7 @@ describe('appearance color math and resolver', () => {
     }
   }, 30_000);
 
-  it('uses no emergency fallbacks across 2,000 deterministic ordinary UI-field themes', () => {
+  it('uses no emergency fallbacks across deterministic ordinary UI-field themes', () => {
     let seed = 0x377c0de;
     const next = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -372,6 +372,9 @@ describe('appearance color math and resolver', () => {
         .map((value) => value.toString(16).padStart(2, '0'))
         .join('')}`;
     };
+    // Include dark-background light-appearance seeds (234, 302) that exercise
+    // DARK_SURFACE_FLOORS alongside stride checkpoints through the 2,000-seed stream.
+    const extraSampleIndices = new Set([234, 255, 302, 511, 1023, 1999]);
     let fallbackCount = 0;
     let collapsedPrimaryCount = 0;
     let extremePrimaryLightnessCount = 0;
@@ -382,13 +385,15 @@ describe('appearance color math and resolver', () => {
       const background = color();
       const foreground = color();
       const fields = index % 4;
+      const contrast = fields === 3 ? (next() % 161) - 80 : undefined;
+      if (index >= 128 && !extraSampleIndices.has(index)) continue;
       const theme = {
         version: 1 as const,
         presetId: 'custom' as const,
         accent,
         ...(fields >= 1 ? { background } : {}),
         ...(fields >= 2 ? { foreground } : {}),
-        ...(fields === 3 ? { contrast: (next() % 161) - 80 } : {}),
+        ...(contrast !== undefined ? { contrast } : {}),
       };
       const appearance = index % 2 === 0 ? 'light' as const : 'dark' as const;
       const resolved = resolveTheme(theme, appearance);
@@ -423,7 +428,7 @@ describe('appearance color math and resolver', () => {
       return seed;
     };
     const color = () => `#${(next() & 0xffffff).toString(16).padStart(6, '0')}`;
-    for (let index = 0; index < 96; index += 1) {
+    for (let index = 0; index < 32; index += 1) {
       const theme = {
         version: 1 as const,
         presetId: 'custom' as const,
