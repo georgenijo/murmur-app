@@ -64,6 +64,8 @@ describe('useFileTranscription', () => {
       1.5,
       'file',
       'selected.wav',
+      undefined,
+      undefined,
     );
     expect(current.summary).toMatchObject({
       total: 1,
@@ -73,5 +75,40 @@ describe('useFileTranscription', () => {
       error: 0,
       finished: true,
     });
+  });
+
+  it('keeps the raw recognition and stage results of an imported file in History', async () => {
+    const stages = [
+      { stage: 'cleanup', outcome: 'applied', changed: true },
+      { stage: 'smart_formatting', outcome: 'skipped', changed: false },
+    ];
+    mocks.transcribeFile.mockResolvedValue({
+      type: 'file_transcription',
+      text: 'Meet at 4:30 p.m.',
+      rawText: 'meet at four thirty p.m.',
+      model: 'base.en',
+      fileRunId: 9,
+      stages,
+      duration: 2,
+    });
+    await act(async () => root.render(<Harness />));
+
+    await act(async () => {
+      current.enqueue(['/tmp/selected.wav']);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.addEntry).toHaveBeenCalledWith(
+      'Meet at 4:30 p.m.',
+      2,
+      'file',
+      'selected.wav',
+      undefined,
+      {
+        rawText: 'meet at four thirty p.m.',
+        recording: { recordingId: 9, modelId: 'base.en', profileId: null, stages },
+      },
+    );
   });
 });

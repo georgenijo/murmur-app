@@ -18,7 +18,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 - Seven models across three local engines, all from one catalog (see [Models](#3-models-and-runtime)).
 - One final-after-stop transcription path for every backend. Delivery happens exactly once.
 - Recordings under 0.3s are discarded as phantom triggers.
-- Imported-file transcription (`transcribe_file`) runs the same pipeline with live-only stages skipped.
+- Imported-file transcription (`transcribe_file`) runs the same pipeline under your global settings (no per-app profile) with `TranscriptSource::File`. Content stages apply: Cleanup, Smart Correction (preferred spellings and aliases), and spoken numbers and times (text up to 16 KiB; longer files keep the digits the model wrote). Stages that read speech as commands or need a destination app are skipped: Smart Formatting, Spoken Structure, CLI formatting, project context, and the homophone tier. Each History entry for a file keeps the raw recognition and the stage results, like a dictation does.
 - Import WAV, MP3, M4A, MP4, or MOV files through the picker or drag and drop.
   Video containers use the first audio track supported by the bundled decoder;
   video-only files and unsupported audio codecs receive explicit errors.
