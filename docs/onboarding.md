@@ -146,3 +146,4 @@ History → Meetings stores sessions under the Tauri app-data directory in
 WAV only after its transcript commits. Search, export, and permanent deletion
 are available from the Meetings tab. See
 [`features/meeting-capture.md`](features/meeting-capture.md).
+<!-- train demo 2 -->
