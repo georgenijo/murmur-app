@@ -801,6 +801,15 @@ fn inject_text_with_policy(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn post_paste_native_guarded(
+    _hold_ms: u64,
+    _authority: Option<&PasteAttempt>,
+    _final_check: impl FnOnce() -> bool,
+) -> Result<PostDecision, String> {
+    Err("Native paste requires macOS".into())
+}
+
 #[cfg(target_os = "macos")]
 fn create_native_paste_events(
 ) -> Result<(core_graphics::event::CGEvent, core_graphics::event::CGEvent), String> {
@@ -1712,11 +1721,17 @@ fn classify_focused_role(role: &str) -> FocusedFieldState {
 }
 
 /// Check if accessibility permission is granted (macOS)
+#[cfg(target_os = "macos")]
 pub fn is_accessibility_enabled() -> bool {
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
     }
     unsafe { AXIsProcessTrusted() }
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_accessibility_enabled() -> bool {
+    false
 }
 
 #[cfg(test)]

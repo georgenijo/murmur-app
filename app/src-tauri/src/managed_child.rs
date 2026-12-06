@@ -84,11 +84,29 @@ impl ManagedChild {
                     if libc::setpgid(0, 0) < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
-                    let max_fd = libc::getdtablesize();
-                    let mut fd = 3;
-                    while fd < max_fd {
-                        libc::close(fd);
-                        fd += 1;
+                    #[cfg(target_os = "linux")]
+                    {
+                        // Linux can have a very large descriptor limit. Mark
+                        // the range in one call and leave the exec error pipe
+                        // available until Command actually execs the child.
+                        if libc::syscall(
+                            libc::SYS_close_range,
+                            3_u32,
+                            u32::MAX,
+                            libc::CLOSE_RANGE_CLOEXEC,
+                        ) < 0
+                        {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let max_fd = libc::getdtablesize();
+                        let mut fd = 3;
+                        while fd < max_fd {
+                            libc::close(fd);
+                            fd += 1;
+                        }
                     }
                     Ok(())
                 });

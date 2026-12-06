@@ -222,8 +222,6 @@ impl Drop for RecoveryCandidate {
 }
 
 fn initialize_root(root: &Path) -> Result<PathBuf, String> {
-    use std::os::unix::fs::OpenOptionsExt;
-
     let name = match root.components().next_back() {
         Some(Component::Normal(name)) => name,
         _ => return Err(storage_error()),
@@ -242,10 +240,7 @@ fn initialize_root(root: &Path) -> Result<PathBuf, String> {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(_) => return Err(storage_error()),
     }
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC)
-        .open(&root)
+    crate::platform::open_no_symlinks(&root, libc::O_DIRECTORY | libc::O_CLOEXEC)
         .map_err(|_| storage_error())?;
     Ok(root)
 }
@@ -1371,8 +1366,7 @@ impl MeetingRepository {
         match fs::symlink_metadata(&audio_root) {
             Ok(metadata) if metadata.file_type().is_symlink() => return Err("The meeting audio folder could not be removed safely. History remains available so you can retry deletion.".into()),
             Ok(_) => {
-                use std::os::unix::fs::OpenOptionsExt;
-                let _directory = fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC).open(&audio_root)
+                let _directory = crate::platform::open_no_symlinks(&audio_root, libc::O_DIRECTORY | libc::O_CLOEXEC)
                     .map_err(|_| "The meeting audio folder could not be removed safely.".to_string())?;
                 fs::remove_dir_all(&audio_root).map_err(|_| "Some retained audio could not be removed. History remains available so you can retry deletion.".to_string())?;
             },

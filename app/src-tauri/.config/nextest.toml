@@ -22,3 +22,20 @@ slow-timeout = { period = "20s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = 'test(/audio_lifecycle_mirror_tests::/)'
 slow-timeout = { period = "60s", terminate-after = 4 }
+
+# Apple-only library tests and the Core Audio worker (including topology_watch).
+[profile.ci-macos-native]
+default-filter = '''
+package(=murmur-capture-helper) |
+(
+  package(=ui) & kind(lib) & (
+    test(/::(native_default_input_topology_notification_prevents_old_stream_reuse|topology_change_after_warm_stop_begins_rejects_invalidated_pcm|warm_pcm_conversion_rechecks_topology_after_resampling_for_every_delivery)$/) |
+    test(/::(a_failed_open_falls_back_to_running_the_executable|the_relaunch_waits_for_the_old_process_to_exit_before_opening)$/) |
+    test(/^injector::focus_tests::(ax_no_value_bypasses_osascript_except_for_finder_or_unknown_target|ax_no_value_detection_matches_no_value_only|ax_timeout_detection_matches_cannot_complete_only|native_focus_query_returns_an_ax_role_when_trusted|native_paste_events_can_be_constructed|osascript_runner_captures_output|osascript_runner_terminates_after_deadline)$/) |
+    test(/::(sleep_closes_a_busy_span_with_its_longest_segment|a_running_thread_can_be_sampled_without_holding_it|a_sample_names_the_function_the_thread_is_running|symbolised_frames_are_bounded_names_without_paths|warming_up_leaves_the_calling_thread_running_and_sampleable)$/) |
+    test(/::(native_lid_state_matches_power_management_registry|transport_codes_match_the_sdk|power_source_read_survives_repeated_snapshots)$/) |
+    test(/^smart_destination::native::tests::/) |
+    test(/^transcriber::coreml::tests::/)
+  )
+)
+'''
