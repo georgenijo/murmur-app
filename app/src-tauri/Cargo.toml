@@ -138,7 +138,7 @@ ring = "0.17"
 whisper-rs = { version = "0.15", features = ["metal"] }
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-event-kit = { version = "0.3.2", default-features = false, features = ["std", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKTypes", "block2"] }
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSScreen", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSPanel", "NSScreen", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = "0.3"
 # Bezel material layers for the floating pill (overlay_material.rs).
 objc2-quartz-core = "0.3"
