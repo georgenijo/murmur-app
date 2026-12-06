@@ -104,7 +104,7 @@ describe('OverlayPill transient cues', () => {
     await act(async () => root.render(
       <CuePill
         indicator={{ kind: 'clipboardOnly' }}
-        deliveryCue={{ kind: 'confirmed_clipboard', message: 'Text copied. Try again.' }}
+        deliveryCue={{ kind: 'confirmed_clipboard', message: 'Text copied. Try again.', retryable: true }}
         onRetryDelivery={onRetryDelivery}
         onPauseDeliveryTimer={onPauseDeliveryTimer}
         onResumeDeliveryTimer={onResumeDeliveryTimer}
@@ -161,9 +161,12 @@ describe('OverlayPill transient cues', () => {
     expect(row.querySelector('.bezel-spinner')).not.toBeNull();
     expect(row.textContent).toBe('Transcribing…');
     expect(row.querySelector('.overlay-waveform')).toBeNull();
-    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} done
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} finish="done"
       visual={{ indicator: { kind: 'idle', dimmed: false }, showTapMissedLabel: false, waveformVisible: false }} status="idle" />));
     expect(container.querySelector('.overlay-pill-row')?.textContent).toBe('Done');
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} finish="nothing"
+      visual={{ indicator: { kind: 'idle', dimmed: false }, showTapMissedLabel: false, waveformVisible: false }} status="idle" />));
+    expect(container.querySelector('.overlay-pill-row')?.textContent).toBe('Nothing');
   });
 
   it('pairs the red dot with the waveform while the floating pill records', async () => {
@@ -177,9 +180,31 @@ describe('OverlayPill transient cues', () => {
   it('offers a copied result as a paste retry in the floating pill', async () => {
     await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs}
       visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
-      deliveryCue={{ kind: 'clipboard_only', message: 'Copied.' }} />));
+      deliveryCue={{ kind: 'confirmed_clipboard', message: 'Copied.', retryable: true }} />));
     expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Copied.');
     expect(container.querySelector('[aria-label="Try delivery again"]')?.textContent).toBe('Paste');
+  });
+
+  it('says a refused retry was not pasted instead of showing Paste again', async () => {
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs}
+      visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
+      deliveryCue={{ kind: 'clipboard_only', message: 'The original app is no longer focused.' }} />));
+    expect(container.querySelector('[role="status"]')?.getAttribute('aria-label'))
+      .toBe('The original app is no longer focused.');
+    expect(container.querySelector('[aria-label="Try delivery again"]')?.textContent).toBe('Not pasted');
+  });
+
+  it.each([
+    ['floating', geometryFixture.pillProcessing, 'Copied'],
+    ['notch', geometry, 'Copied'],
+  ] as const)('offers no retry in the %s overlay when the target app was never identified', async (_name, shape, word) => {
+    const onRetryDelivery = vi.fn();
+    await act(async () => root.render(<OverlayPill geometry={shape} barRefs={barRefs} onRetryDelivery={onRetryDelivery}
+      visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
+      deliveryCue={{ kind: 'confirmed_clipboard', message: 'Press Cmd+V.', retryable: false }} />));
+    expect(container.querySelector('[aria-label="Try delivery again"]')).toBeNull();
+    expect(container.textContent).toContain(word);
+    expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Press Cmd+V.');
   });
 
   it('spells out the retry inside the wider floating pill', async () => {
