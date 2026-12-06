@@ -5,12 +5,12 @@ edition = "2021"
 publish = false
 
 [dependencies]
-cpal = "=0.18.1"
 murmur-capture-helper-protocol = { path = "../../crates/capture-helper-protocol" }
 # Pin the young 2.x API exactly. The signed Apple Silicon capture worker bundles
 # AEC3 for the default-off Meeting Capture option; the app crate never links it.
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+cpal = "=0.18.1"
 block2 = "0.6"
 libc = "0.2"
 mach2 = "0.6"
