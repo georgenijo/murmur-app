@@ -34,6 +34,12 @@ describe('delivery recovery commands', () => {
     });
   });
 
+  it('withholds retry when the native result says another retry cannot paste', () => {
+    expect(canRetryDelivery({ kind: 'clipboard_only', retryable: false })).toBe(false);
+    expect(canRetryDelivery({ kind: 'clipboard_only', retryable: true })).toBe(true);
+    expect(canRetryDelivery({ kind: 'clipboard_only' })).toBe(true);
+  });
+
   it('validates native feedback and keeps retry available only for recoverable outcomes', () => {
     expect(isDeliveryRetryResult({ kind: 'auto_pasted', message: 'Pasted.' })).toBe(true);
     expect(isDeliveryRetryResult({ kind: 'clipboard_only', message: 'Copied.' })).toBe(true);
