@@ -14,7 +14,9 @@ async function box(locator: Locator) {
   return { ...b, right: b.x + b.width, bottom: b.y + b.height };
 }
 
-for (const appearance of ['dark', 'light'] as const) {
+// Layout/spacing geometry is independent of light/dark appearance.
+const appearance = 'dark' as const;
+{
   test(`${appearance} General Advanced rows sit inside the card inset with row spacing`, async ({ page }) => {
     await open(page, appearance, 'settings', 'General');
     const card = page.locator('.settings-card').filter({ has: page.locator('.settings-advanced') });

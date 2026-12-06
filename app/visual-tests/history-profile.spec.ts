@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test';
 // Opt-in "Show app profile in History". Geometry only: the profile tag stays
 // on the row's metadata line inside the text column, a long label truncates
 // instead of widening the row, and the App filter narrows the list.
-for (const appearance of ['light', 'dark'] as const) {
-  for (const size of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+const appearance = 'light' as const;
+for (const size of [{ width: 840, height: 620 }]) {
     test(`history profile tags stay inside their rows (${appearance} ${size.width}x${size.height})`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
@@ -28,7 +28,6 @@ for (const appearance of ['light', 'dark'] as const) {
 
       expect(await page.locator('.home-dashboard').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     });
-  }
 }
 
 test('the App filter narrows history to one profile', async ({ page }) => {

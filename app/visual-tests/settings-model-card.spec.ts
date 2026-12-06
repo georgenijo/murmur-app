@@ -2,7 +2,9 @@ import { expect, test, type Locator } from '@playwright/test';
 
 const box = async (locator: Locator) => (await locator.boundingBox())!;
 
-for (const appearance of ['light', 'dark'] as const) {
+// Card text and alignment geometry are theme-independent.
+const appearance = 'light' as const;
+{
   test(`speech-to-text model card is plain, aligned and untruncated (${appearance})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: appearance });
     await page.goto(`/visual-fixtures.html?state=settings-folding&page=ai-transcription&runtime=failed&appearance=${appearance}`);

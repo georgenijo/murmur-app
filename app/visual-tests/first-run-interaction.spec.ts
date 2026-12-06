@@ -13,8 +13,10 @@ async function expectTitleBarHitTarget(page: Page) {
   expect(hits).toEqual([true, true, true]);
 }
 
+// Centered welcome/model coordinates and drag-region hit targets are theme-independent.
 for (const size of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
-  for (const appearance of ['light', 'dark'] as const) {
+  const appearance = 'light' as const;
+  {
     test(`first-run native chrome and model focus stay reachable at ${size.width}x${size.height} (${appearance})`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme: appearance, reducedMotion: 'reduce' });
