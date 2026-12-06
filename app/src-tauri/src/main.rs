@@ -3,6 +3,9 @@
 
 fn main() {
     ui_lib::launch::process_start();
+    if let Some(exit_code) = ui_lib::run_audio_decode_worker_if_requested() {
+        std::process::exit(exit_code);
+    }
     if let Some(exit_code) = ui_lib::meeting_diarization::run_cli_if_requested() {
         std::process::exit(exit_code);
     }

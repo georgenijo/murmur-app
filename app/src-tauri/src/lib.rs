@@ -2,6 +2,12 @@
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+#[cfg(all(test, not(feature = "dictation-shadow")))]
+mod alloc_watch;
+
+/// `main` hands the process to the file importer's decode worker when it was
+/// started as one (`audio_decode_worker.rs`).
+pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
 mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;
@@ -135,9 +141,15 @@ mod vocab;
 mod vocabulary_alias;
 mod window_state;
 
-#[cfg(all(target_os = "macos", not(all(test, feature = "dictation-shadow"))))]
+#[cfg(all(target_os = "macos", not(test)))]
 #[global_allocator]
 static ALLOCATOR: alloc::RustZoneAllocator = alloc::RustZoneAllocator;
+
+// The lib's own test binary wraps that allocator in a watcher that the importer
+// robustness harness arms to bound allocation sizes (`alloc_watch`).
+#[cfg(all(test, not(feature = "dictation-shadow")))]
+#[global_allocator]
+static ALLOCATOR: alloc_watch::WatchingAllocator = alloc_watch::WatchingAllocator;
 
 // The lib's own test binary built with the shadow feature installs a counting
 // wrapper over this allocator instead (`dictation_shadow::alloc_probe`), for the
