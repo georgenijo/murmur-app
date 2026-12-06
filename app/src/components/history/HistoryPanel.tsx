@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Copy, GitCompareArrows, Star, Trash2 } from 'lucide-react';
 import {
@@ -522,6 +523,7 @@ function HistoryPanelComponent({
               id={searchInputId}
               ref={searchRef}
               type="search"
+              {...NO_TEXT_ASSIST}
               disabled={entries.length === 0}
               aria-disabled={entries.length === 0}
               value={query}

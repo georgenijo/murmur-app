@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Download, Search, TriangleAlert } from 'lucide-react';
 import { useSettingsAdvanced } from '../../lib/hooks/useSettingsAdvanced';
 import { ADVANCED_TARGETS, visibleSettingsTarget } from './settingsDisclosureRouting';
@@ -852,6 +853,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             ref={searchRef}
             id={searchId}
             type="search"
+            {...NO_TEXT_ASSIST}
             onKeyDown={(event) => { if (event.key === 'Escape') { setSearchQuery(''); setCompactSearchOpen(false); requestAnimationFrame(() => railSearchRef.current?.focus()); } }}
             value={searchQuery}
             onChange={(event) => {

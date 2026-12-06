@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { filterCommands, moveSelection, type PaletteCommand } from '../lib/commandPalette';
 import { matchSegments } from '../lib/history';
 import { cn } from '../lib/sona-utils';
+import { NO_TEXT_ASSIST } from '../lib/textAssist';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -125,6 +126,7 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
             <input
               ref={inputRef}
               type="text"
+              {...NO_TEXT_ASSIST}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={extraResults ? 'Type a command or search transcripts…' : 'Type a command…'}
