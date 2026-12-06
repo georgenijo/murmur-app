@@ -87,3 +87,5 @@ def test_move_out_of_native_directory_still_selects_macos(repository):
     base = commit()
     source.rename(repository / "shared.rs")
     assert native_changed(base, commit())
+
+# CI policy timing probe.
