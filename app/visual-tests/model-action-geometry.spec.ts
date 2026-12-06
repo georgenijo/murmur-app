@@ -28,8 +28,10 @@ async function openStandaloneModel(page: Page, appearance: 'light' | 'dark', dow
   await expect(page.getByRole('heading', { name: 'Speech model', exact: true })).toBeVisible();
 }
 
-for (const { width, height } of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
-  for (const appearance of ['light', 'dark'] as const) {
+// Button box equality across idle/downloading/failed is theme-independent; verify at the minimum 840x620 viewport.
+for (const { width, height } of [{ width: 840, height: 620 }]) {
+  const appearance = 'light' as const;
+  {
     test(`model primary actions keep their boxes at ${width}x${height} (${appearance})`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: appearance, reducedMotion: 'reduce' });

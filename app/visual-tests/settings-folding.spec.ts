@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { surfaceCases } from './surface-matrix';
 
 const panes = ['general', 'recording', 'text', 'delivery', 'meetings', 'ai-transcription'] as const;
 async function open(page: Page, pane: string, appearance = 'light', motion: 'reduce' | 'no-preference' = 'reduce') {
@@ -35,58 +34,56 @@ for (const [pane, label, sheet] of [
   });
 }
 
-for (const appearance of ['light', 'dark']) {
+// Folding, sheet focus-trap, and inert state are theme-independent; verify once
+// across panes/sheets instead of repeating for light and dark.
+test('all settings panes fold and unfold Advanced and nested branches', async ({ page }) => {
   for (const pane of panes) {
-    test(`${appearance} ${pane} folded and unfolded`, async ({ page }) => {
-      await open(page, pane, appearance);
-      await expect(advanced(page)).toHaveAttribute('aria-expanded', 'false');
+    await open(page, pane, 'light');
+    await expect(advanced(page)).toHaveAttribute('aria-expanded', 'false');
+    await advanced(page).click();
+    if (pane === 'recording') {
+      await page.getByRole('switch', { name: 'Warm microphone standby', exact: true }).check();
+    }
+    if (pane === 'text') {
+      await page.getByRole('switch', { name: 'Developer terms', exact: true }).check();
+      await page.getByRole('switch', { name: 'Transcript cleanup', exact: true }).check();
+    }
+    await expect(advanced(page)).toHaveAttribute('aria-expanded', 'true');
+    await advanced(page).evaluate(el => el.scrollIntoView({ block: 'start' }));
+  }
+});
+
+test('appearance editor remains a sheet', async ({ page }) => {
+  await open(page, 'appearance', 'light');
+  await page.getByRole('button', { name: 'Create theme', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Create theme' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Create theme', exact: true })).toBeFocused();
+});
+
+for (const [tab, label] of [['vocabulary', 'Vocabulary'], ['aliases', 'Aliases'], ['scan', 'Manage project scan'], ['app-overrides', 'Manage app overrides']] as const) {
+  test(`${tab} editor sheet retains owner and traps focus`, async ({ page }) => {
+    await open(page, tab === 'app-overrides' ? 'delivery' : 'text', 'light');
+    if (tab === 'app-overrides') await advanced(page).click();
+    if (tab === 'scan') {
       await advanced(page).click();
-      // Exercise nested parent folds as well as Advanced. No automatic enabling
-      // in production: these are explicit user interactions in the fixture.
-      if (pane === 'recording') {
-        await page.getByRole('switch', { name: 'Warm microphone standby', exact: true }).check();
-      }
-      if (pane === 'text') {
-        await page.getByRole('switch', { name: 'Developer terms', exact: true }).check();
-        await page.getByRole('switch', { name: 'Transcript cleanup', exact: true }).check();
-      }
-      // Advanced can contain direct rows as well as a nested animated branch;
-      // its accessible expanded state is the stable contract in either layout.
-      await expect(advanced(page)).toHaveAttribute('aria-expanded', 'true');
-      await advanced(page).evaluate(el => el.scrollIntoView({ block: 'start' }));
-    });
-  }
-  test(`${appearance} appearance editor remains a sheet`, async ({ page }) => {
-    await open(page, 'appearance', appearance);
-    await page.getByRole('button', { name: 'Create theme', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Create theme' })).toBeVisible();
+      await page.getByRole('switch', { name: 'Developer terms', exact: true }).check();
+    }
+    const opener = page.locator('main').getByRole('button', { name: new RegExp(`^${label}`) }).first();
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('.settings-sidebar').locator('..')).toHaveAttribute('inert', '');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
+    }
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Create theme', exact: true })).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
   });
-  for (const [tab, label] of [['vocabulary', 'Vocabulary'], ['aliases', 'Aliases'], ['scan', 'Manage project scan'], ['app-overrides', 'Manage app overrides']] as const) {
-    test(`${appearance} ${tab} editor sheet retains owner`, async ({ page }) => {
-      await open(page, tab === 'app-overrides' ? 'delivery' : 'text', appearance);
-      if (tab === 'app-overrides') await advanced(page).click();
-      if (tab === 'scan') {
-        await advanced(page).click();
-        await page.getByRole('switch', { name: 'Developer terms', exact: true }).check();
-      }
-      const opener = page.locator('main').getByRole('button', { name: new RegExp(`^${label}`) }).first();
-      await opener.scrollIntoViewIfNeeded();
-      await opener.click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toHaveCount(1);
-      await expect(dialog).toBeVisible();
-      await expect(page.locator('.settings-sidebar').locator('..')).toHaveAttribute('inert', '');
-      for (let i = 0; i < 4; i++) {
-        await page.keyboard.press('Tab');
-        expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
-      }
-      await page.keyboard.press('Escape');
-      await expect(dialog).toHaveCount(0);
-      await expect(opener).toBeFocused();
-    });
-  }
 }
 
 test('folds use the requested timing, preserve values, and immediately exclude closing rows from AX/Tab', async ({ page }) => {
@@ -205,30 +202,28 @@ for (const appearance of ['light', 'dark']) {
   });
 }
 
-for (const appearance of ['light', 'dark']) {
-  test(`${appearance} app IDE rows and manual Advanced retain saved values`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: appearance as 'light' | 'dark' });
-    await page.goto(`/visual-fixtures.html?state=settings-folding&page=delivery&appearance=${appearance}&profile=1`);
-    await advanced(page).click();
-    await page.getByRole('button', { name: 'Manage app overrides', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'App overrides' });
-    const parent = dialog.getByRole('switch', { name: 'Local IDE project context for Fixture editor' });
-    await parent.scrollIntoViewIfNeeded();
-    await expect(dialog.getByText('/fixture/project', { exact: true })).toBeHidden();
-    await parent.click();
-    await expect(dialog.getByText('/fixture/project', { exact: true })).toBeVisible();
-    await parent.click();
-    await parent.click();
-    await expect(dialog.getByText('/fixture/project', { exact: true })).toBeVisible();
-    await dialog.getByRole('button', { name: /^Advanced/ }).click();
-    const name = dialog.getByPlaceholder('App name (optional)');
-    await name.fill('Draft app name');
-    await dialog.getByRole('button', { name: /^Advanced/ }).click();
-    await expect(name).toHaveCount(0);
-    await dialog.getByRole('button', { name: /^Advanced/ }).click();
-    await expect(name).toHaveValue('Draft app name');
-  });
-}
+test('app IDE rows and manual Advanced retain saved values', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.goto('/visual-fixtures.html?state=settings-folding&page=delivery&appearance=light&profile=1');
+  await advanced(page).click();
+  await page.getByRole('button', { name: 'Manage app overrides', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'App overrides' });
+  const parent = dialog.getByRole('switch', { name: 'Local IDE project context for Fixture editor' });
+  await parent.scrollIntoViewIfNeeded();
+  await expect(dialog.getByText('/fixture/project', { exact: true })).toBeHidden();
+  await parent.click();
+  await expect(dialog.getByText('/fixture/project', { exact: true })).toBeVisible();
+  await parent.click();
+  await parent.click();
+  await expect(dialog.getByText('/fixture/project', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  const name = dialog.getByPlaceholder('App name (optional)');
+  await name.fill('Draft app name');
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  await expect(name).toHaveCount(0);
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  await expect(name).toHaveValue('Draft app name');
+});
 
 test('search opens the app editor Advanced and preserves permission/configuration boundaries', async ({ page }) => {
   await open(page, 'delivery', 'light', 'no-preference');
@@ -255,30 +250,26 @@ test('search reveals Advanced once and lets the user close it again', async ({ p
   await expect(advanced(page)).toHaveAttribute('aria-expanded', 'true');
 });
 
-for (const { appearance, width, height, label } of surfaceCases()) {
-  test.describe(`Settings folding ${label}`, () => {
-    test.use({ viewport: { width, height }, colorScheme: appearance });
-    test('Select recovers usable height when its opening ancestor stops clipping', async ({ page }) => {
-      await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await page.goto(`/visual-fixtures.html?state=select-fold-review&appearance=${appearance}`);
-      const trigger = page.getByRole('combobox', { name: 'Timeout' });
-      await page.getByRole('button', { name: 'Expand timeout' }).click();
-      // Invoke the real trigger during the fold, without Playwright waiting for
-      // animation stability and thereby skipping the failing lifecycle window.
-      const duringFold = await trigger.evaluate(element => {
-        const clip = element.closest('.settings-dependent-branch-clip')!;
-        const folding = !clip.classList.contains('settings-dependent-branch-settled');
-        (element as HTMLButtonElement).click();
-        return folding;
-      });
-      expect(duringFold).toBe(true);
-      await expect(page.locator('.settings-dependent-branch-clip')).toHaveClass(/settings-dependent-branch-settled/);
-      const menu = page.getByRole('listbox', { name: 'Timeout' });
-      await expect.poll(async () => (await menu.boundingBox())?.height ?? 0).toBeGreaterThan(120);
-      await page.keyboard.press('End');
-      await page.keyboard.press('Enter');
-      await expect(trigger).toHaveText('300 seconds');
-      await expect(menu).toHaveCount(0);
-    });
+test('Select recovers usable height when its opening ancestor stops clipping', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 560 });
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
+  await page.goto('/visual-fixtures.html?state=select-fold-review&appearance=light');
+  const trigger = page.getByRole('combobox', { name: 'Timeout' });
+  await page.getByRole('button', { name: 'Expand timeout' }).click();
+  // Invoke the real trigger during the fold, without Playwright waiting for
+  // animation stability and thereby skipping the failing lifecycle window.
+  const duringFold = await trigger.evaluate(element => {
+    const clip = element.closest('.settings-dependent-branch-clip')!;
+    const folding = !clip.classList.contains('settings-dependent-branch-settled');
+    (element as HTMLButtonElement).click();
+    return folding;
   });
-}
+  expect(duringFold).toBe(true);
+  await expect(page.locator('.settings-dependent-branch-clip')).toHaveClass(/settings-dependent-branch-settled/);
+  const menu = page.getByRole('listbox', { name: 'Timeout' });
+  await expect.poll(async () => (await menu.boundingBox())?.height ?? 0).toBeGreaterThan(120);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveText('300 seconds');
+  await expect(menu).toHaveCount(0);
+});

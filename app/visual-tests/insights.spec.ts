@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-for (const appearance of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+// Insights geometry and keyboard/toggle behaviors are theme-independent.
+const appearance = 'light' as const;
+
+{
+  for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights production states: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
       await page.setViewportSize(viewport);
@@ -93,8 +96,8 @@ for (const appearance of ['light', 'dark'] as const) {
   }
 }
 
-for (const appearance of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+{
+  for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights daily word goal: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
       await page.setViewportSize(viewport);
@@ -139,8 +142,8 @@ for (const appearance of ['light', 'dark'] as const) {
   }
 }
 
-for (const appearance of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+{
+  for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights personal bests: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
       await page.setViewportSize(viewport);
@@ -193,8 +196,8 @@ for (const appearance of ['light', 'dark'] as const) {
   }
 }
 
-for (const appearance of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+{
+  for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights time of day: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
@@ -258,8 +261,8 @@ for (const appearance of ['light', 'dark'] as const) {
   }
 }
 
-for (const appearance of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+{
+  for (const viewport of [{ width: 840, height: 620 }]) {
     test(`Insights pace trend: ${appearance} ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);

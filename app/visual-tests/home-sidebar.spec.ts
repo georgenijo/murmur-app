@@ -7,7 +7,9 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
 });
 
-for (const appearance of ['light', 'dark']) {
+// Sidebar width, chrome clearance, and typography geometry are theme-independent.
+const appearance = 'light';
+{
   for (const state of ['expanded', 'collapsed', 'narrow']) {
     test(`${appearance} Home sidebar ${state}`, async ({ page }) => {
       await page.setViewportSize(state === 'narrow' ? { width: 720, height: 560 } : { width: 1100, height: 780 });

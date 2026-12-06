@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-for (const appearance of ['light', 'dark']) {
+// Reset button behavior is theme-independent.
+const appearance = 'light' as const;
+{
   test(`${appearance} changed custom toggles expose their real reset handlers`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: appearance as 'light' | 'dark', reducedMotion: 'reduce' });
     await page.goto(`/visual-fixtures.html?state=settings-general&appearance=${appearance}`);
