@@ -386,6 +386,7 @@ mockIPC((command, payload) => {
     }
   }
   if (command === 'configure_smart_auto_probe' || command === 'retry_smart_auto_probe') return 1;
+  if (command === 'preview_vocabulary_aliases') return (payload as { text: string }).text;
   if (command === 'get_meeting_status') {
     return {
       phase: meetingCapturePhase,

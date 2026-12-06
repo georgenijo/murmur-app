@@ -25,7 +25,15 @@ export function VocabularyAliasesEditor({
   onSuggestionsEnabledChange?: (enabled: boolean) => void;
 }) {
   const [draft, setDraft] = useState(entries);
+  // A failed Test or a validation error the user has already seen.
   const [error, setError] = useState<string | null>(null);
+  // A validation error from typing, held until focus leaves the row so a
+  // half-filled new row is not flagged on its first keystroke. Not rendered.
+  const pendingErrorRef = useRef<string | null>(null);
+  // A pointer press that moves focus out of a row must finish its click
+  // before the error line appears and shifts the controls below it.
+  const pointerHeldRef = useRef(false);
+  const revealOnReleaseRef = useRef(false);
   const [previewInput, setPreviewInput] = useState('npm run Tori dev');
   const [previewOutput, setPreviewOutput] = useState('');
   const [previewing, setPreviewing] = useState(false);
@@ -35,20 +43,54 @@ export function VocabularyAliasesEditor({
 
   useEffect(() => { setDraft(entries); }, [entries]);
 
-  const update = (next: VocabularyEntry[]) => {
+  const update = (next: VocabularyEntry[], { revealError = true } = {}) => {
     setDraft(next);
     setPreviewOutput('');
     const validationError = validateVocabularyEntries(next);
-    setError(validationError);
+    // Once an error is on screen, keep it current rather than hiding it mid-fix.
+    if (revealError || error !== null || !validationError) {
+      setError(validationError);
+      pendingErrorRef.current = null;
+    } else {
+      setError(null);
+      pendingErrorRef.current = validationError;
+    }
     if (!validationError) onChange(next);
   };
 
-  const patchEntry = (index: number, patch: Partial<VocabularyEntry>) => {
-    update(draft.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...patch } : entry));
+  const patchEntry = (index: number, patch: Partial<VocabularyEntry>, options?: { revealError?: boolean }) => {
+    update(draft.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...patch } : entry), options);
+  };
+
+  const revealPendingError = () => {
+    const pending = pendingErrorRef.current;
+    if (!pending) return;
+    if (pointerHeldRef.current) {
+      revealOnReleaseRef.current = true;
+      return;
+    }
+    pendingErrorRef.current = null;
+    setError(pending);
+  };
+
+  const trackPointer = () => {
+    pointerHeldRef.current = true;
+    const release = () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      pointerHeldRef.current = false;
+      if (!revealOnReleaseRef.current) return;
+      revealOnReleaseRef.current = false;
+      // After the click this release completes has been dispatched.
+      window.setTimeout(revealPendingError, 0);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
   };
 
   const addEntry = () => {
     setError(null);
+    pendingErrorRef.current = null;
     setPreviewOutput('');
     setDraft((current) => [...current, {
       id: newEntryId(),
@@ -69,7 +111,7 @@ export function VocabularyAliasesEditor({
 
   const runPreview = async () => {
     const validationError = validateVocabularyEntries(draft);
-    if (validationError) { setError(validationError); return; }
+    if (validationError) { setError(validationError); pendingErrorRef.current = null; return; }
     setPreviewing(true);
     setError(null);
     try {
@@ -82,7 +124,7 @@ export function VocabularyAliasesEditor({
   };
 
   return (
-    <div>
+    <div onPointerDownCapture={trackPointer}>
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-on-surface">
@@ -131,6 +173,9 @@ export function VocabularyAliasesEditor({
             {draft.map((entry, index) => (
               <div
                 key={entry.id}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) revealPendingError();
+                }}
                 className={`settings-vocabulary-alias-grid grid items-center gap-2 px-3 py-2 ${entry.enabled ? '' : 'bg-surface-container-low opacity-60'}`}
               >
                 <Input
@@ -140,7 +185,7 @@ export function VocabularyAliasesEditor({
                     aliases: event.target.value.trim()
                       ? event.target.value.split(',').map((alias) => alias.trim())
                       : [],
-                  })}
+                  }, { revealError: false })}
                   placeholder="e.g. Tori, Tory"
                   autoComplete="off"
                   autoCorrect="off"
@@ -160,7 +205,7 @@ export function VocabularyAliasesEditor({
                 <Input
                   aria-label={`Written form ${index + 1}`}
                   value={entry.written}
-                  onChange={(event) => patchEntry(index, { written: event.target.value })}
+                  onChange={(event) => patchEntry(index, { written: event.target.value }, { revealError: false })}
                   placeholder="e.g. Tauri"
                   autoComplete="off"
                   autoCorrect="off"

@@ -418,11 +418,15 @@ export function isFunctionDictationKey(key: DictationKey): key is FunctionDictat
   return FUNCTION_DICTATION_KEY_SET.has(key);
 }
 
+/** The gesture words for a recording mode, without the key. */
+export function recordingShortcutGesture(mode: RecordingMode): string {
+  if (mode === 'double_tap') return 'Double-tap';
+  if (mode === 'both') return 'Hold or double-tap';
+  return 'Hold';
+}
+
 export function recordingShortcutHint(mode: RecordingMode, key: DictationKey): string {
-  const label = dictationKeyLabel(key);
-  if (mode === 'double_tap') return `Double-tap ${label}`;
-  if (mode === 'both') return `Hold or double-tap ${label}`;
-  return `Hold ${label}`;
+  return `${recordingShortcutGesture(mode)} ${dictationKeyLabel(key)}`;
 }
 
 export const PASTE_LAST_SHORTCUT_OPTIONS: {
@@ -1172,6 +1176,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       if (
         typeof parsed.meetingMaxSessions !== 'number'
         || !Number.isFinite(parsed.meetingMaxSessions)
+        // No valid edit saves a cap below one; treat it as corrupt rather than
+        // clamping to 1, which would prune every meeting but the newest.
+        || parsed.meetingMaxSessions < 1
       ) {
         parsed.meetingMaxSessions = DEFAULT_SETTINGS.meetingMaxSessions;
       } else {

@@ -4,7 +4,8 @@ import { ADVANCED_TARGETS, visibleSettingsTarget } from './settingsDisclosureRou
 import { SettingsChevron } from './SettingsChevron';
 import { SettingsDisclosureContext } from './SettingsLayout';
 import { SettingsRow } from './SettingsRow';
-import { Button, Input } from '../ui/FormControls';
+import { Button } from '../ui/FormControls';
+import { NumberField } from '../ui/NumberField';
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
@@ -1505,7 +1506,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 />
                 <SettingsRow
                   title="Session limit"
-                  control={<Input aria-label="Session limit" type="number" min={1} max={10000} value={settings.meetingMaxSessions} onChange={(event) => onUpdateSettings({ meetingMaxSessions: Math.max(1, Math.min(10000, Number(event.target.value) || 1)) })} />}
+                  control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
               </SettingsDisclosure>
               </SettingsGroup>
