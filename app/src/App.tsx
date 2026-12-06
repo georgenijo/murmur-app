@@ -18,6 +18,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { DevBadge } from './components/DevBadge';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
 import { settingsPaletteCommands } from './lib/paletteSettings';
+import { useNotchPillInstalled } from './lib/hooks/useNotchPillInstalled';
 import type { PaletteCommand } from './lib/commandPalette';
 import { isEditableTarget, mainWindowShortcut } from './lib/keyboardShortcuts';
 import { saveHistoryExport } from './lib/historyExport';
@@ -660,14 +661,15 @@ function App() {
 
   // Matching settings always follow the commands. Saved transcripts are opt-in
   // and come last, so with the setting off those rows are exactly as before.
+  const paletteNotchPillInstalled = useNotchPillInstalled(isPaletteOpen);
   const paletteExtraResults = useMemo(() => (query: string) => [
-    ...settingsPaletteCommands(query, isMacOSSettingsPlatform(), openSettingsTarget),
+    ...settingsPaletteCommands(query, isMacOSSettingsPlatform(), openSettingsTarget, paletteNotchPillInstalled),
     ...(settings.paletteTranscriptSearch
       ? transcriptPaletteCommands(historyEntries, query, async (text) => {
         await navigator.clipboard.writeText(text).catch(() => {});
       })
       : []),
-  ], [settings.paletteTranscriptSearch, historyEntries, openSettingsTarget]);
+  ], [settings.paletteTranscriptSearch, historyEntries, openSettingsTarget, paletteNotchPillInstalled]);
 
   const [dismissedExternalErrorKey, setDismissedExternalErrorKey] = useState('');
   const errorPresentation = [

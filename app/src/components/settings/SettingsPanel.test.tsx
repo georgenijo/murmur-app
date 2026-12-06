@@ -14,6 +14,8 @@ import {
   isMacOSSettingsPlatform,
   resolvePage,
 } from './SettingsPanel';
+import { searchSettingsItems } from './settingsPages';
+import { settingsPaletteCommands } from '../../lib/paletteSettings';
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '0.18.0') }));
 const coreMocks = vi.hoisted(() => ({
@@ -285,6 +287,88 @@ describe('SettingsPanel information architecture', () => {
     const labels = Array.from(container.querySelectorAll('button')).map((candidate) => candidate.textContent);
     expect(labels).not.toContain('Download');
     expect(labels).not.toContain('Re-download');
+  });
+
+  it('finds every rendered settings label first, in Settings search and the command palette', async () => {
+    coreMocks.notchPillInstalled = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+    });
+    const revealed: Settings = {
+      ...DEFAULT_SETTINGS,
+      autoPaste: true,
+      captureStandbyEnabled: true,
+      cleanupEnabled: true,
+      codeVocabEnabled: true,
+      meetingDiarization: true,
+      meetingSuggestionsEnabled: true,
+    };
+    const variants: Settings[] = [
+      DEFAULT_SETTINGS,
+      revealed,
+      { ...revealed, recordingMode: 'double_tap' },
+      { ...revealed, recordingMode: 'both' },
+    ];
+    const pages = ['general', 'shortcuts', 'recording', 'customize', 'delivery', 'meetings', 'text', 'ai', 'ai-transcription', 'appearance'];
+    const rows = new Map<string, { page: string; target: string | undefined; label: string }>();
+    let token = 100;
+    for (const settings of variants) {
+      for (const page of pages) {
+        await act(async () => renderPanel(true, settings, { page, token: token++ }));
+        for (let pass = 0; pass < 5; pass++) {
+          const closed = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-advanced-toggle[aria-expanded="false"]'));
+          if (closed.length === 0) break;
+          for (const toggle of closed) await act(async () => toggle.click());
+        }
+        for (const title of Array.from(container.querySelectorAll<HTMLElement>('.settings-row-title > span:first-child'))) {
+          const label = title.textContent!.trim();
+          const target = title.closest<HTMLElement>('[data-setting-target]')?.dataset.settingTarget;
+          rows.set(`${page}|${label}`, { page, target, label });
+        }
+      }
+    }
+    // Every page above with settings rows contributed some.
+    expect(new Set([...rows.values()].map((row) => row.page))).toEqual(
+      new Set(['general', 'recording', 'delivery', 'meetings', 'text', 'ai-transcription']),
+    );
+    for (const label of ['Keep meeting audio', 'Label remote speakers', 'Mirror captions to NotchPill', 'Double-tap key']) {
+      expect([...rows.values()].map((row) => row.label)).toContain(label);
+    }
+    const misses: string[] = [];
+    for (const { page, target, label } of rows.values()) {
+      const expected = `${page} › ${target ?? '(row has no data-setting-target)'}`;
+      const [first] = searchSettingsItems(label, true, true);
+      const searched = first ? `${first.page} › ${first.target}` : 'no result';
+      if (searched !== expected) misses.push(`Settings search "${label}": ${searched}, expected ${expected}`);
+      const open = vi.fn();
+      settingsPaletteCommands(label, true, open, true)[0]?.run();
+      const opened = open.mock.calls[0]?.[0] as { page: string; target: string } | undefined;
+      const paletteResult = opened ? `${opened.page} › ${opened.target}` : 'no result';
+      if (paletteResult !== expected) misses.push(`⌘K "${label}": ${paletteResult}, expected ${expected}`);
+    }
+    expect(misses).toEqual([]);
+  });
+
+  it('shows the Customize back button only after arriving from Customize', async () => {
+    const customizeBack = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-back-btn'))
+      .find((button) => button.textContent?.includes('Customize'));
+    // ⌘K, settings search and deep links send page requests; none came from the hub.
+    for (const request of [
+      { page: 'text' },
+      { page: 'text', target: 'voice-commands' },
+      { page: 'delivery', target: 'app-overrides' },
+    ]) {
+      await act(async () => renderPanel(true, DEFAULT_SETTINGS, { ...request, token: Math.random() }));
+      expect(container.querySelector('h1')?.textContent).toBe(request.page === 'text' ? 'Text & vocabulary' : 'Delivery');
+      expect(customizeBack()).toBeUndefined();
+    }
+
+    await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'customize', token: 2000 }));
+    const textDestination = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Customization destinations"] button'))
+      .find((button) => button.textContent?.includes('Text & vocabulary'))!;
+    await act(async () => textDestination.click());
+    expect(customizeBack()).toBeDefined();
   });
 
   it('labels back buttons with their parent page names', async () => {
@@ -1017,8 +1101,8 @@ describe('SettingsPanel information architecture', () => {
     ['sound cues', 'Sound cues', 'sound-cues', 'Recording'],
     ['music', 'Mute speakers while dictating', 'mute-speakers', 'Recording'],
     ['volume', 'Mute speakers while dictating', 'mute-speakers', 'Recording'],
-    ['history days', 'Meeting retention', 'meeting-retention', 'Meetings'],
-    ['speaker names', 'Remote speaker labels', 'meeting-speakers', 'Meetings'],
+    ['history days', 'Keep transcripts by age', 'meeting-retention', 'Meetings'],
+    ['speaker names', 'Label remote speakers', 'meeting-speakers', 'Meetings'],
     ['vocabulary', 'Vocabulary', 'vocabulary', 'Text & vocabulary'],
     ['aliases', 'Aliases', 'aliases', 'Text & vocabulary'],
     ['spoken formatting', 'Spoken formatting', 'voice-commands', 'Text & vocabulary'],

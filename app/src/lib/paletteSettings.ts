@@ -16,8 +16,9 @@ export function settingsPaletteCommands(
   query: string,
   macOSPlatform: boolean,
   open: (request: Omit<SettingsPageRequest, 'token'>) => void,
+  notchPillInstalled = false,
 ): PaletteCommand[] {
-  return searchSettingsItems(query, macOSPlatform)
+  return searchSettingsItems(query, macOSPlatform, notchPillInstalled)
     .filter((item) => item.target !== item.page)
     .slice(0, MAX_SETTING_ROWS)
     .map((item) => ({
