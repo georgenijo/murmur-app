@@ -10532,19 +10532,14 @@ pub async fn transcribe_file(
 
     tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_started", file_run_id, "File transcription started");
 
-    // Phase: decode + downmix + resample to 16kHz mono in a sandboxed worker
-    // process, so a damaged file cannot crash, hang or exhaust the app.
+    // Phase: decode + downmix + resample to 16kHz mono. On macOS, a sandboxed
+    // worker keeps damaged files from crashing, hanging or exhausting the app.
     let t_decode = std::time::Instant::now();
     let path_for_decode = file_path.clone();
     let samples =
         tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
             .await
-            .map_err(|e| {
-                format!(
-                    "File audio decoding: {}",
-                    crate::telemetry::task_failure_kind(&e)
-                )
-            })??;
+            .map_err(|e| crate::telemetry::task_failure_kind(&e).to_owned())??;
     if samples.is_empty() {
         return Err("No audio samples decoded from file".to_string());
     }

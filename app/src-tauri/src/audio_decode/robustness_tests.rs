@@ -27,7 +27,7 @@
 //! name; with `MURMUR_DECODE_FUZZ_KEEP_CONTAINED=1` contained child crashes,
 //! hangs and memory kills are written there too.
 
-use super::worker::{run_worker, test_worker_spawn, WorkerLimits, WorkerOutcome};
+use super::worker::{run_worker_measured, test_worker_spawn, WorkerLimits, WorkerOutcome};
 use super::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -578,7 +578,9 @@ fn mutate(rng: &mut Rng, seed: &Seed, others: &[Seed]) -> (Vec<u8>, String) {
 #[derive(Debug)]
 enum Problem {
     /// The parent panicked: in a release build that aborts the app.
-    ParentPanic(String),
+    ParentPanic,
+    /// The parent returned without sending a result.
+    NoParentResult,
     /// The parent did not return in time: the import would hang.
     ParentHang,
     /// The parent allocated more than the output it received justifies.
@@ -592,12 +594,8 @@ enum Problem {
 impl Problem {
     fn kind(&self) -> String {
         match self {
-            Problem::ParentPanic(message) => {
-                format!(
-                    "parent panic: {}",
-                    message.chars().take(90).collect::<String>()
-                )
-            }
+            Problem::ParentPanic => "parent panic".into(),
+            Problem::NoParentResult => "parent ended without a result".into(),
             Problem::ParentHang => "parent hang".into(),
             Problem::ParentAllocation(_) => "parent allocation".into(),
             Problem::BadSamples => "bad samples".into(),
@@ -623,15 +621,6 @@ struct Outcome {
     elapsed: Duration,
 }
 
-/// The crash site without the registry prefix, so the report stays short.
-fn crash_site(detail: &str) -> String {
-    let detail = detail
-        .rsplit_once("/registry/src/")
-        .map(|(_, rest)| rest.split_once('/').map_or(rest, |(_, rest)| rest))
-        .unwrap_or(detail);
-    detail.chars().take(140).collect()
-}
-
 fn run_path(path: &Path) -> Outcome {
     let (executable, environment) = test_worker_spawn();
     let path = path.to_path_buf();
@@ -640,15 +629,13 @@ fn run_path(path: &Path) -> Outcome {
     let parent = std::thread::Builder::new()
         .name("decode-fuzz-parent".into())
         .spawn(move || {
-            let outcome = crate::alloc_watch::watch(|| {
-                run_worker(&executable, &environment, &path, harness_limits())
-            });
+            let outcome = run_worker_measured(&executable, &environment, &path, harness_limits());
             let _ = sender.send(outcome);
         })
         .expect("spawn parent thread");
     let received = receiver.recv_timeout(PARENT_LIMIT);
     let elapsed = started.elapsed();
-    let (outcome, report) = match received {
+    let (outcome, largest_request) = match received {
         Ok(value) => {
             let _ = parent.join();
             value
@@ -661,16 +648,12 @@ fn run_path(path: &Path) -> Outcome {
             };
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let message = match parent.join() {
-                Err(payload) => payload
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_else(|| "non-string panic".into()),
-                Ok(()) => "ended without a result".into(),
+            let problem = match parent.join() {
+                Err(_) => Problem::ParentPanic,
+                Ok(()) => Problem::NoParentResult,
             };
             return Outcome {
-                problem: Some(Problem::ParentPanic(message)),
+                problem: Some(problem),
                 verdict: None,
                 elapsed,
             };
@@ -695,10 +678,7 @@ fn run_path(path: &Path) -> Outcome {
         WorkerOutcome::Crashed {
             detail: Some(detail),
             ..
-        } => (
-            None,
-            Some(Verdict::Contained(format!("crash {}", crash_site(&detail)))),
-        ),
+        } => (None, Some(Verdict::Contained(format!("crash {detail}")))),
         WorkerOutcome::Crashed {
             exit_code,
             exit_signal,
@@ -724,8 +704,7 @@ fn run_path(path: &Path) -> Outcome {
     // 64 KiB chunk, the sample vector's growth, and small bookkeeping.
     let allowed = (1 << 20) + received_bytes * 2;
     let problem = problem.or_else(|| {
-        (report.largest_request > allowed)
-            .then_some(Problem::ParentAllocation(report.largest_request))
+        (largest_request > allowed).then_some(Problem::ParentAllocation(largest_request))
     });
     Outcome {
         problem,

@@ -134,17 +134,19 @@ mod with_test_worker {
 
     /// A child that declares the maximum count but sends 40 bytes must not make
     /// the parent allocate for the count it declared.
-    #[cfg(not(feature = "dictation-shadow"))]
     #[test]
     fn a_lying_sample_count_does_not_size_the_parents_buffer() {
-        let (outcome, report) = crate::alloc_watch::watch(|| {
-            run_mode("lie", &fixture("robustness/seed.wav"), limits())
-        });
+        let (executable, _) = test_worker_spawn();
+        let (outcome, largest_request) = run_worker_measured(
+            &executable,
+            &[(TEST_WORKER_ENV.to_string(), "lie".to_string())],
+            &fixture("robustness/seed.wav"),
+            limits(),
+        );
         assert!(matches!(outcome, WorkerOutcome::Malformed), "{outcome:?}");
         assert!(
-            report.largest_request < 1 << 20,
-            "largest request {} bytes",
-            report.largest_request
+            ((64 << 10)..(1 << 20)).contains(&largest_request),
+            "expected the response reader's chunk buffer, got {largest_request} bytes"
         );
     }
 

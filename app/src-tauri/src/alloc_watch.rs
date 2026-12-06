@@ -1,22 +1,12 @@
 //! A test-only allocation watcher for the importer robustness harness.
 //!
-//! The lib's test binary (without the `dictation-shadow` feature, whose own probe
-//! takes the slot) installs [`WatchingAllocator`] as the global allocator in
-//! `lib.rs`. It forwards every call unchanged to the allocator the app uses, so
-//! the Rust-zone statistics other tests read stay accurate. Only on a thread that
-//! armed it through [`watch`] does it record the largest single request and the
-//! peak of bytes allocated minus bytes freed on that thread. The state is
-//! const-initialised thread-locals without destructors, so reading it inside the
-//! allocator cannot allocate or recurse, and other test threads never disturb a
-//! measurement.
+//! The macOS Rust allocator calls these hooks in tests. Only on a thread armed
+//! through [`watch`] do they record the largest single request and the peak of
+//! bytes allocated minus bytes freed. The state uses const-initialized
+//! thread-locals without destructors, so reading it inside the allocator cannot
+//! allocate or recurse, and other threads never disturb a measurement.
 
-use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
-
-#[cfg(target_os = "macos")]
-static INNER: crate::alloc::RustZoneAllocator = crate::alloc::RustZoneAllocator;
-#[cfg(not(target_os = "macos"))]
-static INNER: std::alloc::System = std::alloc::System;
 
 thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
@@ -39,9 +29,17 @@ pub(crate) fn watch<T>(f: impl FnOnce() -> T) -> (T, AllocationReport) {
     LARGEST.with(|value| value.set(0));
     LIVE.with(|value| value.set(0));
     PEAK.with(|value| value.set(0));
+    struct Disarm;
+    impl Drop for Disarm {
+        fn drop(&mut self) {
+            ARMED.with(|armed| armed.set(false));
+        }
+    }
+
     ARMED.with(|armed| armed.set(true));
+    let disarm = Disarm;
     let result = f();
-    ARMED.with(|armed| armed.set(false));
+    drop(disarm);
     let report = AllocationReport {
         largest_request: LARGEST.with(Cell::get),
         peak_live: PEAK.with(Cell::get).max(0) as usize,
@@ -64,7 +62,7 @@ fn note_request(size: usize, grown_by: isize) {
     });
 }
 
-fn note_free(size: usize) {
+pub(crate) fn note_dealloc(size: usize) {
     let _ = ARMED.try_with(|armed| {
         if armed.get() {
             let _ = LIVE.try_with(|live| live.set(live.get().saturating_sub(size as isize)));
@@ -72,31 +70,12 @@ fn note_free(size: usize) {
     });
 }
 
-/// Forwards to the app's allocator, recording requests on an armed thread.
-pub(crate) struct WatchingAllocator;
+pub(crate) fn note_alloc(size: usize) {
+    note_request(size, size as isize);
+}
 
-// SAFETY: every method forwards unchanged to the allocator the app already uses;
-// the only addition is a thread-local update that performs no allocation.
-unsafe impl GlobalAlloc for WatchingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        note_request(layout.size(), layout.size() as isize);
-        unsafe { INNER.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        note_request(layout.size(), layout.size() as isize);
-        unsafe { INNER.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        note_free(layout.size());
-        unsafe { INNER.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        note_request(new_size, new_size as isize - layout.size() as isize);
-        unsafe { INNER.realloc(ptr, layout, new_size) }
-    }
+pub(crate) fn note_realloc(old_size: usize, new_size: usize) {
+    note_request(new_size, new_size as isize - old_size as isize);
 }
 
 #[cfg(test)]
@@ -122,5 +101,17 @@ mod tests {
         let ((), first) = watch(|| ());
         let _ = vec![0u8; 10_000];
         assert_eq!(first.largest_request, 0);
+    }
+
+    #[test]
+    fn records_reallocation_and_subtracts_freed_bytes() {
+        let (_, report) = watch(|| {
+            let mut bytes = vec![0u8; 1_000];
+            bytes.reserve_exact(2_000);
+            drop(std::hint::black_box(bytes));
+            drop(std::hint::black_box(vec![0u8; 2_500]));
+        });
+        assert_eq!(report.largest_request, 3_000);
+        assert_eq!(report.peak_live, 3_000);
     }
 }

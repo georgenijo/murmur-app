@@ -22,9 +22,15 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+#[cfg(target_os = "macos")]
 pub(crate) mod worker;
 
+#[cfg(target_os = "macos")]
 pub(crate) use worker::decode_file_isolated;
+
+// Non-macOS builds do not ship the sandboxed desktop importer.
+#[cfg(not(target_os = "macos"))]
+pub(crate) use decode_to_mono_16k as decode_file_isolated;
 
 /// The longest file the importer accepts. Transcribing it already holds about
 /// 1 GB of 16 kHz samples, and the cap is counted in output samples so a
@@ -48,9 +54,13 @@ pub(crate) enum DecodeFailure {
     NoDecodableAudio = 9,
     TooLong = 10,
     // Reported by the parent about the worker, never sent by it.
+    #[cfg(any(test, target_os = "macos"))]
     WorkerCrashed = 64,
+    #[cfg(any(test, target_os = "macos"))]
     TimedOut = 65,
+    #[cfg(any(test, target_os = "macos"))]
     TooMuchMemory = 66,
+    #[cfg(any(test, target_os = "macos"))]
     WorkerUnavailable = 67,
 }
 
@@ -91,21 +101,26 @@ impl DecodeFailure {
             Self::TooLong => {
                 "This file is longer than 4 hours, the most Murmur can transcribe at once. Split it into shorter files."
             }
+            #[cfg(any(test, target_os = "macos"))]
             Self::WorkerCrashed => {
                 "Murmur could not read this file. It may be damaged or use an unsupported encoding."
             }
+            #[cfg(any(test, target_os = "macos"))]
             Self::TimedOut => {
                 "Reading this file took too long, so Murmur stopped. The file may be damaged."
             }
+            #[cfg(any(test, target_os = "macos"))]
             Self::TooMuchMemory => {
                 "Reading this file needed too much memory, so Murmur stopped. The file may be damaged."
             }
+            #[cfg(any(test, target_os = "macos"))]
             Self::WorkerUnavailable => "Murmur could not start reading this file. Try again.",
         }
     }
 
     /// The failures a worker may report. Worker-level failures are the parent's
     /// to decide, so a worker cannot claim them.
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn from_worker_code(code: u8) -> Option<Self> {
         Some(match code {
             1 => Self::NotFound,
@@ -125,8 +140,8 @@ impl DecodeFailure {
 
 /// Decode an audio file to 16kHz mono `f32` samples in this process.
 ///
-/// Only for trusted local files (the internal evaluation corpus). A file the
-/// user picked goes through [`decode_file_isolated`].
+/// On macOS, only for trusted local files (the internal evaluation corpus).
+/// A file the user picked goes through [`decode_file_isolated`].
 pub fn decode_to_mono_16k(path: &str) -> Result<Vec<f32>, String> {
     let (file, extension) = open_source(path).map_err(|f| f.user_message().to_string())?;
     decode_file(file, extension.as_deref(), MAX_IMPORT_SAMPLES)
@@ -413,7 +428,12 @@ impl StreamingResampler {
         }
     }
 
-    fn push(&mut self, input: impl ExactSizeIterator<Item = f32>, out: &mut Vec<f32>, limit: usize) {
+    fn push(
+        &mut self,
+        input: impl ExactSizeIterator<Item = f32>,
+        out: &mut Vec<f32>,
+        limit: usize,
+    ) {
         let input_len = input.len();
         let room = limit.saturating_add(1).saturating_sub(out.len());
         match self.mode {
@@ -696,7 +716,7 @@ mod tests {
         assert_eq!(over, Err(DecodeFailure::TooLong));
     }
 
-    #[cfg(not(feature = "dictation-shadow"))]
+    #[cfg(target_os = "macos")]
     /// A 2-second WAV that declares 1 Hz would upsample 16 000-fold. The cap
     /// is counted in output samples, so the decode stops at the cap and never
     /// allocates in proportion to the declared rate.
@@ -707,6 +727,7 @@ mod tests {
         let (result, report) = crate::alloc_watch::watch(|| decode_path(&path, 160_000));
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Err(DecodeFailure::TooLong));
+        assert!(report.largest_request > 0, "allocator hook did not fire");
         assert!(
             report.largest_request < 4 << 20,
             "largest request {} bytes",
@@ -769,7 +790,20 @@ mod tests {
             }
         }
     }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn file_import_fallback_decodes_in_process() {
+        let path = write_wav(&[1000; 31], 1, 16_000);
+        let decoded = decode_file_isolated(path.to_str().unwrap());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(decoded.unwrap(), vec![1000.0 / 32768.0; 31]);
+        assert_eq!(
+            decode_file_isolated("/nonexistent/murmur/file.wav"),
+            Err(DecodeFailure::NotFound.user_message().into())
+        );
+    }
 }
 
-#[cfg(all(test, target_os = "macos", not(feature = "dictation-shadow")))]
+#[cfg(all(test, target_os = "macos"))]
 mod robustness_tests;

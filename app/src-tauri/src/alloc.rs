@@ -62,6 +62,8 @@ pub struct RustZoneAllocator;
 
 unsafe impl GlobalAlloc for RustZoneAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        #[cfg(test)]
+        crate::alloc_watch::note_alloc(layout.size());
         let zone = rust_zone();
         if layout.align() <= 16 {
             // macOS malloc returns 16-byte aligned pointers by default
@@ -72,10 +74,14 @@ unsafe impl GlobalAlloc for RustZoneAllocator {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+        #[cfg(test)]
+        crate::alloc_watch::note_dealloc(_layout.size());
         unsafe { malloc_zone_free(rust_zone(), ptr as *mut c_void) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        #[cfg(test)]
+        crate::alloc_watch::note_realloc(layout.size(), new_size);
         let zone = rust_zone();
         if layout.align() <= 16 {
             // Default macOS malloc alignment — zone realloc preserves this.

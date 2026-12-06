@@ -20,6 +20,7 @@ use crate::managed_child::ManagedChild;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::ChildStdout;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -69,9 +70,8 @@ pub(crate) enum WorkerOutcome {
     Crashed {
         exit_code: Option<i32>,
         exit_signal: Option<i32>,
-        /// Test builds only: where a test worker panicked. Read by the
-        /// robustness harness alone, which the shadow-feature build omits.
-        #[allow(dead_code)]
+        /// Test builds only: where a test worker panicked.
+        #[cfg(test)]
         detail: Option<String>,
     },
     /// The child exited cleanly but its response broke the protocol.
@@ -129,6 +129,49 @@ pub(crate) fn run_worker(
     path: &Path,
     limits: WorkerLimits,
 ) -> WorkerOutcome {
+    run_worker_with_reader(executable, test_environment, path, limits, read_response)
+}
+
+#[cfg(test)]
+pub(crate) fn run_worker_measured(
+    executable: &Path,
+    test_environment: &[(String, String)],
+    path: &Path,
+    limits: WorkerLimits,
+) -> (WorkerOutcome, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let largest_read_request = Arc::new(AtomicUsize::new(0));
+    let reader_measurement = Arc::clone(&largest_read_request);
+    let (outcome, report) = crate::alloc_watch::watch(|| {
+        run_worker_with_reader(
+            executable,
+            test_environment,
+            path,
+            limits,
+            move |output, cap| {
+                let (response, report) = crate::alloc_watch::watch(|| read_response(output, cap));
+                reader_measurement.store(report.largest_request, Ordering::Relaxed);
+                response
+            },
+        )
+    });
+    (
+        outcome,
+        report
+            .largest_request
+            .max(largest_read_request.load(Ordering::Relaxed)),
+    )
+}
+
+fn run_worker_with_reader(
+    executable: &Path,
+    test_environment: &[(String, String)],
+    path: &Path,
+    limits: WorkerLimits,
+    read: impl FnOnce(ChildStdout, usize) -> Result<WorkerOutcome, ()> + Send + 'static,
+) -> WorkerOutcome {
     let started = Instant::now();
     let Ok((mut child, mut input, output)) =
         ManagedChild::spawn_with_arguments(executable, &[WORKER_ARGUMENT], test_environment)
@@ -149,7 +192,7 @@ pub(crate) fn run_worker(
     std::thread::Builder::new()
         .name("audio-decode-reader".into())
         .spawn(move || {
-            let _ = sender.send(read_response(output, max_samples));
+            let _ = sender.send(read(output, max_samples));
         })
         .ok();
 
@@ -183,11 +226,13 @@ pub(crate) fn run_worker(
             Some(t) => WorkerOutcome::Crashed {
                 exit_code: t.exit_code,
                 exit_signal: t.exit_signal,
+                #[cfg(test)]
                 detail: None,
             },
             None => WorkerOutcome::Crashed {
                 exit_code: None,
                 exit_signal: None,
+                #[cfg(test)]
                 detail: None,
             },
         },
@@ -252,7 +297,6 @@ fn read_response(mut output: impl Read, max_samples: usize) -> Result<WorkerOutc
 }
 
 /// The child's physical memory footprint, as Activity Monitor reports it.
-#[cfg(target_os = "macos")]
 fn footprint(pid: u32) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
     let result = unsafe {
@@ -263,11 +307,6 @@ fn footprint(pid: u32) -> Option<u64> {
         )
     };
     (result == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn footprint(_pid: u32) -> Option<u64> {
-    None
 }
 
 // --- Child side ---------------------------------------------------------------
@@ -283,7 +322,6 @@ pub fn run_cli_if_requested() -> Option<i32> {
         return Some(64);
     }
     // Only a ManagedChild, which leads its own process group, may be a worker.
-    #[cfg(unix)]
     if unsafe { libc::getpgrp() != libc::getpid() } {
         return Some(64);
     }
@@ -358,7 +396,6 @@ fn write_response(
 
 /// Confine the worker before any parser runs: the file is already open, and a
 /// parser bug gets no network, no file writes and no new processes.
-#[cfg(target_os = "macos")]
 fn restrict_worker() -> bool {
     unsafe extern "C" {
         fn sandbox_init(
@@ -377,11 +414,6 @@ fn restrict_worker() -> bool {
     result == 0
 }
 
-#[cfg(not(target_os = "macos"))]
-fn restrict_worker() -> bool {
-    true
-}
-
 // --- Test support -------------------------------------------------------------
 
 /// Set on a test binary spawned as a worker; see [`test_worker_spawn`]. The
@@ -390,20 +422,19 @@ fn restrict_worker() -> bool {
 #[cfg(test)]
 pub(crate) const TEST_WORKER_ENV: &str = "MURMUR_TEST_AUDIO_DECODE_WORKER";
 
-/// Status byte of a test-only panic report: the location and message of a
-/// panic in a test worker, so the robustness harness can name the crash site.
+/// Status byte of a test-only crash location, with no panic payload.
 #[cfg(test)]
 const STATUS_TEST_PANIC: u8 = 0xFE;
 
 /// The lib's test binary has libtest's `main`, so it answers the worker
 /// argument from a static initializer that runs before `main`, exactly as the
 /// app's `main` would.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[used]
 #[link_section = "__DATA,__mod_init_func"]
 static RUN_TEST_WORKER: extern "C" fn() = run_test_worker;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 extern "C" fn run_test_worker() {
     let Some(mode) = std::env::var_os(TEST_WORKER_ENV) else {
         return;
@@ -414,16 +445,17 @@ extern "C" fn run_test_worker() {
             std::panic::set_hook(Box::new(|info| {
                 let location = info
                     .location()
-                    .map(|l| format!("{}:{}", l.file(), l.line()))
+                    .map(|l| {
+                        let file = l
+                            .file()
+                            .rsplit_once("/registry/src/")
+                            .and_then(|(_, rest)| rest.split_once('/').map(|(_, file)| file))
+                            .or_else(|| Path::new(l.file()).file_name()?.to_str())
+                            .unwrap_or("unknown source");
+                        format!("{file}:{}", l.line())
+                    })
                     .unwrap_or_default();
-                let message = info
-                    .payload()
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| info.payload().downcast_ref::<&str>().copied())
-                    .unwrap_or("");
-                let report = format!("{location}: {message}");
-                let report = &report.as_bytes()[..report.len().min(1024)];
+                let report = &location.as_bytes()[..location.len().min(1024)];
                 let mut out = std::io::stdout();
                 let _ = out.write_all(MAGIC);
                 let _ = out.write_all(&[STATUS_TEST_PANIC]);
