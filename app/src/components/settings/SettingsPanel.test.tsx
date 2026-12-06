@@ -1607,4 +1607,14 @@ describe('effectiveAutoPaste', () => {
       'Auto-paste stays off.',
     );
   });
+
+  it('persists known pane Advanced disclosures in localStorage and ignores corrupt JSON', async () => {
+    localStorage.setItem('murmur.settings-disclosure.v1', JSON.stringify({ version: 1, panes: { general: true, unknownPane: true } }));
+    const { readSettingsAdvanced } = await import('../../lib/hooks/useSettingsAdvanced');
+    expect(readSettingsAdvanced()).toEqual({ general: true });
+    localStorage.setItem('murmur.settings-disclosure.v1', '{broken');
+    expect(readSettingsAdvanced()).toEqual({});
+    localStorage.setItem('murmur.settings-disclosure.v1', JSON.stringify({ version: 2, panes: { general: true } }));
+    expect(readSettingsAdvanced()).toEqual({});
+  });
 });
