@@ -1,3 +1,4 @@
+import { fireEvent, within } from '@testing-library/dom';
 import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -1104,6 +1105,30 @@ describe('SettingsPanel information architecture', () => {
     await act(async () => result.click());
     expect(container.querySelector('nav [aria-current="page"]')?.textContent).toBe('Appearance');
     expect(container.textContent).toContain('Appearance settings');
+  });
+
+  it('opens the sole sidebar search result with Enter', async () => {
+    const settings = within(container);
+    const input = settings.getByRole('searchbox', { name: 'Search all settings' });
+    await act(async () => fireEvent.change(input, { target: { value: 'appearance' } }));
+    const results = settings.getByRole('region', { name: 'Settings search results' });
+    expect(within(results).getAllByRole('button')).toHaveLength(1);
+    await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
+    expect(settings.queryByRole('region', { name: 'Settings search results' })).toBeNull();
+    expect(settings.getByText('Appearance settings')).toBeDefined();
+  });
+
+  it.each([['no', 'xyznotasetting'], ['multiple', 'audio']])('leaves %s sidebar results alone on Enter', async (count, query) => {
+    const settings = within(container);
+    const input = settings.getByRole('searchbox', { name: 'Search all settings' });
+    await act(async () => fireEvent.change(input, { target: { value: query } }));
+    const results = settings.getByRole('region', { name: 'Settings search results' });
+    const buttons = within(results).queryAllByRole('button');
+    if (count === 'no') expect(buttons).toHaveLength(0);
+    else expect(buttons.length).toBeGreaterThan(1);
+    await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
+    expect(settings.getByRole('region', { name: 'Settings search results' })).toBe(results);
+    expect((input as HTMLInputElement).value).toBe(query);
   });
 
   it('keeps the search name separate from its clear action and returns focus after clearing', async () => {

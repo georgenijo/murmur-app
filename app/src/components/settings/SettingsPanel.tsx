@@ -737,6 +737,19 @@ export const SettingsPanel = memo(function SettingsPanel({
     openPage('general', 'programmatic');
   };
 
+  const openSearchResult = (result: (typeof searchResults)[number], trigger: 'pointer' | 'keyboard') => {
+    beginCurrentUiTransition(`settings.${result.page}`, trigger);
+    setActiveCat(result.page);
+    editorOpenerRef.current = searchRef.current;
+    setEditorTab('editorTab' in result ? result.editorTab : null);
+    setTargetRequest(settingTargetRequest(result.target));
+    setSearchQuery('');
+    setCompactSearchOpen(false);
+    setCustomizationDetail(null);
+    setCustomizationReturnFocus(null);
+    setShortcutReturnFocus(null);
+  };
+
   const navPageIsActive = (page: string) => (
     page === 'ai'
       ? activeCat === 'ai' || (activeCat.startsWith('ai-'))
@@ -762,7 +775,16 @@ export const SettingsPanel = memo(function SettingsPanel({
             id={searchId}
             type="search"
             {...NO_TEXT_ASSIST}
-            onKeyDown={(event) => { if (event.key === 'Escape') { setSearchQuery(''); setCompactSearchOpen(false); requestAnimationFrame(() => railSearchRef.current?.focus()); } }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setSearchQuery('');
+                setCompactSearchOpen(false);
+                requestAnimationFrame(() => railSearchRef.current?.focus());
+              } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && searchResults.length === 1) {
+                event.preventDefault();
+                openSearchResult(searchResults[0], 'keyboard');
+              }
+            }}
             value={searchQuery}
             onChange={(event) => {
               setEditorTab(null);
@@ -843,18 +865,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                     <button
                       key={`${result.page}-${result.title}`}
                       type="button"
-                      onClick={() => {
-                        beginCurrentUiTransition(`settings.${result.page}`, 'pointer');
-                        setActiveCat(result.page);
-                        editorOpenerRef.current = searchRef.current;
-                        setEditorTab('editorTab' in result ? result.editorTab : null);
-                        setTargetRequest(settingTargetRequest(result.target));
-                        setSearchQuery('');
-                        setCompactSearchOpen(false);
-                        setCustomizationDetail(null);
-                        setCustomizationReturnFocus(null);
-                        setShortcutReturnFocus(null);
-                      }}
+                      onClick={(event) => openSearchResult(result, event.detail === 0 ? 'keyboard' : 'pointer')}
                       className="settings-search-result flex w-full items-center gap-4 border-b border-outline-variant/15 px-4 py-3 text-left last:border-b-0 hover:bg-surface-container-low"
                     >
                       <span className="min-w-0 flex-1">
