@@ -121,6 +121,8 @@ mod smart_auto_probe;
 mod smart_destination;
 mod smart_formatting;
 mod smart_turn;
+#[cfg(test)]
+mod source_test_cases;
 mod spoken_numbers;
 mod spoken_structure;
 mod sqlite_support;
