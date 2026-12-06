@@ -9,6 +9,8 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 MERGE_TRAIN_WORKFLOW = ROOT / ".github/workflows/merge-train.yml"
+FRONTEND_CACHE_WORKFLOW = ROOT / ".github/workflows/frontend-cache.yml"
+FRONTEND_SETUP_ACTION = ROOT / ".github/actions/setup-frontend/action.yml"
 RELEASE_BUILD_WORKFLOW = ROOT / ".github/workflows/release-build.yml"
 RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
@@ -29,18 +31,16 @@ RELEASE_BUILD_GUARD = (
     '"${{ github.event_name == \'workflow_dispatch\' || '
     "startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
 )
-CI_BUILD_JOBS = (
-    "typecheck",
-    "ui-tests",
-    "rust-lint",
-    "rust-macos",
-)
+CI_FRONTEND_JOBS = ("unit-tests", "ui-tests", "ui-compat")
+CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-lint", "rust-macos")
 # The condition each build job runs under: the change filters that select it. A weaker or
 # narrower one (say `github` alone) would skip the job on a Rust-only PR, and `ci-pass`
 # accepts a skipped job unless its filter selected it.
 CI_JOB_CONDITIONS = {
-    "typecheck": "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'",
-    "ui-tests": "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'",
+    **{
+        job: "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'"
+        for job in CI_FRONTEND_JOBS
+    },
     "rust-lint": "needs.changes.outputs.rust == 'true' || needs.changes.outputs.github == 'true'",
     "rust-macos": "needs.changes.outputs.rust == 'true' || needs.changes.outputs.github == 'true'",
 }
@@ -52,7 +52,7 @@ CI_SELECTED_JOB_CHECKS = (
     ),
     (
         ("frontend", "github"),
-        ("typecheck", "ui-tests"),
+        CI_FRONTEND_JOBS,
         "frontend",
     ),
 )
@@ -330,6 +330,69 @@ def tag_action(existing_sha: Optional[str], source_sha: str) -> str:
     return "reuse"
 
 
+def validate_frontend_jobs(ci: str) -> None:
+    unit, chromium, compatibility = (job_block(ci, job) for job in CI_FRONTEND_JOBS)
+    for job in (unit, chromium, compatibility):
+        assert scalar(job, "runs-on") == "ubuntu-latest"
+        assert "continue-on-error:" not in job, "frontend failures must reach ci-pass"
+    for job in (unit, chromium):
+        assert "\n    container:" not in job
+        shards = re.search(
+            r"^    strategy:\n      fail-fast: false\n      matrix:\n        shard: \[([0-9, ]+)\]$",
+            job,
+            re.MULTILINE,
+        )
+        assert shards, "frontend shard matrix missing"
+        indices = [int(index) for index in shards[1].split(",")]
+        assert indices == list(range(1, len(indices) + 1)), "frontend shards must cover 1 through N"
+        if job == unit:
+            assert 3 in indices, "unit-tests shard 3 runs TypeScript"
+        else:
+            assert 4 in indices, "ui-tests shard 4 runs the dev-server checks"
+        assert "      - uses: ./.github/actions/setup-frontend\n" in job
+
+    validate_exact_step(unit, "TypeScript check", {
+        "if": "matrix.shard == 3",
+        "working-directory": "app",
+        "run": "./node_modules/.bin/tsc --noEmit",
+    })
+    validate_exact_step(chromium, "Playwright dev-server checks", {
+        "if": "matrix.shard == 4",
+        "working-directory": "app",
+        "env": "MURMUR_VISUAL_PREVIEW: '0' PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
+        "run": "npm run test:visual -- --project=chromium-dev --workers=4",
+    })
+    for job, name, command in (
+        (unit, "Unit tests", "npm test -- --shard="),
+        (chromium, "Playwright Chromium UI tests", "npm run test:visual -- --project=chromium "),
+        (compatibility, "Playwright compatibility tests", "npm run test:visual -- --project=chromium-container --project=webkit "),
+    ):
+        step = step_fields(named_step_block(job.split("\n  #", 1)[0], name, 6), 6)
+        assert "if" not in step, f"{name} must run whenever its job is selected"
+        assert step.get("run", "").startswith(command), f"missing command for {name}"
+        if job in (unit, chromium):
+            assert "${{ matrix.shard }}/${{ strategy.job-total }}" in step["run"]
+
+
+def validate_frontend_cache(workflow: str, action: str) -> None:
+    triggers = workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    assert triggers.startswith("  push:\n    branches: [main]\n    paths:\n")
+    assert not re.search(r"^  (?!push:)[a-z_]", triggers, re.MULTILINE), (
+        "only a push to main may warm frontend caches"
+    )
+    for name, miss in (
+        ("Save node_modules", "steps.modules.outputs.cache-hit != 'true'"),
+        (
+            "Save Chromium headless shell",
+            "inputs.chromium == 'true' && steps.chromium.outputs.cache-hit != 'true'",
+        ),
+    ):
+        step = step_fields(named_step_block(action, name, 4), 4)
+        assert step["uses"] == "actions/cache/save@v4"
+        assert step["if"] == "github.ref == 'refs/heads/main' && inputs.save == 'true' && " + miss
+    assert "uses: actions/cache@" not in action, "restore must never implicitly save a PR cache"
+
+
 def validate_ci(ci: str) -> int:
     assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
     changes = job_block(ci, "changes")
@@ -376,6 +439,7 @@ def validate_ci(ci: str) -> int:
         assert scalar(job_block(ci, job), "if") == CI_JOB_CONDITIONS[job], (
             f"{job} must run when its change filters select it"
         )
+    validate_frontend_jobs(ci)
     assert scalar(dependency_audit, "if") == CI_GUARD
     assert scalar(ci_pass, "needs") == f"[changes, policy, {', '.join(CI_BUILD_JOBS)}]"
     assert scalar(ci_pass, "if") == CI_PASS_GUARD
@@ -1079,6 +1143,7 @@ def main() -> None:
 
     ci_cases = validate_ci(ci)
     validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
+    validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
     release_build_cases = validate_release_build(release_build)
     rehearsal_jobs = validate_release_rehearsal(release_rehearsal)
