@@ -636,6 +636,20 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     validate_ci(workflow.replace(old, new, 1))
 
+    def test_benchmark_incremental_cache_only_stores_compiler_work_products(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for old, new in (
+            ("app/src-tauri/target/debug/incremental/ui_lib-*", "app/src-tauri/target"),
+            ("        if: matrix.suite == 'internal-benchmark'\n", "        if: matrix.suite == 'default'\n"),
+            ("          github.ref == 'refs/heads/main' &&\n", "          true &&\n"),
+            (" && steps.incremental-cache-lookup.outputs.cache-hit == 'true'", ""),
+            ("      - name: Build benchmark incremental data on a cache-only push", "      - name: No cache seeding"),
+        ):
+            with self.subTest(mutation=old):
+                self.assertIn(old, workflow)
+                with self.assertRaises(AssertionError):
+                    validate_ci(workflow.replace(old, new, 1))
+
     def test_the_filter_step_cannot_be_skipped_and_its_result_is_required(self) -> None:
         # Sol round 4, finding 2: `if: github.event_name == 'push'` on the paths-filter step
         # skips it on a PR and leaves the Rust and GitHub selectors false.

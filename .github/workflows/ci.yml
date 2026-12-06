@@ -436,10 +436,22 @@ jobs:
               print(f"sherpa={sherpa}", file=result)
               print(f"rust={rust_version}", file=result)
               print(f"cache={digest}", file=result)
+              arch = os.environ["RUNNER_ARCH"]
+              print(f"ui_incremental=linux-ui-incremental-v1-{arch}-{rust_version}-{digest}-internal-benchmark", file=result)
           PYTHON
 
-      - name: Look up the main Rust cache
+      - name: Look up benchmark incremental data
         if: needs.changes.outputs.cache_only == 'true'
+        id: incremental-cache-lookup
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src-tauri/target/debug/incremental/ui_lib-*
+          key: ${{ steps.native-deps.outputs.ui_incremental }}
+          lookup-only: "true"
+
+      - name: Look up the main Rust cache
+        if: needs.changes.outputs.cache_only == 'true' && steps.incremental-cache-lookup.outputs.cache-hit == 'true'
         id: rust-cache-lookup
         uses: swatinem/rust-cache@v2
         with:
@@ -511,11 +523,23 @@ jobs:
         if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'
         run: cargo fmt --all -- --check
 
+      - name: Restore benchmark incremental data
+        if: matrix.suite == 'internal-benchmark'
+        id: incremental-cache
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src-tauri/target/debug/incremental/ui_lib-*
+          key: ${{ steps.native-deps.outputs.ui_incremental }}
+
       - name: Build test binaries
-        if: steps.rust-cache-lookup.outputs.cache-hit != 'true'
+        if: >-
+          steps.rust-cache-lookup.outputs.cache-hit != 'true' &&
+          (needs.changes.outputs.cache_only != 'true' || steps.rust-cache.outputs.cache-hit != 'true')
         # The capture worker tests require Apple Silicon and CoreAudio.
         env:
           SUITE: ${{ matrix.suite }}
+          CARGO_INCREMENTAL: ${{ matrix.suite == 'internal-benchmark' && '1' || '0' }}
         run: |
           case "$SUITE" in
             default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;
@@ -525,6 +549,12 @@ jobs:
           mkdir -p target
           cargo nextest list --locked "${targets[@]}" --message-format json --list-type binaries-only > target/ci-test-binaries.json
           cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1 > target/ci-cargo-metadata.json
+
+      - name: Build benchmark incremental data on a cache-only push
+        if: needs.changes.outputs.cache_only == 'true' && steps.incremental-cache-lookup.outputs.cache-hit != 'true'
+        env:
+          CARGO_INCREMENTAL: "1"
+        run: cargo nextest list --locked --lib --features internal-benchmark --list-type binaries-only > /dev/null
 
       - name: Run tests
         if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'
@@ -578,6 +608,17 @@ jobs:
           (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&
           steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
         run: cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
+
+      - name: Save benchmark incremental data
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          ((matrix.suite == 'internal-benchmark' && steps.incremental-cache.outputs.cache-hit != 'true') ||
+          (needs.changes.outputs.cache_only == 'true' && steps.incremental-cache-lookup.outputs.cache-hit != 'true'))
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: app/src-tauri/target/debug/incremental/ui_lib-*
+          key: ${{ steps.native-deps.outputs.ui_incremental }}
 
   ci-pass:
     needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux]

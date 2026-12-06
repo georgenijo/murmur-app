@@ -386,6 +386,30 @@ def validate_frontend_cache(workflow: str, action: str) -> None:
     assert "uses: actions/cache@" not in action, "restore must never implicitly save a PR cache"
 
 
+def validate_benchmark_incremental_cache(job: str) -> None:
+    cache_only = "needs.changes.outputs.cache_only == 'true'"
+    benchmark = "matrix.suite == 'internal-benchmark'"
+    lookup_miss = "steps.incremental-cache-lookup.outputs.cache-hit != 'true'"
+    inputs = "path: app/src-tauri/target/debug/incremental/ui_lib-* key: ${{ steps.native-deps.outputs.ui_incremental }}"
+    validate_exact_step(job, "Look up benchmark incremental data", {
+        "if": cache_only, "id": "incremental-cache-lookup", "timeout-minutes": "3",
+        "uses": "actions/cache/restore@v4", "with": inputs + ' lookup-only: "true"',
+    })
+    validate_exact_step(job, "Restore benchmark incremental data", {
+        "if": benchmark, "id": "incremental-cache", "timeout-minutes": "3",
+        "uses": "actions/cache/restore@v4", "with": inputs,
+    })
+    validate_exact_step(job, "Build benchmark incremental data on a cache-only push", {
+        "if": f"{cache_only} && {lookup_miss}", "env": 'CARGO_INCREMENTAL: "1"',
+        "run": "cargo nextest list --locked --lib --features internal-benchmark --list-type binaries-only > /dev/null",
+    })
+    validate_exact_step(job, "Save benchmark incremental data", {
+        "if": f"github.ref == 'refs/heads/main' && (({benchmark} && "
+        f"steps.incremental-cache.outputs.cache-hit != 'true') || ({cache_only} && {lookup_miss}))",
+        "timeout-minutes": "3", "uses": "actions/cache/save@v4", "with": inputs,
+    })
+
+
 def validate_linux_ci(job: str) -> None:
     assert scalar(job, "runs-on") == "ubuntu-latest"
     assert "components: clippy, rustfmt" in named_step_block(job, "Install Rust", 6)
@@ -415,6 +439,7 @@ def validate_linux_ci(job: str) -> None:
         " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
     })
     needs_cache = "steps.rust-cache-lookup.outputs.cache-hit != 'true'"
+    validate_benchmark_incremental_cache(job)
     validate_exact_step(job, "Check Rust formatting", {
         "if": suite_condition("default"), "run": "cargo fmt --all -- --check",
     })
@@ -430,8 +455,12 @@ def validate_linux_ci(job: str) -> None:
         validate_exact_step(job, step, {"if": lint_or_seed, "run": command})
     build = step_fields(named_step_block(job, "Build test binaries", 6), 6)
     assert set(build) == {"if", "env", "run"}
-    assert build["if"] == needs_cache, "an exact cache miss on main must build even on a verified push"
-    assert build["env"] == "SUITE: ${{ matrix.suite }}"
+    assert build["if"] == (
+        f"{needs_cache} && (needs.changes.outputs.cache_only != 'true' || steps.rust-cache.outputs.cache-hit != 'true')"
+    ), "test dependencies must be built when missing, even on a cache-only push"
+    assert build["env"] == (
+        "SUITE: ${{ matrix.suite }} CARGO_INCREMENTAL: ${{ matrix.suite == 'internal-benchmark' && '1' || '0' }}"
+    )
     for command in (
         "default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;",
         'internal-benchmark|dictation-shadow) targets=(--lib --features "$SUITE") ;;',
@@ -441,6 +470,8 @@ def validate_linux_ci(job: str) -> None:
         assert command in build["run"], command
     cache = step_fields(named_step_block(job, "Cache Rust dependencies", 6), 6)
     lookup = step_fields(named_step_block(job, "Look up the main Rust cache", 6), 6)
+    assert job.index("name: Look up benchmark incremental data") < job.index("name: Look up the main Rust cache")
+    assert job.index("name: Cache Rust dependencies") < job.index("name: Restore benchmark incremental data") < job.index("name: Build test binaries")
     for step in (lookup, cache):
         assert step["uses"] == "swatinem/rust-cache@v2"
         assert "add-rust-environment-hash-key: false" in step["with"]
@@ -449,11 +480,12 @@ def validate_linux_ci(job: str) -> None:
     assert cache["id"] == "rust-cache"
     assert "save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}" in cache["with"]
     assert lookup["id"] == "rust-cache-lookup"
-    assert lookup["if"] == "needs.changes.outputs.cache_only == 'true'"
+    assert lookup["if"] == "needs.changes.outputs.cache_only == 'true' && steps.incremental-cache-lookup.outputs.cache-hit == 'true'"
     assert 'lookup-only: "true"' in lookup["with"] and 'save-if: "false"' in lookup["with"]
     key_recipe = named_step_block(job, "Read native dependency versions", 6)
     assert '[p for p in packages if "source" in p]' in key_recipe
     assert '["rustc", "--version"]' in key_recipe
+    assert "ui_incremental=linux-ui-incremental-v1-{arch}-{rust_version}-{digest}-internal-benchmark" in key_recipe
 
 
 def validate_native_ci(job: str) -> None:
