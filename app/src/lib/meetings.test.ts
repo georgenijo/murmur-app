@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   echoCancellationNotice,
+  formatMeetingTranscript,
   formatMeetingTimestamp,
   meetingSegmentDisplayLabel,
   orderedMeetingSegments,
@@ -70,5 +71,20 @@ describe('meeting presentation', () => {
     expect(meetingSegmentDisplayLabel(remote, labels, speakers)).toBe('Casey');
     expect(meetingSegmentDisplayLabel({ ...remote, remoteSpeakerId: 3 }, labels, speakers)).toBe('Team');
     expect(meetingSegmentDisplayLabel(microphone, labels, speakers)).toBe('George');
+  });
+});
+
+describe('formatMeetingTranscript', () => {
+  const labels = { me: 'Me', them: 'Them' };
+  it('is plain speaker lines in the given order, without export markup or None placeholders', () => {
+    const text = formatMeetingTranscript(null, [segment(10, 10_000), segment(9, 12_000)], labels, []);
+    expect(text).toBe('[0:10] Me: segment 10\n[0:12] Them: segment 9\n');
+    expect(text).not.toMatch(/None|<a |Attendees|Title:/);
+  });
+  it('leads with the title when there is one and marks unfinished segments', () => {
+    const pending = { ...segment(1, 1_000), status: 'pending' as const, text: '' };
+    const failed = { ...segment(2, 2_000), status: 'failed' as const, text: '' };
+    expect(formatMeetingTranscript('Standup', [pending, failed], labels, []))
+      .toBe('Standup\n\n[0:01] Them: [transcription pending]\n[0:02] Me: [transcription failed]\n');
   });
 });

@@ -7,6 +7,7 @@ import { useAutoUpdater } from './lib/hooks/useAutoUpdater';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { MainHeader } from './components/MainHeader';
+import { DevBadge } from './components/DevBadge';
 import { ModelDownloader } from './components/ModelDownloader';
 import { DictationDiagnosticsView } from './components/log-viewer/DictationDiagnosticsView';
 import { RunsView } from './components/log-viewer/RunsView';
@@ -774,8 +775,9 @@ function VisualFixture() {
       data-appearance={appearance}
       data-theme-fixture={importedThemeFixture ?? 'sonic'}
       data-visual-ready="true"
-      className="main-app-shell flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
+      className="main-app-shell relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
     >
+      <DevBadge />
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}

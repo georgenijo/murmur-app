@@ -1,3 +1,4 @@
+import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,7 +50,7 @@ function meetingsController(remove: (id: string) => Promise<boolean>): ReturnTyp
     page: { sessions: [detail.session], searchMatches: {}, total: 1, offset: 0, limit: 50 },
     detail, appliedQuery: '', liveSegments: [], loading: false, loadingMore: false, hasMore: false, loadMore: vi.fn(), error: null,
     refresh: vi.fn(), select: vi.fn(), start: vi.fn(), stop: vi.fn(), requestPermission: vi.fn(),
-    openSystemAudioPreferences: vi.fn(), copy: vi.fn(), exportReview: vi.fn(), previewBundle: vi.fn(), exportBundle: vi.fn(), saveReview: vi.fn(),
+    openSystemAudioPreferences: vi.fn(), copy: vi.fn(), copyTranscript: vi.fn(), exportReview: vi.fn(), previewBundle: vi.fn(), exportBundle: vi.fn(), saveReview: vi.fn(),
     saveMetadata: vi.fn(), applyCalendarEvent: vi.fn(),
     renameRemoteSpeaker: vi.fn(), remove, clear: vi.fn(),
   };
@@ -235,6 +236,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     Object.assign(meetings, { loadingMore: false });
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expectNoTextAssist(search);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'pending');
       search.dispatchEvent(new Event('input', { bubbles: true }));

@@ -1382,6 +1382,30 @@ mod tests {
     }
 
     #[test]
+    fn digit_clock_times_render_only_where_spoken_numbers_run() {
+        let raw = "Meet at 4 30 p.m.";
+        let numbers = TranscriptStageConfig {
+            spoken_numbers_enabled: true,
+            ..TranscriptStageConfig::verbatim()
+        };
+        let run = |context: TranscriptContext| {
+            transform_transcript(
+                raw.to_string(),
+                &context,
+                TranscriptTransformResources::empty(),
+            )
+            .unwrap()
+            .text
+        };
+        assert_eq!(run(live_context(numbers)), "Meet at 4:30 p.m.");
+        // Verbatim dictation and imported files stay literal.
+        assert_eq!(run(live_context(TranscriptStageConfig::verbatim())), raw);
+        let mut imported = live_context(numbers);
+        imported.source = TranscriptSource::File;
+        assert_eq!(run(imported), raw);
+    }
+
+    #[test]
     fn spoken_numbers_follow_the_frozen_register() {
         use crate::state::TextRegister;
 

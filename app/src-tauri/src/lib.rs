@@ -704,7 +704,11 @@ pub fn run() {
             // ever a startup-flash guard, never the source of truth.
 
             // Restore tray icon (removed by PR #63 overlay work).
-            let idle_icon_data = commands::tray::make_tray_icon_data();
+            let idle_icon_data = if keyboard::is_app_disabled() {
+                commands::tray::make_disabled_tray_icon_data()
+            } else {
+                commands::tray::make_tray_icon_data()
+            };
             let show_item = MenuItemBuilder::with_id("show", "Show Murmur").build(app)?;
             let paste_last_item =
                 MenuItemBuilder::with_id("paste_last", "Paste Last / Retry Delivery").build(app)?;

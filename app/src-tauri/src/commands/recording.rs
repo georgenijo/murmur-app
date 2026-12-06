@@ -2890,6 +2890,20 @@ impl DictationDeliveryOutcome {
     }
 }
 
+/// The content-free `dictation-delivery-outcome` payload. `retryable` is true
+/// only when an explicit retry could paste into the delivery's target app.
+fn delivery_outcome_payload(
+    recording_id: u64,
+    outcome: DictationDeliveryOutcome,
+    retry_reachable: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "recordingId": recording_id,
+        "outcome": outcome.as_event_value(),
+        "retryable": retry_reachable,
+    })
+}
+
 fn confirmed_delivery_outcome(outcome: injector::InjectionOutcome) -> DictationDeliveryOutcome {
     match outcome {
         injector::InjectionOutcome::NoText | injector::InjectionOutcome::Stopped(_) => {
@@ -3492,6 +3506,19 @@ mod clipboard_delivery_tests {
         assert_eq!(
             DictationDeliveryOutcome::Unconfirmed.as_event_value(),
             "unconfirmed"
+        );
+    }
+
+    #[test]
+    fn delivery_outcome_tells_the_overlay_whether_a_retry_can_paste() {
+        let payload = delivery_outcome_payload(7, DictationDeliveryOutcome::ClipboardOnly, false);
+        assert_eq!(
+            payload,
+            serde_json::json!({"recordingId": 7, "outcome": "clipboardOnly", "retryable": false})
+        );
+        assert_eq!(
+            delivery_outcome_payload(8, DictationDeliveryOutcome::ClipboardOnly, true)["retryable"],
+            true
         );
     }
 }
@@ -5167,6 +5194,8 @@ async fn run_transcription_pipeline(
             "Text is in your clipboard -- press Ctrl+V to paste manually."
         };
         let mut injection_outcome_code = "unconfirmed";
+        // Whether the overlay may offer a retry for this delivery.
+        let mut retry_reachable = false;
         let received = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
         let receiver_started = match &received {
             Ok(Ok((_, sent_at))) => *sent_at,
@@ -5177,6 +5206,8 @@ async fn run_transcription_pipeline(
                 delivery_timing
                     .update(|r| dt::set_outcome(r, dt::injection_outcome(result.outcome)));
                 injection_outcome_code = result.outcome.code();
+                retry_reachable =
+                    crate::delivery_recovery::retry_can_reach_target(&recovery_target);
                 if !matches!(
                     result.outcome,
                     injector::InjectionOutcome::NoText | injector::InjectionOutcome::Stopped(_)
@@ -5311,10 +5342,7 @@ async fn run_transcription_pipeline(
             if owns_delivery(app_state, &mut dictation, recording_id) {
                 let _ = app_handle.emit(
                     "dictation-delivery-outcome",
-                    serde_json::json!({
-                        "recordingId": recording_id,
-                        "outcome": delivery_outcome.as_event_value(),
-                    }),
+                    delivery_outcome_payload(recording_id, delivery_outcome, retry_reachable),
                 );
             }
         }

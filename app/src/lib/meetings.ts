@@ -384,6 +384,28 @@ export function meetingSegmentDisplayLabel(
     ?? labels.them;
 }
 
+/** The readable transcript the primary Copy button puts on the clipboard:
+ * an optional title line, then one `[m:ss] Speaker: text` line per segment in
+ * the order given. Review-export markup stays in the Export formats. */
+export function formatMeetingTranscript(
+  title: string | null,
+  segments: MeetingSegment[],
+  labels: MeetingSpeakerLabels,
+  remoteSpeakers: RemoteSpeakerLabel[],
+): string {
+  const lines = segments.map((segment) => {
+    const text = segment.status === 'final' ? segment.text
+      : segment.status === 'pending' ? '[transcription pending]' : '[transcription failed]';
+    return `[${formatMeetingTimestamp(segment.startMs)}] ${meetingSegmentDisplayLabel(segment, labels, remoteSpeakers)}: ${text}`;
+  });
+  const heading = title?.trim();
+  return `${heading ? `${heading}\n\n` : ''}${lines.join('\n')}\n`;
+}
+
+export async function copyMeetingTranscript(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
+}
+
 export function meetingErrorMessage(code: string | null): string | null {
   if (!code) return null;
   const messages: Record<string, string> = {

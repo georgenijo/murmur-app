@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { ConfirmActionButton } from '../ui/ConfirmActionButton';
 import { Button, Input } from '../ui/FormControls';
 import { Select } from '../ui/Select';
@@ -231,6 +232,7 @@ export function DiagnosticsWorkspace({
                 </div>
                 <Input
                   type="text"
+                  {...NO_TEXT_ASSIST}
                   inputMode={correlation.field === 'run_id' ? 'text' : 'numeric'}
                   pattern={correlation.field === 'run_id' ? undefined : '[0-9]*'}
                   value={correlation.value}
