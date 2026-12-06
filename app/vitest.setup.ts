@@ -32,24 +32,26 @@ if (typeof window !== 'undefined') {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-// jsdom does not implement layout scrolling. Keep browser-only scroll calls
-// deterministic so animation-frame callbacks cannot fail after a test ends.
-Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
-  value: () => {},
-  configurable: true,
-});
-
-// jsdom does not implement the Pointer Capture API. Several components rely
-// on it unguarded (Sona's hold-to-delete control calls
-// setPointerCapture/releasePointerCapture on pointerdown/pointerup/
-// pointercancel so a small drift off the row doesn't fire pointerleave and
-// cancel the hold, and animated-switch calls setPointerCapture on
-// pointerdown), so stub all three methods once here as a no-op rather than
-// patching them per test file.
-if (!('setPointerCapture' in HTMLElement.prototype)) {
-  Object.assign(HTMLElement.prototype, {
-    setPointerCapture: () => {},
-    releasePointerCapture: () => {},
-    hasPointerCapture: () => false,
+if (typeof HTMLElement !== 'undefined') {
+  // jsdom does not implement layout scrolling. Keep browser-only scroll calls
+  // deterministic so animation-frame callbacks cannot fail after a test ends.
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    value: () => {},
+    configurable: true,
   });
+
+  // jsdom does not implement the Pointer Capture API. Several components rely
+  // on it unguarded (Sona's hold-to-delete control calls
+  // setPointerCapture/releasePointerCapture on pointerdown/pointerup/
+  // pointercancel so a small drift off the row doesn't fire pointerleave and
+  // cancel the hold, and animated-switch calls setPointerCapture on
+  // pointerdown), so stub all three methods once here as a no-op rather than
+  // patching them per test file.
+  if (!('setPointerCapture' in HTMLElement.prototype)) {
+    Object.assign(HTMLElement.prototype, {
+      setPointerCapture: () => {},
+      releasePointerCapture: () => {},
+      hasPointerCapture: () => false,
+    });
+  }
 }
