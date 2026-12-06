@@ -141,7 +141,7 @@ export function MeetingDiarizationSettings({
           Labels stay on this Mac and apply only within this meeting. Murmur temporarily saves system audio for labeling, up to two hours, then deletes it; Keep meeting audio is separate. Over two hours, labeling is skipped while capture and transcription continue. Uncertain passages stay Them. No cross-meeting voice profiles.
         </p>
       </SettingsDisclosure>
-      <SettingsRow title="Remote speaker model" description={
+      <SettingsRow targetId="meeting-speaker-model" title="Remote speaker model" description={
         !status
           ? 'Checking this Mac…'
           : !status.supported
