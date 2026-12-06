@@ -225,6 +225,14 @@ describe('MeetingReviewWorkspace', () => {
     expect([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'Export with audio…')?.getAttribute('aria-disabled')).toBe('true');
   });
 
+  it('does not talk about audio retention for a failed meeting that captured nothing', async () => {
+    const failed: MeetingDetail = { ...detail, session: { ...detail.session, status: 'failed', errorCode: 'capture_failed' }, segments: [] };
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={[]} captureBusy={false} onNotice={() => {}} />));
+    expect(container.textContent).not.toContain('Audio was not retained');
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={segments} captureBusy={false} onNotice={() => {}} />));
+    expect(container.textContent).toContain('Audio was not retained');
+  });
+
   it('omits playback controls and explains audio retention for transcript-only meetings', async () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={segments} captureBusy={false} onNotice={() => {}} />));
 

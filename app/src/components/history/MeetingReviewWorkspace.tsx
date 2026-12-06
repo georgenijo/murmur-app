@@ -269,7 +269,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
         <div className="meeting-transcript-header">
           <h3 id="meeting-transcript-title">Transcript</h3>
           <span className="meeting-transcript-count">{segments.length} {segments.length === 1 ? 'segment' : 'segments'}</span>
-          {!detail.session.retainAudio && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
+          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
           {captions && <span className="meeting-transcript-count">{detail.session.status === 'active'
             ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
             : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
