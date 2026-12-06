@@ -35,6 +35,7 @@ export type MeetingEchoCancellationRuntime =
 export interface MeetingRuntimeStatus {
   generation: number;
   sessionId: string | null;
+  discardedSessionId?: string;
   phase: MeetingRuntimePhase;
   elapsedMs: number;
   microphoneActive: boolean;
