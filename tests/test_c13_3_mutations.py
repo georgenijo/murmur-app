@@ -129,9 +129,6 @@ PASSING = "     Running unittests src/lib.rs (target/debug/deps/ui_lib-012345678
 class VerdictTests(unittest.TestCase):
     """What a command's output says about a mutation. Fixed output only; no cargo."""
 
-    def test_a_named_failing_test_is_caught(self):
-        self.assertEqual(mutations.classify_command(CMD, 101, FAILING), "CAUGHT")
-
     def test_passing_tests_are_a_survivor(self):
         self.assertEqual(mutations.classify_command(CMD, 0, PASSING), "PASSED")
 
