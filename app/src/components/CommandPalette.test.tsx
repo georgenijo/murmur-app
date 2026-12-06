@@ -1,3 +1,4 @@
+import { expectNoTextAssist } from '../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -64,6 +65,21 @@ describe('CommandPalette', () => {
   it('renders nothing while closed', async () => {
     await render(false);
     expect(container.innerHTML).toBe('');
+  });
+
+  it('only mentions transcripts when transcript rows can appear', async () => {
+    await act(async () => {
+      root.render(<CommandPalette isOpen onClose={onClose} commands={commands} extraResults={() => []} searchesTranscripts={false} />);
+    });
+    expect(input().placeholder).toBe('Type a command…');
+    await type('zzzz');
+    expect(container.textContent).toContain('No matching command');
+    expect(container.textContent).not.toContain('transcript');
+  });
+
+  it('turns macOS autocorrect and capitalization off in the search field', async () => {
+    await render();
+    expectNoTextAssist(input());
   });
 
   it('lists every command and selects the first row', async () => {

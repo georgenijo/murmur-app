@@ -1,3 +1,4 @@
+import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -953,6 +954,7 @@ describe('SettingsPanel information architecture', () => {
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     expect(input.labels?.[0]?.textContent).toBe('Search all settings');
     expect(input.placeholder).toBe('Search');
+    expectNoTextAssist(input);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'overlay');
       input.dispatchEvent(new Event('input', { bubbles: true }));

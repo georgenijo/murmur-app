@@ -1,3 +1,4 @@
+import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,6 +105,7 @@ describe('HistoryPanel', () => {
     await render({ entries: [] });
     expect(container.textContent).toContain('No dictations yet');
     expect(searchInput().disabled).toBe(true);
+    expectNoTextAssist(searchInput());
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Filter transcripts"]')?.disabled).toBe(true);
     expect(container.querySelector<HTMLButtonElement>('[aria-label="More history actions"]')?.disabled).toBe(true);
     expect(container.textContent).not.toMatch(/\d+ entr/);

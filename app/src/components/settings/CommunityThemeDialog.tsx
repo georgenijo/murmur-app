@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -202,6 +203,7 @@ export function CommunityThemeDialog({ open, onClose }: Props) {
             <input
               ref={searchRef}
               type="search"
+              {...NO_TEXT_ASSIST}
               aria-label="Search Open VSX themes"
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}

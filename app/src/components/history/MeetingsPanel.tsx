@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { MEETING_SEARCH_FIELD_LABELS } from '../../lib/meetings';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
@@ -219,6 +220,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
               <input
                 type="search"
+                {...NO_TEXT_ASSIST}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {

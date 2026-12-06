@@ -10,11 +10,14 @@ import { deferredModule, useDeferredModule } from './lib/deferredModule';
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_TOOLS,
+  isMacOSSettingsPlatform,
   settingsLatencyView,
   type SettingsPageRequest,
 } from './components/settings/settingsPages';
 import { CommandPalette } from './components/CommandPalette';
+import { DevBadge } from './components/DevBadge';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
+import { settingsPaletteCommands } from './lib/paletteSettings';
 import type { PaletteCommand } from './lib/commandPalette';
 import { isEditableTarget, mainWindowShortcut } from './lib/keyboardShortcuts';
 import { saveHistoryExport } from './lib/historyExport';
@@ -43,6 +46,7 @@ import { useShowAboutListener } from './lib/hooks/useShowAboutListener';
 import { useOverlaySettingsSync } from './lib/hooks/useOverlaySettingsSync';
 import { useOpenSettingsListener } from './lib/hooks/useOpenSettingsListener';
 import { useEscapeCancel } from './lib/hooks/useEscapeCancel';
+import { useSettingsEscape } from './lib/hooks/useSettingsEscape';
 import { useSilenceAutoStop } from './lib/hooks/useSilenceAutoStop';
 import { useSoundCues } from './lib/hooks/useSoundCues';
 import { useAutoUpdater } from './lib/hooks/useAutoUpdater';
@@ -449,6 +453,8 @@ function App() {
 
   // ---- Command palette (⌘K) ----------------------------------------------
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const closeSettingsFromKeyboard = useCallback(() => closeSettings('keyboard'), [closeSettings]);
+  useSettingsEscape(isSettingsOpen && !isPaletteOpen, closeSettingsFromKeyboard);
   const openSettingsTarget = useCallback((target: Omit<SettingsPageRequest, 'token'>) => {
     if (!mainAppReady) return;
     beginCurrentUiTransition(settingsLatencyView(target.page), 'programmatic');
@@ -652,15 +658,16 @@ function App() {
     meetings, presentDeliveryRecoveryNotice, rerunSetup,
   ]);
 
-  // Opt-in: the palette also lists matching saved transcripts. Off leaves the
-  // palette's rows exactly as they were.
-  const paletteTranscripts = useMemo(() => (
-    settings.paletteTranscriptSearch
-      ? (query: string) => transcriptPaletteCommands(historyEntries, query, async (text) => {
+  // Matching settings always follow the commands. Saved transcripts are opt-in
+  // and come last, so with the setting off those rows are exactly as before.
+  const paletteExtraResults = useMemo(() => (query: string) => [
+    ...settingsPaletteCommands(query, isMacOSSettingsPlatform(), openSettingsTarget),
+    ...(settings.paletteTranscriptSearch
+      ? transcriptPaletteCommands(historyEntries, query, async (text) => {
         await navigator.clipboard.writeText(text).catch(() => {});
       })
-      : undefined
-  ), [settings.paletteTranscriptSearch, historyEntries]);
+      : []),
+  ], [settings.paletteTranscriptSearch, historyEntries, openSettingsTarget]);
 
   const [dismissedExternalErrorKey, setDismissedExternalErrorKey] = useState('');
   const errorPresentation = [
@@ -748,11 +755,7 @@ function App() {
 
   return (
     <AppSurface data-home-sidebar-collapsed={homeSidebar.collapsed} onKeyDown={defaultButtonKeyDown} surface="main" style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as CSSProperties} className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
-      {import.meta.env.DEV && (
-        <div className="absolute left-1/2 top-0 z-50 -translate-x-1/2 rounded-b-md bg-warning/15 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-warning select-none">
-          Dev
-        </div>
-      )}
+      <DevBadge />
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}
@@ -914,7 +917,8 @@ function App() {
         isOpen={isPaletteOpen}
         onClose={() => setIsPaletteOpen(false)}
         commands={commands}
-        extraResults={paletteTranscripts}
+        extraResults={paletteExtraResults}
+        searchesTranscripts={settings.paletteTranscriptSearch}
       />
 
       {discovery.state?.pendingHints[0] && (

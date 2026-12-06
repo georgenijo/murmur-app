@@ -6,6 +6,7 @@ import { meetingCapturePresentation } from './meetingCapturePresentation';
 import { MeetingMetadataEditor } from './MeetingMetadataEditor';
 import {
   formatBundleSize,
+  formatMeetingTranscript,
   formatMeetingTimestamp,
   MEETING_EXPORT_FORMATS,
   meetingSegmentDisplayLabel,
@@ -162,6 +163,12 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
     }
   };
 
+  const copyTranscript = async () => {
+    const activation = activeWorkspace.current;
+    const text = formatMeetingTranscript(detail.session.title, segments, labels, remoteSpeakers);
+    if (await meetings.copyTranscript(text) && isCurrentWorkspace(activation)) onNotice('Meeting transcript copied.');
+  };
+
   const exportReview = async (selectedFormat: MeetingReviewExportFormat) => {
     setFormat(selectedFormat);
     const activation = activeWorkspace.current;
@@ -216,7 +223,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
           deleteArmedAt={deleteArmedAt}
           onRename={rename} onCalendar={calendar} onDelete={onDelete} onDisarmDelete={onDisarmDelete}
           onSpeakers={() => { if (speakersRef.current) { speakersRef.current.open = true; speakersRef.current.querySelector('input')?.focus(); } }}
-          onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
+          onCopyTranscript={() => void copyTranscript()} onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
         />}
       />
 
@@ -262,7 +269,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
         <div className="meeting-transcript-header">
           <h3 id="meeting-transcript-title">Transcript</h3>
           <span className="meeting-transcript-count">{segments.length} {segments.length === 1 ? 'segment' : 'segments'}</span>
-          {!detail.session.retainAudio && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
+          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
           {captions && <span className="meeting-transcript-count">{detail.session.status === 'active'
             ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
             : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
