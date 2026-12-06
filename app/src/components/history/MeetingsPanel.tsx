@@ -192,7 +192,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           </span>}
         </div>}
       </div>
-      {(failure || meetings.error || echoCancellationStatus || notice) && (
+      {(failure || meetings.error || echoCancellationStatus) && (
         <div className="meetings-alerts">
           {(failure || meetings.error) && (
             <div role="alert" className="dialog-toast flex items-center gap-2 border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
@@ -204,9 +204,10 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               {echoCancellationStatus}
             </p>
           )}
-          {notice && <p role="status" className="text-xs text-success">{notice}</p>}
         </div>
       )}
+      {/* Floats over the panel so it can neither push the list and review down nor swallow a click. */}
+      {notice && <p role="status" className="meetings-notice">{notice}</p>}
 
       {empty ? <section className="meetings-first-meeting"><div>
         <h2>Record your first meeting</h2>

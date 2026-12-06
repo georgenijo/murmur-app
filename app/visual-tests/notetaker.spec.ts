@@ -178,4 +178,84 @@ for (const appearance of ['light', 'dark']) {
     expect(panel!.x).toBeGreaterThanOrEqual(detail!.x);
     expect(panel!.x + panel!.width).toBeLessThanOrEqual(detail!.x + detail!.width);
   });
+
+  test(`Notetaker notice floats without moving the review ${appearance}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 780 });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} }, configurable: true });
+    });
+    await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+    const measure = () => page.evaluate(() => ['.meetings-list-column', '.meeting-workspace', '.meeting-header-actions', '.meeting-transcript'].map((selector) => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      return [selector, box.x, box.y, box.width, box.height];
+    }));
+    const copy = page.getByRole('button', { name: 'Copy transcript', exact: true });
+    await expect(copy).toBeVisible();
+    await expect(page.locator('.meeting-transcript-row').first()).toBeVisible();
+    const before = await measure();
+    await copy.click();
+    const notice = page.locator('.meetings-notice');
+    await expect(notice).toHaveText(/copied/);
+    expect(await measure()).toEqual(before);
+    // The toast never covers the header actions that are clicked next, and never intercepts a click.
+    const toast = (await notice.boundingBox())!;
+    const actions = (await page.locator('.meeting-header-actions').boundingBox())!;
+    expect(toast.y).toBeGreaterThan(actions.y + actions.height);
+    await expect(notice).toHaveCSS('pointer-events', 'none');
+    await expect(notice).toBeHidden({ timeout: 6000 });
+    expect(await measure()).toEqual(before);
+  });
+
+  test(`Notetaker transcript hints never start with a separator ${appearance}`, async ({ page }) => {
+    for (const width of [1100, 840, 620]) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+      await page.locator('.meetings-row').nth(1).click();
+      const hint = page.locator('.meeting-transcript-hint');
+      await expect(hint).toContainText('Audio was not retained');
+      const lines = await page.evaluate(() => {
+        // A real echo toggle exists only with echo data; give the stylesheet a stand-in to inspect.
+        const header = document.querySelector('.meeting-transcript-header')!;
+        const toggle = Object.assign(document.createElement('button'), { className: 'meeting-echo-toggle', textContent: 'Show 3 speaker echoes' });
+        header.append(toggle);
+        const elements = [...header.querySelectorAll<HTMLElement>('.meeting-transcript-count, .meeting-transcript-hint, .meeting-echo-toggle')];
+        const result = elements.map((element) => ({
+          className: element.className,
+          text: element.textContent!.trim(),
+          before: getComputedStyle(element, '::before').content,
+          left: element.getBoundingClientRect().left,
+        }));
+        return { result, headerLeft: header.getBoundingClientRect().left };
+      });
+      for (const item of lines.result) {
+        expect(item.text.startsWith('·')).toBe(false);
+        expect(['none', 'normal']).toContain(item.before);
+      }
+      // The hint sentence owns a row, so it starts at the header's left edge however the header wraps.
+      const hintLine = lines.result.find((item) => item.className.includes('meeting-transcript-hint'))!;
+      expect(hintLine.left).toBeCloseTo(lines.headerLeft, 0);
+    }
+  });
+
+  test(`Notetaker Speakers popover closes on Escape and outside press ${appearance}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 780 });
+    await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+    const panel = page.locator('.meeting-speakers-panel');
+    const summary = page.locator('.meeting-speakers > summary');
+    await summary.click();
+    await expect(panel).toBeVisible();
+    await page.getByLabel('Me speaker label').focus();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(summary).toBeFocused();
+    await summary.click();
+    await expect(panel).toBeVisible();
+    await page.getByRole('heading', { name: 'Notetaker', exact: true }).click();
+    await expect(panel).toBeHidden();
+    await summary.click();
+    await page.getByLabel('Them speaker label').fill('Taylor');
+    await page.getByRole('button', { name: 'Save labels', exact: true }).click();
+    await expect(panel).toBeHidden();
+    await expect(summary).toBeFocused();
+  });
 }
