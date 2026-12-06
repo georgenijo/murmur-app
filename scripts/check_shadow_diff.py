@@ -175,7 +175,7 @@ SHADOW_ATTR_ALLOW: dict[str, list[dict]] = {
     f"{TAURI}/src/lib.rs": [
         {
             "attr": "#[track_caller]",
-            "first": "fn lock_or_recover(&self) -> MutexGuard<'_, T>;",
+            "first": "fn lock_or_recover(&self) -> Self::Guard<'_>;",
             "why": "the dictation-lock guard function reports its caller's location to the "
             "shadow's lock counter; `track_caller` changes no behaviour",
         },

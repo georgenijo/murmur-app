@@ -1829,8 +1829,8 @@ fn assert_every_preserved_signature_is_accounted(totals: &crate::dictation_shado
     );
 }
 
-/// C8.7 at the live sites, over every golden: each header is submitted with D free
-/// (`shadow.submit`, a `try_lock` on D), and each blocking effect that the goldens
+/// C8.7 at the live sites, over every golden: the thread at `shadow.submit` has
+/// released its D guard, and each blocking effect that the goldens
 /// reach (`PE(Vad)` of R203.9, the cold `supervisor.start`) runs only after its header
 /// was compared. The probe is installed by `run_sub_run_observed`, which fails the
 /// sub-run on a violation; here the evidence that the probe saw the points at all
@@ -1875,7 +1875,7 @@ pub(super) mod under_d {
     use std::cell::Cell;
 
     thread_local! {
-        static D: Cell<*const std::sync::Mutex<crate::state::DictationState>> =
+        static D: Cell<*const crate::state::DictationLock> =
             const { Cell::new(std::ptr::null()) };
         static ALLOCATIONS_UNDER_D: Cell<u64> = const { Cell::new(0) };
         static WARNED_UNDER_D: Cell<Vec<bool>> = const { Cell::new(Vec::new()) };
@@ -1926,7 +1926,7 @@ pub(super) mod under_d {
 
     /// Run `f` and count the allocations this thread made while `dictation` was held.
     pub(in crate::commands) fn count_under_d<R>(
-        dictation: &std::sync::Mutex<crate::state::DictationState>,
+        dictation: &crate::state::DictationLock,
         f: impl FnOnce() -> R,
     ) -> (R, u64) {
         D.with(|pointer| pointer.set(dictation));

@@ -213,18 +213,27 @@ use tauri::{Emitter, Manager};
 
 /// Helper trait to recover from poisoned mutexes
 pub(crate) trait MutexExt<T> {
+    type Guard<'a>: std::ops::DerefMut<Target = T>
+    where
+        Self: 'a;
+
     #[track_caller]
-    fn lock_or_recover(&self) -> MutexGuard<'_, T>;
+    fn lock_or_recover(&self) -> Self::Guard<'_>;
 
     /// Non-blocking sibling of [`MutexExt::lock_or_recover`]: recovers from
     /// poisoning exactly the same way, but returns `None` instead of waiting
     /// when the lock is held. Diagnostics use this so a probe investigating a
     /// stall can never join the queue behind it — contention is reported as a
     /// fact rather than waited out.
-    fn try_lock_or_recover(&self) -> Option<MutexGuard<'_, T>>;
+    fn try_lock_or_recover(&self) -> Option<Self::Guard<'_>>;
 }
 
 impl<T> MutexExt<T> for Mutex<T> {
+    type Guard<'a>
+        = MutexGuard<'a, T>
+    where
+        Self: 'a;
+
     #[track_caller]
     fn lock_or_recover(&self) -> MutexGuard<'_, T> {
         // The shadow counts every acquisition of the dictation lock D here, in the guard
