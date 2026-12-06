@@ -278,11 +278,13 @@ function App() {
     microphone: settings.microphone,
     smartAuto: smartAutoMicrophoneRequest(settings),
     canStart: canStartRecording,
+    meetingBusy: !['idle', 'failed'].includes(meetings.status.phase),
   });
   const microphonePermission = useMicrophonePermission();
   const combinedStatsVersion = useLocalStats();
   const discovery = useDiscovery({
     enabled: onboardingState === 'done' && modelReady === true,
+    hotkeyMissFeedbackEnabled: settings.hotkeyMissFeedback,
   });
   const handleResetStats = useCallback(() => {
     resetStats();
@@ -969,9 +971,13 @@ function App() {
         searchesTranscripts={settings.paletteTranscriptSearch}
       />
 
-      {discovery.state?.pendingHints[0] && (
+      {discovery.activeHint
+        && !errorPresentation
+        && !trash.undo.action
+        && fileTranscription.queue.length === 0
+        && !fileTranscription.error && (
         <DiscoveryHintToast
-          hint={discovery.state.pendingHints[0]}
+          hint={discovery.activeHint}
           onAction={runDiscoveryHintAction}
           onDismiss={discovery.dismissHint}
         />

@@ -37,6 +37,7 @@ import {
 const EMPTY_PAGE: MeetingPage = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
 const MAX_LIVE_SEGMENTS = 200;
 const MAX_MEETING_PAGE_SIZE = 100; // Rust's per-request clamp; loaded windows can span requests.
+const DICTATION_BUSY_MEETING_ERROR = 'Wait for dictation to finish before starting a meeting.';
 
 export function useMeetings(settings: Settings) {
   const [status, setStatus] = useState<MeetingRuntimeStatus>(IDLE_MEETING_STATUS);
@@ -295,6 +296,11 @@ export function useMeetings(settings: Settings) {
       listen<{ sessionId: string }>('meeting-speakers-updated', (event) => {
         if (selectedIdRef.current === event.payload.sessionId) {
           void select(event.payload.sessionId);
+        }
+      }),
+      listen<string>('recording-status-changed', (event) => {
+        if (event.payload === 'idle') {
+          setError((current) => (current?.includes(DICTATION_BUSY_MEETING_ERROR) ? null : current));
         }
       }),
     ]).then((values) => {

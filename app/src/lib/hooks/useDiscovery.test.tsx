@@ -103,6 +103,34 @@ describe('discovery event receipts', () => {
     expect(localStorage.getItem(DISCOVERY_STORAGE_KEY)).not.toContain('browser_modes');
   });
 
+  it('suppresses the double_tap_timing hint when visual timing feedback is already enabled', async () => {
+    await act(async () => root.unmount());
+    localStorage.clear();
+    initializeDiscoveryAfterSetup();
+
+    function FeedbackHarness({ feedbackEnabled }: { feedbackEnabled: boolean }) {
+      const discovery = useDiscovery({ enabled: true, hotkeyMissFeedbackEnabled: feedbackEnabled });
+      return <output>{discovery.activeHint ?? ''}</output>;
+    }
+
+    root = createRoot(container);
+    await act(async () => root.render(<FeedbackHarness feedbackEnabled={true} />));
+    await act(async () => {
+      mocks.listeners.get('hotkey-tap-rejected')?.({ payload: { reason: 'second_tap_expired' } });
+    });
+    expect(loadDiscoveryState()?.pendingHints).toEqual([]);
+    expect(container.querySelector('output')?.textContent).toBe('');
+
+    // Even if an earlier session queued the hint before the user enabled feedback,
+    // activeHint stays suppressed while the setting is already on.
+    enqueueDiscoveryHint('double_tap_timing');
+    await act(async () => root.render(<FeedbackHarness feedbackEnabled={true} />));
+    expect(container.querySelector('output')?.textContent).toBe('');
+
+    await act(async () => root.render(<FeedbackHarness feedbackEnabled={false} />));
+    expect(container.querySelector('output')?.textContent).toBe('double_tap_timing');
+  });
+
 });
 
 describe('discovery storage failure matrix', () => {

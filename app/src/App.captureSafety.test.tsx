@@ -413,3 +413,27 @@ describe('App palette transcript search (opt-in)', () => {
     expect(container.querySelector('[aria-label="Command palette"]')).toBeNull();
   });
 });
+
+describe('App bottom toast coexistence', () => {
+  it('defers the discovery hint toast while an active error banner is visible and restores it on dismiss', async () => {
+    localStorage.setItem('murmur_discovery_v2', JSON.stringify({
+      version: 2,
+      pendingHints: ['double_tap_timing'],
+      dismissedHints: [],
+    }));
+    await mount({ settings: { hotkeyMissFeedback: false } });
+    expect(container.querySelector('.discovery-hint')).not.toBeNull();
+
+    // Triggering a main error banner hides the passive discovery hint so bottom banners never overlap.
+    await emit('auto-paste-failed', 'Auto-paste could not finish.');
+    expect(container.querySelector('[data-testid="main-error-banner"]')).not.toBeNull();
+    expect(container.querySelector('.discovery-hint')).toBeNull();
+
+    const dismiss = container.querySelector<HTMLButtonElement>('[data-testid="main-error-banner"] button[aria-label="Dismiss error"]');
+    expect(dismiss).not.toBeNull();
+    await act(async () => dismiss!.click());
+    await settle();
+    expect(container.querySelector('[data-testid="main-error-banner"]')).toBeNull();
+    expect(container.querySelector('.discovery-hint')).not.toBeNull();
+  });
+});
