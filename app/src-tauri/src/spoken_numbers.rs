@@ -681,6 +681,9 @@ fn parse_year_form(words: &[WordSpan], input: &str, start: usize) -> Option<(u12
 /// `four thirty PM` → `4:30 PM`, `at two thirty` → `at 2:30`, `four PM` →
 /// `4 PM`, and `four o'clock` → `4 o'clock`. A bare `at two` stays words.
 fn parse_clock_time(words: &[WordSpan], input: &str, start: usize) -> Option<ParsedNumber> {
+    if let Some(parsed) = parse_digit_clock_time(words, input, start) {
+        return Some(parsed);
+    }
     let hour = small_number(&words[start].lower).filter(|hour| (1..=12).contains(hour))?;
     let minute_start = start + 1;
     let minute_word = words
@@ -743,6 +746,46 @@ fn parse_clock_time(words: &[WordSpan], input: &str, start: usize) -> Option<Par
             value: None,
         }),
     }
+}
+
+/// A speech model sometimes writes a spoken time as digits with a space:
+/// `4 30 p.m.` → `4:30 p.m.`. The hour must be 1–12 and the minutes exactly
+/// two digits 00–59, separated by plain spaces, and a meridiem must follow.
+/// A time cue alone (`at 4 30`) is not enough here, because digit pairs are
+/// often unrelated values, and a pair inside a longer digit run is left alone.
+fn parse_digit_clock_time(words: &[WordSpan], input: &str, start: usize) -> Option<ParsedNumber> {
+    let is_digits = |word: &WordSpan| word.lower.bytes().all(|byte| byte.is_ascii_digit());
+    let hour_word = &words[start];
+    let minute_word = words.get(start + 1)?;
+    if !is_digits(hour_word)
+        || !(1..=2).contains(&hour_word.lower.len())
+        || !is_digits(minute_word)
+        || minute_word.lower.len() != 2
+        || !space_between(words, input, start, start + 1)
+        || !meridiem_follows(words, input, start + 2)
+        || is_numeric_component(input, hour_word)
+        || currency_precedes(input, hour_word.start)
+        || start.checked_sub(1).is_some_and(|previous| {
+            is_number_token(&words[previous].lower) && connected(words, input, previous, start)
+        })
+    {
+        return None;
+    }
+    let hour = hour_word
+        .lower
+        .parse::<u8>()
+        .ok()
+        .filter(|hour| (1..=12).contains(hour))?;
+    let minutes = minute_word
+        .lower
+        .parse::<u8>()
+        .ok()
+        .filter(|minutes| *minutes <= 59)?;
+    Some(ParsedNumber {
+        end_word: start + 2,
+        rendered: format!("{hour}:{minutes:02}"),
+        value: None,
+    })
 }
 
 fn meridiem_follows(words: &[WordSpan], input: &str, index: usize) -> bool {
@@ -1887,6 +1930,30 @@ mod tests {
         both("1 PM", "1 PM");
         // Without a cue an hour/minute pair is not assumed to be a time.
         assert_eq!(technical("two thirty"), "2 30");
+    }
+
+    #[test]
+    fn digit_hour_minute_pairs_with_a_meridiem_render_as_clock_values() {
+        both("4 30 p.m.", "4:30 p.m.");
+        both("Meet me at 4 30 p.m. today.", "Meet me at 4:30 p.m. today.");
+        both("4 30 PM", "4:30 PM");
+        both("by 11 05 am", "by 11:05 am");
+        both("12 00 pm", "12:00 pm");
+        for unrelated in [
+            "4 30 people",
+            "at 4 30",
+            "13 30 p.m.",
+            "0 30 p.m.",
+            "4 60 p.m.",
+            "4 5 p.m.",
+            "4 300 p.m.",
+            "4-30 p.m.",
+            "2 4 30 p.m.",
+            "1.4 30 p.m.",
+            "$4 30 p.m.",
+        ] {
+            both(unrelated, unrelated);
+        }
     }
 
     #[test]
