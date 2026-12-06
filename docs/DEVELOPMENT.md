@@ -394,8 +394,11 @@ Both build flavors write to `~/Library/Application Support/local-dictation/logs/
 
 | File | Build |
 |------|-------|
-| `app.log` / `events.jsonl` | release |
-| `app.dev.log` / `events.dev.jsonl` | dev |
+| `app.safe.log` / `events.jsonl` | release |
+| `app.dev.safe.log` / `events.dev.jsonl` | dev |
+
+Pre-upgrade `app.log` and `app.dev.log` files remain on disk until cleared;
+they are not used in Diagnostics and can contain unsanitized historical output.
 
 Structured JSONL rotates at 5 MB. In-app: **Settings → Performance**. See
 [`tools/murmur-diag/README.md`](../tools/murmur-diag/README.md).

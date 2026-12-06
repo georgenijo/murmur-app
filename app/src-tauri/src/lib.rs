@@ -288,6 +288,7 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

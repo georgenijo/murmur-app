@@ -36,7 +36,6 @@ struct ResultRow {
     warm_max_ms: f64,
     realtime_factor: f64,
     word_error_rate: Option<f64>,
-    transcript: String,
 }
 
 #[derive(Serialize)]
@@ -134,17 +133,14 @@ fn median(values: &mut [f64]) -> f64 {
 
 fn fixtures(directory: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = std::fs::read_dir(directory)
-        .map_err(|error| format!("could not read {}: {error}", directory.display()))?
+        .map_err(|error| format!("could not read fixture directory: {}", error.kind()))?
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("wav"))
         .collect::<Vec<_>>();
     files.sort();
     if files.is_empty() {
-        return Err(format!(
-            "no WAV fixtures in {}; run bench/make_audio.sh first",
-            directory.display()
-        ));
+        return Err("no WAV fixtures found; run bench/make_audio.sh first".into());
     }
     Ok(files)
 }
@@ -155,37 +151,37 @@ fn main() -> Result<(), String> {
     let model = args.model.as_deref().unwrap_or(default_model).to_string();
     let mut results = Vec::new();
 
-    for wav_path in fixtures(&args.audio_dir)? {
+    for (index, wav_path) in fixtures(&args.audio_dir)?.into_iter().enumerate() {
+        let fixture = format!("fixture-{}", index + 1);
         let bytes = std::fs::read(&wav_path)
-            .map_err(|error| format!("could not read {}: {error}", wav_path.display()))?;
-        let samples = parse_wav_to_samples(&bytes)?;
+            .map_err(|error| format!("could not read {fixture}: {}", error.kind()))?;
+        let samples =
+            parse_wav_to_samples(&bytes).map_err(|_| format!("could not decode {fixture}"))?;
         if samples.is_empty() {
-            return Err(format!(
-                "fixture {} contains no audio samples",
-                wav_path.display()
-            ));
+            return Err(format!("{fixture} contains no audio samples"));
         }
         let audio_seconds = samples.len() as f64 / WHISPER_SAMPLE_RATE as f64;
-        let fixture = wav_path
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .ok_or("fixture name is not UTF-8")?
-            .to_string();
         let reference = std::fs::read_to_string(wav_path.with_extension("txt")).ok();
 
         backend.reset();
         let load_started = Instant::now();
-        backend.load_model(&model)?;
+        backend
+            .load_model(&model)
+            .map_err(|_| "could not load benchmark model")?;
         let model_load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
 
         let first_started = Instant::now();
-        let transcript = backend.transcribe(&samples, "en", None, true)?;
+        let transcript = backend
+            .transcribe(&samples, "en", None, true)
+            .map_err(|_| format!("could not transcribe {fixture}"))?;
         let first_inference_ms = first_started.elapsed().as_secs_f64() * 1000.0;
 
         let mut warm = Vec::with_capacity(args.iterations);
         for _ in 0..args.iterations {
             let started = Instant::now();
-            backend.transcribe(&samples, "en", None, true)?;
+            backend
+                .transcribe(&samples, "en", None, true)
+                .map_err(|_| format!("could not transcribe {fixture}"))?;
             warm.push(started.elapsed().as_secs_f64() * 1000.0);
         }
         let warm_min_ms = warm.iter().copied().fold(f64::INFINITY, f64::min);
@@ -200,7 +196,6 @@ fn main() -> Result<(), String> {
             wer.map(|value| format!("{:.1}%", value * 100.0))
                 .unwrap_or_else(|| "n/a".to_string())
         );
-        println!("  {transcript}");
         results.push(ResultRow {
             fixture,
             audio_seconds,
@@ -211,7 +206,6 @@ fn main() -> Result<(), String> {
             warm_max_ms,
             realtime_factor: warm_median_ms / 1000.0 / audio_seconds,
             word_error_rate: wer,
-            transcript,
         });
     }
 
@@ -231,6 +225,25 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_serializes_metrics_only() {
+        let row = ResultRow {
+            fixture: "fixture-1".into(),
+            audio_seconds: 4.0,
+            model_load_ms: 2.0,
+            first_inference_ms: 1.0,
+            warm_median_ms: 0.5,
+            warm_min_ms: 0.5,
+            warm_max_ms: 0.5,
+            realtime_factor: 0.000125,
+            word_error_rate: word_error_rate("synthetic private reference", "synthetic output"),
+        };
+        let value = serde_json::to_value(row).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 9);
+        assert_eq!(value["fixture"], "fixture-1");
+        assert!(value["word_error_rate"].is_number());
+    }
 
     #[test]
     fn word_error_rate_is_order_sensitive() {

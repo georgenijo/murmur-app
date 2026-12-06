@@ -93,8 +93,9 @@ export function loadHistory(): HistoryEntry[] {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed)) return trimHistory(parsed.map(migrateHistoryEntry));
     }
-  } catch (e) {
-    console.error('Failed to load history:', e);
+  } catch {
+    // JSON parse errors can quote the transcript-containing input.
+    console.error('Failed to load history');
   }
   return [];
 }
@@ -130,8 +131,8 @@ export function saveHistory(entries: HistoryEntry[]): void {
   try {
     const blob = JSON.stringify(trimHistory(entries));
     saveDurableBlob(HISTORY_STORE, blob);
-  } catch (e) {
-    console.error('Failed to save history:', e);
+  } catch {
+    console.error('Failed to save history');
   }
 }
 

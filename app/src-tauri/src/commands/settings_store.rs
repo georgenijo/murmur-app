@@ -94,8 +94,14 @@ fn validate_blob(spec: BlobSpec, blob: &str) -> Result<(), String> {
             spec.max_bytes
         ));
     }
-    let value = serde_json::from_str::<serde_json::Value>(blob)
-        .map_err(|e| format!("{} blob is not valid JSON: {e}", spec.label))?;
+    let value = serde_json::from_str::<serde_json::Value>(blob).map_err(|error| {
+        format!(
+            "{} blob is not valid JSON at line {}, column {}",
+            spec.label,
+            error.line(),
+            error.column()
+        )
+    })?;
     let valid_shape = matches!(
         (spec.shape, value),
         (JsonShape::Object, serde_json::Value::Object(_))
@@ -583,6 +589,13 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_blob_error_reports_location_not_content() {
+        let error = validate_blob(HISTORY, "[\"synthetic-private-blob\",").unwrap_err();
+        assert!(error.contains("line 1, column"));
+        assert!(!error.contains("synthetic-private-blob"));
     }
 
     #[test]
