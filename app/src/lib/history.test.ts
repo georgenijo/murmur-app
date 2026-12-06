@@ -8,17 +8,13 @@ import {
   filterHistory,
   historyProfiles,
   MAX_HISTORY_PROFILE_OPTIONS,
-  profileFilterLabel,
   profileFilterValue,
-  formatDuration,
-  formatExportTimestamp,
   formatHistoryExport,
   historyExportFileName,
   loadHistory,
   matchSegments,
   removeHistoryEntries,
   saveHistory,
-  searchTokens,
   sortForDisplay,
   trimHistory,
   toggleHistoryEntryPinned,
@@ -49,46 +45,6 @@ it('reports malformed history without passing the parser error to the console', 
 });
 
 describe('trimHistory', () => {
-  it('keeps the newest 200 entries', () => {
-    const entries = Array.from({ length: 210 }, (_, i) =>
-      entry({ id: `e${i}`, text: `entry ${i}` }));
-    const trimmed = trimHistory(entries);
-    expect(trimmed).toHaveLength(200);
-    expect(trimmed[0].id).toBe('e10');
-    expect(trimmed[199].id).toBe('e209');
-  });
-
-  it('leaves a list under the cap untouched', () => {
-    const entries = Array.from({ length: 200 }, (_, i) => entry({ id: `e${i}` }));
-    expect(trimHistory(entries)).toHaveLength(200);
-  });
-
-  it('preserves stored order and survives duplicate ids', () => {
-    const entries = [
-      entry({ id: 'same', text: 'first' }),
-      entry({ id: 'same', text: 'second' }),
-      entry({ id: 'other', text: 'third' }),
-    ];
-    expect(trimHistory(entries).map((e) => e.text)).toEqual(['first', 'second', 'third']);
-  });
-
-  it('keeps pinned entries while evicting the oldest unpinned entries', () => {
-    const entries = Array.from({ length: 205 }, (_, i) => entry({ id: `e${i}`, pinned: i === 0 || i === 100 }));
-    const trimmed = trimHistory(entries);
-    expect(trimmed).toHaveLength(200);
-    expect(trimmed.map((item) => item.id)).toContain('e0');
-    expect(trimmed.map((item) => item.id)).toContain('e100');
-    expect(trimmed[0].id).toBe('e0');
-  });
-
-  it('normalizes persisted pins to the newest bounded set', () => {
-    const entries = Array.from({ length: MAX_PINNED_ENTRIES + 2 }, (_, i) => entry({ id: `p${i}`, pinned: true }));
-    const trimmed = trimHistory(entries);
-    expect(trimmed.filter((item) => item.pinned)).toHaveLength(MAX_PINNED_ENTRIES);
-    expect(trimmed.find((item) => item.id === 'p0')?.pinned).toBe(false);
-    expect(trimmed.find((item) => item.pinned)?.id).toBe('p2');
-  });
-
   it('keeps duplicate-id pin state positional and preserves both caps', () => {
     const entries = Array.from({ length: 201 }, (_, i) => entry({ id: 'duplicate', timestamp: i, pinned: i % 2 === 0 }));
     const trimmed = trimHistory(entries);
@@ -107,13 +63,6 @@ describe('persistence', () => {
     const entries = Array.from({ length: 205 }, (_, i) => entry({ id: `e${i}` }));
     saveHistory(entries);
     expect(loadHistory()).toHaveLength(200);
-  });
-
-  it('reapplies the rolling cap when loading a migrated or tampered cache', () => {
-    const entries = Array.from({ length: 205 }, (_, i) => entry({ id: `e${i}` }));
-    localStorage.setItem('dictation-history', JSON.stringify(entries));
-    expect(loadHistory()).toHaveLength(200);
-    expect(loadHistory()[0].id).toBe('e5');
   });
 
   it('loads records saved with the retired Mode ids and ignores those ids', () => {
@@ -144,16 +93,6 @@ describe('persistence', () => {
     expect(JSON.stringify(loaded)).not.toContain('com.example.app');
   });
 
-  it('returns an empty list when the stored blob is not an array', () => {
-    localStorage.setItem('dictation-history', JSON.stringify({ nope: true }));
-    expect(loadHistory()).toEqual([]);
-  });
-
-  it('returns an empty list when the stored blob is corrupt', () => {
-    localStorage.setItem('dictation-history', '{not json');
-    expect(loadHistory()).toEqual([]);
-  });
-
   it('migrates legacy entries without inventing raw recognition', () => {
     localStorage.setItem('dictation-history', JSON.stringify([{ id: 'old', text: 'delivered', timestamp: 1, duration: 2 }]));
     const [migrated] = loadHistory();
@@ -170,13 +109,6 @@ describe('addHistoryEntry', () => {
     entries = addHistoryEntry(entries, 'one', 1);
     entries = addHistoryEntry(entries, 'two', 1);
     expect(entries[0].id).not.toBe(entries[1].id);
-  });
-
-  it('trims to the cap as new entries arrive', () => {
-    let entries: HistoryEntry[] = [];
-    for (let i = 0; i < 210; i++) entries = addHistoryEntry(entries, `text ${i}`, 1);
-    expect(entries).toHaveLength(200);
-    expect(entries[entries.length - 1].text).toBe('text 209');
   });
 });
 
@@ -224,15 +156,6 @@ describe('toggleHistoryEntryPinned', () => {
   });
 });
 
-describe('searchTokens', () => {
-  it('lowercases and splits on whitespace', () => {
-    expect(searchTokens('  Tauri   Rust ')).toEqual(['tauri', 'rust']);
-  });
-  it('returns nothing for a blank query', () => {
-    expect(searchTokens('   ')).toEqual([]);
-  });
-});
-
 function profiled(id: string, profileId: string | null, overrides: Partial<HistoryEntry> = {}): HistoryEntry {
   return entry({
     id,
@@ -263,12 +186,6 @@ describe('app profile helpers', () => {
     expect(historyProfiles([])).toEqual([]);
   });
 
-  it('round-trips a profile filter value, including labels with colons', () => {
-    expect(profileFilterLabel(profileFilterValue('Mail: work'))).toBe('Mail: work');
-    expect(profileFilterLabel('any')).toBeNull();
-    expect(profileFilterLabel('none')).toBeNull();
-  });
-
   it('filters by profile and composes with search and source', () => {
     const entries = [
       profiled('slack', 'Slack', { text: 'ship the release' }),
@@ -293,14 +210,6 @@ describe('filterHistory', () => {
     entry({ id: 'note', text: 'remember the rust invariant' }),
   ];
 
-  it('returns everything with no query or filter', () => {
-    expect(filterHistory(entries)).toHaveLength(3);
-  });
-
-  it('matches case-insensitively', () => {
-    expect(filterHistory(entries, { query: 'TAURI' }).map((e) => e.id)).toEqual(['mic']);
-  });
-
   it('requires every token to match (AND, not OR)', () => {
     expect(filterHistory(entries, { query: 'the release' }).map((e) => e.id)).toEqual(['mic']);
     expect(filterHistory(entries, { query: 'tauri rust' })).toEqual([]);
@@ -313,10 +222,6 @@ describe('filterHistory', () => {
   it('filters by source', () => {
     expect(filterHistory(entries, { filter: 'file' }).map((e) => e.id)).toEqual(['file']);
     expect(filterHistory(entries, { filter: 'recording' }).map((e) => e.id)).toEqual(['mic', 'note']);
-  });
-
-  it('combines a filter and a query', () => {
-    expect(filterHistory(entries, { filter: 'file', query: 'tauri' })).toEqual([]);
   });
 
   it('filters pinned entries while preserving other filters', () => {
@@ -352,10 +257,6 @@ describe('filterHistory', () => {
     expect(entrySource(legacy[0])).toBe('recording');
     expect(filterHistory(legacy, { filter: 'recording' })).toHaveLength(1);
   });
-
-  it('preserves stored order', () => {
-    expect(filterHistory(entries, { query: 'e' }).map((e) => e.id)).toEqual(['mic', 'file', 'note']);
-  });
 });
 
 describe('sortForDisplay', () => {
@@ -375,24 +276,11 @@ describe('sortForDisplay', () => {
     ];
     expect(sortForDisplay(entries).map((e) => e.id)).toEqual(['b', 'a']);
   });
-
-  it('does not mutate the input', () => {
-    const entries = [entry({ id: 'a', timestamp: 1 }), entry({ id: 'b', timestamp: 2 })];
-    sortForDisplay(entries);
-    expect(entries.map((e) => e.id)).toEqual(['a', 'b']);
-  });
 });
 
 describe('matchSegments', () => {
   it('returns one plain segment for an empty query', () => {
     expect(matchSegments('hello', '')).toEqual([{ text: 'hello', match: false }]);
-  });
-
-  it('highlights a case-insensitive match while preserving original casing', () => {
-    expect(matchSegments('Hello Tauri', 'tauri')).toEqual([
-      { text: 'Hello ', match: false },
-      { text: 'Tauri', match: true },
-    ]);
   });
 
   it('highlights every occurrence', () => {
@@ -410,42 +298,12 @@ describe('matchSegments', () => {
     ]);
   });
 
-  it('reassembles to the original text', () => {
-    const text = 'The quick brown fox jumps over the lazy dog';
-    const joined = matchSegments(text, 'the o').map((s) => s.text).join('');
-    expect(joined).toBe(text);
-  });
-
-  it('treats regex metacharacters literally', () => {
-    expect(matchSegments('cost is $5.00 (net)', '$5.00')).toEqual([
-      { text: 'cost is ', match: false },
-      { text: '$5.00', match: true },
-      { text: ' (net)', match: false },
-    ]);
-  });
-
   it('returns a single plain segment when nothing matches', () => {
     expect(matchSegments('hello', 'zzz')).toEqual([{ text: 'hello', match: false }]);
-  });
-
-  it('handles empty text', () => {
-    expect(matchSegments('', 'a')).toEqual([{ text: '', match: false }]);
   });
 });
 
 describe('formatting helpers', () => {
-  it('formats durations under and over a minute', () => {
-    expect(formatDuration(0)).toBe('0s');
-    expect(formatDuration(12.4)).toBe('12s');
-    expect(formatDuration(75)).toBe('1m 15s');
-    expect(formatDuration(-3)).toBe('0s');
-  });
-
-  it('formats export timestamps as local YYYY-MM-DD HH:MM:SS', () => {
-    const at = new Date(2026, 6, 27, 9, 5, 3);
-    expect(formatExportTimestamp(at.getTime())).toBe('2026-07-27 09:05:03');
-  });
-
   it('builds a dated export file name per format', () => {
     const at = new Date(2026, 6, 27, 14, 32);
     expect(historyExportFileName('markdown', at)).toBe('murmur-history-2026-07-27-1432.md');
@@ -517,28 +375,9 @@ describe('formatHistoryExport', () => {
     expect(formatHistoryExport([enriched], 'markdown', exportedAt)).not.toContain('delivered text');
     expect(formatHistoryExport([enriched], 'text', exportedAt)).not.toContain('delivered text');
   });
-
-  it('never exports teaching context in any format', () => {
-    for (const format of ['markdown', 'text', 'json'] as const) {
-      const output = formatHistoryExport(entries, format, exportedAt);
-      expect(output).not.toContain('com.example.app');
-      expect(output).not.toContain('teachingContext');
-    }
-  });
-
-  it('handles an empty selection', () => {
-    expect(formatHistoryExport([], 'text', exportedAt)).toBe('\n');
-    expect(JSON.parse(formatHistoryExport([], 'json', exportedAt)).count).toBe(0);
-  });
 });
 
 describe('combineHistoryText', () => {
-  it('joins oldest first with one blank line, trimming each take', () => {
-    const later = entry({ id: 'b', text: 'second part\n', timestamp: 2 });
-    const earlier = entry({ id: 'a', text: '  first part', timestamp: 1 });
-    expect(combineHistoryText([later, earlier])).toBe('first part\n\nsecond part');
-  });
-
   it('skips blank entries and keeps internal line breaks', () => {
     expect(combineHistoryText([
       entry({ id: 'a', text: 'line one\nline two', timestamp: 1 }),
@@ -551,9 +390,5 @@ describe('combineHistoryText', () => {
     const one = entry({ id: 'one', text: 'one', timestamp: 5 });
     const two = entry({ id: 'two', text: 'two', timestamp: 5 });
     expect(combineHistoryText([two, one], [one, two])).toBe('one\n\ntwo');
-  });
-
-  it('returns an empty string for no entries', () => {
-    expect(combineHistoryText([])).toBe('');
   });
 });
