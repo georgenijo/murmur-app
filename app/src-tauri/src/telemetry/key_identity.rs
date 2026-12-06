@@ -285,14 +285,14 @@ pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
         .unwrap_or_default()
         .to_string();
     let had_content = super::strip_content_object(&mut event);
-    let strict = had_content || super::content_stream(&stream);
+    let mut strict = had_content || super::content_stream(&stream);
     let mut changed = event.remove("privacy_version").is_some() | had_content;
     if let Some(data) = event.get_mut("data") {
         let before = data.clone();
         let shadow = data
             .as_object()
             .is_some_and(super::is_dictation_shadow_mismatch_event);
-        changed |= super::sanitize_content_and_fields(&stream, data, had_content);
+        strict |= super::sanitize_content_and_fields(&stream, data, had_content);
         if super::rejected_by_sanitizer(shadow, data) {
             // Both replay and upload already discard non-events.
             return Cow::Borrowed("");
