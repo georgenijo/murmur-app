@@ -149,6 +149,37 @@ describe('MeetingReviewWorkspace', () => {
       return details;
     };
 
+    it('keeps the summary on saved labels through drafts, a failed save, and Cancel', async () => {
+      const saved = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const meetings = controller({ saveReview: saved });
+      const popover = await renderOpen(meetings);
+      const summary = popover.querySelector('summary')!;
+      const me = popover.querySelector<HTMLInputElement>('[aria-label="Me speaker label"]')!;
+      const remote = popover.querySelector<HTMLInputElement>('[aria-label="Remote speaker 1 label"]')!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const type = (input: HTMLInputElement, value: string) => act(async () => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await type(me, 'Host draft');
+      await type(remote, 'Guest draft');
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await click('Save labels');
+      expect(popover.open).toBe(true);
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await act(async () => popover.querySelector<HTMLButtonElement>('[aria-label="Cancel speaker editing"]')!.click());
+      expect(popover.open).toBe(false);
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await act(async () => summary.click());
+      expect(me.value).toBe('George');
+      expect(remote.value).toBe('Casey');
+      await type(me, 'Synthetic host');
+      await click('Save labels');
+      expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ labels: { me: 'Synthetic host', them: 'Team' } }));
+      await act(async () => root.render(<MeetingReviewWorkspace meetings={{ ...meetings, detail: { ...detail, labels: { me: 'Synthetic host', them: 'Team' } } }} segments={segments} captureBusy={false} onNotice={() => {}} />));
+      expect(summary.textContent).toBe('Speakers: Synthetic host, Team, Casey');
+    });
+
     it('closes on Escape and returns focus to the summary', async () => {
       const details = await renderOpen();
       await act(async () => details.querySelector('input')!.focus());
