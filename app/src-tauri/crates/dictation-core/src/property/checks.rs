@@ -47,6 +47,9 @@ pub struct RunHits {
     /// The cancel of a processing recording (R205.5) lost its terminal claim and completed no
     /// performance, by the row whose claim won (PD-20's fix: the winner's own path completes).
     pub cancel_lost_to: BTreeMap<&'static str, u32>,
+    /// Recordings where R205.5 lost its claim to `winner` and `winner` completed performance
+    /// with `PerfOutcome` (pins the same recording's completion outcome, e.g. R204b.5 -> `Failed`).
+    pub cancel_lost_to_completed: Vec<(&'static str, PerfOutcome)>,
     /// Every recording's recorded performance outcome at the end of the run, by the row whose
     /// completion it is (R204b.5: the pipeline guard's `Drop` after the pipeline failed).
     pub completed_by: BTreeMap<&'static str, u32>,
@@ -570,6 +573,13 @@ impl Checker {
             if *row == "R205.5" {
                 if let Some((_, _, winner)) = w.ledger.claimed.get(rid) {
                     *self.hits.cancel_lost_to.entry(winner).or_default() += 1;
+                    if let Some((perf_outcome, perf_row)) = w.perf.outcome.get(rid) {
+                        if perf_row == winner {
+                            self.hits
+                                .cancel_lost_to_completed
+                                .push((winner, *perf_outcome));
+                        }
+                    }
                 }
             }
         }

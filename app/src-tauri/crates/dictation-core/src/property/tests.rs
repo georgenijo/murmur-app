@@ -577,12 +577,9 @@ fn the_pipeline_guards_drop_completes_a_failed_pipeline() {
     assert!(
         report
             .hits
-            .completed_by
-            .get("R204b.5")
-            .copied()
-            .unwrap_or(0)
-            > 0,
-        "seed 220,511's failed pipeline completes no performance: {:?}",
+            .cancel_lost_to_completed
+            .contains(&("R204b.5", PerfOutcome::Failed)),
+        "seed 220,511's recording whose cancel lost to R204b.5 did not complete Failed: {:?}",
         report.hits
     );
     assert!(report.violations.is_empty(), "{:?}", report.violations);
@@ -604,6 +601,14 @@ fn run_cancel_to_its_terminal(
     claimed: Option<(TerminalOutcome, &'static str)>,
     perf_taken: Option<(PerfOutcome, &'static str)>,
 ) -> CancelStep {
+    run_cancel_to_its_terminal_with_begin(claimed, perf_taken, true)
+}
+
+fn run_cancel_to_its_terminal_with_begin(
+    claimed: Option<(TerminalOutcome, &'static str)>,
+    perf_taken: Option<(PerfOutcome, &'static str)>,
+    perf_begun: bool,
+) -> CancelStep {
     struct Steps(std::collections::VecDeque<QItem>);
     impl Queued for Steps {
         fn queue(&mut self) -> &mut std::collections::VecDeque<QItem> {
@@ -618,7 +623,9 @@ fn run_cancel_to_its_terminal(
     w.status = Status::Processing;
     w.ledger.accepted.insert(1);
     w.perf.registered.insert(1);
-    w.perf.begun.insert(1);
+    if perf_begun {
+        w.perf.begun.insert(1);
+    }
     let won = Won {
         row: "R999.1",
         step: 1,
@@ -781,6 +788,30 @@ fn the_cancels_pair_loses_as_a_whole_to_a_taken_performance_claim() {
     );
     assert!(w.perf.dropped.contains(&(1, "R205.5")));
     assert!(w.perf.late.is_empty(), "the pair's completion never ran");
+
+    // Same loss when the run is still `Beginning` with a held completion (`perf.pending`).
+    let CancelStep {
+        w: pending_w,
+        pending: still_queued,
+        diagnostics: pending_diag,
+    } = run_cancel_to_its_terminal_with_begin(None, Some((PerfOutcome::NoSpeech, "R203.5")), false);
+    assert!(!still_queued);
+    assert!(
+        !pending_diag,
+        "a pair lost to a pending claim completes no diagnostics"
+    );
+    assert_eq!(
+        pending_w.ledger.claimed.get(&1),
+        None,
+        "the terminal stays unclaimed while the begin holds the performance claim"
+    );
+    assert!(pending_w
+        .perf
+        .pending
+        .get(&1)
+        .is_some_and(|(o, row, _)| *o == PerfOutcome::NoSpeech && *row == "R203.5"));
+    assert!(pending_w.perf.dropped.contains(&(1, "R205.5")));
+    assert!(pending_w.perf.late.is_empty());
 }
 
 /// The fixed PD-24: the supervisor's `Recovering` arm out of `Starting` completes performance

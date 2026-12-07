@@ -1752,10 +1752,23 @@ impl Task for StopFlight {
                 // guard was never finished (`NativeDictationPerformanceGuard::drop`), so it
                 // completes the run as `Failed`. A step of its own: the shell drops it after the
                 // tail's effects ran (`stop.pipeline_failed_tail_done`), not under them.
+                // Routed through `apply_fx` so `out.effects` carries the completion and SP4(b)
+                // verifies it against the recording's terminal.
                 self.guard_drops = false;
-                let rid = self.rid;
-                let ctx = cx.w.won(rid, cx.tid, "R204b.5");
-                cx.w.perf_complete(rid, PerfOutcome::Failed, "R204b.5", ctx);
+                let ctx = fx(cx, self.rid, "R204b.5", SiteId::PipelineIdleEmit);
+                super::task::apply(
+                    cx,
+                    &ctx,
+                    Placement::PostDT,
+                    &Effect::PerfComplete(crate::effects::PerfComplete {
+                        outcome: PerfOutcome::Failed,
+                        stage: crate::effects::PerfStage::InferenceDecode,
+                        cause: None,
+                        with_audio_duration: false,
+                        only_if_run: false,
+                        follows_terminal: false,
+                    }),
+                );
             }
             Ts::Finish => {
                 self.retire_tokens(cx);
