@@ -165,6 +165,9 @@ pub(crate) fn start(app: tauri::AppHandle) {
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    native::register_app(app.clone());
+
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
         let mut last_dispatched_generation = 0;
