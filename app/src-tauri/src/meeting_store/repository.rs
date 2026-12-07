@@ -2469,11 +2469,14 @@ mod tests {
                 [],
             )
             .unwrap();
+        // Publish atomically: the parent treats the file's existence as "fully written".
+        let pending = root.join("initialize-child-ready.tmp");
         fs::write(
-            root.join("initialize-child-ready"),
+            &pending,
             candidate.path.file_name().unwrap().as_encoded_bytes(),
         )
         .unwrap();
+        fs::rename(&pending, root.join("initialize-child-ready")).unwrap();
         let _ = std::io::stdin().read_exact(&mut [0u8]);
         drop(connection);
         drop(candidate);

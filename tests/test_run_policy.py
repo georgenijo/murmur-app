@@ -64,12 +64,12 @@ def test_diff_counts_both_sides_of_a_rename_and_keeps_whitespace(tmp_path, monke
     git("add", ".")
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
-    git("switch", "-qc", "head")
+    git("switch", "-qc", "topic")
     Path("docs").mkdir()
     git("mv", "scripts/a.py", "docs/a b.md")
-    git("commit", "-qm", "head")
+    git("commit", "-qm", "topic")
     git("switch", "-q", "base")
-    git("merge", "--no-ff", "-qm", "merge", "head")
+    git("merge", "--no-ff", "-qm", "merge", "topic")
 
     paths = run_policy.pull_request_paths(base)
     assert set(paths) == {"docs/a b.md", "scripts/a.py"}
