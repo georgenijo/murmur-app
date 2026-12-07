@@ -27,6 +27,7 @@ jobs:
       github: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}
       linux: ${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}
       native: ${{ steps.native.outputs.native }}
+      site: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}
       rust_suites: ${{ steps.mode.outputs.cache_only == 'true' && '["default"]' || '["default","internal-benchmark","dictation-shadow","lint"]' }}
     steps:
       - uses: actions/checkout@v4
@@ -98,6 +99,8 @@ jobs:
               - 'rustfmt.toml'
             github:
               - '.github/**'
+            site:
+              - 'site/**'
 
       # The filter must have run and produced every answer: a skipped or failed filter leaves
       # its outputs empty, which the job outputs above would read as `false` (no Rust job).
@@ -106,10 +109,11 @@ jobs:
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           RUST: ${{ steps.filter.outputs.rust }}
           GITHUB_CHANGED: ${{ steps.filter.outputs.github }}
+          SITE: ${{ steps.filter.outputs.site }}
           NATIVE: ${{ steps.native.outputs.native }}
           CACHE_ONLY: ${{ steps.mode.outputs.cache_only }}
         run: |
-          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$NATIVE" "$CACHE_ONLY"; do
+          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$SITE" "$NATIVE" "$CACHE_ONLY"; do
             if [ "$value" != "true" ] && [ "$value" != "false" ]; then
               echo "the change filter produced no answer: '$value'"
               exit 1
@@ -579,8 +583,28 @@ jobs:
           steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
         run: cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
 
+  site-check:
+    # The static landing page in site/: axe, overflow, images, console, motion and
+    # interaction checks at 1440 and 390 wide. --no-shots keeps docs/landing/*.png untouched.
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-frontend
+        timeout-minutes: 4
+        with:
+          chromium: 'true'
+
+      - name: Check the landing page
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium
+        run: node site/tools/check-landing.mjs --no-shots
+
   ci-pass:
-    needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux]
+    needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux, site-check]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -610,6 +634,7 @@ jobs:
           require_selected "${{ needs.changes.outputs.native }}" "${{ needs.rust-macos.result }}" rust-macos
           # The matrix result includes all Linux test suites and lint.
           require_selected "${{ needs.changes.outputs.linux }}" "${{ needs.rust-linux.result }}" rust-linux
+          require_selected "${{ needs.changes.outputs.site }}" "${{ needs.site-check.result }}" site-check
 
           if [ "${{ needs.changes.outputs.verified }}" = "true" ]; then
             echo "CI passed: Linux and frontend tests already passed on the PR head"

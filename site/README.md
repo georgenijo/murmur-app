@@ -18,8 +18,22 @@ Both tools use the Playwright and axe-core already installed in `app/`
 (`cd app && npm ci`).
 
 ```bash
-node site/tools/check-landing.mjs   # axe, overflow, images, console, motion; writes docs/landing/*.png
+node site/tools/check-landing.mjs              # axe, overflow, images, console, motion; writes docs/landing/*.png
+node site/tools/check-landing.mjs --no-shots   # the same checks, without touching docs/landing/
 ```
+
+## CI and publishing
+
+- **Check.** The `site-check` job in `.github/workflows/ci.yml` runs
+  `check-landing.mjs --no-shots` on every pull request or push that changes
+  `site/**`, and `ci-pass` requires it. It never rewrites `docs/landing/*.png`.
+  Refresh those screenshots locally with the first command above.
+- **Publish.** `.github/workflows/pages.yml` uploads `site/` to GitHub Pages on
+  every push to `main` that changes `site/**`, and on manual dispatch. The page
+  lives at `https://georgenijo.github.io/murmur-app/`; the `og:url` and
+  `og:image` tags in `index.html` assume that address.
+- **One-time setup.** In the repository, open Settings → Pages and set Source to
+  **GitHub Actions**. Until then the deploy job fails at `configure-pages`.
 
 To regenerate the app renders in `site/assets/`, serve the visual-fixture
 bundle in production mode and capture it:

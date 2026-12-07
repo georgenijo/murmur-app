@@ -17,6 +17,7 @@ RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 RELEASE_START_WORKFLOW = ROOT / ".github/workflows/release-start.yml"
 OTA_CANARY_WORKFLOW = ROOT / ".github/workflows/ota-canary.yml"
+PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
 CARGO_TOML = ROOT / "app/src-tauri/Cargo.toml"
 NEXTEST_CONFIG = ROOT / "app/src-tauri/.config/nextest.toml"
 
@@ -25,18 +26,20 @@ RELEASE_BUILD_GUARD = (
     "startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
 )
 CI_FRONTEND_JOBS = ("unit-tests", "ui-tests", "ui-compat")
-CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-macos", "rust-linux")
+CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-macos", "rust-linux", "site-check")
 FRONTEND_CONDITION = "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'"
 CI_JOB_CONDITIONS = {
     **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
     "rust-macos": "needs.changes.outputs.native == 'true'",
     "rust-linux": "needs.changes.outputs.linux == 'true'",
+    "site-check": "needs.changes.outputs.site == 'true'",
 }
 CI_SELECTED_EXPRESSIONS = {
     "policy": None,
     **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
     "rust-macos": "needs.changes.outputs.native",
     "rust-linux": "needs.changes.outputs.linux",
+    "site-check": "needs.changes.outputs.site",
 }
 # The change filters and the outputs that select jobs from them. A misspelt glob
 # (`app/src-taurii/**`) or an output forced to `false` would skip the Rust jobs on a Rust-only
@@ -70,6 +73,7 @@ CI_FILTER_PATHS = {
         "rustfmt.toml",
     ),
     "github": (".github/**",),
+    "site": ("site/**",),
 }
 CI_CHANGES_OUTPUTS = {
     'verified': "${{ steps.verified.outputs.verified == 'true' }}",
@@ -78,6 +82,7 @@ CI_CHANGES_OUTPUTS = {
     'github': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}",
     'linux': "${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}",
     'native': '${{ steps.native.outputs.native }}',
+    'site': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}",
     'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","dictation-shadow","lint"]\' }}',
 }
 CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
@@ -85,10 +90,11 @@ CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           RUST: ${{ steps.filter.outputs.rust }}
           GITHUB_CHANGED: ${{ steps.filter.outputs.github }}
+          SITE: ${{ steps.filter.outputs.site }}
           NATIVE: ${{ steps.native.outputs.native }}
           CACHE_ONLY: ${{ steps.mode.outputs.cache_only }}
         run: |
-          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$NATIVE" "$CACHE_ONLY"; do
+          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$SITE" "$NATIVE" "$CACHE_ONLY"; do
             if [ "$value" != "true" ] && [ "$value" != "false" ]; then
               echo "the change filter produced no answer: '$value'"
               exit 1
@@ -584,6 +590,41 @@ def validate_dependency_audit(workflow: str) -> None:
     assert "npm audit --audit-level=high" in npm_audit
 
 
+def validate_site_check(job: str) -> None:
+    """The landing-page check runs the whole suite and leaves the tracked screenshots alone."""
+    assert scalar(job, "runs-on") == "ubuntu-latest"
+    assert "continue-on-error:" not in job, "site failures must reach ci-pass"
+    assert "      - uses: ./.github/actions/setup-frontend\n" in job
+    assert "chromium: 'true'" in job
+    validate_exact_step(job, "Check the landing page", {
+        "env": "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
+        "run": "node site/tools/check-landing.mjs --no-shots",
+    })
+
+
+def validate_pages(workflow: str) -> None:
+    """Pages deploys only site/ from main, with the least privilege the deploy action needs."""
+    assert (
+        "\non:\n  push:\n    branches: [main]\n    paths:\n      - 'site/**'\n"
+        "      - '.github/workflows/pages.yml'\n  workflow_dispatch:\n"
+    ) in workflow, "Pages must deploy on main pushes touching site/ and on manual dispatch"
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: read",
+        "  pages: write",
+        "  id-token: write",
+    }, "Pages must use only the permission scopes the deploy needs"
+    assert workflow.count("permissions:") == 1, "Pages permissions must be declared once"
+    assert "\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n" in workflow
+    assert "secrets." not in workflow, "Pages must use only the built-in token"
+    deploy = job_block(workflow, "deploy")
+    assert "continue-on-error:" not in deploy
+    assert "uses: actions/configure-pages@v5" in deploy
+    assert "run: test -f site/index.html" in named_step_block(deploy, "Require the site", 6)
+    assert "      - uses: actions/upload-pages-artifact@v3\n        with:\n          path: site\n" in deploy
+    assert "uses: actions/deploy-pages@v4" in named_step_block(deploy, "Deploy to GitHub Pages", 6)
+
+
 def validate_ci(ci: str) -> None:
     assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
     changes = job_block(ci, "changes")
@@ -616,6 +657,7 @@ def validate_ci(ci: str) -> None:
             f"{job} must run when its change filters select it"
         )
     validate_frontend_jobs(ci)
+    validate_site_check(job_block(ci, "site-check"))
     assert scalar(ci_pass, "needs") == f"[changes, policy, {', '.join(CI_BUILD_JOBS)}]"
     assert scalar(ci_pass, "if") == "always()"
     ci_pass_step = named_step_block(ci_pass, "Check CI result", 6)
@@ -1069,6 +1111,7 @@ def main() -> None:
 
     validate_ci(ci)
     validate_dependency_audit(DEPENDENCY_AUDIT_WORKFLOW.read_text())
+    validate_pages(PAGES_WORKFLOW.read_text())
     validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
     validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
