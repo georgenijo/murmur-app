@@ -1,7 +1,8 @@
 name: Pages
 
 # Publishes the static landing page in site/ to GitHub Pages. One-time setup:
-# Settings -> Pages -> Source: GitHub Actions. CI checks the page on every PR.
+# Settings -> Pages -> Source: GitHub Actions (and restrict the github-pages
+# environment to main). CI checks the page on every PR.
 on:
   push:
     branches: [main]
@@ -20,23 +21,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.pages_status.outputs.enabled }}
+    steps:
+      - name: Check whether GitHub Pages is enabled
+        id: pages_status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pages")
+          if [ "$code" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = "404" ]; then
+            echo "GitHub Pages is not enabled yet; skipping deploy (Settings -> Pages -> Source: GitHub Actions)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unexpected status checking GitHub Pages configuration: HTTP $code" >&2
+            exit 1
+          fi
+
   deploy:
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Require the site
-        run: test -f site/index.html
+      - name: Stage public site files
+        run: |
+          out="$RUNNER_TEMP/site-dist"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp site/index.html site/styles.css site/main.js "$out/"
+          cp -R site/assets "$out/assets"
+          test -f "$out/index.html"
+          test ! -e "$out/tools"
+          test ! -e "$out/README.md"
 
-      - uses: actions/configure-pages@v5
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: ${{ runner.temp }}/site-dist
 
       - name: Deploy to GitHub Pages
         id: deployment

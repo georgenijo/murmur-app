@@ -73,7 +73,12 @@ CI_FILTER_PATHS = {
         "rustfmt.toml",
     ),
     "github": (".github/**",),
-    "site": ("site/**",),
+    "site": (
+        "site/**",
+        ".github/actions/setup-frontend/**",
+        "app/package.json",
+        "app/package-lock.json",
+    ),
 }
 CI_CHANGES_OUTPUTS = {
     'verified': "${{ steps.verified.outputs.verified == 'true' }}",
@@ -594,8 +599,13 @@ def validate_site_check(job: str) -> None:
     """The landing-page check runs the whole suite and leaves the tracked screenshots alone."""
     assert scalar(job, "runs-on") == "ubuntu-latest"
     assert "continue-on-error:" not in job, "site failures must reach ci-pass"
-    assert "      - uses: ./.github/actions/setup-frontend\n" in job
-    assert "chromium: 'true'" in job
+    setup_block = (
+        "      - uses: ./.github/actions/setup-frontend\n"
+        "        timeout-minutes: 4\n"
+        "        with:\n"
+        "          chromium: 'true'\n"
+    )
+    assert setup_block in job, "site-check must install frontend dependencies and Chromium"
     validate_exact_step(job, "Check the landing page", {
         "env": "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
         "run": "node site/tools/check-landing.mjs --no-shots",
@@ -603,7 +613,7 @@ def validate_site_check(job: str) -> None:
 
 
 def validate_pages(workflow: str) -> None:
-    """Pages deploys only site/ from main, with the least privilege the deploy action needs."""
+    """Pages deploys only staged public files from main, with least privilege."""
     assert (
         "\non:\n  push:\n    branches: [main]\n    paths:\n      - 'site/**'\n"
         "      - '.github/workflows/pages.yml'\n  workflow_dispatch:\n"
@@ -617,12 +627,56 @@ def validate_pages(workflow: str) -> None:
     assert workflow.count("permissions:") == 1, "Pages permissions must be declared once"
     assert "\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n" in workflow
     assert "secrets." not in workflow, "Pages must use only the built-in token"
+
+    preflight = job_block(workflow, "preflight")
+    assert scalar(preflight, "if") == "github.ref == 'refs/heads/main'", (
+        "Pages preflight must only run on main"
+    )
+    assert "continue-on-error:" not in preflight
+    status_step = named_step_block(preflight, "Check whether GitHub Pages is enabled", 6)
+    status_fields = step_fields(status_step, 6)
+    assert set(status_fields) == {"id", "env", "run"}, f"unexpected preflight fields: {status_fields}"
+    assert status_fields["id"] == "pages_status"
+    assert "/repos/${GITHUB_REPOSITORY}/pages" in status_fields["run"]
+    assert '"$code" = "200"' in status_fields["run"]
+    assert '"$code" = "404"' in status_fields["run"]
+    assert "exit 1" in status_fields["run"]
+
     deploy = job_block(workflow, "deploy")
+    assert scalar(deploy, "needs") == "preflight"
+    assert (
+        scalar(deploy, "if")
+        == "github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'"
+    ), "Pages deploy must require main and an enabled Pages site"
     assert "continue-on-error:" not in deploy
-    assert "uses: actions/configure-pages@v5" in deploy
-    assert "run: test -f site/index.html" in named_step_block(deploy, "Require the site", 6)
-    assert "      - uses: actions/upload-pages-artifact@v3\n        with:\n          path: site\n" in deploy
-    assert "uses: actions/deploy-pages@v4" in named_step_block(deploy, "Deploy to GitHub Pages", 6)
+    assert (
+        "    environment:\n"
+        "      name: github-pages\n"
+        "      url: ${{ steps.deployment.outputs.page_url }}\n"
+    ) in deploy, "Pages deploy must target the github-pages environment"
+    stage_step = named_step_block(deploy, "Stage public site files", 6)
+    stage_fields = step_fields(stage_step, 6)
+    assert set(stage_fields) == {"run"}, f"unexpected stage step fields: {stage_fields}"
+    for marker in (
+        'out="$RUNNER_TEMP/site-dist"',
+        'cp site/index.html site/styles.css site/main.js "$out/"',
+        'cp -R site/assets "$out/assets"',
+        'test -f "$out/index.html"',
+        'test ! -e "$out/tools"',
+        'test ! -e "$out/README.md"',
+    ):
+        assert marker in stage_fields["run"], f"missing staging guard: {marker}"
+    validate_exact_step(deploy, "Configure Pages", {
+        "uses": "actions/configure-pages@v5",
+    })
+    validate_exact_step(deploy, "Upload Pages artifact", {
+        "uses": "actions/upload-pages-artifact@v3",
+        "with": "path: ${{ runner.temp }}/site-dist",
+    })
+    validate_exact_step(deploy, "Deploy to GitHub Pages", {
+        "id": "deployment",
+        "uses": "actions/deploy-pages@v4",
+    })
 
 
 def validate_ci(ci: str) -> None:

@@ -548,9 +548,10 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         for old, new in (
             ("        run: node site/tools/check-landing.mjs --no-shots\n", "        run: node site/tools/check-landing.mjs\n"),
             ("        run: node site/tools/check-landing.mjs --no-shots\n", "        run: node site/tools/check-landing.mjs --no-shots || true\n"),
-            ("          chromium: 'true'\n\n      - name: Check the landing page", "      - name: Check the landing page"),
+            ("        with:\n          chromium: 'true'\n\n      - name: Check the landing page", "        with:\n          chromium: 'false'\n\n      - name: Check the landing page"),
+            ("      - uses: ./.github/actions/setup-frontend\n        timeout-minutes: 4\n        with:\n          chromium: 'true'\n\n      - name: Check the landing page", "      - uses: ./.github/actions/setup-frontend\n        if: false\n        timeout-minutes: 4\n        with:\n          chromium: 'true'\n\n      - name: Check the landing page"),
             ("            site:\n              - 'site/**'\n", "            site:\n              - 'sites/**'\n"),
-            ("            site:\n              - 'site/**'\n", ""),
+            ("              - '.github/actions/setup-frontend/**'\n", ""),
             ("      site: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}\n", "      site: false\n"),
             ('"$GITHUB_CHANGED" "$SITE" "$NATIVE"', '"$GITHUB_CHANGED" "$NATIVE"'),
         ):
@@ -567,11 +568,15 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ("    branches: [main]\n", "    branches: [main, dev]\n"),
             ("  pages: write\n", "  pages: write\n  contents: write\n"),
             ("  cancel-in-progress: false\n", "  cancel-in-progress: true\n"),
-            ("          path: site\n", "          path: .\n"),
-            ("        run: test -f site/index.html\n", "        run: true\n"),
-            ("      - uses: actions/configure-pages@v5\n\n", ""),
+            ("    if: github.ref == 'refs/heads/main'\n", ""),
+            ("    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'\n", "    if: needs.preflight.outputs.enabled == 'true'\n"),
+            ("    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}\n", ""),
+            ("          path: ${{ runner.temp }}/site-dist\n", "          path: site\n"),
+            ('          test ! -e "$out/tools"\n', ""),
+            ("      - name: Configure Pages\n        uses: actions/configure-pages@v5\n\n", ""),
+            ("      - name: Deploy to GitHub Pages\n        id: deployment\n", "      - name: Deploy to GitHub Pages\n        if: false\n        id: deployment\n"),
         ):
-            with self.subTest(old=old.strip()), self.assertRaises(AssertionError):
+            with self.subTest(old=old.strip()[:50]), self.assertRaises(AssertionError):
                 mutated = workflow.replace(old, new, 1)
                 self.assertNotEqual(workflow, mutated)
                 validate_pages(mutated)

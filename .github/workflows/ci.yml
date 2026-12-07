@@ -101,6 +101,9 @@ jobs:
               - '.github/**'
             site:
               - 'site/**'
+              - '.github/actions/setup-frontend/**'
+              - 'app/package.json'
+              - 'app/package-lock.json'
 
       # The filter must have run and produced every answer: a skipped or failed filter leaves
       # its outputs empty, which the job outputs above would read as `false` (no Rust job).
