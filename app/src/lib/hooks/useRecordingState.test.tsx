@@ -109,6 +109,57 @@ describe('useRecordingState transition ordering', () => {
     expect(current.status).toBe('recovering');
   });
 
+  // #486: in double-tap mode the hotkey arrives as a toggle. During cleanup it
+  // must still send no IPC, but it may not be a silent no-op.
+  it('shows the cleanup notice for a toggle while recovering, without any IPC', async () => {
+    vi.useFakeTimers();
+    await act(async () => {
+      mocks.listeners.get('recording-status-changed')?.({ payload: 'recovering' });
+    });
+
+    await act(async () => current.toggleRecording('keyboard-7'));
+
+    expect(mocks.startRecording).not.toHaveBeenCalled();
+    expect(mocks.stopRecording).not.toHaveBeenCalled();
+    expect(mocks.cancelRecording).not.toHaveBeenCalled();
+    expect(current.status).toBe('recovering');
+    expect(current.error).toBe('Microphone cleanup is still in progress. Try again when Murmur is ready.');
+
+    // Recovery reaching Idle takes the notice away, as for a refused start.
+    await act(async () => {
+      mocks.listeners.get('recording-status-changed')?.({ payload: 'idle' });
+    });
+    expect(current.error).toBe('');
+  });
+
+  it('keeps a stall notice when a toggle arrives while recovering', async () => {
+    await act(async () => {
+      mocks.listeners.get('dictation-generation-started')?.({ payload: { recordingId: 7 } });
+      mocks.listeners.get('recording-recovery-stalled')?.({ payload: {
+        recordingId: 7, statusCode: 'microphone_cleanup_stalled', actionCode: 'restart_app',
+      } });
+      mocks.listeners.get('recording-status-changed')?.({ payload: 'recovering' });
+    });
+    expect(current.error).toContain('Restarting Murmur');
+
+    await act(async () => current.toggleRecording());
+
+    expect(current.error).toContain('Restarting Murmur');
+    expect(mocks.startRecording).not.toHaveBeenCalled();
+  });
+
+  it('ignores a toggle while processing, with no notice and no IPC', async () => {
+    await act(async () => {
+      mocks.listeners.get('recording-status-changed')?.({ payload: 'processing' });
+    });
+
+    await act(async () => current.toggleRecording());
+
+    expect(mocks.startRecording).not.toHaveBeenCalled();
+    expect(mocks.stopRecording).not.toHaveBeenCalled();
+    expect(current.error).toBe('');
+  });
+
   it('cancels promptly while microphone initialization is still starting', async () => {
     mocks.startRecording.mockResolvedValueOnce({
       type: 'recording_starting',
@@ -722,6 +773,17 @@ describe('useRecordingState transition ordering', () => {
     expect(current.canRetryDelivery).toBe(true);
   });
 
+  it('does not offer Paste Last when the delivery target app was never identified', async () => {
+    await act(async () => {
+      mocks.listeners.get('auto-paste-failed')?.({ payload: 'App focus changed. Text is in your clipboard.' });
+      mocks.listeners.get('dictation-delivery-outcome')?.({
+        payload: { recordingId: 3, outcome: 'clipboardOnly', retryable: false },
+      });
+    });
+    expect(current.error).toBe('App focus changed. Text is in your clipboard.');
+    expect(current.canRetryDelivery).toBe(false);
+  });
+
   it('does not offer Paste Last for an unconfirmed delivery failure', async () => {
     await act(async () => {
       mocks.listeners.get('auto-paste-failed')?.({ payload: 'Check the clipboard before pasting.' });
@@ -768,6 +830,41 @@ describe('useRecordingState transition ordering', () => {
       await start;
     });
     expect(current.error).toBe('Saving the transcript failed.');
+  });
+
+  it('clears the busy-meeting conflict error once meeting capture returns to idle, without clearing unrelated errors', async () => {
+    const busyContainer = document.createElement('div');
+    const busyRoot = createRoot(busyContainer);
+    let busyState!: RecordingState;
+    function BusyHarness({ meetingBusy }: { meetingBusy: boolean }) {
+      busyState = useRecordingState({
+        addEntry: mocks.addEntry,
+        microphone: 'system_default',
+        meetingBusy,
+      });
+      return null;
+    }
+
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={true} />));
+    mocks.startRecording.mockResolvedValueOnce({ type: 'busy_meeting', state: 'idle' });
+    await act(async () => {
+      await busyState.handleStart();
+    });
+    expect(busyState.error).toBe('Stop the meeting capture before starting dictation.');
+
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={false} />));
+    expect(busyState.error).toBe('');
+
+    // Unrelated errors must stay visible when meetingBusy toggles to false.
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={true} />));
+    mocks.startRecording.mockResolvedValueOnce({ type: 'error', state: 'idle', error: 'Microphone unavailable' });
+    await act(async () => {
+      await busyState.handleStart();
+    });
+    expect(busyState.error).toBe('Microphone unavailable');
+    await act(async () => busyRoot.render(<BusyHarness meetingBusy={false} />));
+    expect(busyState.error).toBe('Microphone unavailable');
+    await act(async () => busyRoot.unmount());
   });
 
   describe('audio level while the window is hidden', () => {

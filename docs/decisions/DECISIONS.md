@@ -111,7 +111,7 @@ files, production data, and credentials.
 **Status:** active
 
 **References:** [Recovery archive](https://george-ubuntu.tail1fdfb0.ts.net:8844/a/art_20261109T160833Z_64b040d2f1/),
-[discontinued plan](../draft/gpui-rewrite-plan.md), epic #1012, parity epic #1063,
+discontinued plan, epic #1012, parity epic #1063,
 George's 2026-11-09 archive instruction
 
 ---
@@ -168,7 +168,7 @@ pure black, without an opaque slab; Reduce Transparency makes it opaque. A
 native layer cannot follow a CSS scale, so the Bezel pill fades without the
 notch's scale. Live Words size is measured by the webview because only it lays
 out the words; that costs one IPC round trip per resize. Details:
-[Overlay placements](../features/overlay.md#placements).
+Overlay placements.
 
 ## 2026-11-01: Parallel, sharded CI with process-isolated Rust tests
 
@@ -206,7 +206,7 @@ split compounds, which Murmur's existing Smart Correction already fixes as
 text with no added latency (20/30 term hits vs 19/30). transcribe.cpp would
 need a second ggml copy, which can't link beside whisper.cpp, or a whole second
 Parakeet runtime in a sidecar. Real-voice accuracy is unmeasured; revisit with
-the #827 accuracy corpus. Details: [Transcription](../features/transcription.md#vocabulary-biasing-during-decoding-no-go-for-now-832).
+the #827 accuracy corpus. Details: Transcription.
 
 ## 2026-10-28: Mode-aware spoken numbers and context-cued vocabulary
 
@@ -818,7 +818,7 @@ call a measurement instead of an inference.
 **Status:** active
 
 **References:** builds on #436; ADR
-[`2026-08-01-production-capture-helper.md`](2026-08-01-production-capture-helper.md)
+`2026-08-01-production-capture-helper.md`
 
 ---
 
@@ -840,7 +840,7 @@ underlying AUHAL or CPAL hang without claiming to eliminate it.
 **Status:** active
 
 **References:** issue #436; ADR
-[`2026-08-01-production-capture-helper.md`](2026-08-01-production-capture-helper.md)
+`2026-08-01-production-capture-helper.md`
 
 ---
 
@@ -860,7 +860,7 @@ scope for explicitly reviewed transform diagnostic captures.
 
 **Status:** active
 
-**References:** issue #435; [`../features/log-viewer.md`](../features/log-viewer.md)
+**References:** issue #435; `../features/log-viewer.md`
 
 ---
 
@@ -880,7 +880,7 @@ saved only process-launch time and did not affect the blocking HAL call.
 **Status:** active
 
 **References:** issue #426; ADR
-[`2026-08-01-production-capture-helper.md`](2026-08-01-production-capture-helper.md)
+`2026-08-01-production-capture-helper.md`
 
 ---
 
@@ -901,7 +901,7 @@ cross-generation corruption.
 **Status:** active
 
 **References:** issues #405, #408, #409, #410, #411, #412; ADR
-[`2026-08-01-production-capture-helper.md`](2026-08-01-production-capture-helper.md)
+`2026-08-01-production-capture-helper.md`
 
 ---
 
@@ -925,9 +925,9 @@ single-TCC-identity, restart/revocation, exact-once recovery, update, and
 unregistration matrix before #407 can close
 
 **References:** issue #407; ADR
-[`2026-07-31-capture-agent-recovery-spike.md`](2026-07-31-capture-agent-recovery-spike.md);
+`2026-07-31-capture-agent-recovery-spike.md`;
 direct-child ADR
-[`2026-07-30-capture-helper-phase-0.md`](2026-07-30-capture-helper-phase-0.md)
+`2026-07-30-capture-helper-phase-0.md`
 
 ---
 
@@ -939,7 +939,7 @@ direct-child ADR
 
 **Status:** provisional — kill/packaging implementation landed; signed/notarized interactive TCC evidence is an external release gate
 
-**References:** issue #407; ADR [`2026-07-30-capture-helper-phase-0.md`](2026-07-30-capture-helper-phase-0.md); evidence matrix `docs/evidence/407-capture-helper-phase-0.json` (removed in the repo cleanup; see git history before 23ed8a73)
+**References:** issue #407; ADR `2026-07-30-capture-helper-phase-0.md`; evidence matrix `docs/evidence/407-capture-helper-phase-0.json` (removed in the repo cleanup; see git history before 23ed8a73)
 
 ---
 
@@ -961,7 +961,7 @@ process-isolated capture helper supplies a hard-kill fault boundary.
 **Status:** active
 
 **References:** issue #406; `audio.rs`; `audio_lifecycle.rs`;
-[`transcription.md`](../features/transcription.md).
+`transcription.md`.
 
 ---
 
@@ -1010,7 +1010,7 @@ contract without giving user-controlled colors an accessibility escape hatch.
 **Status:** active
 
 **References:** issue #377;
-[`docs/features/appearance.md`](../features/appearance.md);
+`docs/features/appearance.md`;
 `docs/draft/theme-engine-converged-plan.md` (removed in the repo cleanup; see git history before 23ed8a73).
 
 ---
@@ -1035,7 +1035,7 @@ contract without giving user-controlled colors an accessibility escape hatch.
 
 **Status:** active
 
-**References:** issue #354; parent #350; ADR [`2026-07-22-accelerator-diagnostics-metrics.md`](2026-07-22-accelerator-diagnostics-metrics.md); disposable probe `spikes/354-metal-metrics` (removed in the repo cleanup; see git history before 23ed8a73).
+**References:** issue #354; parent #350; ADR `2026-07-22-accelerator-diagnostics-metrics.md`; disposable probe `spikes/354-metal-metrics` (removed in the repo cleanup; see git history before 23ed8a73).
 
 ---
 
@@ -1047,7 +1047,7 @@ contract without giving user-controlled colors an accessibility escape hatch.
 
 **Status:** active
 
-**References:** issue #319; unblocks #305; [ADR](2026-07-21-secure-release-rehearsal.md).
+**References:** issue #319; unblocks #305; ADR.
 
 ---
 

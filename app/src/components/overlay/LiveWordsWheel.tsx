@@ -3,7 +3,7 @@ import { useReducedMotion } from 'motion/react';
 import { liveWordsTail } from '../../lib/liveWordsLine';
 import {
   WHEEL_RENDERED_LINES, advanceWheel, newWheelCommitState, stepWheelSpring, wheelLineWidth,
-  wheelPose, wheelTokens, type WheelLine,
+  stitchWheelTokens, wheelPose, wheelTokens, type WheelLine,
 } from '../../lib/liveWordsWheel';
 
 /** Words measured per string; bounded so a long dictation cannot grow it. */
@@ -42,9 +42,12 @@ function createMeasure(font: string): Measure {
  * (null before any words) so the pill can hug it. Under Reduce Motion there
  * is no roll, only a crossfade between lines. Without `hint` the wheel
  * takes no room before the first words (the fitted pill is then just the dot
- * and the waveform). */
-export function LiveWordsWheel({ text, maxWidth, onFrontWidth, onFinishedLines, hint = true }: {
+ * and the waveform). `clipped` marks a partial decoded from a window that
+ * no longer reaches the start of the recording; it is stitched onto the
+ * words already on the wheel (see `stitchWheelTokens`). */
+export function LiveWordsWheel({ text, clipped = false, maxWidth, onFrontWidth, onFinishedLines, hint = true }: {
   text: string;
+  clipped?: boolean;
   maxWidth: number;
   onFrontWidth?: (width: number | null) => void;
   /** The lines already rolled away (oldest first), for the hover card's
@@ -67,12 +70,15 @@ export function LiveWordsWheel({ text, maxWidth, onFrontWidth, onFinishedLines, 
     setMeasure(() => createMeasure(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`));
   }, []);
 
+  // Stitched once per partial: the dictation's words so far.
+  const words = useMemo(() => measure
+    ? stitchWheelTokens(commit.current, wheelTokens(text, measure, maxWidth), clipped)
+    : null, [text, clipped, measure, maxWidth]);
   const view = useMemo(() => {
-    if (!measure) return null;
-    const tokens = wheelTokens(text, measure, maxWidth);
-    return advanceWheel(commit.current, tokens, performance.now(), measure, maxWidth);
+    if (!measure || !words) return null;
+    return advanceWheel(commit.current, words, performance.now(), measure, maxWidth);
     // `tick` re-evaluates held words without a new partial.
-  }, [text, measure, maxWidth, tick]);
+  }, [words, measure, maxWidth, tick]);
 
   useEffect(() => {
     if (view?.recheckInMs == null) return;

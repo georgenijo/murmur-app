@@ -1,63 +1,7 @@
-//! Test builds only: counts the reads a family entry makes of the clock and of the live
-//! fields (D-S2c-10 R4). A pin on these counts catches an extra `core_now()` or an extra view
-//! borrow added under D (they allocate nothing, so an allocation pin cannot).
+//! Test builds only: what each family entry read at its D entry (the C8.6 evidence the
+//! cutover tests check), and where.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static CORE_NOW: AtomicU64 = AtomicU64::new(0);
-static VIEWS: AtomicU64 = AtomicU64::new(0);
-// The shadow's read counters: read only in shadow builds; removed with the shadow in #1154.
-#[allow(dead_code)]
-static SHADOW_READS: AtomicU64 = AtomicU64::new(0);
-#[allow(dead_code)]
-static FLAG_LOADS: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn core_now() {
-    CORE_NOW.fetch_add(1, Ordering::Relaxed);
-}
-
-pub(crate) fn view() {
-    VIEWS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// One `FieldAdapter::project_lifecycle_view` call (the `DictationCore::project` entry),
-/// with its caller. Counted always; the caller is remembered only while a test records
-/// (`record_projections`). The lifecycle cutover's not-called test reads these.
-#[allow(dead_code)] // Its one caller, `project_lifecycle_view`, is kept for the cutover rollback patches (#1154).
-pub(crate) fn projected(caller: &'static std::panic::Location<'static>) {
-    PROJECTED.fetch_add(1, Ordering::Relaxed);
-    if PROJECTION_SITES_ON.load(Ordering::Relaxed) {
-        PROJECTION_SITES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push((caller.file(), caller.line()));
-    }
-}
-
-static PROJECTED: AtomicU64 = AtomicU64::new(0);
-static PROJECTION_SITES_ON: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-static PROJECTION_SITES: std::sync::Mutex<Vec<(&'static str, u32)>> =
-    std::sync::Mutex::new(Vec::new());
-
-/// Start or stop remembering where `project_lifecycle_view` calls came from (all threads).
-pub(crate) fn record_projections(on: bool) {
-    PROJECTION_SITES_ON.store(on, Ordering::Relaxed);
-}
-
-/// The `(file, line)` of every projection since the last call, oldest first.
-pub(crate) fn take_projection_sites() -> Vec<(&'static str, u32)> {
-    std::mem::take(
-        &mut *PROJECTION_SITES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-}
-
-/// `DictationCore::project` entries so far.
-pub(crate) fn projections() -> u64 {
-    PROJECTED.load(Ordering::Relaxed)
-}
+use std::sync::atomic::Ordering;
 
 /// What a lifecycle entry's C8.6 assertion read: the persisted M1/M2 and the live
 /// `status`/`recording_id`, **as read at the entry**, before the entry re-synced a
@@ -288,64 +232,5 @@ pub(crate) fn take_start_queries() -> Vec<StartEntryRead> {
         &mut *START_QUERIES
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-}
-
-/// The shadow read its own per-thread state (the keyboard write sequence, the ticker
-/// mailbox). A disarmed shadow makes none (D-S2c-10 R4).
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn shadow_read() {
-    SHADOW_READS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// The enable flag was read (`dictation_shadow::enabled()`). Each inserted block may make
-/// exactly one such read, as its first operation: that read is the active check. A pin on the
-/// count catches a second one (D-S2c-10 amendment 1 i).
-#[cfg(feature = "dictation-shadow")]
-#[track_caller]
-pub(crate) fn flag_load() {
-    FLAG_LOADS.fetch_add(1, Ordering::Relaxed);
-    if RECORDING.with(std::cell::Cell::get) {
-        let site = std::panic::Location::caller();
-        SITES.with(|sites| sites.borrow_mut().push((site.file(), site.line())));
-    }
-}
-
-/// Start (or stop) remembering the call sites of this thread's flag reads. Off by default:
-/// remembering allocates, which the allocation pins must not see.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn record_flag_sites(on: bool) {
-    RECORDING.with(|recording| recording.set(on));
-}
-
-thread_local! {
-    static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Where each flag read of this thread came from, for the pin's failure message.
-    static SITES: std::cell::RefCell<Vec<(&'static str, u32)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// The call sites of this thread's flag reads since the last call, oldest first.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn take_flag_sites() -> Vec<(&'static str, u32)> {
-    SITES.with(|sites| std::mem::take(&mut *sites.borrow_mut()))
-}
-
-#[allow(dead_code)] // Read only in shadow builds; removed with the shadow in #1154.
-pub(crate) fn flag_loads() -> u64 {
-    FLAG_LOADS.load(Ordering::Relaxed)
-}
-
-#[allow(dead_code)] // Read only in shadow builds; removed with the shadow in #1154.
-pub(crate) fn shadow_reads() -> u64 {
-    SHADOW_READS.load(Ordering::Relaxed)
-}
-
-/// `(core_now calls, view projections)` so far.
-#[allow(dead_code)] // Read only in shadow builds; removed with the shadow in #1154.
-pub(crate) fn counts() -> (u64, u64) {
-    (
-        CORE_NOW.load(Ordering::Relaxed),
-        VIEWS.load(Ordering::Relaxed),
     )
 }

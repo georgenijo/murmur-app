@@ -66,7 +66,9 @@ describe('home dashboard interactions', () => {
 
     await renderBar('recording');
     const record = container.querySelector('[data-testid="home-record-button"]') as HTMLButtonElement;
-    expect(record.getAttribute('aria-label')).toBe('Stop dictation');
+    expect(record.getAttribute('aria-label')).toBeNull();
+    expect(record.querySelector('.home-talk-hint')?.textContent).toBe('Click to stop');
+    expect(record.querySelector('.home-talk-title [aria-hidden="true"]')?.textContent).toContain('0:12');
     expect(container.textContent).toContain('Listening · 0:12');
     await act(async () => container.querySelector<HTMLElement>('.home-talk-hint')?.click());
     expect(onStop).toHaveBeenCalledOnce();
@@ -97,7 +99,7 @@ describe('home dashboard interactions', () => {
     for (const permission of ['unknown', 'notDetermined', 'granted'] as const) {
       await render(permission);
       expect(container.querySelector('.home-mic-recovery')).toBeNull();
-      expect(container.querySelector<HTMLButtonElement>('[aria-label="Start dictation"]')?.disabled).toBe(false);
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="home-record-button"]')?.disabled).toBe(false);
     }
   });
 

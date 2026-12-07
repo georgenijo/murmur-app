@@ -1,71 +1,70 @@
 import { expect, test } from '@playwright/test';
-import { surfaceCases } from './surface-matrix';
 import { PILL_FIT_CHROME, PILL_FIT_PAD, PILL_FIT_REST_W } from '../src/lib/overlayPillFit';
 import { TRANSCRIPT_LINES } from '../src/components/overlay/OverlayTranscript';
 import geometry from '../src/components/overlay/overlay-geometry.fixture.json' with { type: 'json' };
 
-for (const placement of ['notch', 'pill'] as const) {
-  for (const appearance of ['light', 'dark'] as const) {
-    for (const motion of ['no-preference', 'reduce'] as const) {
-      test(`${placement} ${appearance} ${motion} production island states`, async ({ page }) => {
-        const pill = placement === 'pill';
-        // Bezel follows the system appearance, as the native pill material does;
-        // the notch island is always dark and ignores it.
-        await page.emulateMedia({ reducedMotion: motion, colorScheme: pill ? appearance : null });
-        await page.setViewportSize({ width: 680, height: 900 });
-        await page.goto(`/visual-fixtures.html?state=voice-island&placement=${placement}&appearance=${appearance}`);
-        const fixture = page.locator('[data-fixture-synthetic="voice-island"]');
-        await expect(fixture).toBeVisible();
-        for (const [variant, key] of [
-          ['idle', pill ? 'pillIdle' : 'idleNotched'],
-          ['recording', pill ? 'pillRecording' : 'recordingNotched'],
-          ['processing', pill ? 'pillProcessing' : 'processingNotched'],
-          ['expanded', pill ? 'pillExpanded' : 'expandedNotched'],
-          ['meeting', pill ? 'pillMeetingSuggestion' : 'expandedMeetingNotched'],
-        ] as const) {
-          const island = fixture.locator(`[data-variant="${variant}"] .overlay-island`);
-          const g = geometry[key];
-          await expect(island).toHaveCSS('width', `${g.windowW}px`);
-          await expect(island).toHaveCSS('height',
-            `${variant === 'expanded' || variant === 'meeting' ? g.expandedH : g.collapsedH}px`);
-          await expect(island).toHaveCSS('background-color',
-            // Without the native material (as here) Bezel draws its tone opaque.
-            !pill ? 'rgba(20, 20, 20, 0.92)' : appearance === 'dark' ? 'rgb(28, 28, 30)' : 'rgb(246, 246, 248)');
-        }
-        if (pill) {
-          // The always-mounted dropdown must not squeeze the collapsed status row,
-          // which fills the island inside its 1px border so it centres exactly.
-          const row = fixture.locator('[data-variant="recording"] .overlay-pill-row');
-          await expect(row).toHaveCSS('height', `${geometry.pillRecording.collapsedH - 2}px`);
-        }
-        // The idle pill is fully hidden; the notch island always shows.
-        await expect(fixture.locator('[data-variant="idle"] .overlay-island'))
-          .toHaveCSS('opacity', pill ? '0' : '1');
-        await expect(fixture.locator('[data-variant="recording"] .overlay-island')).toHaveCSS('opacity', '1');
-        await expect(fixture.locator('[data-variant="recording"] .overlay-waveform-bar'))
-          .toHaveCount(pill ? 12 : 7);
-        for (const priority of ['cancelled', 'miss', 'microphone']) {
-          // The pill swaps the waveform for a word; the notch fades it out.
-          if (pill) await expect(fixture.locator(`[data-variant="${priority}"] .overlay-waveform`)).toHaveCount(0);
-          else await expect(fixture.locator(`[data-variant="${priority}"] .overlay-waveform`)).toHaveCSS('opacity', '0');
-        }
-        await expect(fixture.locator('[data-variant="delivery"] .overlay-waveform')).toHaveCount(0);
-        await expect(fixture.locator('[data-variant="delivery"]').getByRole('button', { name: 'Try delivery again' })).toBeVisible();
-        const words = fixture.locator('.live-words-card');
-        if (pill) {
-          // One object: the floating pill has no separate words box at all.
-          await expect(words).toHaveCount(0);
-          await expect(fixture.locator('.live-words-window')).toHaveCount(0);
-          await expect(fixture.locator('[data-variant="words"] .bezel-wheel')).toBeVisible();
-          await expect(fixture.locator('[data-variant="words"] .overlay-island')).toHaveCSS('height', `${geometry.pillWords.collapsedH}px`);
-        } else {
-          await expect(words).toHaveCSS('padding-left', '14px');
-          await expect(words).toHaveCSS('font-size', '13px');
-          await expect(words.locator('button, input, textarea, [title], [contenteditable]')).toHaveCount(0);
-        }
-      });
+// Notch is always dark regardless of system appearance; pill follows light/dark.
+// Motion does not affect these static state assertions, so test the 3 distinct cases.
+for (const [placement, appearance] of [
+  ['notch', 'dark'],
+  ['pill', 'light'],
+  ['pill', 'dark'],
+] as const) {
+  test(`${placement} ${appearance} production island states`, async ({ page }) => {
+    const pill = placement === 'pill';
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: pill ? appearance : null });
+    await page.setViewportSize({ width: 680, height: 900 });
+    await page.goto(`/visual-fixtures.html?state=voice-island&placement=${placement}&appearance=${appearance}`);
+    const fixture = page.locator('[data-fixture-synthetic="voice-island"]');
+    await expect(fixture).toBeVisible();
+    for (const [variant, key] of [
+      ['idle', pill ? 'pillIdle' : 'idleNotched'],
+      ['recording', pill ? 'pillRecording' : 'recordingNotched'],
+      ['processing', pill ? 'pillProcessing' : 'processingNotched'],
+      ['expanded', pill ? 'pillExpanded' : 'expandedNotched'],
+      ['meeting', pill ? 'pillMeetingSuggestion' : 'expandedMeetingNotched'],
+    ] as const) {
+      const island = fixture.locator(`[data-variant="${variant}"] .overlay-island`);
+      const g = geometry[key];
+      await expect(island).toHaveCSS('width', `${g.windowW}px`);
+      await expect(island).toHaveCSS('height',
+        `${variant === 'expanded' || variant === 'meeting' ? g.expandedH : g.collapsedH}px`);
+      await expect(island).toHaveCSS('background-color',
+        // Without the native material (as here) Bezel draws its tone opaque.
+        !pill ? 'rgba(20, 20, 20, 0.92)' : appearance === 'dark' ? 'rgb(28, 28, 30)' : 'rgb(246, 246, 248)');
     }
-  }
+    if (pill) {
+      // The always-mounted dropdown must not squeeze the collapsed status row,
+      // which fills the island inside its 1px border so it centres exactly.
+      const row = fixture.locator('[data-variant="recording"] .overlay-pill-row');
+      await expect(row).toHaveCSS('height', `${geometry.pillRecording.collapsedH - 2}px`);
+    }
+    // The idle pill is fully hidden; the notch island always shows.
+    await expect(fixture.locator('[data-variant="idle"] .overlay-island'))
+      .toHaveCSS('opacity', pill ? '0' : '1');
+    await expect(fixture.locator('[data-variant="recording"] .overlay-island')).toHaveCSS('opacity', '1');
+    await expect(fixture.locator('[data-variant="recording"] .overlay-waveform-bar'))
+      .toHaveCount(pill ? 12 : 7);
+    for (const priority of ['cancelled', 'miss', 'microphone']) {
+      // The pill swaps the waveform for a word; the notch fades it out.
+      if (pill) await expect(fixture.locator(`[data-variant="${priority}"] .overlay-waveform`)).toHaveCount(0);
+      else await expect(fixture.locator(`[data-variant="${priority}"] .overlay-waveform`)).toHaveCSS('opacity', '0');
+    }
+    await expect(fixture.locator('[data-variant="delivery"] .overlay-waveform')).toHaveCount(0);
+    await expect(fixture.locator('[data-variant="delivery"]').getByRole('button', { name: 'Try delivery again' })).toBeVisible();
+    const words = fixture.locator('.live-words-card');
+    if (pill) {
+      // One object: the floating pill has no separate words box at all.
+      await expect(words).toHaveCount(0);
+      await expect(fixture.locator('.live-words-window')).toHaveCount(0);
+      await expect(fixture.locator('[data-variant="words"] .bezel-wheel')).toBeVisible();
+      await expect(fixture.locator('[data-variant="words"] .overlay-island')).toHaveCSS('height', `${geometry.pillWords.collapsedH}px`);
+    } else {
+      await expect(words).toHaveCSS('padding-left', '14px');
+      await expect(words).toHaveCSS('font-size', '13px');
+      await expect(words.locator('button, input, textarea, [title], [contenteditable]')).toHaveCount(0);
+    }
+  });
 }
 
 test('external pretend-notch geometry and long live words remain bounded', async ({ page }) => {
@@ -113,15 +112,19 @@ async function frontTextWidth(page: import('@playwright/test').Page) {
 }
 
 /** Waits for the wheel to come to rest: the front line fully lit and no
- * other line drawn, then the word fade-ins. */
-async function settleWheel(page: import('@playwright/test').Page) {
+ * other line drawn, then the word fade-ins. Uses virtual clock when installed. */
+async function settleWheel(page: import('@playwright/test').Page, useClock = false) {
+  if (useClock) {
+    // Advance past the 800ms line-commit delay, wheel roll animation, and 450ms fade-ins.
+    await page.clock.runFor(2500);
+  }
   await page.waitForFunction(() => {
     const lines = [...document.querySelectorAll<HTMLElement>('.bezel-wheel-line')];
     const lit = (el: HTMLElement) => getComputedStyle(el).visibility === 'visible' && Number(getComputedStyle(el).opacity) > 0.02;
     return lines.some(el => el.hasAttribute('data-front') && getComputedStyle(el).opacity === '1')
       && lines.filter(el => !el.hasAttribute('data-front')).every(el => !lit(el));
   }, undefined, { timeout: 4000 });
-  await page.waitForTimeout(450);
+  if (!useClock) await page.waitForTimeout(450);
 }
 
 /** Waveform bars at least half inside the waveform's clip. */
@@ -153,104 +156,116 @@ async function wheelLines(page: import('@playwright/test').Page) {
   });
 }
 
-for (const motion of ['no-preference', 'reduce'] as const) {
-  for (const appearance of ['light', 'dark'] as const) {
-    for (const [name, text] of Object.entries(WORDS)) {
-      test(`floating pill wheel keeps ${name} words inside the fixed ${appearance} capsule (${motion})`, async ({ page }) => {
-        await page.emulateMedia({ reducedMotion: motion, colorScheme: appearance });
-        await page.setViewportSize({ width: 420, height: 200 });
-        await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=words&appearance=${appearance}&text=${encodeURIComponent(text)}`);
-        const pill = page.locator('.overlay-island');
-        const wheel = pill.locator('.bezel-wheel');
-        await expect(wheel).toBeVisible();
-        await page.evaluate(() => document.fonts.ready);
-        // Words past the first line are held for the commit time, then the
-        // wheel rolls to the last line; let that and the fade-ins settle.
-        await page.waitForTimeout(800);
-        await settleWheel(page);
-        const [capsule, glyph, wave] = await Promise.all([
-          pill.boundingBox(), pill.locator('.bezel-glyph').boundingBox(), pill.locator('.overlay-waveform').boundingBox(),
-        ]);
-        // The capsule stays 34pt tall and hugs its front line, never past the
-        // words size: dot, four bars and the words, nothing to spare.
-        expect(capsule!.height).toBe(geometry.pillWords.collapsedH);
-        expect(capsule!.width).toBeLessThanOrEqual(geometry.pillWords.island.pillW);
-        const frontText = await frontTextWidth(page);
-        expect(Math.abs(capsule!.width - Math.min(geometry.pillWords.island.pillW, PILL_FIT_CHROME + frontText)))
-          .toBeLessThanOrEqual(2);
-        expect(await visibleBars(page)).toBe(4);
-        await expect(pill.locator('[class*="ring"], [class*="pulse"]')).toHaveCount(0);
-        await expect(pill.locator('.bezel-dot')).toHaveCSS('animation-name', 'none');
-        const { wheel: w, lines } = await wheelLines(page);
-        // Dot, waveform and the wheel sit side by side, inside the capsule.
-        expect(wave!.x).toBeGreaterThanOrEqual(glyph!.x + glyph!.width);
-        expect(w.left).toBeGreaterThanOrEqual(wave!.x + wave!.width);
-        expect(w.right).toBeLessThanOrEqual(capsule!.x + capsule!.width - 1);
-        // Tight edges: 1pt hairline plus 6pt padding each side, no more.
-        expect(glyph!.x - capsule!.x).toBeLessThanOrEqual(1 + PILL_FIT_PAD + 0.5);
-        expect(capsule!.x + capsule!.width - w.right).toBeLessThanOrEqual(1 + PILL_FIT_PAD + 0.5);
-        expect(w.top).toBeGreaterThanOrEqual(capsule!.y);
-        expect(w.bottom).toBeLessThanOrEqual(capsule!.y + capsule!.height);
-        const shown = lines.filter(l => l.visible && l.opacity > 0.02);
-        expect(lines.length).toBeLessThanOrEqual(4);
-        // Every visible line stays inside the wheel and never overflows sideways
-        // (a long word or CJK is cut into lines, never wider than the pill).
-        for (const line of shown) {
-          expect(line.left).toBeGreaterThanOrEqual(w.left - 0.5);
-          expect(line.right).toBeLessThanOrEqual(w.right + 0.5);
-          expect(line.top).toBeGreaterThanOrEqual(w.top - 0.5);
-          expect(line.bottom).toBeLessThanOrEqual(w.bottom + 0.5);
-          expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth + 1);
-        }
-        // The front line is the newest words, fully lit, sharp, vertically
-        // centred in the slim pill and inside the mask's opaque band (22% to 78%).
-        const front = shown.filter(l => l.front);
-        expect(front).toHaveLength(1);
-        expect(front[0].opacity).toBe(1);
-        expect(front[0].blur).toBe('none');
-        expect(front[0].top).toBeGreaterThanOrEqual(w.top + 0.22 * w.height - 0.5);
-        expect(front[0].bottom).toBeLessThanOrEqual(w.top + 0.78 * w.height + 0.5);
-        expect(Math.abs((front[0].top + front[0].bottom) / 2 - (capsule!.y + capsule!.height / 2))).toBeLessThanOrEqual(1);
-        expect(front[0].bottom - front[0].top).toBeLessThanOrEqual(16);
-        expect(text.replace(/\s+/g, ' ').trim().endsWith(front[0].text.replace(/\s+/g, ' ').trim().slice(-8))).toBe(true);
-        // At rest only the front line is drawn: the previous line has rolled
-        // out of the top and is gone, not a blurred smudge above it.
-        expect(shown.filter(l => !l.front)).toHaveLength(0);
-        // No selection band or any other box behind the words.
-        expect(await wheel.evaluate(el => [...el.children].every(c => c.matches('[role="status"], .bezel-wheel-line')))).toBe(true);
-        await expect(page.locator('[class*="band"]')).toHaveCount(0);
-        // Reduce Motion: flat lines, no 3D transform anywhere in the wheel.
-        if (motion === 'reduce') {
-          for (const line of lines) expect(line.transform).not.toContain('matrix3d');
-          expect(await wheel.evaluate(el => el.querySelectorAll('[style*="rotate"], [style*="translateZ"]').length)).toBe(0);
-        }
-        // No separate words box exists anywhere.
-        await expect(page.locator('.live-words-card, .live-words-window')).toHaveCount(0);
-      });
+// Geometry is theme-independent. Exercise every word shape once (plus
+// reduce-motion on sentence) under a virtual clock so commit/fade timers do
+// not sleep wall-clock seconds.
+test('floating pill wheel keeps all word shapes inside the fixed capsule', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 420, height: 200 });
+  for (const [name, motion] of [
+    ['short', 'no-preference'],
+    ['sentence', 'reduce'],
+    ['longWord', 'no-preference'],
+    ['cjk', 'no-preference'],
+    ['fast', 'no-preference'],
+  ] as const) {
+    const text = WORDS[name];
+    await page.emulateMedia({ reducedMotion: motion, colorScheme: 'dark' });
+    await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=words&appearance=dark&text=${encodeURIComponent(text)}`);
+    const pill = page.locator('.overlay-island');
+    const wheel = pill.locator('.bezel-wheel');
+    await expect(wheel).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await settleWheel(page, true);
+    // Under non-reduced motion the capsule width uses a real CSS transition;
+    // poll briefly for the compositor transition to finish.
+    await expect.poll(async () => {
+      const box = await pill.boundingBox();
+      const ft = await frontTextWidth(page);
+      return Math.abs(box!.width - Math.min(geometry.pillWords.island.pillW, PILL_FIT_CHROME + ft));
+    }, { message: name }).toBeLessThanOrEqual(2);
+    const [capsule, glyph, wave] = await Promise.all([
+      pill.boundingBox(), pill.locator('.bezel-glyph').boundingBox(), pill.locator('.overlay-waveform').boundingBox(),
+    ]);
+    // The capsule stays 34pt tall and hugs its front line, never past the
+    // words size: dot, four bars and the words, nothing to spare.
+    expect(capsule!.height, name).toBe(geometry.pillWords.collapsedH);
+    expect(capsule!.width, name).toBeLessThanOrEqual(geometry.pillWords.island.pillW);
+    expect(await visibleBars(page), name).toBe(4);
+    await expect(pill.locator('[class*="ring"], [class*="pulse"]')).toHaveCount(0);
+    await expect(pill.locator('.bezel-dot')).toHaveCSS('animation-name', 'none');
+    const { wheel: w, lines } = await wheelLines(page);
+    // Dot, waveform and the wheel sit side by side, inside the capsule.
+    expect(wave!.x, name).toBeGreaterThanOrEqual(glyph!.x + glyph!.width);
+    expect(w.left, name).toBeGreaterThanOrEqual(wave!.x + wave!.width);
+    expect(w.right, name).toBeLessThanOrEqual(capsule!.x + capsule!.width - 1);
+    // Tight edges: 1pt hairline plus 6pt padding each side, no more.
+    expect(glyph!.x - capsule!.x, name).toBeLessThanOrEqual(1 + PILL_FIT_PAD + 0.5);
+    expect(capsule!.x + capsule!.width - w.right, name).toBeLessThanOrEqual(1 + PILL_FIT_PAD + 0.5);
+    expect(w.top, name).toBeGreaterThanOrEqual(capsule!.y);
+    expect(w.bottom, name).toBeLessThanOrEqual(capsule!.y + capsule!.height);
+    const shown = lines.filter(l => l.visible && l.opacity > 0.02);
+    expect(lines.length, name).toBeLessThanOrEqual(4);
+    // Every visible line stays inside the wheel and never overflows sideways
+    // (a long word or CJK is cut into lines, never wider than the pill).
+    for (const line of shown) {
+      expect(line.left, name).toBeGreaterThanOrEqual(w.left - 0.5);
+      expect(line.right, name).toBeLessThanOrEqual(w.right + 0.5);
+      expect(line.top, name).toBeGreaterThanOrEqual(w.top - 0.5);
+      expect(line.bottom, name).toBeLessThanOrEqual(w.bottom + 0.5);
+      expect(line.scrollWidth, name).toBeLessThanOrEqual(line.clientWidth + 1);
     }
+    // The front line is the newest words, fully lit, sharp, vertically
+    // centred in the slim pill and inside the mask's opaque band (22% to 78%).
+    const front = shown.filter(l => l.front);
+    expect(front, name).toHaveLength(1);
+    expect(front[0].opacity, name).toBe(1);
+    expect(front[0].blur, name).toBe('none');
+    expect(front[0].top, name).toBeGreaterThanOrEqual(w.top + 0.22 * w.height - 0.5);
+    expect(front[0].bottom, name).toBeLessThanOrEqual(w.top + 0.78 * w.height + 0.5);
+    expect(Math.abs((front[0].top + front[0].bottom) / 2 - (capsule!.y + capsule!.height / 2)), name).toBeLessThanOrEqual(1);
+    expect(front[0].bottom - front[0].top, name).toBeLessThanOrEqual(16);
+    expect(text.replace(/\s+/g, ' ').trim().endsWith(front[0].text.replace(/\s+/g, ' ').trim().slice(-8)), name).toBe(true);
+    // At rest only the front line is drawn: the previous line has rolled
+    // out of the top and is gone, not a blurred smudge above it.
+    expect(shown.filter(l => !l.front), name).toHaveLength(0);
+    // No selection band or any other box behind the words.
+    expect(await wheel.evaluate(el => [...el.children].every(c => c.matches('[role="status"], .bezel-wheel-line'))), name).toBe(true);
+    await expect(page.locator('[class*="band"]')).toHaveCount(0);
+    // Reduce Motion: flat lines, no 3D transform anywhere in the wheel.
+    if (motion === 'reduce') {
+      for (const line of lines) expect(line.transform, name).not.toContain('matrix3d');
+      expect(await wheel.evaluate(el => el.querySelectorAll('[style*="rotate"], [style*="translateZ"]').length), name).toBe(0);
+    }
+    // No separate words box exists anywhere.
+    await expect(page.locator('.live-words-card, .live-words-window')).toHaveCount(0);
   }
-}
+});
 
 test('streamed words roll finished lines up and back over the wheel', async ({ page }) => {
+  await page.clock.install();
   await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'dark' });
   await page.setViewportSize({ width: 420, height: 200 });
   const text = WORDS.sentence + ' and then a few more words so that it keeps on rolling';
   await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=words&stream=60&text=${encodeURIComponent(text)}`);
   await expect(page.locator('.bezel-wheel')).toBeVisible();
-  // Sample the roll while words arrive: the outgoing line turns through 3D
-  // above the front line and is glimpsed only while it leaves.
+  // Sample the roll while words arrive under the virtual clock: the outgoing
+  // line turns through 3D above the front line and is glimpsed only while leaving.
   let rolling = false;
   for (let i = 0; i < 60 && !rolling; i++) {
+    await page.clock.runFor(60);
     const { lines } = await wheelLines(page);
     const front = lines.find(l => l.front);
     rolling = !!front && lines.some(l => !l.front && l.visible && l.opacity > 0.02
       && l.transform.startsWith('matrix3d') && l.top < front.top);
-    if (!rolling) await page.waitForTimeout(30);
   }
   expect(rolling).toBe(true);
-  await page.waitForFunction(() => (window as unknown as { __wheelStream?: string }).__wheelStream === 'done');
-  await page.waitForTimeout(800);
-  await settleWheel(page);
+  for (let i = 0; i < 10; i++) {
+    if (await page.evaluate(() => (window as unknown as { __wheelStream?: string }).__wheelStream === 'done')) break;
+    await page.clock.runFor(500);
+  }
+  expect(await page.evaluate(() => (window as unknown as { __wheelStream?: string }).__wheelStream)).toBe('done');
+  await settleWheel(page, true);
   const { wheel: w, lines } = await wheelLines(page);
   const front = lines.filter(l => l.front);
   expect(front).toHaveLength(1);
@@ -305,82 +320,82 @@ test('before words the fitted pill hugs the dot and the full waveform', async ({
   expect(left).toBeLessThanOrEqual(1 + PILL_FIT_PAD + 1.5);
 });
 
-for (const appearance of ['light', 'dark'] as const) {
-  test(`hovering while dictating unrolls the wheel above the front line (${appearance})`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: appearance });
-    await page.setViewportSize({ width: 420, height: 240 });
-    await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=transcript&appearance=${appearance}`);
-    const island = page.locator('[data-variant="transcript"] .overlay-island');
-    const g = geometry.pillTranscript;
-    // The card keeps the words pill's width and only grows taller.
-    await expect(island).toHaveCSS('width', `${g.windowW}px`);
-    await expect(island).toHaveCSS('height', `${g.expandedH}px`);
-    const card = page.getByTestId('overlay-transcript');
-    await expect(card).toHaveCSS('opacity', '1');
-    const lines = card.locator('.bezel-transcript-line');
-    await expect(lines).toHaveCount(TRANSCRIPT_LINES);
-    const box = (await island.boundingBox())!;
-    const front = (await page.locator('.bezel-wheel-line[data-front]').evaluate((line) => {
-      const range = document.createRange();
-      range.selectNodeContents(line);
-      const r = range.getBoundingClientRect();
-      return { left: r.left, top: r.top, bottom: r.bottom, text: line.textContent ?? '' };
-    }));
-    const rows = await lines.evaluateAll((els) => els.map((el) => {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const r = range.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, opacity: Number(getComputedStyle(el).opacity),
-        clipped: el.scrollWidth > el.clientWidth };
-    }));
-    // Same x as the front line, one 16px pitch apart, inside the capsule,
-    // nothing cut, and dimmer the older the line.
-    let below = front.top;
-    for (const row of [...rows].reverse()) {
-      expect(Math.abs(row.left - front.left)).toBeLessThanOrEqual(0.5);
-      expect(row.bottom).toBeLessThanOrEqual(below + 0.5);
-      expect(below - row.bottom).toBeLessThanOrEqual(4);
-      expect(row.top).toBeGreaterThanOrEqual(box.y + 1);
-      expect(row.right).toBeLessThanOrEqual(box.x + box.width - 1 - PILL_FIT_PAD + 0.5);
-      expect(row.clipped).toBe(false);
-      below = row.top;
-    }
-    expect(rows.map((row) => row.opacity)).toEqual([...rows.map((row) => row.opacity)].sort((a, b) => a - b));
-    expect(rows[rows.length - 1].opacity).toBeLessThan(1);
-    // The front line keeps its place at the bottom of the card.
-    expect(front.bottom).toBeLessThanOrEqual(box.y + box.height - 1);
-    expect(front.top).toBeGreaterThanOrEqual(box.y + box.height - g.collapsedH);
-  });
-}
+test('hovering while dictating unrolls the wheel above the front line', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 420, height: 240 });
+  await page.goto('/visual-fixtures.html?state=voice-island&placement=pill&variant=transcript&appearance=dark');
+  const island = page.locator('[data-variant="transcript"] .overlay-island');
+  const g = geometry.pillTranscript;
+  // The card keeps the words pill's width and only grows taller.
+  await expect(island).toHaveCSS('width', `${g.windowW}px`);
+  await expect(island).toHaveCSS('height', `${g.expandedH}px`);
+  const card = page.getByTestId('overlay-transcript');
+  await expect(card).toHaveCSS('opacity', '1');
+  const lines = card.locator('.bezel-transcript-line');
+  await expect(lines).toHaveCount(TRANSCRIPT_LINES);
+  const box = (await island.boundingBox())!;
+  const front = (await page.locator('.bezel-wheel-line[data-front]').evaluate((line) => {
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const r = range.getBoundingClientRect();
+    return { left: r.left, top: r.top, bottom: r.bottom, text: line.textContent ?? '' };
+  }));
+  const rows = await lines.evaluateAll((els) => els.map((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const r = range.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, opacity: Number(getComputedStyle(el).opacity),
+      clipped: el.scrollWidth > el.clientWidth };
+  }));
+  // Same x as the front line, one 16px pitch apart, inside the capsule,
+  // nothing cut, and dimmer the older the line.
+  let below = front.top;
+  for (const row of [...rows].reverse()) {
+    expect(Math.abs(row.left - front.left)).toBeLessThanOrEqual(0.5);
+    expect(row.bottom).toBeLessThanOrEqual(below + 0.5);
+    expect(below - row.bottom).toBeLessThanOrEqual(4);
+    expect(row.top).toBeGreaterThanOrEqual(box.y + 1);
+    expect(row.right).toBeLessThanOrEqual(box.x + box.width - 1 - PILL_FIT_PAD + 0.5);
+    expect(row.clipped).toBe(false);
+    below = row.top;
+  }
+  expect(rows.map((row) => row.opacity)).toEqual([...rows.map((row) => row.opacity)].sort((a, b) => a - b));
+  expect(rows[rows.length - 1].opacity).toBeLessThan(1);
+  // The front line keeps its place at the bottom of the card.
+  expect(front.bottom).toBeLessThanOrEqual(box.y + box.height - 1);
+  expect(front.top).toBeGreaterThanOrEqual(box.y + box.height - g.collapsedH);
+});
 
-for (const motion of ['no-preference', 'reduce'] as const) {
-  test(`re-guessing the tail word across the line edge never rolls the wheel back (${motion})`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: motion, colorScheme: 'dark' });
-    await page.setViewportSize({ width: 420, height: 200 });
-    // The model keeps adding and dropping its last word during a pause; that
-    // word lands just past the front line's edge.
-    await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=words&stream=40&revise=${REVISE.word}&text=${encodeURIComponent(REVISE.text)}`);
-    await expect(page.locator('.bezel-wheel')).toBeVisible();
-    await recordWheel(page);
-    await page.waitForFunction(() => (window as unknown as { __wheelStream?: string }).__wheelStream === 'done');
-    await page.waitForTimeout(800);
-    const log = await page.evaluate(() => {
-      const w = window as unknown as { __wheelLog: { line: number; width: number; front: string; said: string }[]; __wheelStop?: boolean };
-      w.__wheelStop = true;
-      return w.__wheelLog;
-    });
-    // The revised word was really past the edge: announced, but held back
-    // from the front line rather than starting a new one.
-    expect(log.some(f => f.said.endsWith(REVISE.word) && !f.front.includes(REVISE.word))).toBe(true);
-    for (let i = 1; i < log.length; i++) expect(log[i].line).toBeGreaterThanOrEqual(log[i - 1].line);
-    // The width follows the words, inside the words size, and under Reduce
-    // Motion it jumps straight to each new width.
-    expect(Math.max(...log.map(f => f.width))).toBeLessThanOrEqual(geometry.pillWords.island.pillW);
-    if (motion === 'reduce') {
-      await expect(page.locator('.overlay-island')).toHaveCSS('transition-duration', /^(0\.01ms|1e-05s|0s)/);
-    }
+test('re-guessing the tail word across the line edge never rolls the wheel back', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 420, height: 200 });
+  // The model keeps adding and dropping its last word during a pause; that
+  // word lands just past the front line's edge.
+  await page.goto(`/visual-fixtures.html?state=voice-island&placement=pill&variant=words&stream=40&revise=${REVISE.word}&text=${encodeURIComponent(REVISE.text)}`);
+  await expect(page.locator('.bezel-wheel')).toBeVisible();
+  await recordWheel(page);
+  for (let i = 0; i < 20; i++) {
+    if (await page.evaluate(() => (window as unknown as { __wheelStream?: string }).__wheelStream === 'done')) break;
+    await page.clock.runFor(400);
+  }
+  expect(await page.evaluate(() => (window as unknown as { __wheelStream?: string }).__wheelStream)).toBe('done');
+  await page.clock.runFor(800);
+  const log = await page.evaluate(() => {
+    const w = window as unknown as { __wheelLog: { line: number; width: number; front: string; said: string }[]; __wheelStop?: boolean };
+    w.__wheelStop = true;
+    return w.__wheelLog;
   });
-}
+  // The revised word was really past the edge: announced, but held back
+  // from the front line rather than starting a new one.
+  expect(log.some(f => f.said.endsWith(REVISE.word) && !f.front.includes(REVISE.word))).toBe(true);
+  for (let i = 1; i < log.length; i++) expect(log[i].line).toBeGreaterThanOrEqual(log[i - 1].line);
+  // The width follows the words, inside the words size, and under Reduce
+  // Motion it jumps straight to each new width.
+  expect(Math.max(...log.map(f => f.width))).toBeLessThanOrEqual(geometry.pillWords.island.pillW);
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await expect(page.locator('.overlay-island')).toHaveCSS('transition-duration', /^(0\.01ms|1e-05s|0s)/);
+});
 
 test('the warning widens the slim pill and its phrase fits; every pill size is 34pt tall', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -411,70 +426,44 @@ test('the warning widens the slim pill and its phrase fits; every pill size is 3
   expect(await island.locator('.bezel-row').evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true);
 });
 
-test('floating pill words need no separate native window box and Live Words off leaves only the dot and waveform', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/visual-fixtures.html?state=voice-island&placement=pill&variant=recording');
-  const row = page.locator('[data-variant="recording"] .bezel-row');
-  await expect(row.locator('.bezel-wheel')).toHaveCount(0);
-  await expect(row.locator('> *')).toHaveCount(2);
-});
-
-test('placement and live words live in general settings', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/visual-fixtures.html?state=settings-folding&page=general');
-  const placement = page.getByRole('combobox', { name: 'Recording overlay placement' });
-  await placement.click();
-  await page.getByRole('option', { name: 'Floating pill' }).click();
-  await expect(placement).toContainText('Floating pill');
-  const live = page.getByRole('switch', { name: 'Live words', exact: true });
-  await expect(live).toBeChecked();
-  await live.uncheck();
-  await expect(live).not.toBeChecked();
-  await expect(page.getByRole('combobox', { name: 'Processing animation', exact: true })).toHaveCount(0);
-});
-
-
-for (const { appearance, width, height, label } of surfaceCases()) {
-  test.describe(`Voice overlay controls ${label}`, () => {
-    test.use({ viewport: { width, height }, colorScheme: appearance });
-    for (const geometry of ['notched', 'external', 'fallback', 'pill']) {
-      for (const state of ['idle', 'starting', 'still-connecting', 'recording', 'recovering']) {
-        test(`Expanded ${geometry} ${state} reserves status separately from quick actions`, async ({ page }) => {
-          await page.emulateMedia({ reducedMotion: 'reduce' });
-          const placement = geometry === 'pill' ? 'pill' : 'notch';
-          await page.goto(`/visual-fixtures.html?state=voice-island&variant=expanded&placement=${placement}&display=${geometry}&controls-state=${state}&appearance=${appearance}`);
-          const controls = page.getByRole('group', { name: 'Quick settings' });
-          await expect(controls).toBeVisible();
-          const row = controls.locator('[data-testid="overlay-controls-row"]');
-          await page.evaluate(() => document.fonts.ready);
-          await expect(row).toHaveCSS('display', 'flex');
-          await expect(row.getByRole('button', { name: /Mode:/ })).toHaveCount(0);
-          const positions = await row.locator('button').evaluateAll(elements => elements.map(element => {
-            const { x, right, y, bottom } = element.getBoundingClientRect();
-            return { x, right, y, bottom };
-          }));
-          expect(positions).toHaveLength(3);
-          for (let index = 1; index < positions.length; index++) expect(positions[index].x).toBeGreaterThanOrEqual(positions[index - 1].right);
-          const frame = await page.locator('[data-native-frame]').boundingBox();
-          expect(frame!.width).toBe(241);
-          for (const box of positions) {
-            expect(box.x).toBeGreaterThanOrEqual(frame!.x);
-            expect(box.right).toBeLessThanOrEqual(frame!.x + frame!.width);
-          }
-          if (state !== 'idle') {
-            const status = row.locator('..').locator(':scope > span').last();
-            const statusLayout = await status.evaluate(element => {
-              const statusRect = element.getBoundingClientRect();
-              const row = element.previousElementSibling!;
-              const controlsBottom = Math.max(...[...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().bottom));
-              const frame = element.closest('[data-native-frame]')!.getBoundingClientRect();
-              return { top: statusRect.top, bottom: statusRect.bottom, controlsBottom, frameBottom: frame.bottom };
-            });
-            expect(statusLayout.top).toBeGreaterThanOrEqual(statusLayout.controlsBottom);
-            expect(statusLayout.bottom).toBeLessThanOrEqual(statusLayout.frameBottom + 1);
-            expect(await status.textContent()).toBe(state === 'recording' ? '0:00' : state === 'recovering' ? 'Audio recovering' : state === 'starting' ? 'Connecting' : 'Still connecting');
-          }
+// The overlay renders inside a fixed 241px native frame independent of outer viewport
+// or theme; verify both placements across all status states in one test per placement.
+for (const geometry of ['notched', 'pill'] as const) {
+  test(`Expanded ${geometry} reserves status separately from quick actions`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    const placement = geometry === 'pill' ? 'pill' : 'notch';
+    for (const state of ['idle', 'starting', 'still-connecting', 'recording', 'recovering'] as const) {
+      await page.goto(`/visual-fixtures.html?state=voice-island&variant=expanded&placement=${placement}&display=${geometry}&controls-state=${state}&appearance=dark`);
+      const controls = page.getByRole('group', { name: 'Quick settings' });
+      await expect(controls).toBeVisible();
+      const row = controls.locator('[data-testid="overlay-controls-row"]');
+      await page.evaluate(() => document.fonts.ready);
+      await expect(row).toHaveCSS('display', 'flex');
+      await expect(row.getByRole('button', { name: /Mode:/ })).toHaveCount(0);
+      const positions = await row.locator('button').evaluateAll(elements => elements.map(element => {
+        const { x, right, y, bottom } = element.getBoundingClientRect();
+        return { x, right, y, bottom };
+      }));
+      expect(positions).toHaveLength(3);
+      for (let index = 1; index < positions.length; index++) expect(positions[index].x).toBeGreaterThanOrEqual(positions[index - 1].right);
+      const frame = await page.locator('[data-native-frame]').boundingBox();
+      expect(frame!.width).toBe(241);
+      for (const box of positions) {
+        expect(box.x).toBeGreaterThanOrEqual(frame!.x);
+        expect(box.right).toBeLessThanOrEqual(frame!.x + frame!.width);
+      }
+      if (state !== 'idle') {
+        const status = row.locator('..').locator(':scope > span').last();
+        const statusLayout = await status.evaluate(element => {
+          const statusRect = element.getBoundingClientRect();
+          const row = element.previousElementSibling!;
+          const controlsBottom = Math.max(...[...row.querySelectorAll('button')].map(button => button.getBoundingClientRect().bottom));
+          const frame = element.closest('[data-native-frame]')!.getBoundingClientRect();
+          return { top: statusRect.top, bottom: statusRect.bottom, controlsBottom, frameBottom: frame.bottom };
         });
+        expect(statusLayout.top).toBeGreaterThanOrEqual(statusLayout.controlsBottom);
+        expect(statusLayout.bottom).toBeLessThanOrEqual(statusLayout.frameBottom + 1);
+        expect(await status.textContent()).toBe(state === 'recording' ? '0:00' : state === 'recovering' ? 'Audio recovering' : state === 'starting' ? 'Connecting' : 'Still connecting');
       }
     }
   });

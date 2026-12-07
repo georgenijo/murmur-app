@@ -42,7 +42,9 @@
 //!   [`queued_section`] also queues a marker behind the setter's block and
 //!   records how long the block took to come up.
 
-use std::cell::{Cell, RefCell, UnsafeCell};
+#[cfg(target_os = "macos")]
+use std::cell::RefCell;
+use std::cell::{Cell, UnsafeCell};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -474,22 +476,26 @@ const COMMAND_LABELS: &[&str] = &[
     "check_specific_model_exists",
     "clear_event_history",
     "clear_history_blob",
+    "clear_history_trash_blob",
     "clear_ide_context",
     "clear_logs",
     "clear_performance_diagnostics",
     "clear_stats_blob",
     "clear_theme_library_blob",
+    "commit_history",
     "configure_dictation",
     "configure_meeting_suggestions",
     "configure_smart_auto_probe",
     "delete_all_meetings",
     "delete_dictation_diagnostic_capture",
     "delete_meeting",
+    "delete_trashed_meeting",
     "disarm_next_dictation_diagnostic_capture",
     "dismiss_meeting_suggestion",
     "download_model",
     "download_smart_turn_model",
     "download_streaming_vad_model",
+    "empty_meeting_trash",
     "get_app_disabled",
     "get_audio_input_inventory",
     "get_benchmark_activity",
@@ -531,10 +537,12 @@ const COMMAND_LABELS: &[&str] = &[
     "is_notchpill_installed",
     "list_audio_devices",
     "list_dictation_diagnostic_captures",
+    "list_meeting_trash",
     "list_meetings",
     "list_performance_runs",
     "list_running_applications",
     "load_history_blob",
+    "load_history_trash_blob",
     "load_settings_blob",
     "load_stats_blob",
     "load_theme_library_blob",
@@ -567,12 +575,14 @@ const COMMAND_LABELS: &[&str] = &[
     "reset_calendar_permission",
     "reset_microphone_permission",
     "restart_murmur_for_permission",
+    "restore_trashed_meeting",
     "retry_last_delivery",
     "retry_smart_auto_probe",
     "run_benchmark",
     "run_microphone_startup_benchmark",
     "save_benchmark_report",
     "save_history_blob",
+    "save_history_trash_blob",
     "save_meeting_bundle_export",
     "save_meeting_metadata",
     "save_meeting_review",
@@ -2328,25 +2338,13 @@ mod tests {
             .find("tauri::generate_handler![")
             .expect("generate_handler! in lib.rs")
             + "tauri::generate_handler![".len();
-        // The list ends at the `]` that closes the macro (`]))`): `lib.rs` source now
-        // carries `#[cfg(..)]` attributes inside it in every build, and their own `]` is not
-        // the end of the list. A named test-only exception in `check_shadow_diff.py`.
+        // The list ends at the `]` that closes the macro (`]))`); an entry may carry a
+        // `#[cfg(..)]` attribute, whose own `]` is not the end.
         let end = start + lib_rs[start..].find("]))").expect("handler end");
-        // The shadow build registers a witnessing wrapper (`<name>_witnessed`, renamed to
-        // `<name>` for IPC) next to a `cfg(not(feature))` entry of the command itself: the
-        // IPC names are the commands', so a feature-only entry adds none.
         let mut registered: Vec<&str> = lib_rs[start..end]
             .split(',')
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
-            .filter(|entry| {
-                let feature_only = entry.starts_with("#[cfg(feature = \"dictation-shadow\")]");
-                assert!(
-                    !feature_only || entry.ends_with("_witnessed"),
-                    "a feature-only handler entry is a witnessing wrapper: {entry}"
-                );
-                !feature_only
-            })
             .map(|entry| entry.rsplit("::").next().unwrap_or(entry))
             .collect();
         registered.sort_unstable();
@@ -2626,6 +2624,7 @@ mod tests {
         )));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn symbolised_frames_are_bounded_names_without_paths() {
         let addresses = [

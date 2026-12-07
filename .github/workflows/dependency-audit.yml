@@ -1,0 +1,56 @@
+name: Dependency audit
+
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.lock'
+      - '**/package-lock.json'
+      - '**/.cargo/audit.toml'
+      - '**/.npmrc'
+      - '.github/workflows/dependency-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.lock'
+      - '**/package-lock.json'
+      - '**/.cargo/audit.toml'
+      - '**/.npmrc'
+      - '.github/workflows/dependency-audit.yml'
+  schedule:
+    - cron: '23 9 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.96.0
+        timeout-minutes: 3
+
+      - name: Install cargo-audit
+        # Prebuilt binary; compiling it from source cost ~2-3 minutes per run.
+        uses: taiki-e/install-action@v2
+        timeout-minutes: 2
+        with:
+          tool: cargo-audit@0.22.2
+
+      - name: Audit Rust dependencies (advisory)
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          cd app/src-tauri
+          cargo audit
+
+      - name: Audit npm dependencies (advisory)
+        continue-on-error: true
+        timeout-minutes: 2
+        # npm audit reads the lockfile; it does not need node_modules.
+        run: |
+          cd app
+          npm audit --audit-level=high

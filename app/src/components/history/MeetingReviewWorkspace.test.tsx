@@ -30,6 +30,7 @@ function controller(overrides: Partial<ReturnType<typeof useMeetings>> = {}): Re
     saveMetadata: vi.fn().mockResolvedValue(true),
     saveReview: vi.fn().mockResolvedValue(true),
     copy: vi.fn().mockResolvedValue(true),
+    copyTranscript: vi.fn().mockResolvedValue(true),
     exportReview: vi.fn().mockResolvedValue('/tmp/review.md'),
     previewBundle: vi.fn().mockResolvedValue({ audioSegments: 3, audioBytes: 3 * 1024 * 1024, unavailableSegments: 0, maxAudioBytes: 2 * 1024 * 1024 * 1024 }),
     exportBundle: vi.fn().mockResolvedValue({ path: '/tmp/meeting.zip', receipt: { bytes: 10, includedSegments: 3, omittedSegments: 0 } }),
@@ -78,7 +79,7 @@ describe('MeetingReviewWorkspace', () => {
     const saveMetadata = vi.fn().mockResolvedValue(true);
     const saveReview = vi.fn();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata, saveReview })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Name meeting"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
     const title = container.querySelector<HTMLInputElement>('form[aria-label="Name meeting"] input');
     const attendees = container.querySelector<HTMLTextAreaElement>('form[aria-label="Name meeting"] textarea');
     if (!title || !attendees) throw new Error('Missing meeting metadata fields');
@@ -96,13 +97,25 @@ describe('MeetingReviewWorkspace', () => {
   it('keeps naming input after a failed save and clears it when selecting another meeting', async () => {
     const saveMetadata = vi.fn().mockResolvedValue(false);
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Name meeting"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
     await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save details')?.click());
     expect(container.querySelector('form[aria-label="Name meeting"]')).not.toBeNull();
     const other: MeetingDetail = { ...detail, session: { ...detail.session, id: 'other', title: 'Other meeting', titleSource: 'manual' } };
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: other, saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
     expect(container.querySelector('form[aria-label="Name meeting"]')).toBeNull();
     expect(container.textContent).toContain('Other meeting');
+  });
+
+  it('returns keyboard focus to the meeting title when exiting inline naming', async () => {
+    const saveMetadata = vi.fn();
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
+    const rename = () => container.querySelector<HTMLButtonElement>('.meeting-detail-title')!;
+    await act(async () => rename().click());
+    const title = container.querySelector<HTMLInputElement>('form[aria-label="Name meeting"] input')!;
+    expect(document.activeElement).toBe(title);
+    await act(async () => title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(rename());
+    expect(saveMetadata).not.toHaveBeenCalled();
   });
 
   const click = async (label: string) => {
@@ -112,17 +125,28 @@ describe('MeetingReviewWorkspace', () => {
   };
   const openExport = () => click('Export');
 
-  it('exports captions from the menu and copies Markdown with the primary Copy action', async () => {
+  it('keeps captions guidance in the menu even when the save dialog is cancelled', async () => {
     const meetings = controller();
     const onNotice = vi.fn();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy={false} onNotice={onNotice} />));
     await openExport();
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('One caption per recorded speech segment');
     await click('WebVTT (.vtt)');
     expect(meetings.exportReview).toHaveBeenCalledWith('meeting', 1, 'vtt');
     expect(onNotice).toHaveBeenCalledWith('Meeting captions exported as vtt.');
-    expect(container.textContent).toContain('One caption per recorded speech segment');
+    expect(container.textContent).not.toContain('One caption per recorded speech segment');
+
+    vi.mocked(meetings.exportReview).mockResolvedValueOnce(null);
+    onNotice.mockClear();
+    await openExport();
+    await click('SubRip (.srt)');
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('One caption per recorded speech segment');
     await click('Copy transcript');
-    expect(meetings.copy).toHaveBeenCalledWith('meeting', 'markdown');
+    expect(meetings.copy).not.toHaveBeenCalled();
+    expect(meetings.copyTranscript).toHaveBeenCalledWith(
+      '[0:01] George: Raw evidence\n[0:02] Casey: Remote evidence\n[0:03] Team: Uncertain evidence\n',
+    );
   });
 
   it('opens naming and speaker editing from the More menu', async () => {
@@ -134,6 +158,74 @@ describe('MeetingReviewWorkspace', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('.meeting-more')!.click());
     await click('Edit speakers…');
     expect(container.querySelector<HTMLDetailsElement>('.meeting-speakers')?.open).toBe(true);
+  });
+
+  describe('Speakers popover', () => {
+    const renderOpen = async (meetings = controller()) => {
+      await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy={false} onNotice={() => {}} />));
+      const details = container.querySelector<HTMLDetailsElement>('.meeting-speakers')!;
+      await act(async () => { details.querySelector('summary')!.click(); });
+      expect(details.open).toBe(true);
+      return details;
+    };
+
+    it('keeps the summary on saved labels through drafts, a failed save, and Cancel', async () => {
+      const saved = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const meetings = controller({ saveReview: saved });
+      const popover = await renderOpen(meetings);
+      const summary = popover.querySelector('summary')!;
+      const me = popover.querySelector<HTMLInputElement>('[aria-label="Me speaker label"]')!;
+      const remote = popover.querySelector<HTMLInputElement>('[aria-label="Remote speaker 1 label"]')!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const type = (input: HTMLInputElement, value: string) => act(async () => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await type(me, 'Host draft');
+      await type(remote, 'Guest draft');
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await click('Save labels');
+      expect(popover.open).toBe(true);
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await act(async () => popover.querySelector<HTMLButtonElement>('[aria-label="Cancel speaker editing"]')!.click());
+      expect(popover.open).toBe(false);
+      expect(summary.textContent).toBe('Speakers: George, Team, Casey');
+      await act(async () => summary.click());
+      expect(me.value).toBe('George');
+      expect(remote.value).toBe('Casey');
+      await type(me, 'Synthetic host');
+      await click('Save labels');
+      expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ labels: { me: 'Synthetic host', them: 'Team' } }));
+      await act(async () => root.render(<MeetingReviewWorkspace meetings={{ ...meetings, detail: { ...detail, labels: { me: 'Synthetic host', them: 'Team' } } }} segments={segments} captureBusy={false} onNotice={() => {}} />));
+      expect(summary.textContent).toBe('Speakers: Synthetic host, Team, Casey');
+    });
+
+    it('closes on Escape and returns focus to the summary', async () => {
+      const details = await renderOpen();
+      await act(async () => details.querySelector('input')!.focus());
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(details.querySelector('summary'));
+    });
+
+    it('closes on a press outside, but not inside, the panel', async () => {
+      const details = await renderOpen();
+      await act(async () => { details.querySelector('input')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+      expect(details.open).toBe(true);
+      await act(async () => { container.querySelector('.meeting-transcript-row')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+      expect(details.open).toBe(false);
+    });
+
+    it('closes after labels are saved, and stays open when the save fails', async () => {
+      const saveReview = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const details = await renderOpen(controller({ saveReview }));
+      const save = [...details.querySelectorAll('button')].find((button) => button.textContent === 'Save labels')!;
+      await act(async () => save.click());
+      expect(details.open).toBe(true);
+      await act(async () => save.click());
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(details.querySelector('summary'));
+    });
   });
 
   it('copies the selected format from the Copy as submenu', async () => {
@@ -150,11 +242,13 @@ describe('MeetingReviewWorkspace', () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={meetings} segments={segments} captureBusy onNotice={() => {}} />));
     expect(container.querySelector('.meeting-more')).toBeNull();
     await click('Copy transcript');
-    expect(meetings.copy).toHaveBeenCalledWith('meeting', 'markdown');
+    expect(meetings.copyTranscript).toHaveBeenCalledTimes(1);
     await openExport();
     const captions = [...document.querySelectorAll('[role="menuitem"]')].filter((item) => ['SubRip (.srt)', 'WebVTT (.vtt)'].includes(item.textContent ?? ''));
     expect(captions).toHaveLength(2);
     expect(captions.every((item) => item.getAttribute('aria-disabled') === 'true')).toBe(true);
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Captions are available when this meeting finishes.');
+    expect(container.textContent).not.toContain('Captions are available');
     await click('Plain text');
     expect(meetings.exportReview).toHaveBeenCalledWith('meeting', 1, 'text');
   });
@@ -219,6 +313,14 @@ describe('MeetingReviewWorkspace', () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: retainedDetail })} segments={segments} captureBusy onNotice={() => {}} />));
     await openExport();
     expect([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'Export with audio…')?.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('does not talk about audio retention for a failed meeting that captured nothing', async () => {
+    const failed: MeetingDetail = { ...detail, session: { ...detail.session, status: 'failed', errorCode: 'capture_failed' }, segments: [] };
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={[]} captureBusy={false} onNotice={() => {}} />));
+    expect(container.textContent).not.toContain('Audio was not retained');
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={segments} captureBusy={false} onNotice={() => {}} />));
+    expect(container.textContent).toContain('Audio was not retained');
   });
 
   it('omits playback controls and explains audio retention for transcript-only meetings', async () => {
@@ -345,6 +447,33 @@ describe('MeetingReviewWorkspace', () => {
     expect(retry?.disabled).toBe(false);
     await act(async () => retry?.click());
     expect(retryAudio).toHaveBeenCalledOnce();
+  });
+
+  it('hides speaker echoes behind a toggle and keeps genuine overlapping speech', async () => {
+    const withEcho: MeetingSegment[] = [
+      ...segments,
+      { id: 14, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 1, startMs: 2_100, endMs: 3_100, status: 'final', text: 'Echoed evidence', audioAvailable: false, errorCode: null, echoOfSegmentId: 12 },
+      { id: 15, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 2, startMs: 2_200, endMs: 3_200, status: 'final', text: 'Overlapping reply', audioAvailable: false, errorCode: null, echoOfSegmentId: null },
+    ];
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={withEcho} captureBusy={false} onNotice={() => {}} />));
+    const transcript = () => container.querySelector('.meeting-transcript')!;
+    expect(transcript().textContent).not.toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('Overlapping reply');
+    expect(transcript().textContent).toContain('4 segments');
+    const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Show 1 speaker echo')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).toContain('Echoed evidence');
+    expect(transcript().textContent).toContain('5 segments');
+    const echoRow = container.querySelector('#meeting-segment-14')!;
+    expect(echoRow.getAttribute('data-echo')).toBe('true');
+    expect(echoRow.getAttribute('aria-label')).toContain('speaker echo');
+    expect(container.querySelector('#meeting-segment-15')!.hasAttribute('data-echo')).toBe(false);
+    expect(toggle.textContent).toBe('Hide 1 speaker echo');
+
+    await act(async () => toggle.click());
+    expect(transcript().textContent).not.toContain('Echoed evidence');
   });
 
   it('saves labels without turning the generated draft into a reviewed snapshot', async () => {

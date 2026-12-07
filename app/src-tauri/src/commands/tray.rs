@@ -63,6 +63,37 @@ pub(crate) fn register_update_wake_observer(_app_handle: tauri::AppHandle) {}
 /// The macOS tray backend draws it at 18×18pt; 66px leaves ample Retina resolution.
 /// Draws 5 vertical capsule bars at varying heights (waveform / equalizer style).
 pub(crate) fn make_tray_icon_data() -> Vec<u8> {
+    render_tray_icon(1.0)
+}
+
+/// How much of the icon's opacity survives while Murmur is disabled.
+const DISABLED_TRAY_OPACITY: f64 = 0.35;
+
+/// The bars at reduced opacity, so a disabled Murmur reads as dimmed in the menu bar.
+pub(crate) fn make_disabled_tray_icon_data() -> Vec<u8> {
+    render_tray_icon(DISABLED_TRAY_OPACITY)
+}
+
+/// Swap the menu-bar icon and tooltip to match whether Murmur is disabled.
+pub(crate) fn sync_tray_disabled_state(app: &tauri::AppHandle, disabled: bool) {
+    let Some(tray) = app.tray_by_id("main-tray") else {
+        return;
+    };
+    let data = if disabled {
+        make_disabled_tray_icon_data()
+    } else {
+        make_tray_icon_data()
+    };
+    let _ = tray.set_icon(Some(tauri::image::Image::new_owned(data, 66, 66)));
+    let _ = tray.set_icon_as_template(true);
+    let _ = tray.set_tooltip(Some(if disabled {
+        "Murmur (disabled)"
+    } else {
+        "Murmur"
+    }));
+}
+
+fn render_tray_icon(opacity: f64) -> Vec<u8> {
     let (r, g, b): (u8, u8, u8) = (255, 255, 255);
     const SIZE: u32 = 66;
     let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
@@ -103,7 +134,7 @@ pub(crate) fn make_tray_icon_data() -> Vec<u8> {
                 data[idx] = r;
                 data[idx + 1] = g;
                 data[idx + 2] = b;
-                data[idx + 3] = (alpha * 255.0).round() as u8;
+                data[idx + 3] = (alpha * opacity * 255.0).round() as u8;
             }
         }
     }
@@ -148,6 +179,25 @@ mod tests {
                 0,
                 "corner ({row},{col}) alpha should be 0 (transparent)"
             );
+        }
+    }
+
+    #[test]
+    fn disabled_tray_icon_keeps_the_shape_but_is_dimmed() {
+        let enabled = make_tray_icon_data();
+        let disabled = make_disabled_tray_icon_data();
+        assert_eq!(enabled.len(), disabled.len());
+        assert_ne!(enabled, disabled, "a disabled Murmur must look different");
+        let center = (33 * SIZE + 33) * 4 + 3;
+        assert_eq!(enabled[center], 255);
+        assert!(
+            disabled[center] > 0 && disabled[center] < 128,
+            "dimmed but visible"
+        );
+        for pixel in 0..SIZE * SIZE {
+            let (a, b) = (enabled[pixel * 4 + 3], disabled[pixel * 4 + 3]);
+            assert_eq!(a == 0, b == 0, "same silhouette at pixel {pixel}");
+            assert!(b <= a);
         }
     }
 

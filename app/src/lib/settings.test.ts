@@ -64,6 +64,17 @@ describe('WRITING_STYLE_VALUES', () => {
   });
 });
 
+it('logs malformed settings without quoting private cached input', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  localStorage.setItem(STORAGE_KEY, 'synthetic-private-vocabulary-16d935');
+  try {
+    expect(loadSettings()).toBe(DEFAULT_SETTINGS);
+    expect(log.mock.calls).toEqual([['Failed to load settings']]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 describe('dictation keys', () => {
   it('keeps the three existing modifiers and F1 through F20 in one catalog', () => {
     expect(DICTATION_KEY_OPTIONS.map((option) => option.value)).toEqual([
@@ -125,6 +136,45 @@ describe('loadSettings', () => {
     const settings = loadSettings();
     expect(settings).toEqual(DEFAULT_SETTINGS);
     expect(settings.meetingSuggestionsEnabled).toBe(false);
+  });
+
+  it('keeps the History comparison off by default and persists the opt-in', () => {
+    expect(DEFAULT_SETTINGS.historyShowRecognition).toBe(false);
+    saveSettings({ ...DEFAULT_SETTINGS, historyShowRecognition: true });
+    expect(loadSettings().historyShowRecognition).toBe(true);
+
+    const { historyShowRecognition: _omitted, ...older } = DEFAULT_SETTINGS;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(older));
+    expect(loadSettings().historyShowRecognition).toBe(false);
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, historyShowRecognition: 'yes' }));
+    expect(loadSettings().historyShowRecognition).toBe(false);
+  });
+
+  it('keeps the History app-profile view off by default and persists the opt-in', () => {
+    expect(DEFAULT_SETTINGS.historyShowProfile).toBe(false);
+    saveSettings({ ...DEFAULT_SETTINGS, historyShowProfile: true });
+    expect(loadSettings().historyShowProfile).toBe(true);
+
+    const { historyShowProfile: _omitted, ...older } = DEFAULT_SETTINGS;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(older));
+    expect(loadSettings().historyShowProfile).toBe(false);
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, historyShowProfile: 1 }));
+    expect(loadSettings().historyShowProfile).toBe(false);
+  });
+
+  it('keeps palette transcript search off by default and persists the opt-in', () => {
+    expect(DEFAULT_SETTINGS.paletteTranscriptSearch).toBe(false);
+    saveSettings({ ...DEFAULT_SETTINGS, paletteTranscriptSearch: true });
+    expect(loadSettings().paletteTranscriptSearch).toBe(true);
+
+    const { paletteTranscriptSearch: _omitted, ...older } = DEFAULT_SETTINGS;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(older));
+    expect(loadSettings().paletteTranscriptSearch).toBe(false);
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, paletteTranscriptSearch: 'yes' }));
+    expect(loadSettings().paletteTranscriptSearch).toBe(false);
   });
 
   it('persists the explicit meeting-suggestion opt-in and rejects malformed consent', () => {
@@ -567,6 +617,50 @@ describe('loadSettings', () => {
     expect(settings.autoPaste).toBe(DEFAULT_SETTINGS.autoPaste);
     expect(settings.recordingMode).toBe('double_tap');
     expect(settings.hotkeyMissFeedback).toBe(false);
+  });
+
+  it('keeps the daily word goal off by default and sanitizes stored goals', () => {
+    expect(DEFAULT_SETTINGS.dailyWordGoal).toBe(0);
+    for (const [stored, expected] of [[500, 500], [749.6, 750], [-5, 0], ['500', 0], [null, 0], [1e9, 100_000]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, dailyWordGoal: stored }));
+      expect(loadSettings().dailyWordGoal).toBe(expected);
+    }
+    const { dailyWordGoal: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().dailyWordGoal).toBe(0);
+  });
+
+  it('keeps personal bests off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showPersonalBests).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showPersonalBests: stored }));
+      expect(loadSettings().showPersonalBests).toBe(expected);
+    }
+    const { showPersonalBests: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showPersonalBests).toBe(false);
+  });
+
+  it('keeps the time-of-day card off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showDictationHours).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showDictationHours: stored }));
+      expect(loadSettings().showDictationHours).toBe(expected);
+    }
+    const { showDictationHours: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showDictationHours).toBe(false);
+  });
+
+  it('keeps the pace trend card off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showPaceTrend).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showPaceTrend: stored }));
+      expect(loadSettings().showPaceTrend).toBe(expected);
+    }
+    const { showPaceTrend: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showPaceTrend).toBe(false);
   });
 
   it('validates the opt-in hotkey timing feedback setting', () => {
@@ -1420,5 +1514,19 @@ describe('Modes retirement migration', () => {
       expect(loadSettings().appProfiles).toEqual(DEFAULT_SETTINGS.appProfiles);
       expect(writes).not.toHaveBeenCalled();
     } finally { writes.mockRestore(); }
+  });
+});
+
+describe('meeting session limit loading', () => {
+  it.each([
+    [0, 100],
+    [-5, 100],
+    [0.5, 100],
+    [1, 1],
+    [50.9, 50],
+    [20_000, 10_000],
+  ])('loads a saved limit of %s as %s', (saved, expected) => {
+    const parsed = parseSettingsBlob(JSON.stringify({ ...DEFAULT_SETTINGS, meetingMaxSessions: saved }));
+    expect(parsed.meetingMaxSessions).toBe(expected);
   });
 });

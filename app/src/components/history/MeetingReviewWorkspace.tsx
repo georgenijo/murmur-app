@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { useMeetings } from '../../lib/hooks/useMeetings';
 import { ChevronDown } from 'lucide-react';
 import { MeetingHeaderActions } from './MeetingHeaderActions';
@@ -6,6 +6,7 @@ import { meetingCapturePresentation } from './meetingCapturePresentation';
 import { MeetingMetadataEditor } from './MeetingMetadataEditor';
 import {
   formatBundleSize,
+  formatMeetingTranscript,
   formatMeetingTimestamp,
   MEETING_EXPORT_FORMATS,
   meetingSegmentDisplayLabel,
@@ -27,9 +28,6 @@ interface MeetingReviewWorkspaceProps {
   /** Session facts shown under the meeting title. */
   headerMeta?: string;
   onDelete?: () => void;
-  onDisarmDelete?: () => void;
-  confirmingDelete?: boolean;
-  deleteArmedAt?: number | null;
 }
 
 interface WorkspaceActivation {
@@ -45,12 +43,14 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
 }) {
   const canonical = segment.speaker === 'me' ? 'Me' : 'Them';
   const display = meetingSegmentDisplayLabel(segment, labels, remoteSpeakers);
+  const echo = isSpeakerEcho(segment);
   return (
     <article
       id={`meeting-segment-${segment.id}`}
       tabIndex={-1}
-      aria-label={`${canonical} channel, ${display}, at ${formatMeetingTimestamp(segment.startMs)}`}
+      aria-label={`${canonical} channel, ${display}, at ${formatMeetingTimestamp(segment.startMs)}${echo ? ', speaker echo' : ''}`}
       className="meeting-transcript-row"
+      data-echo={echo || undefined}
     >
       {onPlay ? (
         <button
@@ -71,6 +71,7 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
       </span>
       <div className="flex min-w-0 items-start gap-2">
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-on-surface">
+          {echo && <span className="meeting-echo-tag" title="Your microphone picked up this remote line from the speakers.">Speaker echo</span>}
           {segment.status === 'final' ? segment.text : segment.status === 'pending' ? 'Transcript pending…' : 'Transcription failed.'}
         </p>
       </div>
@@ -78,30 +79,68 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
   );
 }
 
-export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete, onDisarmDelete, confirmingDelete, deleteArmedAt }: MeetingReviewWorkspaceProps) {
+function isSpeakerEcho(segment: MeetingSegment): boolean {
+  return segment.echoOfSegmentId != null;
+}
+
+export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete }: MeetingReviewWorkspaceProps) {
   const detail = meetings.detail!;
   const capture = meetingCapturePresentation(detail.session.id, meetings.status);
+  // A Me line the microphone re-recorded from the speakers stays hidden unless
+  // the reader asks for it; the stored segment and its audio are untouched.
+  const [echoesShownFor, setEchoesShownFor] = useState<string | null>(null);
+  const showEchoes = echoesShownFor === detail.session.id;
+  const echoCount = allSegments.filter(isSpeakerEcho).length;
+  const segments = showEchoes ? allSegments : allSegments.filter((segment) => !isSpeakerEcho(segment));
   const activeWorkspace = useRef<WorkspaceActivation | null>(null);
   const [labelDrafts, setLabelDrafts] = useState<Partial<MeetingSpeakerLabels>>({});
   const [remoteSpeakerDrafts, setRemoteSpeakerDrafts] = useState<Partial<Record<number, string>>>({});
   const speakersRef = useRef<HTMLDetailsElement>(null);
-  const [format, setFormat] = useState<MeetingReviewExportFormat>('markdown');
+  const [bundlePlan, setBundlePlan] = useState<{ sessionId: string; preview: MeetingBundlePreview; format: MeetingReviewExportFormat } | null>(null);
+  const format = bundlePlan?.format ?? 'markdown';
   const captions = format === 'srt' || format === 'vtt';
-  const [bundlePlan, setBundlePlan] = useState<{ sessionId: string; preview: MeetingBundlePreview } | null>(null);
   const [bundleBusy, setBundleBusy] = useState(false);
-  const labels = {
-    me: labelDrafts.me ?? detail.labels.me,
-    them: labelDrafts.them ?? detail.labels.them,
+  const { labels, remoteSpeakers } = detail;
+  const draftLabels = {
+    me: labelDrafts.me ?? labels.me,
+    them: labelDrafts.them ?? labels.them,
   };
-  const remoteSpeakers = detail.remoteSpeakers.map((speaker) => ({
+  const draftRemoteSpeakers = remoteSpeakers.map((speaker) => ({
     ...speaker,
     label: remoteSpeakerDrafts[speaker.speakerId] ?? speaker.label,
   }));
 
-  useEffect(() => {
+  const discardSpeakerDrafts = useCallback(() => {
     setLabelDrafts({});
     setRemoteSpeakerDrafts({});
-  }, [detail.session.id]);
+  }, []);
+  useEffect(discardSpeakerDrafts, [detail.session.id, discardSpeakerDrafts]);
+
+  const closeSpeakers = useCallback((restoreFocus: boolean) => {
+    const details = speakersRef.current;
+    if (!details?.open) return;
+    details.open = false;
+    if (restoreFocus) details.querySelector('summary')?.focus();
+  }, []);
+  const cancelSpeakers = useCallback((restoreFocus: boolean) => {
+    discardSpeakerDrafts();
+    closeSpeakers(restoreFocus);
+  }, [closeSpeakers, discardSpeakerDrafts]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && speakersRef.current?.open) cancelSpeakers(true);
+    };
+    const onPointerDown = (event: Event) => {
+      const details = speakersRef.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) cancelSpeakers(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [cancelSpeakers]);
 
   useLayoutEffect(() => {
     const activation: WorkspaceActivation = { sessionId: detail.session.id };
@@ -118,7 +157,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
   const saveLabels = async () => {
     const activation = activeWorkspace.current;
     const sessionId = detail.session.id;
-    const submitted = labels;
+    const submitted = draftLabels;
     const saved = await meetings.saveReview({
       sessionId,
       expectedReviewRevision: detail.review?.revision ?? null,
@@ -133,6 +172,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
         if (current.them === submitted.them) delete next.them;
         return next;
       });
+      closeSpeakers(true);
       onNotice('Speaker labels saved on this Mac.');
     }
   };
@@ -162,8 +202,13 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
     }
   };
 
+  const copyTranscript = async () => {
+    const activation = activeWorkspace.current;
+    const text = formatMeetingTranscript(detail.session.title, segments, labels, remoteSpeakers);
+    if (await meetings.copyTranscript(text) && isCurrentWorkspace(activation)) onNotice('Meeting transcript copied.');
+  };
+
   const exportReview = async (selectedFormat: MeetingReviewExportFormat) => {
-    setFormat(selectedFormat);
     const activation = activeWorkspace.current;
     const sessionId = detail.session.id;
     const path = await meetings.exportReview(sessionId, detail.session.startedAtMs, selectedFormat);
@@ -176,7 +221,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
     setBundleBusy(true);
     const preview = await meetings.previewBundle(sessionId);
     setBundleBusy(false);
-    if (preview && isCurrentWorkspace(activation)) setBundlePlan({ sessionId, preview });
+    if (preview && isCurrentWorkspace(activation)) setBundlePlan({ sessionId, preview, format: 'markdown' });
   };
 
   const exportBundle = async () => {
@@ -212,11 +257,10 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
         meta={headerMeta}
         renderActions={(rename, calendar, calendarDisabled) => <MeetingHeaderActions
           active={detail.session.status === 'active'} busy={captureBusy} calendarDisabled={calendarDisabled}
-          retainedAudio={detail.session.retainAudio} bundleBusy={bundleBusy} confirmingDelete={confirmingDelete}
-          deleteArmedAt={deleteArmedAt}
-          onRename={rename} onCalendar={calendar} onDelete={onDelete} onDisarmDelete={onDisarmDelete}
+          retainedAudio={detail.session.retainAudio} bundleBusy={bundleBusy}
+          onRename={rename} onCalendar={calendar} onDelete={onDelete}
           onSpeakers={() => { if (speakersRef.current) { speakersRef.current.open = true; speakersRef.current.querySelector('input')?.focus(); } }}
-          onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
+          onCopyTranscript={() => void copyTranscript()} onCopy={(value) => void copy(value)} onExport={(value) => void exportReview(value)} onBundle={() => void planBundle()}
         />}
       />
 
@@ -229,7 +273,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
           <label className="meeting-export-format">Format
             <select aria-label="Meeting audio bundle format" value={format} disabled={bundleBusy} onChange={(event) => {
               const option = MEETING_EXPORT_FORMATS.find((candidate) => candidate.value === event.target.value);
-              if (option) setFormat(option.value);
+              if (option) setBundlePlan({ ...bundlePlan, format: option.value });
             }}>
               {MEETING_EXPORT_FORMATS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
@@ -262,29 +306,33 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
         <div className="meeting-transcript-header">
           <h3 id="meeting-transcript-title">Transcript</h3>
           <span className="meeting-transcript-count">{segments.length} {segments.length === 1 ? 'segment' : 'segments'}</span>
-          {!detail.session.retainAudio && <span className="meeting-transcript-count">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
-          {captions && <span className="meeting-transcript-count">{detail.session.status === 'active'
-            ? capture?.phase === 'recording' ? 'Stop this meeting before exporting captions.' : capture?.footer ?? 'Captions will be available when this meeting finishes.'
-            : 'One caption per recorded speech segment, with saved speaker names. Untranscribed sections are marked. Review notes are not included.'}</span>}
+          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-hint">Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.</span>}
+          {echoCount > 0 && <button
+            type="button"
+            className="meeting-echo-toggle"
+            aria-pressed={showEchoes}
+            title="Lines your microphone picked up from the speakers. They are left out of copies and exports."
+            onClick={() => setEchoesShownFor(showEchoes ? null : detail.session.id)}
+          >{showEchoes ? 'Hide' : 'Show'} {echoCount} speaker {echoCount === 1 ? 'echo' : 'echoes'}</button>}
           <span className="flex-1" />
           <details ref={speakersRef} className="meeting-speakers">
-            <summary className="ui-form-button meeting-header-action"><span className="meeting-speakers-summary-text">Speakers: {speakerSummary}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /></summary>
+            <summary className="ui-form-button meeting-header-action" onClick={() => { if (speakersRef.current?.open) discardSpeakerDrafts(); }}><span className="meeting-speakers-summary-text">Speakers: {speakerSummary}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /></summary>
             <div className="meeting-speakers-panel">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="min-w-32 flex-1 text-(length:--ui-font-caption) font-semibold text-on-surface">Me channel
-                  <input aria-label="Me speaker label" value={labels.me} maxLength={80} onChange={(event) => setLabelDrafts((current) => ({ ...current, me: event.target.value }))} className="meeting-field mt-1" />
+                  <input aria-label="Me speaker label" value={draftLabels.me} maxLength={80} onChange={(event) => setLabelDrafts((current) => ({ ...current, me: event.target.value }))} className="meeting-field mt-1" />
                 </label>
                 <label className="min-w-32 flex-1 text-(length:--ui-font-caption) font-semibold text-on-surface">Them channel
-                  <input aria-label="Them speaker label" value={labels.them} maxLength={80} onChange={(event) => setLabelDrafts((current) => ({ ...current, them: event.target.value }))} className="meeting-field mt-1" />
+                  <input aria-label="Them speaker label" value={draftLabels.them} maxLength={80} onChange={(event) => setLabelDrafts((current) => ({ ...current, them: event.target.value }))} className="meeting-field mt-1" />
                 </label>
-                {<button type="button" onClick={() => void saveLabels()} className="ui-form-button meeting-header-action" data-tone="accent">Save labels</button>}
+                <button type="button" onClick={() => void saveLabels()} className="ui-form-button meeting-header-action" data-tone="accent">Save labels</button>
               </div>
-              {remoteSpeakers.length > 0 && (
+              {draftRemoteSpeakers.length > 0 && (
                 <div className="mt-3 border-t border-[var(--ui-hairline)] pt-3">
                   <h4 className="text-xs font-semibold text-on-surface">Remote speakers</h4>
                   <p className="mt-1 text-(length:--ui-font-caption) text-on-surface-variant">Names apply only to this meeting. Uncertain passages remain {labels.them}.</p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {remoteSpeakers.map((speaker) => (
+                    {draftRemoteSpeakers.map((speaker) => (
                       <label key={speaker.speakerId} className="text-(length:--ui-font-caption) font-semibold text-on-surface">
                         Speaker {speaker.speakerId}
                         <span className="mt-1 flex gap-2">
@@ -305,6 +353,7 @@ export function MeetingReviewWorkspace({ meetings, segments, captureBusy, meetin
                   </div>
                 </div>
               )}
+              <button type="button" aria-label="Cancel speaker editing" onClick={() => cancelSpeakers(true)} className="ui-form-button meeting-header-action mt-2">Cancel</button>
             </div>
           </details>
         </div>

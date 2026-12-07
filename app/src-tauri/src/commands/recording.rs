@@ -22,9 +22,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
-#[cfg(feature = "dictation-shadow")]
-use crate::dictation_executor::shadow::{self as capture, AfterD, Flight};
-
 /// Max number of code identifiers fed to Whisper as an initial prompt. Whisper
 /// truncates the prompt to its ~224-token context window anyway, so this keeps
 /// the bias list focused on the most frequent (most useful) terms. This budget is
@@ -222,10 +219,6 @@ mod process_audio_ports;
 mod ready_ports;
 mod start_ports;
 mod stop_ports;
-// The IPC wrappers that witness each command's returned reply (CP4, D-S2c-8 f): the
-// shadow build registers these instead of the commands themselves.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) mod shadow_commands;
 
 #[cfg(test)]
 #[path = "recording_host_tests.rs"]
@@ -351,6 +344,15 @@ impl<R: tauri::Runtime> Drop for DictationPartialLease<R> {
     }
 }
 
+/// Whether a partial decoded from `sample_count` trailing samples no longer
+/// starts at the beginning of the recording: the peek returned a full window,
+/// so earlier speech has slid out of it. The pill's word wheel stitches such a
+/// partial onto the words it already has instead of reading it as the whole
+/// transcript.
+fn dictation_partial_clipped(sample_count: usize, window_limit: usize) -> bool {
+    sample_count >= window_limit
+}
+
 fn dictation_partial_window(samples: &[f32]) -> &[f32] {
     if samples.len() > PARTIAL_WINDOW_SAMPLES {
         &samples[samples.len() - PARTIAL_WINDOW_SAMPLES..]
@@ -387,100 +389,8 @@ fn register_partial_ticker_locked(
         && crate::commands::dictation_preview::note_ticker_started(recording_id)
 }
 
-/// With the shadow compiled in: the same gate, with the inputs it read and its answer
-/// handed to the caller's slot (appendix C8.2, D-S2c-9 c). Only a port observed by an
-/// active flight calls it.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn register_partial_ticker_locked_observed(
-    app_state: &AppState,
-    dictation: &crate::state::DictationState,
-    recording_id: u64,
-    gate: &std::cell::Cell<Option<crate::dictation_shadow::types::TickerGate>>,
-) -> bool {
-    use murmur_dictation_core::ids::RecordingId;
-    let view = crate::dictation_executor::FieldAdapter::start_query_view(app_state, dictation);
-    let id = RecordingId(recording_id);
-    let (registered, before) = if view.q_is_recording_current(id) {
-        crate::commands::dictation_preview::note_ticker_started_observed(recording_id)
-    } else {
-        (false, 0)
-    };
-    gate.set(Some(crate::dictation_shadow::types::TickerGate {
-        id,
-        status: view.status,
-        current_id: view.current_id,
-        cancelled_through: view.cancelled_through,
-        ticker_before: RecordingId(before),
-        registered,
-    }));
-    registered
-}
-
-#[cfg(feature = "dictation-shadow")]
-use crate::dictation_shadow::types::TickerSkipReason as SkipReason;
-#[cfg(feature = "dictation-shadow")]
-/// The skip carries the recorded context an unsupported model was found in: the original
-/// spawner holds its `Arc` through the `unsupported_model` emit and releases it when it
-/// returns, so the outcome does too.
-type TickerStart = Result<
-    (Arc<DictationContextSnapshot>, bool),
-    (SkipReason, Option<Arc<DictationContextSnapshot>>),
->;
-
-/// The ticker spawner's own synchronous preconditions, from its one lookup: the recorded
-/// context and a model that supports a live preview. `Err(reason)` is the skip the spawner
-/// takes before it calls `register`, and is handed to the port that called it (D-S2c-10 R2).
-/// The production spawner and the golden harness's spawner both go through it, so the
-/// replay exercises the production check.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn ticker_start_check(app_state: &AppState, recording_id: u64) -> TickerStart {
-    use crate::dictation_shadow::types::TickerSkipReason;
-    let started = match app_state.active_context(recording_id) {
-        None => Err((TickerSkipReason::NoContext, None)),
-        Some(context) => {
-            let model = &context.transcription.model_name;
-            let whisper = transcriber::whisper::supports_live_preview(model);
-            if !whisper && !transcriber::is_coreml_model(model) {
-                Err((TickerSkipReason::NoLivePreview, Some(context)))
-            } else {
-                Ok((context, whisper))
-            }
-        }
-    };
-    // The outcome of that one lookup, for the port that called the spawner: one flag load
-    // while disarmed, and the result is inspected only behind it (D-S2c-10 amendment 1 i, ii).
-    if crate::dictation_shadow::enabled() {
-        crate::dictation_executor::shadow::ticker_outcome(
-            crate::dictation_executor::shadow::ticker_skip_of(&started),
-        );
-    }
-    started
-}
-
-/// What one `SD` attempt witnesses: the gate when `register` ran, the skip when the
-/// spawner returned before it. The spawner's single lookup yields exactly one of them;
-/// when it yielded neither or both, nothing is noted, so the comparator sees an `SD` with
-/// no witness and the disagreement fails closed rather than being guessed.
-#[cfg(feature = "dictation-shadow")]
-pub(crate) fn ticker_note(
-    recording_id: u64,
-    skipped: Option<crate::dictation_shadow::types::TickerSkipReason>,
-    gate: Option<crate::dictation_shadow::types::TickerGate>,
-) -> Option<crate::dictation_executor::shadow::TickerNote> {
-    use crate::dictation_executor::shadow::TickerNote;
-    match (skipped, gate) {
-        (None, Some(gate)) => Some(TickerNote::Gate(gate)),
-        (Some(reason), None) => Some(TickerNote::Skipped {
-            target: murmur_dictation_core::ids::RecordingId(recording_id),
-            reason,
-        }),
-        _ => None,
-    }
-}
-
 /// Spawn the live-preview ticker. `register` runs under the dictation lock
 /// (see [`register_partial_ticker_locked`]); no ticker runs if it refuses.
-#[cfg(not(feature = "dictation-shadow"))]
 fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     recording_id: u64,
@@ -545,72 +455,6 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
             },
             // An accepted stop hands this hide to delivery, which queues it
             // behind the paste; only cancels and interruptions hide here.
-            || crate::commands::dictation_preview::hide_on_ticker_exit(&app, recording_id),
-        )
-        .await;
-    }));
-}
-
-/// [`spawn_dictation_partial_ticker`] with the shadow compiled in: the same spawn, whose
-/// one lookup is [`ticker_start_check`], so the skip it takes is the witness of that
-/// lookup and nothing is read twice (D-S2c-10 R2).
-#[cfg(feature = "dictation-shadow")]
-fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    recording_id: u64,
-    register: impl FnOnce() -> bool,
-) {
-    let (context, whisper) = match ticker_start_check(&app.state::<State>().app_state, recording_id)
-    {
-        Ok(started) => started,
-        // `_context` keeps the unsupported outcome's snapshot until the return, as the
-        // original's `context` does.
-        Err((reason, _context)) => {
-            if reason == crate::dictation_shadow::types::TickerSkipReason::NoLivePreview {
-                emit_dictation_partial_tick(recording_id, "unsupported_model", 0);
-            }
-            return;
-        }
-    };
-    if !register() {
-        return;
-    }
-    {
-        let state = app.state::<State>();
-        if !whisper
-            && context.transcription.streaming_pipeline_enabled
-            && vad::is_enabled(context.transcription.vad_sensitivity)
-            && state.app_state.vad_stream.consumed(recording_id).is_some()
-        {
-            state
-                .app_state
-                .stream_reuse
-                .lock_or_recover()
-                .begin(recording_id);
-        }
-    }
-    let interval = if whisper {
-        WHISPER_PARTIAL_INTERVAL
-    } else {
-        PARTIAL_INTERVAL
-    };
-    let preview: WhisperPreview = Arc::new(Mutex::new(None));
-    drop(tauri::async_runtime::spawn(async move {
-        let window_app = app.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            crate::commands::dictation_preview::ensure_window(&window_app, recording_id)
-        })
-        .await;
-        run_partial_ticker_loop(
-            interval,
-            || dictation_partial_is_current(&app.state::<State>().app_state, recording_id),
-            || {
-                let tick_app = app.clone();
-                let tick_preview = preview.clone();
-                drop(tauri::async_runtime::spawn(async move {
-                    decode_one_dictation_partial(&tick_app, recording_id, tick_preview).await;
-                }));
-            },
             || crate::commands::dictation_preview::hide_on_ticker_exit(&app, recording_id),
         )
         .await;
@@ -933,7 +777,11 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
             let outcome = match app.emit_to(
                 "dictation-preview",
                 "dictation-partial",
-                serde_json::json!({ "recordingId": recording_id, "text": text }),
+                serde_json::json!({
+                    "recordingId": recording_id,
+                    "text": text,
+                    "clipped": dictation_partial_clipped(sample_count, window_limit),
+                }),
             ) {
                 Ok(()) => "emitted",
                 Err(_) => "emit_failed",
@@ -1362,9 +1210,6 @@ struct PipelineOwner {
     rid: murmur_dictation_core::ids::RecordingId,
     op: ContinuationGuard,
     registered: bool,
-    /// The H2 retirement `retire_pipeline` made, for the one flight that witnesses it.
-    #[cfg(feature = "dictation-shadow")]
-    h2_retired: Option<crate::dictation_shadow::types::LiveOp>,
 }
 
 impl PipelineOwner {
@@ -1381,52 +1226,14 @@ impl PipelineOwner {
             rid,
             op,
             registered: true,
-            #[cfg(feature = "dictation-shadow")]
-            h2_retired: None,
         }
     }
 
     /// `H2 ret rid` (idempotent).
     fn retire_pipeline(&mut self) {
         if std::mem::take(&mut self.registered) {
-            #[cfg(not(feature = "dictation-shadow"))]
             self.history.ret_pipeline(self.rid);
-            // With the shadow compiled in, the same retirement, whose answer is the
-            // shadow's H2 witness (kept on this owner for the shell that finishes; nothing
-            // unless armed).
-            #[cfg(feature = "dictation-shadow")]
-            {
-                let matched = self.history.ret_pipeline(self.rid);
-                if crate::dictation_shadow::enabled() {
-                    self.h2_retired =
-                        Some(capture::h2_retired(self.rid, self.op.token().op, matched));
-                }
-            }
         }
-    }
-
-    /// The H2 retirement `retire_pipeline` made, once.
-    #[cfg(feature = "dictation-shadow")]
-    fn take_h2_retired(&mut self) -> Option<crate::dictation_shadow::types::LiveOp> {
-        #[cfg(test)]
-        crate::dictation_executor::probe::shadow_read();
-        self.h2_retired.take()
-    }
-
-    /// The H1 and H2 registrations this owner made, for the shadow (C8.2).
-    #[cfg(feature = "dictation-shadow")]
-    fn registration_ops(&self) -> [crate::dictation_shadow::types::LiveOp; 2] {
-        use crate::dictation_shadow::types::{HistoryAction, HistoryTable, LiveOp};
-        [
-            capture::registered(self.op.token()),
-            LiveOp {
-                table: HistoryTable::H2,
-                action: HistoryAction::Registered,
-                cont: murmur_dictation_core::decision::ContKind::Pipeline,
-                recording_id: self.rid,
-                op: self.op.token().op,
-            },
-        ]
     }
 }
 
@@ -1443,8 +1250,6 @@ impl Drop for PipelineOwner {
                 rid: self.rid,
                 op: self.op.detach(),
                 registered: std::mem::take(&mut self.registered),
-                #[cfg(feature = "dictation-shadow")]
-                h2_retired: None,
             });
             return;
         }
@@ -1477,6 +1282,12 @@ struct IdleGuard<'a> {
     drop_origin: murmur_dictation_core::inputs::GuardOrigin,
     /// The pipeline's H1/H2 entries, for the pipeline's own guard only.
     owner: Option<PipelineOwner>,
+    /// The `idle` status emit a `Drop` during an unwind makes (R204a.7 with `EM(idle)`):
+    /// the task that would have emitted it is gone, so without it the windows keep the
+    /// panicked recording's `processing` (or `recording`). Set by the production
+    /// stop and pipeline guards ([`Self::emit_idle_on_unwind`]); an early-return drop
+    /// never runs it.
+    unwind_idle: Option<UnwindIdle<'a>>,
 }
 
 impl<'a> IdleGuard<'a> {
@@ -1494,7 +1305,18 @@ impl<'a> IdleGuard<'a> {
             finish_origin,
             drop_origin,
             owner,
+            unwind_idle: None,
         }
+    }
+
+    /// The `idle` emit of an unwinding `Drop` (R204a.7). It runs under D, only for
+    /// the current recording, exactly as an explicit finish's emit does. A panic in
+    /// the emit itself is caught and reported as an undelivered emit: a second panic
+    /// during the unwind would abort the process.
+    fn emit_idle_on_unwind(&mut self, emit: impl FnOnce() -> bool + Send + 'a) {
+        self.unwind_idle = Some(Box::new(move |_| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(emit)).unwrap_or(false)
+        }));
     }
 
     /// The stop command's guard.
@@ -1639,34 +1461,16 @@ impl<'a> IdleGuard<'a> {
             origin,
             closure_emit: on_idle.is_some(),
         };
-        // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-        // header is submitted after D is released, on a return and on an unwind.
-        #[cfg(feature = "dictation-shadow")]
-        let flight = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        flight.stamp();
-        #[cfg(feature = "dictation-shadow")]
-        flight.enter_pre();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
-        let ports = stop_ports::GuardPorts::new(app_state, on_idle);
-        #[cfg(not(feature = "dictation-shadow"))]
+        // The recorder exists before `run(Pre)` (C4.1 step 2).
+        let ports = stop_ports::GuardPorts::new(app_state, recording_id, on_idle);
         let pre = stop_ports::try_run_phase(
             &mut stop_ports::executor(
                 &ports,
-                Decision::pre_only(core_stop::guard_finish_pre_effects(rid), RowId("R204a.pre")),
+                Decision::pre_only(
+                    core_stop::guard_finish_pre_effects(rid, origin),
+                    RowId("R204a.pre"),
+                ),
             ),
-            Placement::Pre,
-            None,
-            recording_id,
-        );
-        #[cfg(feature = "dictation-shadow")]
-        let pre = stop_ports::try_run_phase(
-            &mut stop_ports::executor(
-                &ports,
-                Decision::pre_only(core_stop::guard_finish_pre_effects(rid), RowId("R204a.pre")),
-            )
-            .attach_flight(&flight),
             Placement::Pre,
             None,
             recording_id,
@@ -1705,9 +1509,10 @@ impl<'a> IdleGuard<'a> {
                     },
                     core_now(),
                 ),
-                GuardOrigin::StopCapture | GuardOrigin::PipelineExit | GuardOrigin::Dropped => {
-                    core_stop::decide_guard_finish(&view, input, core_now())
-                }
+                GuardOrigin::StopCapture
+                | GuardOrigin::PipelineExit
+                | GuardOrigin::Dropped
+                | GuardOrigin::Unwound => core_stop::decide_guard_finish(&view, input, core_now()),
             })
         };
         let decision = match owner.as_mut() {
@@ -1716,8 +1521,6 @@ impl<'a> IdleGuard<'a> {
             None => decide(),
         }
         .after_pre();
-        #[cfg(feature = "dictation-shadow")]
-        flight.history_of(|| owner.as_mut().and_then(|owner| owner.op.take_retired()));
         stop_ports::expect_valid(&decision);
         // Test builds: the row this 204a section decided, for the origin tests.
         #[cfg(test)]
@@ -1727,45 +1530,12 @@ impl<'a> IdleGuard<'a> {
         if let Some(owner) = owner.as_mut() {
             owner.retire_pipeline();
         }
-        #[cfg(feature = "dictation-shadow")]
-        flight.history_of(|| owner.as_mut().and_then(PipelineOwner::take_h2_retired));
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(at) = flight.active_at() {
-            flight.decided(
-                if origin == GuardOrigin::LegacyParse {
-                    murmur_dictation_core::inputs::Input::ProcessAudioFinish(
-                        ProcessAudioFinishInput {
-                            rid: input.rid,
-                            kind: ProcessAudioFinishKind::ParseFailed,
-                            closure_emit: input.closure_emit,
-                        },
-                    )
-                } else {
-                    murmur_dictation_core::inputs::Input::GuardFinish(input)
-                },
-                capture::view_projection(&view),
-                at,
-                decision.row,
-                decision.reply.as_ref(),
-                decision.effects.len(),
-            );
-        }
-        #[cfg(not(feature = "dictation-shadow"))]
         stop_ports::run_phase(
             &mut stop_ports::executor(&ports, decision),
             Placement::In,
             Some(&mut dictation),
             recording_id,
         );
-        #[cfg(feature = "dictation-shadow")]
-        stop_ports::run_phase(
-            &mut stop_ports::executor(&ports, decision).attach_flight(&flight),
-            Placement::In,
-            Some(&mut dictation),
-            recording_id,
-        );
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight.seal_d(app_state, &dictation));
     }
 }
 
@@ -1909,7 +1679,6 @@ fn run_deferred(
                 .push(app_state.recording_transition.try_lock().is_ok());
         });
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            #[cfg(not(feature = "dictation-shadow"))]
             if entry.retire_only {
                 // Outside any core span here: the owner retires H2 then H1.
                 drop(entry.owner.take());
@@ -1927,24 +1696,6 @@ fn run_deferred(
                 );
             }
             // The finish a drain runs has no reply of its own (D-S2c-10 R6).
-            #[cfg(feature = "dictation-shadow")]
-            capture::unreplied(|| {
-                if entry.retire_only {
-                    drop(entry.owner.take());
-                    drop(entry.op.take());
-                } else {
-                    IdleGuard::finish_section(
-                        app_state,
-                        entry.recording_id,
-                        entry.origin,
-                        entry
-                            .idle
-                            .take()
-                            .map(|emit| -> stop_ports::OnIdle<'_> { emit }),
-                        &mut entry.owner,
-                    );
-                }
-            });
         }));
         if let Err(panic) = outcome {
             panicked.push((entry.recording_id, entry.origin));
@@ -1999,6 +1750,7 @@ fn guard_origin_name(origin: murmur_dictation_core::inputs::GuardOrigin) -> &'st
         GuardOrigin::PipelineExit => "pipeline_exit",
         GuardOrigin::LegacyParse => "legacy_parse",
         GuardOrigin::Dropped => "dropped",
+        GuardOrigin::Unwound => "unwound",
     }
 }
 
@@ -2269,8 +2021,8 @@ async fn until_outside_core() {
 
 /// The idle emit of an explicit `finish`.
 enum IdleEmit<'f> {
-    /// Borrows the caller's frame: run now, never deferred (test closures only).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Borrows the caller's frame: run now, never deferred (test closures and the
+    /// unwinding guard's emit, [`IdleGuard::emit_idle_on_unwind`]).
     Borrowed(stop_ports::OnIdle<'f>),
     /// Owns what it needs (an `AppHandle` clone): carried as data when the finish
     /// is deferred (D-S2-7).
@@ -2285,6 +2037,10 @@ impl<'f> IdleEmit<'f> {
         }
     }
 }
+
+/// The unwinding guard's idle emit: it borrows the task's frame (the host or the
+/// `AppHandle`), and it is `Send` because the guard lives in the stop task's future.
+type UnwindIdle<'a> = Box<dyn FnOnce(&crate::state::DictationState) -> bool + Send + 'a>;
 
 /// An idle emit that owns everything it uses, so it can wait in the deferred queue.
 type OwnedIdle = Box<dyn FnOnce(&crate::state::DictationState) -> bool + Send + 'static>;
@@ -2331,7 +2087,18 @@ impl Drop for IdleGuard<'_> {
     fn drop(&mut self) {
         if !self.disarmed {
             self.disarmed = true;
-            self.run_finish(self.drop_origin, None);
+            // A drop during an unwind (a panic in the stop task or the pipeline) is
+            // `Unwound` whatever the guard's own drop origin: the task that would claim
+            // the terminal is gone, so the guard claims it (R204a.7, PD-13, #1191). An
+            // early return keeps the drop origin, and its caller claims the terminal.
+            // The unwinding guard also emits `idle` when its caller gave it the emit, so
+            // the windows leave the panicked recording's status.
+            if std::thread::panicking() {
+                let idle = self.unwind_idle.take().map(|emit| IdleEmit::Borrowed(emit));
+                self.run_finish(murmur_dictation_core::inputs::GuardOrigin::Unwound, idle);
+            } else {
+                self.run_finish(self.drop_origin, None);
+            }
         }
     }
 }
@@ -2373,13 +2140,6 @@ fn run_pipeline_idle_emit(
     );
     // Declared before D: it runs after D is released, on a return and on an unwind.
     let _drain = DrainDeferredFinishes::new(app_state);
-    // The header is submitted after D is released (and before the drain above).
-    #[cfg(feature = "dictation-shadow")]
-    let flight = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    flight.stamp();
-    #[cfg(feature = "dictation-shadow")]
-    let after_d = AfterD::new();
     let ports = stop_ports::IdleEmitPorts::new(app_state, set_processing, emit_idle);
     let mut dictation = app_state.dictation.lock_or_recover();
     let view = FieldAdapter::stop_view(app_state, &mut dictation);
@@ -2405,42 +2165,12 @@ fn run_pipeline_idle_emit(
         ),
     });
     stop_ports::expect_valid(&decision);
-    #[cfg(feature = "dictation-shadow")]
-    if let Some(at) = flight.active_at() {
-        flight.decided(
-            match kind {
-                PostKind::StopPost => murmur_dictation_core::inputs::Input::PipelineIdleEmit(input),
-                PostKind::LegacyPost => murmur_dictation_core::inputs::Input::ProcessAudioFinish(
-                    ProcessAudioFinishInput {
-                        rid: input.rid,
-                        kind: ProcessAudioFinishKind::PipelineDone,
-                        closure_emit: true,
-                    },
-                ),
-            },
-            capture::view_projection(&view),
-            at,
-            decision.row,
-            decision.reply.as_ref(),
-            decision.effects.len(),
-        );
-    }
-    #[cfg(not(feature = "dictation-shadow"))]
     stop_ports::run_phase(
         &mut stop_ports::executor(&ports, decision),
         Placement::In,
         Some(&mut dictation),
         recording_id,
     );
-    #[cfg(feature = "dictation-shadow")]
-    stop_ports::run_phase(
-        &mut stop_ports::executor(&ports, decision).attach_flight(&flight),
-        Placement::In,
-        Some(&mut dictation),
-        recording_id,
-    );
-    #[cfg(feature = "dictation-shadow")]
-    after_d.hold(flight.seal_d(app_state, &dictation));
     drop(dictation);
     std::time::Instant::now()
 }
@@ -2835,6 +2565,20 @@ impl DictationDeliveryOutcome {
             Self::Unconfirmed => "unconfirmed",
         }
     }
+}
+
+/// The content-free `dictation-delivery-outcome` payload. `retryable` is true
+/// only when an explicit retry could paste into the delivery's target app.
+fn delivery_outcome_payload(
+    recording_id: u64,
+    outcome: DictationDeliveryOutcome,
+    retry_reachable: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "recordingId": recording_id,
+        "outcome": outcome.as_event_value(),
+        "retryable": retry_reachable,
+    })
 }
 
 fn confirmed_delivery_outcome(outcome: injector::InjectionOutcome) -> DictationDeliveryOutcome {
@@ -3439,6 +3183,19 @@ mod clipboard_delivery_tests {
         assert_eq!(
             DictationDeliveryOutcome::Unconfirmed.as_event_value(),
             "unconfirmed"
+        );
+    }
+
+    #[test]
+    fn delivery_outcome_tells_the_overlay_whether_a_retry_can_paste() {
+        let payload = delivery_outcome_payload(7, DictationDeliveryOutcome::ClipboardOnly, false);
+        assert_eq!(
+            payload,
+            serde_json::json!({"recordingId": 7, "outcome": "clipboardOnly", "retryable": false})
+        );
+        assert_eq!(
+            delivery_outcome_payload(8, DictationDeliveryOutcome::ClipboardOnly, true)["retryable"],
+            true
         );
     }
 }
@@ -4209,13 +3966,38 @@ fn transcribe_with_coreml_vad_retry_report(
         prompt,
         smart_punctuation,
     )?;
+    finish_coreml_vad_retry_report(
+        backend,
+        model_name,
+        text,
+        samples_for_transcription.len(),
+        original_samples,
+        vad_trimmed,
+        language,
+        prompt,
+        smart_punctuation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_coreml_vad_retry_report(
+    backend: &mut dyn transcriber::TranscriptionBackend,
+    model_name: &str,
+    text: String,
+    filtered_sample_count: usize,
+    original_samples: &[f32],
+    vad_trimmed: bool,
+    language: &str,
+    prompt: Option<&str>,
+    smart_punctuation: bool,
+) -> Result<BackendTranscriptionAttempt, String> {
     if model_runtime::model_definition(model_name)?.retry_unfiltered_on_empty
         && vad_trimmed
         && text.trim().is_empty()
     {
         tracing::warn!(
             target: "pipeline",
-            filtered_sample_count = samples_for_transcription.len(),
+            filtered_sample_count,
             original_sample_count = original_samples.len(),
             "coreml_empty_after_vad_retry_original"
         );
@@ -4274,23 +4056,27 @@ fn decode_final_transcript(
             transcription.smart_punctuation,
         )
     };
-    let fallback = |backend: &mut dyn transcriber::TranscriptionBackend,
-                    reason: Reason,
-                    pieces: u32,
-                    overlap_words: u64,
-                    tail_samples: usize| {
-        whole_clip(backend).map(|attempt| FinalDecode {
-            attempt,
-            reuse: Some(Outcome {
-                code: reason.as_str(),
-                pieces,
-                // Time spent at stop: a tail decode that was then discarded,
-                // plus the whole-clip decode that replaced it.
-                decoded_ms: samples_to_ms(tail_samples + filtered.len()),
-                overlap_words,
-            }),
-        })
-    };
+    let fallback =
+        |backend: &mut dyn transcriber::TranscriptionBackend,
+         reason: Reason,
+         pieces: u32,
+         overlap_words: u64,
+         tail_samples: usize,
+         #[allow(unused_variables)] mismatch_kind: Option<&'static str>| {
+            whole_clip(backend).map(|attempt| FinalDecode {
+                attempt,
+                reuse: Some(Outcome {
+                    code: reason.as_str(),
+                    pieces,
+                    // Time spent at stop: a tail decode that was then discarded,
+                    // plus the whole-clip decode that replaced it.
+                    decoded_ms: samples_to_ms(tail_samples + filtered.len()),
+                    overlap_words,
+                    #[cfg(test)]
+                    mismatch_kind,
+                }),
+            })
+        };
     let plan = match reuse {
         Ok(None) => {
             return whole_clip(backend).map(|attempt| FinalDecode {
@@ -4298,7 +4084,7 @@ fn decode_final_transcript(
                 reuse: None,
             })
         }
-        Err(reason) => return fallback(backend, reason, 0, 0, 0),
+        Err(reason) => return fallback(backend, reason, 0, 0, 0, None),
         Ok(Some(plan)) => plan,
     };
     let reused = |text: String, decoded_samples: usize| FinalDecode {
@@ -4311,11 +4097,57 @@ fn decode_final_transcript(
             pieces: plan.pieces,
             decoded_ms: samples_to_ms(decoded_samples),
             overlap_words: plan.overlap_words as u64,
+            #[cfg(test)]
+            mismatch_kind: None,
         }),
     };
     if let Some(text) = plan.complete_text() {
         // The committed pieces already cover every kept sample.
         return Ok(reused(text, 0));
+    }
+    if plan.start == 0 {
+        // With 1 committed piece (`plan.start == 0`) and remaining audio,
+        // `filtered[plan.start..]` IS the entire clip. Decode it once directly
+        // to eliminate duplicate full-clip decodes on stitch mismatch; retry
+        // only when that first filtered decode itself returns an error, never
+        // restarting after a failed unfiltered VAD retry.
+        return match backend.transcribe(
+            filtered,
+            &transcription.language,
+            transcription.prompt.as_deref(),
+            transcription.smart_punctuation,
+        ) {
+            Ok(text) => finish_coreml_vad_retry_report(
+                backend,
+                &transcription.model_name,
+                text,
+                filtered.len(),
+                original,
+                vad_trimmed,
+                &transcription.language,
+                transcription.prompt.as_deref(),
+                transcription.smart_punctuation,
+            )
+            .map(|attempt| FinalDecode {
+                attempt,
+                reuse: Some(Outcome {
+                    code: Reason::NoCommit.as_str(),
+                    pieces: plan.pieces,
+                    decoded_ms: samples_to_ms(filtered.len()),
+                    overlap_words: plan.overlap_words as u64,
+                    #[cfg(test)]
+                    mismatch_kind: None,
+                }),
+            }),
+            Err(_) => fallback(
+                backend,
+                Reason::TailDecodeError,
+                plan.pieces,
+                plan.overlap_words as u64,
+                filtered.len(),
+                None,
+            ),
+        };
     }
     let tail = &filtered[plan.start..];
     let stitched = match backend.transcribe(
@@ -4324,20 +4156,24 @@ fn decode_final_transcript(
         transcription.prompt.as_deref(),
         transcription.smart_punctuation,
     ) {
-        Ok(decoded) => plan
-            .stitch(&decoded)
-            .ok_or(Reason::StitchMismatch)
-            .map(|text| reused(text, tail.len())),
-        Err(_) => Err(Reason::TailDecodeError),
+        Ok(decoded) => match plan.stitch(&decoded) {
+            Some(text) => Ok(reused(text, tail.len())),
+            None => Err((
+                Reason::StitchMismatch,
+                Some(plan.classify_mismatch(&decoded)),
+            )),
+        },
+        Err(_) => Err((Reason::TailDecodeError, None)),
     };
     match stitched {
         Ok(decode) => Ok(decode),
-        Err(reason) => fallback(
+        Err((reason, mismatch_kind)) => fallback(
             backend,
             reason,
             plan.pieces,
             plan.overlap_words as u64,
             tail.len(),
+            mismatch_kind,
         ),
     }
 }
@@ -4440,6 +4276,8 @@ async fn run_transcription_pipeline(
     // Guard resets status to Idle on any return path (error or success),
     // but only if this recording is still the active one
     let mut _guard = IdleGuard::for_pipeline(app_state, recording_id, pipeline_op);
+    // A panic in the pipeline skips the stop's 204b `idle`: the unwinding guard emits it.
+    _guard.emit_idle_on_unwind(|| app_handle.emit("recording-status-changed", "idle").is_ok());
 
     let transcription = &context.transcription;
     let transformations = &context.transformations;
@@ -4520,7 +4358,7 @@ async fn run_transcription_pipeline(
                             result
                         })
                     }
-                    Err(e) => Err(format!("VAD task panicked: {}", e)),
+                    Err(e) => Err(crate::telemetry::task_failure_kind(&e).into()),
                 };
 
                 match vad_result {
@@ -4677,19 +4515,7 @@ async fn run_transcription_pipeline(
         source: crate::transcript_transform::TranscriptSource::Live,
         context_handle: Some(format!("recording:{recording_id}")),
         cli_formatting_mode: transformations.cli_formatting_mode,
-        stages: crate::transcript_transform::TranscriptStageConfig {
-            cleanup_enabled: transformations.cleanup_enabled,
-            cleanup_remove_filler: transformations.cleanup_remove_filler,
-            cleanup_capitalize: transformations.cleanup_capitalize,
-            smart_correction_enabled: transformations.correction_enabled,
-            homophone_context_enabled: transformations.homophone_context_enabled,
-            smart_formatting_enabled: transformations.smart_formatting_enabled,
-            spoken_structure_policy: transformations.spoken_structure_policy,
-            spoken_numbers_enabled: transformations.spoken_numbers_enabled,
-            ide_context_enabled: transformations.ide_context_enabled,
-            cli_command_enabled: transformations.cli_formatting_enabled,
-            text_register: transformations.text_register,
-        },
+        stages: transformations.stage_config(),
     };
     let cli_lexicon =
         crate::cli_command::CliLexicon::from_context(transcription.prompt.as_deref(), &[]);
@@ -4789,6 +4615,14 @@ async fn run_transcription_pipeline(
     if !text.is_empty() {
         let text_to_inject = text.clone();
         let paste_delay_ms = delivery.paste_delay_ms;
+        let insertion = crate::insertion_spacing::InsertionPolicy::new(
+            crate::insertion_spacing::SpacingPolicy::for_context(
+                transformations.text_register,
+                transformations.ide_context_enabled,
+                transformations.cli_formatting_mode,
+            ),
+            transcription.prompt.as_deref(),
+        );
         let (anchored_target, delivery_anchor) = crate::frontmost::select_delivery_anchor(
             &context.app.delivery_target,
             stop_delivery_target.as_ref(),
@@ -4946,6 +4780,7 @@ async fn run_transcription_pipeline(
         ));
         let _cancel_injection = injector::authority::CancelOnDrop(&injection_authority);
         let worker_authority = injection_authority.clone();
+        let injection_insertion = insertion.clone();
         let inject_timing = delivery_timing.clone();
         let inject_queue = delivery_timing.timer(|r| &mut r.inject_queue_us);
         // Joins this paste's main-thread wait to what occupied the thread;
@@ -4976,6 +4811,7 @@ async fn run_transcription_pipeline(
                                         paste_delay_ms,
                                         &delivery_target,
                                         &smart_destination,
+                                        &injection_insertion,
                                         Some(&worker_authority),
                                     )
                                 },
@@ -5023,6 +4859,8 @@ async fn run_transcription_pipeline(
             "Text is in your clipboard -- press Ctrl+V to paste manually."
         };
         let mut injection_outcome_code = "unconfirmed";
+        // Whether the overlay may offer a retry for this delivery.
+        let mut retry_reachable = false;
         let received = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
         let receiver_started = match &received {
             Ok(Ok((_, sent_at))) => *sent_at,
@@ -5033,6 +4871,8 @@ async fn run_transcription_pipeline(
                 delivery_timing
                     .update(|r| dt::set_outcome(r, dt::injection_outcome(result.outcome)));
                 injection_outcome_code = result.outcome.code();
+                retry_reachable =
+                    crate::delivery_recovery::retry_can_reach_target(&recovery_target);
                 if !matches!(
                     result.outcome,
                     injector::InjectionOutcome::NoText | injector::InjectionOutcome::Stopped(_)
@@ -5043,6 +4883,7 @@ async fn run_transcription_pipeline(
                         recovery_target,
                         recovery_smart_destination,
                         paste_delay_ms,
+                        insertion,
                     );
                 }
                 if let injector::InjectionOutcome::ClipboardOnly(reason) = result.outcome {
@@ -5166,10 +5007,7 @@ async fn run_transcription_pipeline(
             if owns_delivery(app_state, &mut dictation, recording_id) {
                 let _ = app_handle.emit(
                     "dictation-delivery-outcome",
-                    serde_json::json!({
-                        "recordingId": recording_id,
-                        "outcome": delivery_outcome.as_event_value(),
-                    }),
+                    delivery_outcome_payload(recording_id, delivery_outcome, retry_reachable),
                 );
             }
         }
@@ -5298,12 +5136,6 @@ async fn process_audio_inner(
     let (rid, delivery_target, smart_enabled, pipeline_owner) = {
         let _drain = DrainDeferredFinishes::new(app_state);
         let transition = held_transition;
-        // The header of the D section is submitted when D is released (`after_d` is
-        // declared before D, so it drops after it, on every return).
-        #[cfg(feature = "dictation-shadow")]
-        let flight = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         let now = core_now();
         let mut start_input = ProcessAudioStartInput {
             occupancy: Occupancy {
@@ -5313,29 +5145,9 @@ async fn process_audio_inner(
             },
             benchmark_running: None,
         };
-        #[cfg(feature = "dictation-shadow")]
-        let mut seen_input = start_input.clone();
         // R301.1 reads no D: a meeting refuses before the dictation lock.
         if let Some(refused) = core_pa::decide_process_audio_start_pre(&start_input, now) {
             // No effects and no D: the decision alone is the header.
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                capture::entry();
-                if flight.is_active() {
-                    flight.decided(
-                        murmur_dictation_core::inputs::Input::ProcessAudioStart(seen_input.clone()),
-                        capture::facts_projection(
-                            murmur_dictation_core::state::LockFreeFacts::default(),
-                        ),
-                        now,
-                        refused.row,
-                        refused.reply.as_ref(),
-                        refused.effects.len(),
-                    );
-                }
-                flight.seal(None).submit();
-            }
             return refusal_reply(&refused);
         }
         let mut dictation = app_state.dictation.lock_or_recover();
@@ -5344,10 +5156,6 @@ async fn process_audio_inner(
         // transcription holds the slot. Checked under the dictation lock.
         start_input.occupancy.file_transcribing =
             app_state.file_transcribing.load(Ordering::SeqCst);
-        #[cfg(feature = "dictation-shadow")]
-        {
-            seen_input.occupancy.file_transcribing = start_input.occupancy.file_transcribing;
-        }
         let view = FieldAdapter::stop_view(app_state, &mut dictation);
         let mut decision =
             decide(|| core_pa::decide_process_audio_start(&view, start_input.clone(), now));
@@ -5355,27 +5163,9 @@ async fn process_audio_inner(
         // the file check passed, in the same D hold.
         if decision.verdict == Verdict::NeedObservation(ObsKind::BenchmarkRunning) {
             start_input.benchmark_running = Some(state.benchmark.is_running());
-            #[cfg(feature = "dictation-shadow")]
-            {
-                seen_input.benchmark_running = start_input.benchmark_running;
-            }
             decision = decide(|| core_pa::decide_process_audio_start(&view, start_input, now));
         }
         expect_valid(&decision);
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if flight.is_active() {
-                flight.decided(
-                    murmur_dictation_core::inputs::Input::ProcessAudioStart(seen_input),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         match &decision.verdict {
             Verdict::Applied => {}
             Verdict::Refused(Refusal::ProcessAudio(kind)) => {
@@ -5391,11 +5181,7 @@ async fn process_audio_inner(
                     ),
                     ProcessAudioRefusal::MeetingActive | ProcessAudioRefusal::LiveDictation => {}
                 }
-                // A refusal has no effect: its header is the decision, sealed under D
-                // and submitted when D is released, at the return (as the default
-                // build releases it).
-                #[cfg(feature = "dictation-shadow")]
-                after_d.hold(flight.seal_d(app_state, &dictation));
+                // A refusal has no effect: D is released at the return.
                 return refusal_reply(&decision);
             }
             Verdict::Refused(other) => {
@@ -5415,17 +5201,9 @@ async fn process_audio_inner(
         let pipeline_owner = decision
             .continuation
             .map(|spec| PipelineOwner::register(&app_state.core_history, spec));
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(owner) = pipeline_owner.as_ref().filter(|_| flight.is_active()) {
-            for op in owner.registration_ops() {
-                flight.history(op);
-            }
-        }
         let ports = ProcessAudioPorts::new(host, app_state);
         let mut exec = executor(&ports, decision);
         // `In`: `ID+`, `ST→Processing`, `AX(s)`, in that order, under D and T.
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight);
         run_phase(&mut exec, Placement::In, Some(&mut dictation), 0);
         let recording_id = exec
             .bound_recording_id()
@@ -5435,11 +5213,7 @@ async fn process_audio_inner(
             .take_delivery_target()
             .expect("R301.5's AX froze the delivery target");
         let smart_enabled = smart_destination_eligible(&dictation);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight.seal_d(app_state, &dictation));
         drop(dictation);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.submit();
         drop(transition);
         // `PT`: `KB(true)`, `EV(GenStarted)`, `EM(processing)`, with D and T
         // released and `IN_CORE` set around each port call.
@@ -5488,10 +5262,6 @@ async fn process_audio_inner(
             delivery_target: &delivery_target,
         };
         let _drain = DrainDeferredFinishes::new(&state.app_state);
-        #[cfg(feature = "dictation-shadow")]
-        let flight = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         // Test builds: D is free here, the point before the destination row's own section
         // (R301.6), where a test may put the persisted core off live to see that row read it.
         #[cfg(test)]
@@ -5504,35 +5274,12 @@ async fn process_audio_inner(
             core_pa::decide_process_audio_destination(&view, RecordingId(rid), smart_enabled, now)
         });
         expect_valid(&decision);
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if flight.is_active() {
-                flight.decided(
-                    murmur_dictation_core::inputs::Input::ProcessAudioDestination(
-                        murmur_dictation_core::inputs::DestinationInput {
-                            rid: RecordingId(rid),
-                            smart_enabled,
-                        },
-                    ),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         #[cfg(test)]
         process_audio_ports::DESTINATION_ROW.with(|slot| *slot.borrow_mut() = Some(decision.row.0));
         let ports = ProcessAudioPorts::new(host, app_state).with_destination(&facts);
         ports.bind_recording_id(rid);
         let mut exec = executor(&ports, decision);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight);
         run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight.seal_d(app_state, &dictation));
         #[cfg(test)]
         process_audio_ports::DESTINATION.with(|slot| *slot.borrow_mut() = exec.witness().to_vec());
     }
@@ -5614,10 +5361,6 @@ async fn process_audio_inner(
     // The command returns the pipeline's own error text next: a reply R302.2 does not
     // model (it decides the success reply). The decisions waiting for the command's
     // return close as the named no-reply close, credited with no reply (D-S2c-9 d).
-    #[cfg(feature = "dictation-shadow")]
-    if pipeline_result.is_err() {
-        capture::import_pipeline_error();
-    }
     let pipeline = pipeline_result?;
     let text = pipeline.text;
     let timings = pipeline.timings;
@@ -6441,7 +6184,12 @@ pub async fn scan_code_vocab(
         (prompt, summary)
     })
     .await
-    .map_err(|e| format!("Vocab scan task panicked: {}", e))?;
+    .map_err(|e| {
+        format!(
+            "Vocabulary scan: {}",
+            crate::telemetry::task_failure_kind(&e)
+        )
+    })?;
 
     let mut summary = summary;
     summary.adopted = complete_code_vocab_scan(&state.app_state, &scan_id, &folder_trimmed, prompt);
@@ -6723,8 +6471,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
     use murmur_dictation_core::decision::{Decision, ObsKind, Verdict};
     use murmur_dictation_core::effects::Placement;
     use murmur_dictation_core::ids::{Handle, RecordingId};
-    #[cfg(feature = "dictation-shadow")]
-    use murmur_dictation_core::inputs::{Input, SupervisorEvent};
     use murmur_dictation_core::lifecycle as core_lifecycle;
 
     // C4.1 step 0 / C4.2: the **first** statement, before the managed-state
@@ -6758,16 +6504,10 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
     );
     // The flight whose decision `run` executes (D-S2c-9 c): set by the arm that began it,
     // read by the closure when it builds the executor; shell-local, nothing ambient.
-    #[cfg(feature = "dictation-shadow")]
-    let current_flight: std::cell::Cell<Option<&Flight>> = std::cell::Cell::new(None);
     let run = |decision: Decision,
                phase: Placement,
                dictation: Option<&mut crate::state::DictationState>| {
         let mut exec = lifecycle_ports::executor(&ports, decision);
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(flight) = current_flight.get() {
-            exec.bind_flight(flight);
-        }
         lifecycle_ports::run_phase(&mut exec, phase, dictation, recording_id);
     };
 
@@ -6793,14 +6533,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
         AudioLifecycleEvent::Accepted => {
             // The recorder exists before the prefix runs; its witnesses wait for the
             // header (C8.2).
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            flight.enter_pre();
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
             let prefix = core_lifecycle::accepted_prefix();
             run(
                 Decision::effects_only(prefix.clone(), core_lifecycle::ACCEPTED_PREFIX_ROW),
@@ -6811,32 +6543,12 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_accepted_nolock(facts, rid, now))
                     .after_prefix(&prefix);
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::Accepted { rid }),
-                        capture::facts_projection(facts),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-                flight.seal(None).submit();
-            }
             run(decision, Placement::PostDT, None);
         }
         // Site 207 (R207.1-.5): the stale check and the status transition under
         // D; the side tasks (`SD`) after D is released, whatever the arm decided.
         AudioLifecycleEvent::Ready => {
             let ready_received_at = std::time::Instant::now();
-            // The header is submitted when D is released (`after_d` drops after it).
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let mut input = core_lifecycle::SupReadyInput {
@@ -6852,24 +6564,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                 input.context_present =
                     Some(state.app_state.active_context(recording_id).is_some());
                 decision = decide_guarded(|| core_lifecycle::decide_sup_ready(&view, input, now));
-            }
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::Ready {
-                            rid,
-                            context_present: input.context_present,
-                            ready_received: input.ready_received,
-                        }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
             }
             let row = decision.row;
             match row.0 {
@@ -6893,8 +6587,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                 _ => {}
             }
             let mut exec = lifecycle_ports::executor(&ports, decision);
-            #[cfg(feature = "dictation-shadow")]
-            exec.bind_flight(&flight);
             lifecycle_ports::run_phase(
                 &mut exec,
                 Placement::In,
@@ -6911,42 +6603,16 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                     "recording status emitted after audio ready"
                 );
             }
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight.seal_d(&state.app_state, &dictation));
             drop(dictation);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.submit();
             lifecycle_ports::run_phase(&mut exec, Placement::PostDT, None, recording_id);
         }
         // Site 208 (R208.1-.2): the stall event is emitted under D.
         AudioLifecycleEvent::StillConnecting => {
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_still_connecting(&view, rid, now));
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::StillConnecting { rid }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-            }
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
             run(decision, Placement::In, Some(&mut dictation));
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight.seal_d(&state.app_state, &dictation));
         }
         // Site 209 (R209.1-.7): `ST→Recovering` under D, the rest after D.
         AudioLifecycleEvent::Recovering { reason } => {
@@ -6958,45 +6624,18 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                 rid,
                 reason: cancel_reason_to_core(reason),
             };
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_recovering(&view, input, now));
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::Recovering {
-                            rid,
-                            reason: input.reason,
-                        }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-            }
             let mut exec = lifecycle_ports::executor(&ports, decision);
-            #[cfg(feature = "dictation-shadow")]
-            exec.bind_flight(&flight);
             lifecycle_ports::run_phase(
                 &mut exec,
                 Placement::In,
                 Some(&mut dictation),
                 recording_id,
             );
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight.seal_d(&state.app_state, &dictation));
             drop(dictation);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.submit();
             lifecycle_ports::run_phase(&mut exec, Placement::PostDT, None, recording_id);
         }
         // Site 213 (R213.1-.2), D-less; the status is never written. The
@@ -7021,14 +6660,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
             };
             // `PCF` takes the production-metrics mutex and runs **first**, as
             // today; only then is the current id read.
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            flight.enter_pre();
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
             let prefix = core_lifecycle::init_failed_prefix(input.kind);
             run(
                 Decision::effects_only(prefix.clone(), core_lifecycle::INIT_FAILED_PREFIX_ROW),
@@ -7039,85 +6670,22 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_init_failed_nolock(facts, input, now))
                     .after_prefix(&prefix);
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::InitializationFailed {
-                            rid,
-                            kind: input.kind,
-                            error_code: input.error_code,
-                            recovery_reason: input.recovery_reason,
-                        }),
-                        capture::facts_projection(facts),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-                flight.seal(None).submit();
-            }
             run(decision, Placement::PostDT, None);
         }
         // Site 210 (R210.1-.4): capture completion under D, so a newer
         // recording is never reset by the old owner's trailing `Idle`.
         AudioLifecycleEvent::CleanupFinished => {
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_cleanup_finished(&view, rid, now));
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::CleanupFinished { rid }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-            }
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
             run(decision, Placement::In, Some(&mut dictation));
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight.seal_d(&state.app_state, &dictation));
         }
         // Site 214 (R214.1-.2), D-less.
         AudioLifecycleEvent::RecoveryStalled => {
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
             let facts = FieldAdapter::lock_free_facts(&state.app_state);
             let decision =
                 decide_guarded(|| core_lifecycle::decide_sup_stalled_nolock(facts, rid, now));
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::RecoveryStalled { rid }),
-                        capture::facts_projection(facts),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-                flight.seal(None).submit();
-            }
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
             run(decision, Placement::PostDT, None);
         }
         // Site 215 (R215.1-.3), D-less (`is_current()` is read without D); a
@@ -7137,10 +6705,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                 duration_ms,
                 reason: cancel_reason_to_core(reason),
             };
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
             let facts = FieldAdapter::lock_free_facts(&state.app_state);
             let mut decision =
                 decide_guarded(|| core_lifecycle::decide_sup_interrupted_nolock(facts, input, now));
@@ -7154,48 +6718,12 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                     spec,
                 ));
             }
-            #[cfg(feature = "dictation-shadow")]
-            if flight.is_active() {
-                if let Some(op) = ports.auto_stop_registration() {
-                    flight.history(op);
-                }
-            }
             let short_capture = decision.row == core_lifecycle::R215_3;
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::Interrupted {
-                            rid,
-                            delivered_samples: input.delivered_samples,
-                            duration_ms: input.duration_ms,
-                            reason: input.reason,
-                        }),
-                        capture::facts_projection(facts),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-                flight.seal(None).submit();
-            }
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
             run(decision, Placement::PostDT, None);
             if short_capture {
                 // Site 216 (R216.1-.5): the `Pre` effects (`TI`, `TERM`, `CX-`,
                 // `PC`) run before D; D is then held for one statement with no
                 // id or status guard (PD-1); `KB` and `EM` follow after D.
-                #[cfg(feature = "dictation-shadow")]
-                let flight_216 = Flight::begin();
-                #[cfg(feature = "dictation-shadow")]
-                flight_216.enter_pre();
-                #[cfg(feature = "dictation-shadow")]
-                let after_d_216 = AfterD::new();
-                #[cfg(feature = "dictation-shadow")]
-                current_flight.set(Some(&flight_216));
                 run(
                     Decision::pre_only(
                         core_lifecycle::short_idle_pre_effects(rid),
@@ -7210,34 +6738,14 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
                     core_lifecycle::decide_sup_interrupted_short_idle(&view, rid, now)
                 })
                 .after_pre();
-                #[cfg(feature = "dictation-shadow")]
-                {
-                    crate::shadow_site!(issue = 1154);
-                    if flight_216.is_active() {
-                        flight_216.decided(
-                            Input::Supervisor(SupervisorEvent::InterruptedShortIdle { rid }),
-                            capture::view_projection(&view),
-                            now,
-                            decision.row,
-                            decision.reply.as_ref(),
-                            decision.effects.len(),
-                        );
-                    }
-                }
                 let mut exec = lifecycle_ports::executor(&ports, decision);
-                #[cfg(feature = "dictation-shadow")]
-                exec.bind_flight(&flight_216);
                 lifecycle_ports::run_phase(
                     &mut exec,
                     Placement::In,
                     Some(&mut dictation),
                     recording_id,
                 );
-                #[cfg(feature = "dictation-shadow")]
-                after_d_216.hold(flight_216.seal_d(&state.app_state, &dictation));
                 drop(dictation);
-                #[cfg(feature = "dictation-shadow")]
-                after_d_216.submit();
                 // Stage 0b test seam (compiled out of every non-test build): a
                 // golden scenario stands here, after D is released and before
                 // the unscoped tail, to run what production can interleave.
@@ -7248,32 +6756,10 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
         }
         // Site 211 (R211.1-.6), everything under D, including the emit.
         AudioLifecycleEvent::Idle => {
-            #[cfg(feature = "dictation-shadow")]
-            let flight = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let decision = decide_guarded(|| core_lifecycle::decide_sup_idle(&view, rid, now));
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight.is_active() {
-                    flight.decided(
-                        Input::Supervisor(SupervisorEvent::Idle { rid }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-            }
-            #[cfg(feature = "dictation-shadow")]
-            current_flight.set(Some(&flight));
             run(decision, Placement::In, Some(&mut dictation));
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight.seal_d(&state.app_state, &dictation));
         }
     }
 }
@@ -7351,8 +6837,6 @@ fn publish_recording_ready_with<R: tauri::Runtime>(
     use murmur_dictation_core::decision::{ObsKind, Verdict};
     use murmur_dictation_core::effects::Placement;
     use murmur_dictation_core::ids::RecordingId;
-    #[cfg(feature = "dictation-shadow")]
-    use murmur_dictation_core::inputs::Input;
     use murmur_dictation_core::inputs::ReadyPublishInput;
     use murmur_dictation_core::start as core_start;
     use ready_ports::ReadyPorts;
@@ -7379,10 +6863,6 @@ fn publish_recording_ready_with<R: tauri::Runtime>(
 
     if !input.audio_ready {
         // R104.1 (D-less): the supervisor said no before D; D is not taken.
-        #[cfg(feature = "dictation-shadow")]
-        let flight = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        capture::entry();
         let facts = FieldAdapter::lock_free_facts(&state.app_state);
         let decision = ready_op.consume(|op_status| {
             input.op_status = op_status;
@@ -7391,32 +6871,12 @@ fn publish_recording_ready_with<R: tauri::Runtime>(
         expect_valid(&decision);
         // No effects and no D: the decision (and the retirement of the flight's op)
         // alone is the header.
-        #[cfg(feature = "dictation-shadow")]
-        {
-            flight.history_of(|| ready_op.take_retired());
-            crate::shadow_site!(issue = 1154);
-            if flight.is_active() {
-                flight.decided(
-                    Input::ReadyPublish(input),
-                    capture::facts_projection(facts),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-            flight.seal(None).submit();
-        }
         return false;
     }
 
     // No drain guard here: the start flight holds T around this call and opens a
     // stretch of its own (D-S2-13), which hands the finishes this section's span
     // queues up to the flight's drain, run after T is released.
-    #[cfg(feature = "dictation-shadow")]
-    let flight = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    let after_d = AfterD::new();
     let mut dictation = state.app_state.dictation.lock_or_recover();
     let view = FieldAdapter::start_view(&state.app_state, &mut dictation);
     let decision = ready_op.consume(|op_status| {
@@ -7435,21 +6895,6 @@ fn publish_recording_ready_with<R: tauri::Runtime>(
         }
     });
     expect_valid(&decision);
-    #[cfg(feature = "dictation-shadow")]
-    {
-        flight.history_of(|| ready_op.take_retired());
-        crate::shadow_site!(issue = 1154);
-        if flight.is_active() {
-            flight.decided(
-                Input::ReadyPublish(input),
-                capture::view_projection(&view),
-                now,
-                decision.row,
-                decision.reply.as_ref(),
-                decision.effects.len(),
-            );
-        }
-    }
     let published = match decision.verdict {
         Verdict::Applied => true,
         Verdict::Continue => false,
@@ -7472,14 +6917,10 @@ fn publish_recording_ready_with<R: tauri::Runtime>(
             Box::new(spawn_ready_tasks),
         );
         let mut exec = executor(&ports, decision.clone(), false);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight);
         run_phase(&mut exec, Placement::In, Some(&mut dictation), recording_id);
     }
     // R104.3-.6 decide no effect: the decision alone is the header, which goes out once
     // D is released.
-    #[cfg(feature = "dictation-shadow")]
-    after_d.hold(flight.seal_d(&state.app_state, &dictation));
     published
 }
 
@@ -7643,11 +7084,6 @@ async fn start_native_recording_inner(
     use start_ports::{
         decide, executor, expect_valid, run_phase, try_run_phase, StartPlan, StartPorts, StartSlots,
     };
-    #[cfg(feature = "dictation-shadow")]
-    use {
-        crate::dictation_executor::shadow::{self as capture, AfterD, Flight},
-        murmur_dictation_core::inputs::Input,
-    };
 
     // C4.1 step 0 / C4.2: the **first** statement, before the claims, T, D or any
     // managed-state lookup.
@@ -7711,28 +7147,9 @@ async fn start_native_recording_inner(
     // Site 101, R101.1-.2 (no D).
     // The recorder of the start request: one flight from here through the `Starting`
     // publication (C4.1 step 2).
-    #[cfg(feature = "dictation-shadow")]
-    let flight_101 = Flight::begin();
     if let Some(pre) = start_ports::decide_pre(|| core_start::decide_start_request_pre(&input, now))
         .unwrap_or_else(|kind| unreachable!("the pre-D check ran inside a core span: {kind:?}"))
     {
-        #[cfg(feature = "dictation-shadow")]
-        {
-            capture::entry();
-            crate::shadow_site!(issue = 1154);
-            if flight_101.is_active() {
-                flight_101.decided(
-                    Input::StartRequest(input.clone()),
-                    capture::facts_projection(FieldAdapter::lock_free_facts(&state.app_state)),
-                    now,
-                    pre.row,
-                    pre.reply.as_ref(),
-                    pre.effects.len(),
-                );
-            }
-            // D-less: the header goes out before the refusal's `PT:REL`.
-            flight_101.seal(None).submit();
-        }
         if pre.row == RowId("R101.1") {
             tracing::info!(target: "pipeline", "start_native_recording: app disabled — ignoring");
         }
@@ -7740,7 +7157,6 @@ async fn start_native_recording_inner(
         // handed up to the flight's drain, which runs after T is released.
         let _stretch = flight.stretch();
         drop(_transition);
-        #[cfg(not(feature = "dictation-shadow"))]
         return start_ports::release_and_reply(
             host,
             state,
@@ -7749,27 +7165,6 @@ async fn start_native_recording_inner(
             state.app_state.recording_id.load(Ordering::SeqCst),
             None,
         );
-        #[cfg(feature = "dictation-shadow")]
-        return if flight_101.is_active() {
-            start_ports::release_and_reply_observed(
-                host,
-                state,
-                &slots,
-                pre,
-                state.app_state.recording_id.load(Ordering::SeqCst),
-                None,
-                &flight_101,
-            )
-        } else {
-            start_ports::release_and_reply(
-                host,
-                state,
-                &slots,
-                pre,
-                state.app_state.recording_id.load(Ordering::SeqCst),
-                None,
-            )
-        };
     }
     // Check and update status in one lock; assign recording ID in the same
     // critical section so no concurrent cancel/start can slip between them.
@@ -7781,9 +7176,6 @@ async fn start_native_recording_inner(
         // design), so nothing drains here: the flight drains after releasing T, and
         // the work travels with the future, never on a thread-local across an await.
         let _stretch = flight.stretch();
-        // Declared before D, so a return submits the header after D is released.
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         // Test builds: D is free here, the point right before site 101's own section, where a
         // test may put the persisted core off live with no trace line before the entry that
         // reads it.
@@ -7837,20 +7229,6 @@ async fn start_native_recording_inner(
         };
         // Made outside any core span (after the wait on T): never `Invalid`.
         expect_valid(&decision);
-        #[cfg(feature = "dictation-shadow")]
-        if flight_101.is_active() {
-            crate::shadow_site!(issue = 1154);
-            if flight_101.is_active() {
-                flight_101.decided(
-                    Input::StartRequest(input.clone()),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         match &decision.verdict {
             Verdict::Invalid(_) => unreachable!("expect_valid refused an invalid start decision"),
             Verdict::Refused(_) => {
@@ -7860,20 +7238,14 @@ async fn start_native_recording_inner(
                 if let Some(CoreReply::Typed { ty, .. }) = &decision.reply {
                     tracing::warn!(target: "pipeline", reason = ty.as_str(), "start_native_recording: blocked");
                 }
-                // The refusal has no `In` effect: its header is the decision itself,
-                // sealed under D and submitted once D is released, before T is.
-                #[cfg(feature = "dictation-shadow")]
-                after_d.hold(flight_101.seal_d(&state.app_state, &dictation));
+                // The refusal has no `In` effect: D is released, then T.
                 drop(dictation);
-                #[cfg(feature = "dictation-shadow")]
-                after_d.submit();
                 drop(_transition);
                 // R101.14 replies with the Smart Auto resolve's own text.
                 let smart_auto_error = match &resolved {
                     Some(Err(text)) => Some(text.clone()),
                     _ => None,
                 };
-                #[cfg(not(feature = "dictation-shadow"))]
                 return start_ports::release_and_reply(
                     host,
                     state,
@@ -7882,52 +7254,11 @@ async fn start_native_recording_inner(
                     current,
                     smart_auto_error,
                 );
-                #[cfg(feature = "dictation-shadow")]
-                return if flight_101.is_active() {
-                    start_ports::release_and_reply_observed(
-                        host,
-                        state,
-                        &slots,
-                        decision,
-                        current,
-                        smart_auto_error,
-                        &flight_101,
-                    )
-                } else {
-                    start_ports::release_and_reply(
-                        host,
-                        state,
-                        &slots,
-                        decision,
-                        current,
-                        smart_auto_error,
-                    )
-                };
             }
             Verdict::Applied => {}
             Verdict::Continue | Verdict::Stale(_) | Verdict::NeedObservation(_) => {
                 unreachable!("a start request is applied, refused or invalid")
             }
-        }
-        if decision.row == RowId("R101.12") {
-            // Unreachable since the PD-18 / PD-19 fix: R101.12 is a pure refusal
-            // (`Verdict::Refused`), answered by the refusal arm above, so no
-            // `Applied` decision names this row. The branch stays only because
-            // deleting it removes shadow-gated lines (`check_shadow_diff.py` holds
-            // such a change to insertion only); the shadow's retirement deletes it.
-            let ports = StartPorts::new(host, state, &slots, Some(current));
-            let mut exec = executor(&ports, decision.clone(), false);
-            #[cfg(feature = "dictation-shadow")]
-            exec.bind_flight(&flight_101);
-            run_phase(&mut exec, Placement::In, Some(&mut dictation), current);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight_101.seal_d(&state.app_state, &dictation));
-            drop(dictation);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.submit();
-            drop(_transition);
-            run_phase(&mut exec, Placement::PostT, None, current);
-            return start_ports::reply_of(&decision, None);
         }
         debug_assert_eq!(decision.row, RowId("R101.15"));
         // The model gate: only a start that has passed every other refusal (app
@@ -7938,9 +7269,6 @@ async fn start_native_recording_inner(
         // key-down capture; the gesture stamp was consumed at entry.
         let selected_model = dictation.model_name.clone();
         if let Some(reason) = state.app_state.model_runtime.start_gate(&selected_model) {
-            // No shadow seal here on purpose: a gated line would make this a shadow
-            // change (`check_shadow_diff.py`, insertion only). The shadow flight is
-            // dropped unsealed, which `Flight::drop` hands over safely.
             drop(dictation);
             drop(_transition);
             // Emitted after D and T are released, never inside a core span.
@@ -7992,14 +7320,10 @@ async fn start_native_recording_inner(
             .continuation
             .expect("R101.15 returns K:CaptureStart");
         let capture_guard = ContinuationGuard::register(&state.app_state.core_history, spec);
-        #[cfg(feature = "dictation-shadow")]
-        flight_101.history_of(|| Some(capture::registered(capture_guard.token())));
         let ports = StartPorts::new(host, state, &slots, None);
         let mut exec = executor(&ports, decision, kept_preview);
         // The scope ends with this section, before the `.await` below; the flight itself
         // lives in the shell's local across it.
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_101);
         // `In:ID+, GA, PCC, TRQ, ST→Starting, AX(a)`, under D.
         run_phase(&mut exec, Placement::In, Some(&mut dictation), current);
         let rid = exec
@@ -8007,11 +7331,7 @@ async fn start_native_recording_inner(
             .expect("R101.15's `ID+` allocated the recording id");
         // Read under the same hold, right after the delivery target was frozen.
         let smart_enabled = smart_destination_eligible(&dictation);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight_101.seal_d(&state.app_state, &dictation));
         drop(dictation);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.submit();
         // `PDT:SPEC, EV(GenStarted), EM(starting)?, PR, CS(rid)`, T held. A
         // kept-preview `CS` is awaited: the cursor is parked across the await with
         // no port or executor held (they are not `Send`).
@@ -8060,8 +7380,6 @@ async fn start_native_recording_inner(
         // Resume the awaited `CS` with what the supervisor actually returned.
         let ports = StartPorts::new(host, state, &slots, Some(rid));
         let mut exec = parked.reattach(&ports);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_101);
         let report = exec.resume(if completed {
             AwaitedOutcome::Completed
         } else {
@@ -8094,16 +7412,8 @@ async fn start_native_recording_inner(
     match audio_started {
         Ok(()) => {
             // R102.1 (D-less): the capture started; the flight goes on.
-            #[cfg(feature = "dictation-shadow")]
-            let flight_102 = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
-            #[cfg(feature = "dictation-shadow")]
-            let seen_status = capture::SeenStatus::new();
             let facts = FieldAdapter::lock_free_facts(&state.app_state);
             let decision = capture_guard.consume(|op_status| {
-                #[cfg(feature = "dictation-shadow")]
-                seen_status.set(&flight_102, op_status);
                 decide(|| {
                     core_start::decide_start_capture_result_nolock(
                         facts,
@@ -8134,27 +7444,6 @@ async fn start_native_recording_inner(
                 .expect("R102.1 returns `K:ResolveContext`");
             // R102.1 decides no effect and takes no D: the decision, the retirement of
             // the capture's op and the registration of the context's are the header.
-            #[cfg(feature = "dictation-shadow")]
-            if let Some(op_status) = seen_status.get(&flight_102) {
-                flight_102.history_of(|| capture_guard.take_retired());
-                flight_102.history_of(|| Some(capture::registered(context_guard.token())));
-                crate::shadow_site!(issue = 1154);
-                if flight_102.is_active() {
-                    flight_102.decided(
-                        Input::StartCaptureResult(CaptureResultInput {
-                            token,
-                            op_status,
-                            result: CaptureResult::Ok,
-                        }),
-                        capture::facts_projection(facts),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-                flight_102.seal(None).submit();
-            }
             start_after_capture(
                 host,
                 state,
@@ -8177,15 +7466,7 @@ async fn start_native_recording_inner(
             // drains it after T and D are released (D-S2-13).
             let _stretch = flight.stretch();
             let ports = StartPorts::new(host, state, &slots, Some(rid));
-            // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so a
-            // return submits the header after D is released.
-            #[cfg(feature = "dictation-shadow")]
-            let flight_102 = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            flight_102.enter_pre();
-            #[cfg(feature = "dictation-shadow")]
-            let after_d = AfterD::new();
-            #[cfg(not(feature = "dictation-shadow"))]
+            // The recorder exists before `run(Pre)` (C4.1 step 2).
             run_phase(
                 &mut executor(
                     &ports,
@@ -8199,34 +7480,13 @@ async fn start_native_recording_inner(
                 None,
                 rid,
             );
-            #[cfg(feature = "dictation-shadow")]
-            run_phase(
-                &mut executor(
-                    &ports,
-                    murmur_dictation_core::decision::Decision::pre_only(
-                        core_start::start_capture_failure_pre_effects(RecordingId(rid)),
-                        RowId("R102.pre"),
-                    ),
-                    false,
-                )
-                .attach_flight(&flight_102),
-                Placement::Pre,
-                None,
-                rid,
-            );
             // Test builds: D is free here, right before the capture-failure section (site 102).
             #[cfg(test)]
             crate::barrier_hook::at("start.failure");
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::start_view(&state.app_state, &mut dictation);
-            #[cfg(feature = "dictation-shadow")]
-            let seen_status = capture::SeenStatus::new();
-            #[cfg(feature = "dictation-shadow")]
-            let seen_error = flight_102.is_active().then(|| error.clone());
             let decision = capture_guard
                 .consume(|op_status| {
-                    #[cfg(feature = "dictation-shadow")]
-                    seen_status.set(&flight_102, op_status);
                     decide(|| {
                         core_start::decide_start_capture_result(
                             &view,
@@ -8241,37 +7501,11 @@ async fn start_native_recording_inner(
                 })
                 .after_pre();
             expect_valid(&decision);
-            #[cfg(feature = "dictation-shadow")]
-            if let (Some(op_status), Some(seen_error)) = (seen_status.get(&flight_102), seen_error)
-            {
-                flight_102.history_of(|| capture_guard.take_retired());
-                crate::shadow_site!(issue = 1154);
-                if flight_102.is_active() {
-                    flight_102.decided(
-                        Input::StartCaptureResult(CaptureResultInput {
-                            token,
-                            op_status,
-                            result: CaptureResult::Err(seen_error),
-                        }),
-                        capture::view_projection(&view),
-                        now,
-                        decision.row,
-                        decision.reply.as_ref(),
-                        decision.effects.len(),
-                    );
-                }
-            }
             // `In:ST→Idle` (the current id only), `In:EM(idle)` (unconditional,
             // PD-3) and `In:TERM`, under D and T.
             let mut exec = executor(&ports, decision.clone(), false);
-            #[cfg(feature = "dictation-shadow")]
-            exec.bind_flight(&flight_102);
             run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight_102.seal_d(&state.app_state, &dictation));
             drop(dictation);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.submit();
             start_ports::reply_of(&decision, Some(text))
         }
     }
@@ -8301,11 +7535,6 @@ async fn start_after_capture(
     use murmur_dictation_core::inputs::StartContextInput;
     use murmur_dictation_core::start as core_start;
     use start_ports::{decide, executor, expect_valid, reply_of, run_phase, StartPorts, TailFacts};
-    #[cfg(feature = "dictation-shadow")]
-    use {
-        crate::dictation_executor::shadow::{self as capture, AfterD, Flight},
-        murmur_dictation_core::inputs::Input,
-    };
 
     let now = core_now();
     let recording = RecordingId(rid);
@@ -8370,62 +7599,29 @@ async fn start_after_capture(
         // pipeline owner) is handed up to the flight's drain on both the return and
         // an unwind, and runs after D and T are released (D-S2-4, D-S2-13).
         let _stretch = flight.stretch();
-        #[cfg(feature = "dictation-shadow")]
-        let flight_dest = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         let mut dictation = state.app_state.dictation.lock_or_recover();
         let view = FieldAdapter::start_view(&state.app_state, &mut dictation);
         let decision =
             decide(|| core_start::decide_start_destination(&view, recording, smart_enabled, now));
         expect_valid(&decision);
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if flight_dest.is_active() {
-                flight_dest.decided(
-                    Input::StartDestination(murmur_dictation_core::inputs::DestinationInput {
-                        rid: recording,
-                        smart_enabled,
-                    }),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         let ports = StartPorts::new(host, state, &slots, Some(rid)).with_tail(&tail);
         let mut exec = executor(&ports, decision, false);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_dest);
         run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
         #[cfg(test)]
         start_ports::DESTINATION.with(|slot| *slot.borrow_mut() = exec.witness().to_vec());
         // D is released by the block's end, as before; the header follows it.
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight_dest.seal_d(&state.app_state, &dictation));
     }
     host.performance().production_context(rid, &context);
     // Site 103 (R103.1-.6): the context install under D and T.
     let context_token = context_guard.token();
     let (context_decision, ready_op) = {
         let _stretch = flight.stretch();
-        #[cfg(feature = "dictation-shadow")]
-        let flight_103 = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         // Test builds: D is free here, right before the context install (site 103).
         #[cfg(test)]
         crate::barrier_hook::at("start.context");
         let mut dictation = state.app_state.dictation.lock_or_recover();
         let view = FieldAdapter::start_view(&state.app_state, &mut dictation);
-        #[cfg(feature = "dictation-shadow")]
-        let seen_status = capture::SeenStatus::new();
         let decision = context_guard.consume(|op_status| {
-            #[cfg(feature = "dictation-shadow")]
-            seen_status.set(&flight_103, op_status);
             decide(|| {
                 core_start::decide_start_context(
                     &view,
@@ -8442,41 +7638,12 @@ async fn start_after_capture(
         let ready_op = decision
             .continuation
             .map(|spec| ContinuationGuard::register(&state.app_state.core_history, spec));
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(op_status) = seen_status.get(&flight_103) {
-            flight_103.history_of(|| context_guard.take_retired());
-            flight_103.history_of(|| {
-                ready_op
-                    .as_ref()
-                    .map(|ready| capture::registered(ready.token()))
-            });
-            crate::shadow_site!(issue = 1154);
-            if flight_103.is_active() {
-                flight_103.decided(
-                    Input::StartContext(StartContextInput {
-                        token: context_token,
-                        op_status,
-                    }),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         // `In:CX+` (R103.1, R103.2): the live context slot only, under D.
         let ports = StartPorts::new(host, state, &slots, Some(rid)).with_tail(&tail);
         let mut exec = executor(&ports, decision.clone(), false);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_103);
         run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
         let status = view.status;
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight_103.seal_d(&state.app_state, &dictation));
         drop(dictation);
-        #[cfg(feature = "dictation-shadow")]
-        after_d.submit();
         // The `PDT` and `PT` effects of a refused or flushed start run after D is
         // released, T held then released, exactly where today's statements ran.
         match decision.row.0 {
@@ -8550,26 +7717,6 @@ async fn start_after_capture(
     let flight_end = decide(|| core_start::decide_start_flight_end(recording, now));
     expect_valid(&flight_end);
     // R104.7 is D-less: the header goes out before its first effect (`PM`).
-    #[cfg(feature = "dictation-shadow")]
-    let flight_end_cap = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    {
-        capture::entry();
-        crate::shadow_site!(issue = 1154);
-        if flight_end_cap.is_active() {
-            flight_end_cap.decided(
-                Input::StartFlightEnd(murmur_dictation_core::inputs::StartFlightEndInput {
-                    rid: recording,
-                }),
-                capture::facts_projection(FieldAdapter::lock_free_facts(&state.app_state)),
-                now,
-                flight_end.row,
-                flight_end.reply.as_ref(),
-                flight_end.effects.len(),
-            );
-        }
-        flight_end_cap.seal(None).submit();
-    }
     // D-S2-8: the flight end's `PDT` and `PT` phases run in core spans with no D of
     // their own. The stretch is opened before the first effect (`PM`), so a finish
     // an inline listener queues there is handed up on the return and on an unwind
@@ -8579,8 +7726,6 @@ async fn start_after_capture(
     let _stretch = flight.stretch();
     let ports = StartPorts::new(host, state, &slots, Some(rid)).with_tail(&tail);
     let mut exec = executor(&ports, flight_end.clone(), false);
-    #[cfg(feature = "dictation-shadow")]
-    exec.bind_flight(&flight_end_cap);
     run_phase(&mut exec, Placement::PostDT, None, rid);
     drop(transition);
     run_phase(&mut exec, Placement::PostT, None, rid);
@@ -8667,8 +7812,6 @@ async fn run_auto_stop(recording_id: u64, stop: AutoStopTask) {
     // The detached stop is its own invocation: the result it returns is the reply its
     // flights wait for. Disarmed this is the same task; armed it is wrapped so the result
     // is witnessed at the stop's actual return and passed through (D-S2c-9 d).
-    #[cfg(feature = "dictation-shadow")]
-    let stop = witness_detached(stop);
     if let Some(Err(_)) = stop.await {
         tracing::error!(
             target: "pipeline",
@@ -8676,19 +7819,6 @@ async fn run_auto_stop(recording_id: u64, stop: AutoStopTask) {
             "interrupted recording transcription failed"
         );
     }
-}
-
-/// The detached auto-stop's task, rebound for the one place that awaits it (D-S2c-8
-/// amendment 1: the original await and its diagnostic stay, byte for byte, in both builds).
-/// Disarmed it is the **same task** handed back, after one enable-flag load; armed it is
-/// wrapped so its flights conclude with the result it returns, which is passed through
-/// unchanged.
-#[cfg(feature = "dictation-shadow")]
-fn witness_detached(stop: AutoStopTask) -> AutoStopTask {
-    if !crate::dictation_shadow::enabled() {
-        return stop;
-    }
-    Box::pin(capture::witnessed_detached(stop))
 }
 
 /// R215.2 `RS`: what the lifecycle bridge does with the `AutoStop` owner it
@@ -8850,11 +7980,6 @@ async fn stop_native_recording_admitted(
     use murmur_dictation_core::status::StopTrigger;
     use murmur_dictation_core::stop as core_stop;
     use stop_ports::{executor, reply_of, run_phase, StopHooks, StopPorts};
-    #[cfg(feature = "dictation-shadow")]
-    use {
-        crate::dictation_executor::shadow::{self as capture, AfterD, Flight},
-        murmur_dictation_core::inputs::Input,
-    };
 
     // Also the first statement of the tests' direct entry (`_inner`).
     refuse_reentrant_stop()?;
@@ -8911,10 +8036,6 @@ async fn stop_native_recording_admitted(
     if input.is_stale() {
         let stale_recording_id = expected_recording_id.expect("mismatch requires an expectation");
         // The recorder exists before the decision's `run(Pre)` (C4.1 step 2).
-        #[cfg(feature = "dictation-shadow")]
-        let flight_stale = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        capture::entry();
         let first = stop_ports::decide(|| {
             core_stop::decide_stop_request_stale(input, now).expect("the stop is stale")
         });
@@ -8923,21 +8044,6 @@ async fn stop_native_recording_admitted(
             Verdict::NeedObservation(ObsKind::TakeInterrupted { .. })
         ) {
             // No observation was asked: the stale decision is the whole header (D-less).
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight_stale.is_active() {
-                    flight_stale.decided(
-                        Input::StopRequest(input),
-                        capture::facts_projection(FieldAdapter::lock_free_facts(&state.app_state)),
-                        now,
-                        first.row,
-                        first.reply.as_ref(),
-                        first.effects.len(),
-                    );
-                }
-                flight_stale.seal(None).submit();
-            }
             return reply_of(&first, None, "");
         }
         // Read before this stop's own take: whether an earlier take consumed the capture
@@ -8968,25 +8074,7 @@ async fn stop_native_recording_admitted(
         let mut exec = executor(&ports, decision.clone());
         // D-less: the decision is taken now and its `Pre` effects are part of the
         // header, so the header goes out when they have run.
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if flight_stale.is_active() {
-                flight_stale.decided(
-                    Input::StopRequest(input),
-                    capture::facts_projection(FieldAdapter::lock_free_facts(&state.app_state)),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_stale);
         run_phase(&mut exec, Placement::Pre, None, stale_recording_id);
-        #[cfg(feature = "dictation-shadow")]
-        flight_stale.seal(None).submit();
         return reply_of(&decision, None, "");
     }
 
@@ -8996,11 +8084,6 @@ async fn stop_native_recording_admitted(
     let rid = current_recording_id;
     let (slots, interrupted_capture, mut op_guard) = {
         let mut interrupted_capture = None;
-        // Declared before D, so a return submits the header after D is released.
-        #[cfg(feature = "dictation-shadow")]
-        let flight_201 = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
         // Atomic check-and-set + generation capture in a single lock: site 201
         // (R201.2-.8) decides under D, the effects `PH`, `ST`, `AX` run under it.
         let mut dictation = state.app_state.dictation.lock_or_recover();
@@ -9016,31 +8099,13 @@ async fn stop_native_recording_admitted(
             input.interrupted = Some(interrupted_capture.as_ref().map(interrupted_meta));
             decision = stop_ports::decide(|| core_stop::decide_stop_request(&view, input, now));
         }
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if flight_201.is_active() {
-                flight_201.decided(
-                    Input::StopRequest(input),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         match decision.verdict {
             Verdict::Applied => {}
             Verdict::Refused(_) | Verdict::Invalid(_) => {
                 if decision.row.0 == "R201.3" {
                     tracing::warn!(target: "pipeline", "stop_native_recording: not recording");
                 }
-                // A refusal has no effect: its header is the decision. The reply is
-                // rendered under D, as the default build does; the header follows D's
-                // release (`after_d` drops after `dictation`).
-                #[cfg(feature = "dictation-shadow")]
-                after_d.hold(flight_201.seal_d(&state.app_state, &dictation));
+                // A refusal has no effect. The reply is rendered under D.
                 // #1183: the auto-stop of an interrupted capture is refused. At `Idle`
                 // (R201.3) the recording ended without it (a cancel, or a stop that
                 // failed) and its context is gone. At `Processing` (R201.2) a user stop
@@ -9051,8 +8116,8 @@ async fn stop_native_recording_admitted(
                 // else would take it: purge it and tell the user the recording was lost.
                 // A `Recovering` stop that already took it leaves nothing to purge.
                 let purge = is_auto_stop && matches!(decision.row.0, "R201.2" | "R201.3");
-                // The reply is rendered under D, as the default build does; the purge
-                // allocates, so it runs after D is released.
+                // The reply is rendered under D; the purge allocates, so it runs after
+                // D is released.
                 let reply = reply_of(&decision, None, "");
                 drop(dictation);
                 if purge {
@@ -9078,23 +8143,11 @@ async fn stop_native_recording_admitted(
         let mut op_guard = decision
             .continuation
             .map(|spec| ContinuationGuard::register(&state.app_state.core_history, spec));
-        #[cfg(feature = "dictation-shadow")]
-        flight_201.history_of(|| {
-            op_guard
-                .as_ref()
-                .map(|guard| capture::registered(guard.token()))
-        });
         let slots = {
             let ports = StopPorts::new(host, state, rid, stop_entered_at);
             let mut exec = executor(&ports, decision.clone());
-            #[cfg(feature = "dictation-shadow")]
-            exec.bind_flight(&flight_201);
             run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.hold(flight_201.seal_d(&state.app_state, &dictation));
             drop(dictation);
-            #[cfg(feature = "dictation-shadow")]
-            after_d.submit();
             // Claim the release at the accepted transition, before teardown, so a
             // later release queued behind this stop cannot replace it.
             run_phase(&mut exec, Placement::PostDT, None, rid);
@@ -9114,18 +8167,10 @@ async fn stop_native_recording_admitted(
                     .take()
                     .expect("R201.4 registered `K:CaptureCancel`");
                 let token = guard.token();
-                #[cfg(feature = "dictation-shadow")]
-                let flight_206 = Flight::begin();
-                #[cfg(feature = "dictation-shadow")]
-                capture::entry();
-                #[cfg(feature = "dictation-shadow")]
-                let seen_status = capture::SeenStatus::new();
                 // Site 206 is D-less and reads nothing live (C2.3): T is released, so
                 // a newer generation may already be starting; the token and the
                 // capture result are the original ones.
                 let cancel_decision = guard.consume(|op_status| {
-                    #[cfg(feature = "dictation-shadow")]
-                    seen_status.set(&flight_206, op_status);
                     stop_ports::decide(|| {
                         core_cancel::decide_cancel_capture_result_nolock(
                             LockFreeFacts::default(),
@@ -9144,35 +8189,6 @@ async fn stop_native_recording_admitted(
                 // PD-21 fixed).
                 let mut finish_exec = executor(&ports, cancel_decision.clone());
                 stop_ports::expect_valid(&cancel_decision);
-                #[cfg(feature = "dictation-shadow")]
-                {
-                    if let Some(op_status) = seen_status.get(&flight_206) {
-                        flight_206.history_of(|| guard.take_retired());
-                        crate::shadow_site!(issue = 1154);
-                        if flight_206.is_active() {
-                            flight_206.decided(
-                                Input::CancelCaptureResult(CancelCaptureResultInput {
-                                    token,
-                                    op_status,
-                                    rid: RecordingId(rid),
-                                    result,
-                                    origin: CancelOrigin::Stop,
-                                }),
-                                capture::facts_projection(LockFreeFacts::default()),
-                                now,
-                                cancel_decision.row,
-                                cancel_decision.reply.as_ref(),
-                                cancel_decision.effects.len(),
-                            );
-                        }
-                        flight_206.seal(None).submit();
-                    }
-                    // R201.4's own reply is rendered by this site 206, which is the
-                    // flight compared for it.
-                    flight_201.delegated_reply();
-                }
-                #[cfg(feature = "dictation-shadow")]
-                finish_exec.bind_flight(&flight_206);
                 run_phase(&mut finish_exec, Placement::PostT, None, rid);
                 #[cfg(test)]
                 cancel_ports::LAST_206_WITNESS
@@ -9208,15 +8224,7 @@ async fn stop_native_recording_admitted(
         // R202.3-.5: `Pre:TERM(MissingContext)` before D; then, under D, `ST→Idle`
         // for the current id, `KB(false)`, `EM(idle)`, T released, `PC`.
         let ports = StopPorts::new(host, state, rid, stop_entered_at);
-        // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-        // header is submitted after D is released, after the reply was rendered under it.
-        #[cfg(feature = "dictation-shadow")]
-        let flight_202 = Flight::begin();
-        #[cfg(feature = "dictation-shadow")]
-        flight_202.enter_pre();
-        #[cfg(feature = "dictation-shadow")]
-        let after_d = AfterD::new();
-        #[cfg(not(feature = "dictation-shadow"))]
+        // The recorder exists before `run(Pre)` (C4.1 step 2).
         run_phase(
             &mut executor(
                 &ports,
@@ -9226,24 +8234,9 @@ async fn stop_native_recording_admitted(
             None,
             rid,
         );
-        #[cfg(feature = "dictation-shadow")]
-        run_phase(
-            &mut executor(
-                &ports,
-                Decision::pre_only(core_stop::stop_context_pre_effects(), RowId("R202.pre")),
-            )
-            .attach_flight(&flight_202),
-            Placement::Pre,
-            None,
-            rid,
-        );
         let mut dictation = state.app_state.dictation.lock_or_recover();
         let view = FieldAdapter::stop_view(&state.app_state, &mut dictation);
-        #[cfg(feature = "dictation-shadow")]
-        let seen_status = capture::SeenStatus::new();
         let decision = op_guard.consume(|op_status| {
-            #[cfg(feature = "dictation-shadow")]
-            seen_status.set(&flight_202, op_status);
             stop_ports::decide(|| {
                 core_stop::decide_stop_context(
                     &view,
@@ -9258,58 +8251,18 @@ async fn stop_native_recording_admitted(
                 )
             })
         });
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(op_status) = seen_status.get(&flight_202) {
-            flight_202.history_of(|| op_guard.take_retired());
-            crate::shadow_site!(issue = 1154);
-            if flight_202.is_active() {
-                flight_202.decided(
-                    Input::StopContext(StopContextInput {
-                        token: stop_context_token,
-                        op_status,
-                        rid: RecordingId(rid),
-                        context_present: false,
-                        interrupted_error: interrupted_code,
-                    }),
-                    capture::view_projection(&view),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-        }
         ports.hold_transition(transition);
-        #[cfg(not(feature = "dictation-shadow"))]
         run_phase(
             &mut executor(&ports, decision.clone().after_pre()),
             Placement::In,
             Some(&mut dictation),
             rid,
         );
-        #[cfg(feature = "dictation-shadow")]
-        run_phase(
-            &mut executor(&ports, decision.clone().after_pre()).attach_flight(&flight_202),
-            Placement::In,
-            Some(&mut dictation),
-            rid,
-        );
-        // The reply is rendered under D, as the default build does; the header follows
-        // D's release.
-        #[cfg(feature = "dictation-shadow")]
-        after_d.hold(flight_202.seal_d(&state.app_state, &dictation));
+        // The reply is rendered under D.
         return reply_of(&decision, None, "");
     };
-    #[cfg(feature = "dictation-shadow")]
-    let flight_202n = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    capture::entry();
-    #[cfg(feature = "dictation-shadow")]
-    let seen_status = capture::SeenStatus::new();
     let facts = FieldAdapter::lock_free_facts(&state.app_state);
     let decision = op_guard.consume(|op_status| {
-        #[cfg(feature = "dictation-shadow")]
-        seen_status.set(&flight_202n, op_status);
         stop_ports::decide(|| {
             core_stop::decide_stop_context_nolock(
                 facts,
@@ -9324,20 +8277,14 @@ async fn stop_native_recording_admitted(
             )
         })
     });
-    #[cfg(feature = "dictation-shadow")]
-    flight_202n.history_of(|| op_guard.take_retired());
     if let Verdict::Invalid(_) = decision.verdict {
         // An invalid decision has no header: named, so the books balance.
-        #[cfg(feature = "dictation-shadow")]
-        capture::no_decision();
         return reply_of(&decision, None, "");
     }
     let mut stop_guard = decision
         .continuation
         .map(|spec| ContinuationGuard::register(&state.app_state.core_history, spec))
         .expect("a context-present stop registered `K:CaptureStop`");
-    #[cfg(feature = "dictation-shadow")]
-    flight_202n.history_of(|| Some(capture::registered(stop_guard.token())));
     tracing::debug!(target: "pipeline", "stop_native_recording: stopping");
     // Guard resets status to Idle if stop_recording fails or samples are empty;
     // disarmed before handing off to run_transcription_pipeline (which has its own guard)
@@ -9347,32 +8294,10 @@ async fn stop_native_recording_admitted(
     let stop_result = {
         let ports = StopPorts::new(host, state, rid, stop_entered_at);
         // D-less (202 nolock): the header goes out before any effect runs.
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(op_status) = seen_status.get(&flight_202n) {
-            crate::shadow_site!(issue = 1154);
-            if flight_202n.is_active() {
-                flight_202n.decided(
-                    Input::StopContext(StopContextInput {
-                        token: stop_context_token,
-                        op_status,
-                        rid: RecordingId(rid),
-                        context_present: true,
-                        interrupted_error: interrupted_code,
-                    }),
-                    capture::facts_projection(facts),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-            flight_202n.seal(None).submit();
-        }
         let mut exec = executor(&ports, decision);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_202n);
         run_phase(&mut exec, Placement::PostDT, None, rid);
         guard = IdleGuard::new(&state.app_state, rid);
+        guard.emit_idle_on_unwind(|| host.emit_event("recording-status-changed", "idle").is_ok());
 
         // Phase: Audio teardown + 16kHz resample
         t_total = std::time::Instant::now();
@@ -9508,16 +8433,8 @@ async fn stop_native_recording_admitted(
 
     // Site 203, R203.9/.10 (D-less): the pipeline starts whatever status and id
     // are now. The stop guard hands status management to the pipeline's own guard.
-    #[cfg(feature = "dictation-shadow")]
-    let flight_203n = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    capture::entry();
-    #[cfg(feature = "dictation-shadow")]
-    let seen_status = capture::SeenStatus::new();
     let facts = FieldAdapter::lock_free_facts(&state.app_state);
     let decision = stop_guard.consume(|op_status| {
-        #[cfg(feature = "dictation-shadow")]
-        seen_status.set(&flight_203n, op_status);
         stop_ports::decide(|| {
             core_stop::decide_stop_capture_result_nolock(
                 facts,
@@ -9526,12 +8443,8 @@ async fn stop_native_recording_admitted(
             )
         })
     });
-    #[cfg(feature = "dictation-shadow")]
-    flight_203n.history_of(|| stop_guard.take_retired());
     if let Verdict::Invalid(_) = decision.verdict {
         // An invalid decision has no header: named, so the books balance.
-        #[cfg(feature = "dictation-shadow")]
-        capture::no_decision();
         return reply_of(&decision, None, "");
     }
     // The pipeline's history entries (H1 `K:Pipeline`, H2): its own `IdleGuard`
@@ -9539,12 +8452,6 @@ async fn stop_native_recording_admitted(
     let pipeline_op = decision
         .continuation
         .map(|spec| PipelineOwner::register(&state.app_state.core_history, spec));
-    #[cfg(feature = "dictation-shadow")]
-    if let Some(owner) = pipeline_op.as_ref().filter(|_| flight_203n.is_active()) {
-        for op in owner.registration_ops() {
-            flight_203n.history(op);
-        }
-    }
     // The pipeline's own guard takes over status management before `PE(Vad)`
     // (C3.5): a panic in that effect leaves `Processing`, as the original shell did.
     guard.disarm();
@@ -9562,24 +8469,7 @@ async fn stop_native_recording_admitted(
         });
         // D-less (203 nolock): the header goes out before `PE(Vad)` and the awaited
         // `PS`; the flight (a local of this future) stays open across the pipeline await.
-        #[cfg(feature = "dictation-shadow")]
-        if let Some(op_status) = seen_status.get(&flight_203n) {
-            crate::shadow_site!(issue = 1154);
-            if flight_203n.is_active() {
-                flight_203n.decided(
-                    Input::StopCaptureResult(StopCaptureResultInput { op_status, ..probe }),
-                    capture::facts_projection(facts),
-                    now,
-                    decision.row,
-                    decision.reply.as_ref(),
-                    decision.effects.len(),
-                );
-            }
-            flight_203n.seal(None).submit();
-        }
         let mut exec = executor(&ports, decision);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_203n);
         let report = stop_ports::try_run_phase(&mut exec, Placement::PostDT, None, rid);
         if let Err(error) = stop_ports::pipeline_start(report) {
             // The pipeline never started: the stop's guard resets the status.
@@ -9615,8 +8505,6 @@ async fn stop_native_recording_admitted(
     {
         let ports = StopPorts::new(host, state, rid, stop_entered_at);
         let mut exec = parked.reattach(&ports);
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&flight_203n);
         let report = exec.resume(if pipeline_result.is_ok() {
             AwaitedOutcome::Completed
         } else {
@@ -9649,10 +8537,6 @@ async fn stop_native_recording_admitted(
         Ok(result) => result,
         Err(error) => {
             // Site 204b, R204b.5 (D-less): the terminal of a failed pipeline.
-            #[cfg(feature = "dictation-shadow")]
-            let flight_204b = Flight::begin();
-            #[cfg(feature = "dictation-shadow")]
-            capture::entry();
             let tail = stop_ports::decide(|| {
                 core_stop::decide_pipeline_idle_emit_tail(
                     PipelineIdleEmitInput {
@@ -9666,38 +8550,9 @@ async fn stop_native_recording_admitted(
                 )
             });
             stop_ports::expect_valid(&tail);
-            #[cfg(feature = "dictation-shadow")]
-            {
-                crate::shadow_site!(issue = 1154);
-                if flight_204b.is_active() {
-                    flight_204b.decided(
-                        Input::PipelineIdleEmit(PipelineIdleEmitInput {
-                            rid: RecordingId(rid),
-                            kind: PostKind::StopPost,
-                            result: Some(CorePipelineResult::Err),
-                            interrupted: interrupted_code,
-                            char_count: 0,
-                        }),
-                        capture::facts_projection(LockFreeFacts::default()),
-                        now,
-                        tail.row,
-                        tail.reply.as_ref(),
-                        tail.effects.len(),
-                    );
-                }
-                flight_204b.seal(None).submit();
-            }
             {
                 let ports = StopPorts::new(host, state, rid, stop_entered_at);
-                #[cfg(not(feature = "dictation-shadow"))]
                 run_phase(&mut executor(&ports, tail), Placement::PostDT, None, rid);
-                #[cfg(feature = "dictation-shadow")]
-                run_phase(
-                    &mut executor(&ports, tail).attach_flight(&flight_204b),
-                    Placement::PostDT,
-                    None,
-                    rid,
-                );
             }
             tracing::error!(
                 target: "pipeline",
@@ -9739,10 +8594,6 @@ async fn stop_native_recording_admitted(
         }
         PipelineTerminal::Cancelled(_) => CorePipelineTerminal::Cancelled,
     };
-    #[cfg(feature = "dictation-shadow")]
-    let tail_flight = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    capture::entry();
     let tail = stop_ports::decide(|| {
         core_stop::decide_pipeline_idle_emit_tail(
             PipelineIdleEmitInput {
@@ -9757,8 +8608,6 @@ async fn stop_native_recording_admitted(
     });
     if let Verdict::Invalid(_) = tail.verdict {
         // An invalid decision has no header: named, so the books balance.
-        #[cfg(feature = "dictation-shadow")]
-        capture::no_decision();
         return reply_of(&tail, None, &text);
     }
     let outcome = match pipeline.terminal {
@@ -9865,30 +8714,7 @@ async fn stop_native_recording_admitted(
         // D-less (R204b.6): the header goes out before the terminal and the broadcast
         // the decision's effects run. The flight stays open for the reply the command
         // returns below.
-        #[cfg(feature = "dictation-shadow")]
-        {
-            crate::shadow_site!(issue = 1154);
-            if tail_flight.is_active() {
-                tail_flight.decided(
-                    Input::PipelineIdleEmit(PipelineIdleEmitInput {
-                        rid: RecordingId(rid),
-                        kind: PostKind::StopPost,
-                        result: Some(CorePipelineResult::Ok(core_terminal)),
-                        interrupted: interrupted_code,
-                        char_count,
-                    }),
-                    capture::facts_projection(LockFreeFacts::default()),
-                    now,
-                    tail.row,
-                    tail.reply.as_ref(),
-                    tail.effects.len(),
-                );
-            }
-            tail_flight.seal(None).submit();
-        }
         let mut exec = executor(&ports, tail.clone());
-        #[cfg(feature = "dictation-shadow")]
-        exec.bind_flight(&tail_flight);
         run_phase(&mut exec, Placement::PostDT, None, rid);
         #[cfg(test)]
         stop_ports::TAIL.with(|slot| *slot.borrow_mut() = exec.witness().to_vec());
@@ -9918,27 +8744,12 @@ fn run_stop_capture_rows<'a>(
     use murmur_dictation_core::inputs::StopCaptureResultInput;
     use murmur_dictation_core::stop as core_stop;
     use stop_ports::{executor, run_phase, StopPorts};
-    #[cfg(feature = "dictation-shadow")]
-    use {
-        crate::dictation_executor::shadow::{self as capture, AfterD, Flight},
-        murmur_dictation_core::inputs::Input,
-    };
 
     let rid = probe.rid.0;
     let ports = StopPorts::new(host, state, rid, stop_entered_at);
     ports.use_guard_keyboard();
     ports.set_hooks(hooks);
-    // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-    // header is submitted after D is released.
-    #[cfg(feature = "dictation-shadow")]
-    let flight = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    flight.stamp();
-    #[cfg(feature = "dictation-shadow")]
-    flight.enter_pre();
-    #[cfg(feature = "dictation-shadow")]
-    let after_d = AfterD::new();
-    #[cfg(not(feature = "dictation-shadow"))]
+    // The recorder exists before `run(Pre)` (C4.1 step 2).
     run_phase(
         &mut executor(
             &ports,
@@ -9951,29 +8762,11 @@ fn run_stop_capture_rows<'a>(
         None,
         rid,
     );
-    #[cfg(feature = "dictation-shadow")]
-    run_phase(
-        &mut executor(
-            &ports,
-            Decision::pre_only(
-                core_stop::stop_capture_pre_effects(&probe),
-                RowId("R203.pre"),
-            ),
-        )
-        .attach_flight(&flight),
-        Placement::Pre,
-        None,
-        rid,
-    );
     // The decision's `In` effects are the guard's D section: it must not run again.
     guard.disarm();
     let mut dictation = state.app_state.dictation.lock_or_recover();
     let view = FieldAdapter::stop_view(&state.app_state, &mut dictation);
-    #[cfg(feature = "dictation-shadow")]
-    let seen_status = capture::SeenStatus::new();
     let decision = capture_stop.consume(|op_status| {
-        #[cfg(feature = "dictation-shadow")]
-        seen_status.set(&flight, op_status);
         stop_ports::decide(|| {
             core_stop::decide_stop_capture_result(
                 &view,
@@ -9982,30 +8775,9 @@ fn run_stop_capture_rows<'a>(
             )
         })
     });
-    #[cfg(feature = "dictation-shadow")]
-    if let Some(op_status) = seen_status.get(&flight) {
-        flight.history_of(|| capture_stop.take_retired());
-        crate::shadow_site!(issue = 1154);
-        if let Some(at) = flight.active_at() {
-            flight.decided(
-                Input::StopCaptureResult(StopCaptureResultInput { op_status, ..probe }),
-                capture::view_projection(&view),
-                at,
-                decision.row,
-                decision.reply.as_ref(),
-                decision.effects.len(),
-            );
-        }
-    }
     let mut exec = executor(&ports, decision.clone().after_pre());
-    #[cfg(feature = "dictation-shadow")]
-    exec.bind_flight(&flight);
     run_phase(&mut exec, Placement::In, Some(&mut dictation), rid);
-    #[cfg(feature = "dictation-shadow")]
-    after_d.hold(flight.seal_d(&state.app_state, &dictation));
     drop(dictation);
-    #[cfg(feature = "dictation-shadow")]
-    after_d.submit();
     run_phase(&mut exec, Placement::PostDT, None, rid);
     decision
 }
@@ -10048,11 +8820,6 @@ async fn cancel_native_recording_inner(
     use murmur_dictation_core::ids::RecordingId;
     use murmur_dictation_core::inputs::{CancelCaptureResultInput, CancelInput, CancelOrigin};
     use murmur_dictation_core::state::LockFreeFacts;
-    #[cfg(feature = "dictation-shadow")]
-    use {
-        crate::dictation_executor::shadow::{self as capture, AfterD, Flight},
-        murmur_dictation_core::inputs::Input,
-    };
 
     // C4.1 step 0 / C4.2: the **first** statement, before T, D or `core_history`.
     // A callback that a port or an emit runs inline on this thread can re-enter
@@ -10090,11 +8857,6 @@ async fn cancel_native_recording_inner(
     // Site 205 (T held, D section): `decide_cancel_request`, inline at today's
     // line. The view is built from the persisted core (M1/M2, C8.6: counted and
     // re-synced against live) under the D hold the section already takes.
-    // Declared before D, so a return submits the header after D is released.
-    #[cfg(feature = "dictation-shadow")]
-    let flight_205 = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    let after_d = AfterD::new();
     let mut dictation = state.app_state.dictation.lock_or_recover();
     let view = FieldAdapter::cancel_view(&state.app_state, &mut dictation);
     let rid = view.current_id.0;
@@ -10107,30 +8869,6 @@ async fn cancel_native_recording_inner(
             now,
         )
     });
-    #[cfg(feature = "dictation-shadow")]
-    {
-        crate::shadow_site!(issue = 1154);
-        if flight_205.is_active() {
-            flight_205.decided(
-                Input::CancelRequest(CancelInput {
-                    expected: expected_recording_id.map(RecordingId),
-                }),
-                capture::view_projection(&view),
-                now,
-                decision.row,
-                decision.reply.as_ref(),
-                decision.effects.len(),
-            );
-        }
-        // A decision with no effect: its header is sealed under D here and goes out
-        // right after the return releases D.
-        if matches!(
-            decision.verdict,
-            Verdict::Stale(_) | Verdict::Continue | Verdict::Invalid(_)
-        ) {
-            after_d.hold(flight_205.seal_d(&state.app_state, &dictation));
-        }
-    }
     match &decision.verdict {
         Verdict::Applied => {}
         // R205.1-.3: nothing to do; D and T are released by the returns.
@@ -10146,26 +8884,11 @@ async fn cancel_native_recording_inner(
     let mut op_guard = decision
         .continuation
         .map(|spec| ContinuationGuard::register(&state.app_state.core_history, spec));
-    #[cfg(feature = "dictation-shadow")]
-    if flight_205.is_active() {
-        if let Some(guard) = op_guard.as_ref() {
-            flight_205.history(capture::registered(guard.token()));
-            // R205.4's reply is the capture cancel's result, rendered by site 206, which
-            // is the flight compared for it.
-            flight_205.delegated_reply();
-        }
-    }
     let ports = CancelPorts::new(host, state, rid);
     let mut exec = executor(&ports, decision.clone());
-    #[cfg(feature = "dictation-shadow")]
-    exec.bind_flight(&flight_205);
     // R205.5 `In:ST→Idle` under D; R205.4 has no `In` effect.
     run_phase(&mut exec, Placement::In, Some(&mut dictation), rid).map_err(cancel_refused)?;
-    #[cfg(feature = "dictation-shadow")]
-    after_d.hold(flight_205.seal_d(&state.app_state, &dictation));
     drop(dictation);
-    #[cfg(feature = "dictation-shadow")]
-    after_d.submit();
     // R205.5 `PDT:CX-, MC, TERM, PC, KB, EM, EV` with T still held (PD-20: the `PC` follows
     // its `TERM` and runs only while that claim stands): keep the
     // transition fence through the old generation's unscoped UI events so a newer
@@ -10188,18 +8911,10 @@ async fn cancel_native_recording_inner(
     };
     let token = op_guard.token();
     let failure = result.as_ref().err().cloned();
-    #[cfg(feature = "dictation-shadow")]
-    let flight_206 = Flight::begin();
-    #[cfg(feature = "dictation-shadow")]
-    capture::entry();
-    #[cfg(feature = "dictation-shadow")]
-    let seen_status = capture::SeenStatus::new();
     // Site 206 is D-less and reads nothing live (C2.3): T is released, so a newer
     // generation may already be starting; the token and the capture result are the
     // original ones.
     let decision = op_guard.consume(|op_status| {
-        #[cfg(feature = "dictation-shadow")]
-        seen_status.set(&flight_206, op_status);
         cancel_ports::decide(|| {
             core_cancel::decide_cancel_capture_result_nolock(
                 LockFreeFacts::default(),
@@ -10215,31 +8930,7 @@ async fn cancel_native_recording_inner(
         })
     });
     // R206.1 and R206.2 have no effect (R206.2 only answers the error; PD-21 fixed).
-    #[cfg(feature = "dictation-shadow")]
-    if let Some(op_status) = seen_status.get(&flight_206) {
-        flight_206.history_of(|| op_guard.take_retired());
-        crate::shadow_site!(issue = 1154);
-        if flight_206.is_active() {
-            flight_206.decided(
-                Input::CancelCaptureResult(CancelCaptureResultInput {
-                    token,
-                    op_status,
-                    rid: RecordingId(rid),
-                    result: result.as_ref().map(|accepted| *accepted).map_err(|_| ()),
-                    origin: CancelOrigin::Cancel,
-                }),
-                capture::facts_projection(LockFreeFacts::default()),
-                now,
-                decision.row,
-                decision.reply.as_ref(),
-                decision.effects.len(),
-            );
-        }
-        flight_206.seal(None).submit();
-    }
     let mut finish_exec = executor(&ports, decision.clone());
-    #[cfg(feature = "dictation-shadow")]
-    finish_exec.bind_flight(&flight_206);
     let finished = run_phase(&mut finish_exec, Placement::PostT, None, rid);
     #[cfg(test)]
     cancel_ports::LAST_206_WITNESS.with(|slot| *slot.borrow_mut() = finish_exec.witness().to_vec());
@@ -10291,6 +8982,19 @@ pub async fn preview_vocabulary_aliases(
     } else {
         Ok(corrected)
     }
+}
+
+async fn run_file_vad(
+    original: &Arc<Vec<f32>>,
+    filter: impl FnOnce(&[f32]) -> Result<vad::VadResult, String> + Send + 'static,
+) -> Result<vad::VadResult, String> {
+    // Keep the original in the caller for fallback (even if the worker
+    // panics), without allocating a file-sized PCM copy for the worker.
+    let original = Arc::clone(original);
+    // A panic payload can carry sample-derived values, so report only its kind.
+    tokio::task::spawn_blocking(move || filter(&original))
+        .await
+        .unwrap_or_else(|error| Err(crate::telemetry::task_failure_kind(&error).into()))
 }
 
 /// Transcribe an existing audio file (WAV/MP3/M4A) through the same Whisper
@@ -10350,30 +9054,28 @@ pub async fn transcribe_file(
     );
     let total_started = std::time::Instant::now();
 
-    // Log only the extension as a structured field — never the raw path, which
-    // would carry the user's home dir/username into telemetry (release builds
-    // strip string fields from pipeline events, but not the message text).
-    let ext = std::path::Path::new(&file_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    tracing::info!(target: "pipeline", file_run_id, ext = ext, "transcribe_file: start");
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_started", file_run_id, "File transcription started");
 
-    // Phase: decode + downmix + resample to 16kHz mono (off the async runtime).
+    // Phase: decode + downmix + resample to 16kHz mono. On macOS, a sandboxed
+    // worker keeps damaged files from crashing, hanging or exhausting the app.
     let t_decode = std::time::Instant::now();
     let path_for_decode = file_path.clone();
     let samples =
-        tokio::task::spawn_blocking(move || audio_decode::decode_to_mono_16k(&path_for_decode))
+        tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
             .await
-            .map_err(|e| format!("Decode task panicked: {}", e))??;
+            .map_err(|e| {
+                format!(
+                    "File audio decoding: {}",
+                    crate::telemetry::task_failure_kind(&e)
+                )
+            })??;
     if samples.is_empty() {
         return Err("No audio samples decoded from file".to_string());
     }
     // Precise seconds (f64): integer division floors sub-second clips to 0.
     let duration_secs = samples.len() as f64 / 16_000.0;
-    tracing::info!(target: "pipeline", "transcribe_file: decoded {} samples (~{:.1}s) in {:?}",
-        samples.len(), duration_secs, t_decode.elapsed());
     let file_decode_ms = t_decode.elapsed().as_millis() as u64;
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_decoded", file_run_id, sample_count = samples.len(), file_decode_ms, "File audio decoded");
     performance_guard.record(StageTimingV1::measured(
         PerformanceStageV1::FileDecode,
         file_decode_ms,
@@ -10400,20 +9102,19 @@ pub async fn transcribe_file(
     // Phase: VAD — skip silence, best-effort with fallback to full audio (mirrors live).
     performance_guard.enter(PerformanceStageV1::Vad);
     let vad_started = std::time::Instant::now();
-    let (samples_for_transcription, vad_trimmed) = if !vad::is_enabled(vad_sensitivity) {
+    let samples = Arc::new(samples);
+    let filtered_samples = if !vad::is_enabled(vad_sensitivity) {
         tracing::info!(target: "pipeline", "transcribe_file: VAD disabled for lowest-latency transcription");
-        (samples.clone(), false)
+        None
     } else {
         let vad_threshold = vad::threshold_for_sensitivity(vad_sensitivity);
         match vad::vad_model_path() {
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
-                let samples_owned = samples.clone();
-                let vad_result = tokio::task::spawn_blocking(move || {
-                    vad::filter_speech(&vad_path_str, &samples_owned, vad_threshold)
+                let vad_result = run_file_vad(&samples, move |original| {
+                    vad::filter_speech(&vad_path_str, original, vad_threshold)
                 })
-                .await
-                .unwrap_or_else(|e| Err(format!("VAD task panicked: {}", e)));
+                .await;
 
                 match vad_result {
                     Ok(vad::VadResult::NoSpeech) => {
@@ -10439,13 +9140,10 @@ pub async fn transcribe_file(
                             "type": "file_transcription", "text": "", "duration": duration_secs
                         }));
                     }
-                    Ok(vad::VadResult::Speech(trimmed)) => {
-                        let vad_trimmed = trimmed.len() != samples.len();
-                        (trimmed, vad_trimmed)
-                    }
+                    Ok(vad::VadResult::Speech(trimmed)) => Some(trimmed),
                     Err(e) => {
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD failed ({}), proceeding without filtering", e);
-                        (samples.clone(), false)
+                        None
                     }
                 }
             }
@@ -10457,11 +9155,13 @@ pub async fn transcribe_file(
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD model download failed ({})", e);
                     }
                 });
-                (samples.clone(), false)
+                None
             }
         }
     };
     let vad_ms = vad_started.elapsed().as_millis() as u64;
+    let samples_for_transcription = filtered_samples.as_deref().unwrap_or(&samples);
+    let vad_trimmed = samples_for_transcription.len() != samples.len();
 
     // Phase: transcription (lazy model load), mirroring run_transcription_pipeline.
     performance_guard.enter(PerformanceStageV1::InferenceDecode);
@@ -10481,7 +9181,7 @@ pub async fn transcribe_file(
             let result = transcribe_with_coreml_vad_retry(
                 backend,
                 &model_name,
-                &samples_for_transcription,
+                samples_for_transcription,
                 &samples,
                 vad_trimmed,
                 &language,
@@ -10493,22 +9193,39 @@ pub async fn transcribe_file(
         },
     )?;
     let model_load_ms = load_report.load_ms;
-    // Imported files retain their existing raw-ASR output. They still pass through
-    // the same authoritative transformation entry point with every stage disabled,
-    // leaving delivery/UI behavior byte-for-byte unchanged.
+    drop(filtered_samples);
+    drop(samples);
+    // An imported file has no destination app, so it takes the global settings
+    // (no per-app profile, no project context). Which stages then run is the
+    // pipeline's `TranscriptSource::File` rule: cleanup, preferred spellings
+    // and spoken numbers apply; dictation-command and live-context stages do
+    // not (see `docs/FEATURES.md`).
+    let file_context = resolve_live_context(
+        &state.app_state,
+        &crate::frontmost::FrontmostAppIdentity {
+            bundle_id: None,
+            process_id: None,
+        },
+        &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
+    );
+    let transformations = &file_context.transformations;
     let transform_context = crate::transcript_transform::TranscriptContext {
         session_id: state.app_state.next_transcript_session_id(),
         source: crate::transcript_transform::TranscriptSource::File,
         context_handle: None,
-        cli_formatting_mode: crate::cli_command::CliFormattingMode::Auto,
-        stages: crate::transcript_transform::TranscriptStageConfig::verbatim(),
+        cli_formatting_mode: transformations.cli_formatting_mode,
+        stages: transformations.stage_config(),
+    };
+    let transform_resources = crate::transcript_transform::TranscriptTransformResources {
+        correction_matcher: transformations.correction_matcher.clone(),
+        ..crate::transcript_transform::TranscriptTransformResources::empty()
     };
     performance_guard.enter(PerformanceStageV1::TranscriptTransform);
     let transform_started = std::time::Instant::now();
     let transformed = crate::transcript_transform::transform_transcript(
         text,
         &transform_context,
-        crate::transcript_transform::TranscriptTransformResources::empty(),
+        transform_resources,
     )
     .map_err(|error| error.to_string())?;
     let transform_ms = transform_started.elapsed().as_millis() as u64;
@@ -10516,6 +9233,16 @@ pub async fn transcribe_file(
         .stages
         .iter()
         .filter_map(transcript_stage_timing)
+        .collect::<Vec<_>>();
+    let raw_text = transformed.original_text.clone();
+    let history_stages = transformed
+        .stages
+        .iter()
+        .map(|stage| HistoryStageResult {
+            stage: stage.stage,
+            outcome: stage.outcome.as_str(),
+            changed: stage.changed,
+        })
         .collect::<Vec<_>>();
     let text = transformed.text;
 
@@ -10528,14 +9255,14 @@ pub async fn transcribe_file(
     };
     tracing::info!(
         target: "pipeline",
+        event_code = "pipeline.file_transcription_completed",
         file_run_id,
         model_load_ms,
         decode_ms,
         inference_ms = t_transcribe.elapsed().as_millis() as u64,
         audio_secs = duration_secs,
-        word_count = word_count,
-        model = model_name.as_str(),
-        "file transcription complete"
+        word_count,
+        "File transcription complete"
     );
 
     let warm_state = if load_report.cache_hit {
@@ -10571,6 +9298,9 @@ pub async fn transcribe_file(
         "type": "file_transcription",
         "fileRunId": file_run_id,
         "text": text,
+        "rawText": raw_text,
+        "model": model_name,
+        "stages": history_stages,
         "duration": duration_secs
     }))
 }
@@ -10579,6 +9309,26 @@ pub async fn transcribe_file(
 pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn file_vad_shares_pcm_and_leaves_the_original_available_on_failure() {
+        tauri::async_runtime::block_on(async {
+            let samples = Arc::new(vec![0.25, -0.5]);
+            let original_address = samples.as_ptr() as usize;
+            let filtered = run_file_vad(&samples, move |pcm| {
+                assert_eq!(pcm.as_ptr() as usize, original_address);
+                Ok(vad::VadResult::Speech(pcm[1..].to_vec()))
+            })
+            .await
+            .unwrap();
+            assert!(matches!(filtered, vad::VadResult::Speech(pcm) if pcm == [-0.5]));
+
+            let error = run_file_vad(&samples, |_| panic!("synthetic VAD failure")).await;
+            assert!(matches!(error, Err(message) if message == "worker panicked"));
+            assert_eq!(Arc::strong_count(&samples), 1);
+            assert_eq!(samples.as_slice(), [0.25, -0.5]);
+        });
+    }
 
     #[test]
     fn fn_key_down_takes_over_an_open_mic_test_instead_of_skipping() {
@@ -10744,6 +9494,15 @@ pub(crate) mod tests {
         assert_eq!(window[0], 37.0);
         let short = vec![0.0; PARTIAL_MIN_SAMPLES];
         assert_eq!(dictation_partial_window(&short).len(), short.len());
+    }
+
+    #[test]
+    fn dictation_partial_is_clipped_once_the_window_is_full() {
+        for limit in [PARTIAL_WINDOW_SAMPLES, WHISPER_PARTIAL_WINDOW_SAMPLES] {
+            assert!(!dictation_partial_clipped(PARTIAL_MIN_SAMPLES, limit));
+            assert!(!dictation_partial_clipped(limit - 1, limit));
+            assert!(dictation_partial_clipped(limit, limit));
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ For commands see [commands.md](commands.md). For the hooks that consume these ev
 | `live-words-consent-persisted` | `boolean` | `commands/settings_store.rs` | Targeted to `dictation-preview` after the settings file commits. False clears immediately; true is only a notification and still requires a fresh durable consent read. | `DictationPreviewApp` |
 | `main-thread-watch-status` | `{setting, runningThisLaunch, forcedByEnv, seq}` | `commands/main_thread_watch.rs` | After every saved change to the main-thread watch switch; targeted to `main` and `diagnostics`. | Diagnostics → Performance (`MainThreadWatchControl`) in both windows. A view subscribes first, then reads `get_main_thread_watch_status`, and keeps the higher `seq`. |
 | `overlay-settings-persisted` | `null` | `commands/settings_store.rs` | Targeted to `overlay` after the settings file commits; no settings content is broadcast. | `useOverlaySettingsMirror` reads a guarded, read-only durable snapshot. |
-| `dictation-partial` | `{recordingId, text}` | `commands/recording.rs` | A provisional Core ML snapshot, targeted only to the `dictation-preview` window. Stale generations are rejected before and after decoding; the text never enters delivery, history, stats, files, or telemetry. | Live dictation preview popover (`useDictationPartial`) while the exact generation is recording. |
+| `dictation-partial` | `{recordingId, text, clipped}` | `commands/recording.rs` | A provisional snapshot of the trailing decode window (20s Core ML, 6s Whisper); `clipped` is true once the recording has outgrown it, so the text no longer starts at the beginning of the recording. Targeted to the `dictation-preview` window. Stale generations are rejected before and after decoding; the text never enters delivery, history, stats, files, or telemetry. | Live dictation preview popover (`useDictationPartial`) while the exact generation is recording. |
 | `audio-initialization-stalled` | `{recordingId}` | `commands/recording.rs` | The current generation has spent 5 seconds in `Starting`; this is informational, not failure. | Overlay slow-connecting cue. |
 | `audio-recovery-started` | `{recordingId, reason}` | `commands/recording.rs` | A starting/recording owner was cancelled, including when the 30-second hard deadline begins recovery. The app reports `recovering` and retains exclusive logical ownership until its worker exits, then returns to `idle`. A hard deadline also emits the failure event below. | Overlay recovering cue and diagnostics. |
 | `dictation-model-unavailable` | `{reason, phase, model}` | `commands/recording.rs` | The selected speech model cannot serve a dictation. `reason` is `notInstalled`, `incomplete`, `downloading`, `unsupported` or `loadFailed`; `phase` is `start` (the start was refused before any capture) or `transcribe` (preparation failed while transcribing). `model` is the selected model's catalogue id (a setting), used to clear the cue once that model is repaired or another is selected. Content-free: no path or transcript. | Overlay: pill or notch shows the cue for up to 8 seconds (cleared early when the model is repaired or another is selected); clicking it opens Settings → AI & models → Speech-to-text. |
@@ -33,10 +33,10 @@ For commands see [commands.md](commands.md). For the hooks that consume these ev
 | `transcription-complete` | `{recordingId, text, rawText, duration, interrupted, recording: {recordingId, modelId, profileId, stages: [{stage, outcome, changed}]}}` | `commands/recording.rs` | After a non-empty transcription is delivered. `rawText` is the backend recognition before transforms. `interrupted` is null or `{reason, deliveredSamples, durationMs}`. The profile ID in the immutable recording snapshot is nullable. Broadcast to all windows. | Main window (`useRecordingState` → history, stats, display). |
 | `recording-cancelled` | `{recordingId}` | `commands/recording.rs` | A recording was discarded without transcription (speculative Both-mode hold, explicit cancel). | Main window, overlay (clears in-flight UI). |
 | `auto-paste-failed` | `string` (hint) | `commands/recording.rs` via `injector.rs` | Clipboard or automatic-paste delivery failed, a focus safety check refused paste, or completion could not be confirmed. Messages claim clipboard readiness only after a confirmed write. Disabled auto-paste and missing Accessibility permission do not emit this error event. | Main window (`useRecordingState`, detailed hint with inline retry for 5s). |
-| `dictation-delivery-outcome` | `{recordingId, outcome}` where `outcome` is `"clipboardOnly"` \| `"autoPastePosted"` \| `"clipboardWriteFailed"` \| `"unconfirmed"` | `commands/recording.rs` | Once after the current recording's text-delivery attempt. Content-free and generation-gated; stale/cancelled recordings do not emit. | Overlay (`useOverlayRuntime`): shows the bounded manual-paste cue only for `clipboardOnly`, and newer outcomes clear older cues. |
+| `dictation-delivery-outcome` | `{recordingId, outcome, retryable}` where `outcome` is `"clipboardOnly"` \| `"autoPastePosted"` \| `"clipboardWriteFailed"` \| `"unconfirmed"`, and `retryable` is true only when the delivery's target app identity was complete (an explicit retry pastes only into that app) | `commands/recording.rs` | Once after the current recording's text-delivery attempt. Content-free and generation-gated; stale/cancelled recordings do not emit. A recording that delivers nothing (no speech, too short, failed) emits none. | Overlay (`useOverlayRuntime`): shows the bounded manual-paste cue only for `clipboardOnly` (with a retry only when `retryable`), and newer outcomes clear older cues. The finish cue (`useOverlayFinish`) says Done only for `autoPastePosted`; no outcome is Nothing, `clipboardWriteFailed` is Not pasted, `unconfirmed` is Unconfirmed. |
 | `file-output-failed` | `string` (hint) | `commands/recording.rs` | Saving the transcript/audio file failed; clipboard delivery still happened. | Main window. |
 | `file-transcription-status-changed` | `boolean` | `commands/recording.rs` | `true` when an imported-file transcription starts, `false` when it finishes or aborts. Gates dictation and transform. | Main window (`useFileTranscription`). |
-| `delivery-retry-feedback` | `{kind, message}`, where `kind` is `"auto_pasted"` \| `"clipboard_only"` \| `"empty"` \| `"busy"` \| `"failed"` | `delivery_recovery.rs` | Each `retry_last_delivery` attempt publishes its bounded result, including no prior delivery and concurrent retry refusals. | Main banner (`useDeliveryRecoveryListeners`). The initiating overlay uses its command's returned result so unrelated or stale broadcasts cannot revive a cue. |
+| `delivery-retry-feedback` | `{kind, message, retryable}`, where `kind` is `"auto_pasted"` \| `"clipboard_only"` \| `"empty"` \| `"busy"` \| `"failed"`, and `retryable` is false when another retry cannot paste either (the remembered target app was never identified) | `delivery_recovery.rs` | Each `retry_last_delivery` attempt publishes its bounded result, including no prior delivery and concurrent retry refusals. | Main banner (`useDeliveryRecoveryListeners`). The initiating overlay uses its command's returned result so unrelated or stale broadcasts cannot revive a cue. |
 | `corpus-recording-status` | `{state, error}`, where `state` is `"starting"` \| `"recording"` \| `"saving"` \| `"recovering"` \| `"idle"` \| `"error"` | `commands/corpus.rs` | Each personal-corpus capture transition. `error` is null outside the error state. | Settings corpus recorder. |
 
 ## Meeting capture
@@ -47,7 +47,7 @@ sanitized, and the fleet log shipper drops the entire `meeting` stream.
 
 | Event | Payload | Source | When it fires | Listeners |
 |-------|---------|--------|---------------|-----------|
-| `meeting-status-changed` | `MeetingRuntimeStatus {generation, sessionId, phase, elapsedMs, microphoneActive, systemAudioActive, errorCode}` | `meeting_capture.rs` | On start/setup/channel-ready/stop/processing/failure transitions. Contains no transcript or path. | Main (`useMeetings`), overlay (distinct meeting state). |
+| `meeting-status-changed` | `MeetingRuntimeStatus {generation, sessionId, phase, elapsedMs, microphoneActive, systemAudioActive, echoCancellation, errorCode, discardedSessionId?}` | `meeting_capture.rs` | On start/setup/channel-ready/stop/processing/failure transitions. Successful idle may carry the ID of an empty short session just removed. Contains no transcript or path. | Main (`useMeetings`), overlay (distinct meeting state). |
 | `meeting-segment-finalized` | `MeetingSegment` | `meeting_capture.rs` | After a pending chunk transcribes and its final segment transaction commits. | Main (`useMeetings` bounded live transcript). |
 | `meeting-speakers-updated` | `{sessionId}` | `meeting_diarization.rs` | The current idle-only speaker pass commits conservative remote-speaker assignments for the exact meeting session. Contains no transcript, speaker name, or turn data. | Main (`useMeetings` refreshes meeting detail). |
 | `meeting-segment-failed` | `{sessionId, segmentId, errorCode}` | `meeting_capture.rs` | A durable pending chunk could not be read or transcribed and transitioned to failed. Contains no text/path. | Main (`useMeetings` actionable warning). |
@@ -108,7 +108,7 @@ the `useMeetings` subscription to this emitted contract.
 
 | Event | Payload | Source | When it fires | Listeners |
 |-------|---------|--------|---------------|-----------|
-| `app-event` | `AppEvent` | `telemetry.rs` (`TauriEmitterLayer`) | For **every** `tracing` event in the Rust backend. | Log viewer (`useEventStore`). Release `pipeline` strings are stripped; `transform`, `meeting`, and `keyboard` strings are restricted by key **and** value to explicit stable vocabularies in all builds. Keyboard events never carry the identity of a non-hotkey key, only a bounded `key_class`, and every stream redacts any other key name to `[key]` (see [log-viewer.md](../features/log-viewer.md#privacy-stripping)). |
+| `app-event` | `AppEvent` | `telemetry.rs` (`TauriEmitterLayer`) | For **every** `tracing` event in the Rust backend. | Log viewer (`useEventStore`). Release `pipeline` strings are stripped; `transform`, `meeting`, and `keyboard` strings are restricted by key **and** value to explicit stable vocabularies in all builds. Keyboard events never carry the identity of a non-hotkey key, only a bounded `key_class`, and every stream redacts any other key name to `[key]`. |
 
 Transcript stage telemetry uses the versioned stage vocabulary from
 `PerformanceStageV1`, including `spokenStructure`. It carries only stage
@@ -122,9 +122,7 @@ Live dictation lifecycle telemetry is separately correlated by a positive
 stages must also carry `owner_kind: "dictation"`. The terminal event contains
 only an allowlisted `outcome`, an allowlisted `error_code`, numeric
 `char_count`, and the correlation ID. Release stripping preserves those exact
-vocabularies while dropping arbitrary string values. See
-[Transcription Pipeline](../features/transcription.md#per-recording-lifecycle-telemetry)
-for stage denominators and terminal semantics.
+vocabularies while dropping arbitrary string values.
 
 `pipeline.dictation_deferred_finish_panicked` (always on, `error`) reports that
 a queued idle-guard finish panicked while the outermost core entry drained the
@@ -140,8 +138,7 @@ stream: `audio.speculative_capture_refused`, `audio.speculative_capture_flowing`
 `reason` label, `flowing`, and millisecond timings such as `open_ms` and
 `teardown_ms`; adoption also carries the `recording_id`. A speculative capture
 logs `owner_kind: "speculative"` until adoption, so dictation denominators
-count only confirmed recordings. See
-[Recording modes](../features/recording-modes.md#fn-and-globe-key-down-capture).
+count only confirmed recordings.
 
 `pipeline.dictation_preview_presentation` records the native live-preview
 window lifecycle. It carries a positive `recording_id` and an `outcome` of
@@ -169,23 +166,6 @@ clip was decoded: `inactive`, `no_commit`, `decode_error`, `overlap_mismatch`,
 `decoded_ms` (audio decoded at Stop; on a fallback the whole clip plus any discarded tail decode) and `overlap_words`. Exact-schema
 sanitized in every build; no audio, text or paths. The preview tick outcome
 `stop_pending` marks a tick skipped because the stop gesture had begun (for every dictation, whatever the setting).
-
-`pipeline.dictation_shadow_mismatch` (`warn`) reports that the dictation shadow
-comparison found a difference between what the extracted core decides and what
-the live path did. It carries three numbers and nothing else: `site_id`,
-`input_kind` (the C3 row's ordinal) and `diff_kind` (1-9, the first level that
-differed). It is emitted only by a build with the `dictation-shadow` Cargo
-feature running with `MURMUR_SHADOW=1`, rate limited to one per
-(site, input_kind, diff_kind) per 60 seconds and 50 per session. The shadow
-writes each record to `dictation-shadow-events.jsonl` in the log directory (opened by the comparison thread itself) from
-its own thread and never through `tracing`, so the record does not reach the
-in-app log buffer or a window. The registry arm and exact schema are compiled
-and sanitized in every build, and the sanitizer drops a record whole when any of
-the three numbers is missing or out of range (site not in the C0.3 set,
-`input_kind` above 9999, `diff_kind` outside 1-9). Counters are in
-`dictation-shadow-summary.json` (see
-[log-viewer.md](../features/log-viewer.md#dictation-shadow-mismatches)). Removal
-is tracked in issue #1154.
 
 The weekly reliability contract is opt-in per request through numeric
 `slo_contract: 1` on `pipeline.dictation_requested`; older requests never enter
@@ -385,5 +365,4 @@ The optional `production` field on `performance-run-completed` is a versioned,
 content-free companion for native dictation version comparisons. It contains
 only opaque local installation identity, bounded OS/configuration/device
 classes and capture measurements. It never contains raw device IDs, paths,
-transcripts, prompts, or vocabulary. Older records omit the field. See
-[production comparisons](../features/performance-diagnostics.md#production-app-version-comparisons).
+transcripts, prompts, or vocabulary. Older records omit the field.

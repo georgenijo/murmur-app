@@ -23,9 +23,11 @@ interface UseRecordingStateProps {
   smartAuto?: SmartAutoMicrophoneRequest | null;
   /** Synchronous admission check, including for already queued hotkey callbacks. */
   canStart?: () => boolean;
+  /** True while a meeting capture owns audio so a meeting-conflict error can clear when it ends. */
+  meetingBusy?: boolean;
 }
 
-type RecordingErrorKind = 'cleanup' | 'delivery' | 'other';
+type RecordingErrorKind = 'cleanup' | 'delivery' | 'busy_meeting' | 'other';
 
 interface RecordingErrorPresentation {
   id: number;
@@ -51,7 +53,7 @@ function isStallNotice(error: RecordingErrorPresentation | null): boolean {
   return error?.kind === 'cleanup' && error.recordingId !== undefined;
 }
 
-export function useRecordingState({ addEntry, microphone, smartAuto = null, canStart }: UseRecordingStateProps) {
+export function useRecordingState({ addEntry, microphone, smartAuto = null, canStart, meetingBusy = false }: UseRecordingStateProps) {
   const [status, setStatus] = useState<DictationStatus>('idle');
   const [transcription, setTranscription] = useState('');
   const [errorPresentation, setErrorPresentation] = useState<RecordingErrorPresentation | null>(null);
@@ -139,6 +141,12 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
     currentErrorRef.current = null;
     setErrorPresentation(null);
   }, []);
+
+  useEffect(() => {
+    if (!meetingBusy && currentErrorRef.current?.kind === 'busy_meeting') {
+      clearError(currentErrorRef.current.id);
+    }
+  }, [meetingBusy, clearError]);
 
   // The "cleanup is still in progress" notice for a refused start or stop. The
   // refusal leaves the app Idle, so no status event follows it, and the
@@ -441,6 +449,8 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
       const current = currentErrorRef.current;
       if (
         outcome !== 'clipboardOnly'
+        // A retry could never paste into an unidentified app: keep the plain hint.
+        || payload?.retryable === false
         || pendingErrorId === null
         || current?.id !== pendingErrorId
       ) return;
@@ -553,7 +563,7 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
           else if (res.type === 'model_unavailable') presentError('The speech model is not ready. Open Settings → AI & models → Speech-to-text to repair it.', { producerEpoch });
           else if (res.type === 'busy_benchmarking') presentError('Wait for the benchmark to finish.', { producerEpoch });
           else if (res.type === 'busy_transcribing_file') presentError('Wait for the file transcription to finish.', { producerEpoch });
-          else if (res.type === 'busy_meeting') presentError('Stop the meeting capture before starting dictation.', { producerEpoch });
+          else if (res.type === 'busy_meeting') presentError('Stop the meeting capture before starting dictation.', { kind: 'busy_meeting', producerEpoch });
           else if (res.type === 'busy_restarting') presentError('Murmur is restarting to finish a permission reset. Try again in a moment.', { producerEpoch });
           // Without these three the press is a silent no-op: Rust refuses the
           // start but nothing tells the user why.
@@ -653,13 +663,20 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
 
   // Stable toggle for hotkey use — reads status from ref
   const toggleRecording = useCallback(async (gestureToken?: string) => {
-    if (statusRef.current === 'processing' || statusRef.current === 'recovering') return;
+    if (statusRef.current === 'recovering') {
+      // A double-tap during microphone cleanup sends no IPC (a stop in
+      // Recovering is not a user step), but it must not be a silent no-op:
+      // show the same notice a refused hold press or window stop shows.
+      presentCleanupRefusal();
+      return;
+    }
+    if (statusRef.current === 'processing') return;
     if (statusRef.current === 'recording' || statusRef.current === 'starting') {
       await handleStop('toggle');
     } else {
       await beginRecording('toggle', gestureToken);
     }
-  }, [beginRecording, handleStop]);
+  }, [beginRecording, handleStop, presentCleanupRefusal]);
 
   // Side effects must live outside the setLockedMode updater to avoid double-firing in StrictMode
   const toggleLockedMode = useCallback(async () => {

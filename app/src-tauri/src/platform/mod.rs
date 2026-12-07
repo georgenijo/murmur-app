@@ -1,7 +1,29 @@
 //! macOS platform behavior shared behind a small metrics seam.
 
+#[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod current;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as current;
+
+#[cfg(target_os = "linux")]
+pub(crate) use current::open_no_symlinks;
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_no_symlinks(
+    path: impl AsRef<std::path::Path>,
+    flags: libc::c_int,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags | libc::O_NOFOLLOW_ANY)
+        .open(path)
+}
 
 pub(crate) fn cpu_percent() -> Option<f32> {
     current::cpu_percent()
@@ -19,18 +41,21 @@ pub(crate) fn on_external_power() -> bool {
     current::on_external_power()
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CpuTicks {
     active: u64,
     idle: u64,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl CpuTicks {
     pub(super) const fn new(active: u64, idle: u64) -> Self {
         Self { active, idle }
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn cpu_percent_between(previous: CpuTicks, current: CpuTicks) -> f32 {
     let active = current.active.wrapping_sub(previous.active);
     let idle = current.idle.wrapping_sub(previous.idle);
@@ -42,6 +67,7 @@ pub(super) fn cpu_percent_between(previous: CpuTicks, current: CpuTicks) -> f32 
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn update_cpu_percent(
     previous: &mut Option<CpuTicks>,
     current: Option<CpuTicks>,
@@ -56,6 +82,7 @@ pub(super) fn update_cpu_percent(
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn power_source_read_survives_repeated_snapshots() {
         // Smoke test only: the live supply may change mid-run.

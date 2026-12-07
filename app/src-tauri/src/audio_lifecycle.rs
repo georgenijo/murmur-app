@@ -555,7 +555,7 @@ enum SupervisorMessage {
     Worker(AudioWorkerEvent),
     #[cfg(test)]
     CheckDeadlines {
-        elapsed: Duration,
+        time: DeadlineCheckTime,
         response: Sender<()>,
     },
     #[cfg(test)]
@@ -739,10 +739,10 @@ fn run_supervisor(
                     return;
                 }
                 #[cfg(test)]
-                if let SupervisorMessage::CheckDeadlines { elapsed, response } = message {
+                if let SupervisorMessage::CheckDeadlines { time, response } = message {
                     let now = attempt
                         .as_ref()
-                        .map(|current| current.accepted_at + elapsed)
+                        .map(|current| time.instant_for_attempt(current.accepted_at))
                         .unwrap_or_else(Instant::now);
                     handle_deadlines_at(&mut attempt, sink.as_ref(), &public, config, now);
                     let _ = response.send(());
@@ -3461,14 +3461,12 @@ pub(crate) fn is_audio_active() -> bool {
 }
 
 /// What the process-global supervisor's public state reports, for tests that
-/// compare admission predicates over the facts they read from it.
+/// set the facts admission reads from it.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PublicForTest {
     /// `phase == Idle`, no owner.
     Idle,
-    /// An owner-less capture in the `Recording` phase.
-    Active,
     /// A retiring capture of this dictation id (`Stopping`, owner `Dictation(id)`).
     CleanupPending(u64),
 }
@@ -3503,10 +3501,6 @@ fn apply_public_for_test(state: PublicForTest) {
     match state {
         PublicForTest::Idle => {
             public.set_phase(PublicPhase::Idle);
-            *owner = None;
-        }
-        PublicForTest::Active => {
-            public.set_phase(PublicPhase::Recording);
             *owner = None;
         }
         PublicForTest::CleanupPending(id) => {
@@ -3658,6 +3652,22 @@ pub(crate) fn register_sleep_wake_observer() {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn register_sleep_wake_observer() {}
+
+#[cfg(test)]
+enum DeadlineCheckTime {
+    SinceAcceptance(Duration),
+    At(Instant),
+}
+
+#[cfg(test)]
+impl DeadlineCheckTime {
+    fn instant_for_attempt(self, accepted_at: Instant) -> Instant {
+        match self {
+            Self::SinceAcceptance(elapsed) => accepted_at + elapsed,
+            Self::At(now) => now,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -5926,11 +5936,19 @@ mod tests {
     }
 
     fn check_deadlines(supervisor: &AudioSupervisor, elapsed: Duration) {
+        check_deadlines_with_time(supervisor, DeadlineCheckTime::SinceAcceptance(elapsed));
+    }
+
+    fn check_deadlines_at(supervisor: &AudioSupervisor, now: Instant) {
+        check_deadlines_with_time(supervisor, DeadlineCheckTime::At(now));
+    }
+
+    fn check_deadlines_with_time(supervisor: &AudioSupervisor, time: DeadlineCheckTime) {
         let (sender, receiver) = mpsc::channel();
         supervisor
             .sender
             .send(SupervisorMessage::CheckDeadlines {
-                elapsed,
+                time,
                 response: sender,
             })
             .unwrap();
@@ -6487,7 +6505,9 @@ mod tests {
         supervisor
             .sender
             .send(SupervisorMessage::CheckDeadlines {
-                elapsed: HARD_INITIALIZATION_DEADLINE + Duration::from_secs(1),
+                time: DeadlineCheckTime::SinceAcceptance(
+                    HARD_INITIALIZATION_DEADLINE + Duration::from_secs(1),
+                ),
                 response: deadline_sender,
             })
             .unwrap();

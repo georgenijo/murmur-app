@@ -92,14 +92,6 @@ describe('legacy Mode parser', () => {
     expect(readLegacyModeState({ modes: [mode('custom.a', { name: 'n'.repeat(129) })] }).modes).toHaveLength(0);
   });
 
-  it('keeps the first id and lets built-ins shadow custom modes', () => {
-    const state = readLegacyModeState({
-      modes: [mode('custom.a', { autoPaste: true }), mode('custom.a', { autoPaste: false })],
-    });
-    expect(state.modes).toHaveLength(1);
-    expect(state.modes[0].autoPaste).toBe(true);
-  });
-
   it('falls back to Everyday for a missing, disabled, or non-string active mode', () => {
     const modes = [mode('custom.off', { enabled: false }), mode('custom.on')];
     expect(readLegacyModeState({ modes, activeModeId: 'custom.on' }).activeModeId).toBe('custom.on');
@@ -128,168 +120,12 @@ describe('legacy Mode parser', () => {
   });
 });
 
-describe('writing style (rule 1)', () => {
-  it('copies the bound mode style into a null profile style', () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.email' })] }));
-    expect(only(result).writingStyle).toBe('polished');
+describe('edge cases beyond the committed matrix', () => {
+  const g = mode('custom.g', {
+    autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: true, modelId: 'small.en', language: 'de',
+    writingStyle: 'polished', cliFormattingEnabled: true, vocabularyPolicy: 'technical',
   });
 
-  it('treats inherit as unset', () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.messages', writingStyle: 'inherit' })] }));
-    expect(only(result).writingStyle).toBe('conversational');
-  });
-
-  it("keeps the profile's own style", () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.email', writingStyle: 'notes' })] }));
-    expect(only(result).writingStyle).toBe('notes');
-  });
-
-  it('writes nothing when the mode has no style', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { modeId: 'custom.plain' })] }),
-      { modes: [mode('custom.plain')] },
-    );
-    expect(only(result).writingStyle).toBeNull();
-  });
-
-  it('lets a later duplicate that sets a style stand and fills only the first profile otherwise', () => {
-    const supplied = migrate(globals({
-      appProfiles: [profile('a', { modeId: 'builtin.messages' }), profile('a', { writingStyle: 'verbatim' })],
-    }));
-    expect(supplied.appProfiles.map((entry) => entry.writingStyle)).toEqual([null, 'verbatim']);
-    const absent = migrate(globals({
-      appProfiles: [profile('a', { modeId: 'builtin.messages' }), profile('a', { writingStyle: 'inherit' })],
-    }));
-    expect(absent.appProfiles.map((entry) => entry.writingStyle)).toEqual(['conversational', 'inherit']);
-  });
-
-  it('takes the mode from the first profile of a bundle only', () => {
-    const result = migrate(globals({
-      appProfiles: [profile('a', { modeId: 'builtin.email' }), profile('a', { modeId: 'builtin.verbatim' })],
-    }));
-    expect(result.appProfiles.map((entry) => entry.writingStyle)).toEqual(['polished', null]);
-  });
-});
-
-describe('boolean overrides (rule 2)', () => {
-  const cli = mode('custom.flags', {
-    cleanupEnabled: false, smartFormattingEnabled: true, cliFormattingEnabled: false, autoPaste: true,
-  });
-
-  it('copies each non-null mode value into a null profile override', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { modeId: 'custom.flags' })] }),
-      { modes: [cli] },
-    );
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: true, cleanupOverride: false, smartFormattingOverride: true, cliFormattingOverride: false,
-    });
-  });
-
-  it('never overwrites a profile value, including false', () => {
-    const result = migrate(
-      globals({
-        appProfiles: [profile('a', {
-          modeId: 'custom.flags', autoPasteOverride: false, cleanupOverride: true,
-          smartFormattingOverride: false, cliFormattingOverride: true,
-        })],
-      }),
-      { modes: [cli] },
-    );
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: false, cleanupOverride: true, smartFormattingOverride: false, cliFormattingOverride: true,
-    });
-  });
-
-  it('leaves a field alone when the mode value is null', () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.email' })] }));
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: null, cleanupOverride: null, smartFormattingOverride: null, cliFormattingOverride: null,
-    });
-  });
-
-  it('carries Terminal forced CLI formatting', () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.terminal' })] }));
-    expect(only(result).cliFormattingOverride).toBe(true);
-  });
-
-  it('uses first-match precedence across duplicate profiles', () => {
-    const result = migrate(
-      globals({
-        appProfiles: [
-          profile('a', { modeId: 'custom.flags' }),
-          profile('a', { cleanupOverride: true }),
-          profile('b', { modeId: 'custom.flags', autoPasteOverride: false }),
-          profile('b'),
-        ],
-      }),
-      { modes: [cli] },
-    );
-    // Bundle a: a later duplicate supplies cleanup, so the first one is not filled for it.
-    expect(result.appProfiles[0]).toMatchObject({ cleanupOverride: null, autoPasteOverride: true });
-    expect(result.appProfiles[1].cleanupOverride).toBe(true);
-    // Bundle b: the first profile already sets auto paste; the second is never filled.
-    expect(result.appProfiles[2].autoPasteOverride).toBe(false);
-    expect(result.appProfiles[3]).toMatchObject({ autoPasteOverride: null, cleanupOverride: null });
-  });
-
-  it('writes nothing for an Everyday binding', () => {
-    const input = globals({ appProfiles: [profile('a', { modeId: 'builtin.everyday' })] });
-    const result = migrate(input);
-    expect(only(result)).toEqual(profile('a'));
-  });
-});
-
-describe('project context (rule 3)', () => {
-  const project = mode('custom.project', { contextPolicy: 'project', writingStyle: 'code_technical' });
-
-  it('enables context for a bound project mode with roots', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { modeId: 'custom.project', ideProjectRoots: ['/tmp/a'] })] }),
-      { modes: [project] },
-    );
-    expect(only(result).ideContextEnabled).toBe(true);
-  });
-
-  it('leaves a profile without roots unchanged', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { modeId: 'custom.project' })] }),
-      { modes: [project] },
-    );
-    expect(only(result).ideContextEnabled).toBe(false);
-    expect(only(result).writingStyle).toBe('code_technical');
-  });
-
-  it('writes nothing for an unbound profile under a global project mode', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { ideProjectRoots: ['/tmp/a'] })] }),
-      { modes: [project], activeModeId: 'custom.project' },
-    );
-    expect(only(result).ideContextEnabled).toBe(false);
-  });
-
-  it('ignores context for built-in and non-project modes', () => {
-    const result = migrate(globals({
-      appProfiles: [profile('a', { modeId: 'builtin.technical', ideProjectRoots: ['/tmp/a'] })],
-    }));
-    expect(only(result).ideContextEnabled).toBe(false);
-  });
-
-  it('applies context from the first duplicate profile only', () => {
-    const result = migrate(
-      globals({
-        appProfiles: [
-          profile('a', { modeId: 'custom.project' }),
-          profile('a', { ideProjectRoots: ['/tmp/a'] }),
-        ],
-      }),
-      { modes: [project] },
-    );
-    expect(result.appProfiles.map((entry) => entry.ideContextEnabled)).toEqual([false, false]);
-  });
-});
-
-describe('unusable modes', () => {
   it('folds nothing for a disabled custom mode and does not fall back to the global mode', () => {
     const result = migrate(
       globals({ appProfiles: [profile('a', { modeId: 'custom.off' })] }),
@@ -302,54 +138,6 @@ describe('unusable modes', () => {
     expect(only(result)).toEqual(profile('a', { autoPasteOverride: true }));
   });
 
-  it('folds nothing for a missing custom mode or a non-existent built-in id', () => {
-    for (const modeId of ['custom.gone', 'builtin.nope']) {
-      const result = migrate(globals({ appProfiles: [profile('a', { modeId })] }));
-      expect(only(result)).toEqual(profile('a'));
-    }
-  });
-
-  it('resets a disabled global mode to Everyday and migrates nothing', () => {
-    const input = globals({ appProfiles: [profile('a')] });
-    const result = migrate(input, {
-      modes: [mode('custom.off', { enabled: false, autoPaste: false, writingStyle: 'verbatim' })],
-      activeModeId: 'custom.off',
-    });
-    expect(result).toEqual(input);
-  });
-});
-
-describe('unbound profiles under a non-Everyday global mode', () => {
-  it('follow the global mode like the retired resolver', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a')] }),
-      { activeModeId: 'builtin.terminal' },
-    );
-    expect(only(result)).toMatchObject({ writingStyle: 'code_technical', cliFormattingOverride: true });
-  });
-
-  it('keep their own values over the global mode', () => {
-    const result = migrate(
-      globals({ appProfiles: [profile('a', { writingStyle: 'verbatim', cliFormattingOverride: false })] }),
-      { activeModeId: 'builtin.terminal' },
-    );
-    expect(only(result)).toMatchObject({ writingStyle: 'verbatim', cliFormattingOverride: false });
-  });
-});
-
-describe('global exact-fit fields', () => {
-  const g = mode('custom.g', {
-    autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: true, modelId: 'small.en', language: 'de',
-    writingStyle: 'polished', cliFormattingEnabled: true, vocabularyPolicy: 'technical',
-  });
-
-  it('moves auto paste, cleanup, smart formatting, language, and an installed model', () => {
-    const result = migrate(globals(), { modes: [g], activeModeId: 'custom.g' }, ['small.en']);
-    expect(result).toMatchObject({
-      autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: true, model: 'small.en', language: 'de',
-    });
-  });
-
   it('leaves the model alone when it is not installed or installation is unknown', () => {
     for (const installed of [[], ['tiny.en'], null]) {
       const result = migrate(globals(), { modes: [g], activeModeId: 'custom.g' }, installed);
@@ -358,91 +146,16 @@ describe('global exact-fit fields', () => {
     }
   });
 
-  it('copies only the fields the mode sets', () => {
-    const result = migrate(
-      globals({ autoPaste: true, cleanupEnabled: true }),
-      { modes: [mode('custom.sparse', { smartFormattingEnabled: true })], activeModeId: 'custom.sparse' },
-    );
-    expect(result).toMatchObject({
-      autoPaste: true, cleanupEnabled: true, smartFormattingEnabled: true, model: 'tiny.en', language: 'en',
-    });
-  });
-
-  it('does not touch globals for built-in global modes', () => {
-    const input = globals();
-    const result = migrate(input, { activeModeId: 'builtin.email' });
-    expect(result).toMatchObject({
-      autoPaste: input.autoPaste, cleanupEnabled: input.cleanupEnabled, model: input.model, language: input.language,
-    });
-  });
-
   it('exposes the global model for installed-model lookup', () => {
     const state = readLegacyModeState({ modes: [g], activeModeId: 'custom.g' });
     expect(legacyGlobalModelId(state)).toBe('small.en');
     expect(legacyGlobalModelId(readLegacyModeState({ modes: [g] }))).toBeNull();
   });
-});
-
-describe('pinning against the original globals', () => {
-  const g = mode('custom.g', { autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: false });
-  const doc = { modes: [g, mode('custom.other', { autoPaste: true })], activeModeId: 'custom.g' };
-  const base = { autoPaste: true, cleanupEnabled: false, smartFormattingEnabled: true };
-
-  it('pins an Everyday-bound profile to the old global values', () => {
-    const result = migrate(
-      globals({ ...base, appProfiles: [profile('a', { modeId: 'builtin.everyday' })] }),
-      doc,
-    );
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: true, cleanupOverride: false, smartFormattingOverride: true,
-    });
-    expect(result).toMatchObject({ autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: false });
-  });
-
-  it('pins a profile bound to an invalid mode to the old global values', () => {
-    const result = migrate(globals({ ...base, appProfiles: [profile('a', { modeId: 'custom.gone' })] }), doc);
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: true, cleanupOverride: false, smartFormattingOverride: true,
-    });
-  });
-
-  it('does not pin cleanup or smart formatting where a writing style decides them', () => {
-    const result = migrate(
-      globals({ ...base, appProfiles: [profile('a', { modeId: 'builtin.verbatim' })] }),
-      doc,
-    );
-    expect(only(result)).toMatchObject({
-      writingStyle: 'verbatim', autoPasteOverride: true, cleanupOverride: null, smartFormattingOverride: null,
-    });
-  });
-
-  it('pins only what a bound custom mode leaves to the global', () => {
-    const result = migrate(
-      globals({ ...base, appProfiles: [profile('a', { modeId: 'custom.other' })] }),
-      doc,
-    );
-    expect(only(result)).toMatchObject({
-      autoPasteOverride: true, cleanupOverride: false, smartFormattingOverride: true,
-    });
-  });
-
-  it('does not pin profiles that follow the global mode itself', () => {
-    const result = migrate(
-      globals({ ...base, appProfiles: [profile('a', { modeId: 'custom.g' }), profile('b')] }),
-      doc,
-    );
-    expect(result.appProfiles.map((entry) => entry.autoPasteOverride)).toEqual([false, false]);
-  });
-
-  it("does not overwrite a profile's own override", () => {
-    const result = migrate(
-      globals({ ...base, appProfiles: [profile('a', { modeId: 'builtin.everyday', autoPasteOverride: false })] }),
-      doc,
-    );
-    expect(only(result).autoPasteOverride).toBe(false);
-  });
 
   it('skips pins for fields whose global does not change', () => {
+    const pinG = mode('custom.g', { autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: false });
+    const doc = { modes: [pinG, mode('custom.other', { autoPaste: true })], activeModeId: 'custom.g' };
+    const base = { autoPaste: true, cleanupEnabled: false, smartFormattingEnabled: true };
     const result = migrate(
       globals({ ...base, autoPaste: false, appProfiles: [profile('a', { modeId: 'builtin.everyday' })] }),
       doc,
@@ -451,6 +164,9 @@ describe('pinning against the original globals', () => {
   });
 
   it('pins one profile per bundle and honors duplicate first-match order', () => {
+    const pinG = mode('custom.g', { autoPaste: false, cleanupEnabled: true, smartFormattingEnabled: false });
+    const doc = { modes: [pinG, mode('custom.other', { autoPaste: true })], activeModeId: 'custom.g' };
+    const base = { autoPaste: true, cleanupEnabled: false, smartFormattingEnabled: true };
     const result = migrate(
       globals({
         ...base,
@@ -463,56 +179,12 @@ describe('pinning against the original globals', () => {
     );
     expect(result.appProfiles.map((entry) => entry.autoPasteOverride)).toEqual([null, false]);
   });
-});
 
-describe('idempotence and no-ops', () => {
   it('is a no-op when no legacy key is present', () => {
     const input = globals({ appProfiles: [profile('a', { autoPasteOverride: false })] });
     const legacy = readLegacyModeState({ appProfiles: input.appProfiles });
     expect(legacy.present).toBe(false);
     expect(applyLegacyModes(input, legacy, { installedModelIds: new Set() })).toEqual(input);
-  });
-
-  it('migrates once: the stripped output has nothing left to migrate and re-running changes nothing', () => {
-    const document: Record<string, unknown> = {
-      ...globals({
-        appProfiles: [
-          profile('a', { modeId: 'builtin.email' }),
-          profile('b', { modeId: 'builtin.everyday' }),
-          profile('c'),
-        ],
-      }),
-      modes: [mode('custom.g', { autoPaste: false, cleanupEnabled: true, language: 'de', modelId: 'small.en' })],
-      activeModeId: 'custom.g',
-      siteModeLookupEnabled: true,
-      browserSiteRules: [],
-    };
-    const legacy = readLegacyModeState(document);
-    const first = applyLegacyModes(document as unknown as MigratableSettings<Profile>, legacy, {
-      installedModelIds: new Set(['small.en']),
-    });
-    const persisted: Record<string, unknown> = { ...document, ...first };
-    stripLegacyModeKeys(persisted);
-
-    const again = readLegacyModeState(persisted);
-    expect(again.present).toBe(false);
-    const second = applyLegacyModes(persisted as unknown as MigratableSettings<Profile>, again, {
-      installedModelIds: new Set(['small.en']),
-    });
-    expect(second).toEqual(persisted);
-    expect(second.appProfiles).toEqual(first.appProfiles);
-  });
-
-  it('does not mutate its input', () => {
-    const input = globals({ appProfiles: [profile('a', { modeId: 'builtin.email' })] });
-    const snapshot = JSON.stringify(input);
-    migrate(input);
-    expect(JSON.stringify(input)).toBe(snapshot);
-  });
-
-  it('drops profile mode ids even when the profile folds nothing', () => {
-    const result = migrate(globals({ appProfiles: [profile('a', { modeId: 'builtin.everyday' })] }));
-    expect('modeId' in only(result)).toBe(false);
   });
 });
 

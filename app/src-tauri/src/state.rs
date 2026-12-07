@@ -374,8 +374,8 @@ pub struct AppState {
     /// but a start does hold this lock across a blocking wait on the
     /// supervisor's start acknowledgement: up to 2 s, or up to 17 s through
     /// `spawn_blocking` when a kept microphone test must exit first. Stop and
-    /// cancel release it before their supervisor waits. See
-    /// `docs/architecture/dictation-lock-order.md`.
+    /// cancel release it before their supervisor waits. Lock order: this lock
+    /// before `dictation`, and `dictation` before any leaf lock.
     pub recording_transition: tokio::sync::Mutex<()>,
     pub model_runtime: ModelRuntimeManager,
     pub last_transcription_at: Mutex<Option<Instant>>,
@@ -506,35 +506,6 @@ impl AppState {
         });
     }
 
-    /// With the shadow compiled in: [`Self::set_active_context`] that also hands back
-    /// the slot's id before and after, read inside the same lock section (C8.2).
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn set_active_context_observed(
-        &self,
-        recording_id: u64,
-        snapshot: Arc<crate::dictation_context::DictationContextSnapshot>,
-    ) -> crate::dictation_shadow::types::MirrorWitness {
-        use crate::dictation_shadow::types::{MirrorField, MirrorValue, MirrorWitness};
-        use murmur_dictation_core::ids::RecordingId;
-        // The leaf guard is held exactly as long as the original holds it: only the scalar
-        // inputs of the witness leave the block, and the witness is built after the release
-        // (D-S2c-12 a).
-        let before = {
-            let mut active = self.active_context.lock_or_recover();
-            let before = active.as_ref().map(|context| context.recording_id);
-            *active = Some(ActiveDictationContext {
-                recording_id,
-                snapshot,
-            });
-            before
-        };
-        MirrorWitness {
-            field: MirrorField::ActiveContext,
-            before: MirrorValue::Slot(before.map(RecordingId)),
-            after: MirrorValue::Slot(Some(RecordingId(recording_id))),
-        }
-    }
-
     /// The recording id the installed context belongs to, if one is installed
     /// (the M4 observation, appendix C1.2). One leaf-mutex read.
     #[cfg_attr(not(test), allow(dead_code))] // Only `FieldAdapter::observe_live` reads it, and tests alone call that.
@@ -573,62 +544,9 @@ impl AppState {
         }
     }
 
-    /// With the shadow compiled in: [`Self::clear_active_context`] that also hands back
-    /// the slot's id before and after, read inside the same lock section.
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn clear_active_context_observed(
-        &self,
-        recording_id: u64,
-    ) -> (bool, crate::dictation_shadow::types::MirrorWitness) {
-        use crate::dictation_shadow::types::{MirrorField, MirrorValue, MirrorWitness};
-        use murmur_dictation_core::ids::RecordingId;
-        // As the original: the guard is held across the two clears, and only the scalars
-        // leave it; the witness is built after the release (D-S2c-12 a).
-        let (before, cleared) = {
-            let mut active = self.active_context.lock_or_recover();
-            let before = active.as_ref().map(|context| context.recording_id);
-            let cleared = before == Some(recording_id);
-            if cleared {
-                *active = None;
-                self.vad_stream.clear(recording_id);
-                self.stream_reuse.lock_or_recover().clear(recording_id);
-            }
-            (before, cleared)
-        };
-        (
-            cleared,
-            MirrorWitness {
-                field: MirrorField::ActiveContext,
-                before: MirrorValue::Slot(before.map(RecordingId)),
-                after: MirrorValue::Slot(if cleared {
-                    None
-                } else {
-                    before.map(RecordingId)
-                }),
-            },
-        )
-    }
-
     /// Mark a recording as cancelled by storing its ID.
     pub fn cancel_recording(&self, id: u64) {
         self.cancelled_id.fetch_max(id, Ordering::SeqCst);
-    }
-
-    /// With the shadow compiled in: [`Self::cancel_recording`], whose `fetch_max` returns
-    /// the high-water mark before the write: the witness's before value.
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn cancel_recording_observed(
-        &self,
-        id: u64,
-    ) -> crate::dictation_shadow::types::MirrorWitness {
-        use crate::dictation_shadow::types::{MirrorField, MirrorValue, MirrorWitness};
-        use murmur_dictation_core::ids::RecordingId;
-        let before = self.cancelled_id.fetch_max(id, Ordering::SeqCst);
-        MirrorWitness {
-            field: MirrorField::CancelledThrough,
-            before: MirrorValue::Id(RecordingId(before)),
-            after: MirrorValue::Id(RecordingId(before.max(id))),
-        }
     }
 
     /// Check whether a given recording ID has been cancelled.
@@ -711,6 +629,62 @@ mod tests {
             ModelIdlePolicy::AfterMinutes(5).release_after(|| panic!("power source read")),
             five
         );
+    }
+
+    /// PD-25's earlier-take tombstone (#1186): a noted id is found, an id never noted is
+    /// not, the set keeps [`AppState::INTERRUPTED_TAKEN_KEPT`] ids, and an insert past the
+    /// bound evicts the oldest. Recording ids are allocated in increasing order, so the
+    /// oldest is the smallest id (`pop_first`).
+    #[test]
+    fn interrupted_taken_tombstone_keeps_the_newest_sixteen_ids() {
+        let state = AppState::default();
+        assert_eq!(AppState::INTERRUPTED_TAKEN_KEPT, 16);
+        assert!(!state.interrupted_taken_earlier(1), "nothing is noted yet");
+
+        state.note_interrupted_taken(7);
+        assert!(state.interrupted_taken_earlier(7));
+        assert!(!state.interrupted_taken_earlier(6), "only the noted id");
+        assert!(!state.interrupted_taken_earlier(8), "only the noted id");
+        // Noting the same id again is one entry, not two.
+        state.note_interrupted_taken(7);
+        assert_eq!(state.interrupted_taken.lock_or_recover().len(), 1);
+
+        let state = AppState::default();
+        for id in 1..=16 {
+            state.note_interrupted_taken(id);
+        }
+        assert_eq!(state.interrupted_taken.lock_or_recover().len(), 16);
+        assert!(
+            (1..=16).all(|id| state.interrupted_taken_earlier(id)),
+            "the bound itself evicts nothing"
+        );
+
+        // The 17th id evicts the oldest (1), and only it.
+        state.note_interrupted_taken(17);
+        assert_eq!(state.interrupted_taken.lock_or_recover().len(), 16);
+        assert!(
+            !state.interrupted_taken_earlier(1),
+            "the oldest id is evicted"
+        );
+        assert!((2..=17).all(|id| state.interrupted_taken_earlier(id)));
+
+        // Each further id evicts the next oldest, one at a time.
+        state.note_interrupted_taken(18);
+        state.note_interrupted_taken(19);
+        assert_eq!(state.interrupted_taken.lock_or_recover().len(), 16);
+        assert!(!state.interrupted_taken_earlier(2));
+        assert!(!state.interrupted_taken_earlier(3));
+        assert!((4..=19).all(|id| state.interrupted_taken_earlier(id)));
+
+        // Re-noting an id that is still kept changes nothing.
+        state.note_interrupted_taken(4);
+        assert_eq!(state.interrupted_taken.lock_or_recover().len(), 16);
+        assert!((4..=19).all(|id| state.interrupted_taken_earlier(id)));
+
+        // Eviction is by id: an id older than every kept one is evicted by its own insert.
+        state.note_interrupted_taken(3);
+        assert!(!state.interrupted_taken_earlier(3));
+        assert!((4..=19).all(|id| state.interrupted_taken_earlier(id)));
     }
 
     #[test]

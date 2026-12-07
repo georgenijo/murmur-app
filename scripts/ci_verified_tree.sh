@@ -4,8 +4,9 @@
 # A merge of an up-to-date PR, or a squash of one, produces a commit whose tree
 # is identical to the PR head that `ci-pass` just verified. When that holds and
 # the head already contained the pre-merge main, write `verified=true` to
-# $GITHUB_OUTPUT and CI skips its tests. Any other
-# case, including every API failure, writes `verified=false`, so admin merges
+# $GITHUB_OUTPUT so CI can reuse the Linux and frontend verification. Native
+# macOS checks run on every main push. Any other case, including every API
+# failure, writes `verified=false`, so admin merges
 # over pending or red checks, merges of stale branches, and direct pushes still
 # run the full suite.
 #

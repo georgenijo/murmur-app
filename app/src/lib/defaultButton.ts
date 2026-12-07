@@ -1,6 +1,5 @@
 /**
- * Return/Space rule for dialogs (docs/features/ui-design-system.md, "Copy and
- * interaction"): Space presses the focused button, Return presses only the
+ * Return/Space rule for dialogs: Space presses the focused button, Return presses only the
  * dialog's default button. A dialog whose confirmation is irreversible passes
  * `null`, so Return does nothing there instead of pressing whichever button
  * happens to hold focus.

@@ -6,6 +6,116 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-06
+
+<!-- Release notes generated using configuration in .github/release.yml at 296810df526b9ac49a1eacfe77d86b82319366a8 -->
+
+## What's Changed
+### Other Changes
+* test(visual): delete render-only Playwright tests and collapse redundant matrices by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1267
+* ci: merge train workflow by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1266
+* test(visual): demote DOM-only Playwright tests to Vitest and replace sleeps with virtual clocks by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1271
+* Merge train: #1265 #1269 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1273
+* test: fix CI flakes at the root by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1265
+* ci: faster frontend lane by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1269
+* Overnight features: Trash and Undo, polish pack, echo filter v2, private content out of logs by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1279
+* Polish Settings search and Notetaker review and capture by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1272
+* Improve read-time meeting echo detection by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1275
+* Keep private content out of routine diagnostics by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1276
+* Add Undo and a shared Trash for dictations and meetings by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1277
+* Improve Murmur keyboard and screen-reader access by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1278
+* Align Murmur feature docs and Settings help with current behavior by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1280
+* ci: run Rust tests on Linux; one macOS job, only for native changes by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1270
+* Merge train: #1281 #1282 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1288
+* Reduce idle diagnostics work and long-import memory by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1281
+* perf(ci): speed up accessibility axe-core shard by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1282
+* fix(import): decode picked files in a sandboxed worker, fuzz the importer, and pin updater signature checks by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1286
+* ci: scope the policy job to what changed by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1274
+* perf(ci): run pure-Node Vitest suites in node env and jsdom suites in threads by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1303
+* perf: replace capture worker parent polling with kqueue by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1291
+* Merge train: #1298 #1301 #1304 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1306
+* Parse Rust source once across ratchet and mirror fixtures by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1298
+* Speed up the compiled fake-permissions guard by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1301
+* Remove eight mutation-verified duplicate dictation tests by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1304
+* perf(ci): fast stylesheet-free getComputedStyle path in jsdom test setup by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1305
+* perf(ci): speed up slow Vitest hot spots with zero mutation-score loss by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1307
+* Warm the macOS CI cache and build native tests offline by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1297
+* Merge train: #1283 #1284 #1285 #1287 (Program Round 2 native bug-hunt fixes) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1289
+* fix(text,audio): clean scratch-that punctuation, dot clock times, and decode errors by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1283
+* fix(ui): clear stale capture conflicts, gate discovery hint, and polish meetings/update copy by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1284
+* fix(calendar,diagnostics): surface failed calendar prompt and wrap event summaries at word boundaries by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1285
+* fix(overlay): convert overlay and preview to non-activating NSPanel for full-screen Spaces by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1287
+* Move Linux Clippy and formatting to a dedicated matrix job by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1302
+* Fix the shadow ready-handoff probe’s cross-thread lock race by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1318
+* test(ci): prune 143 Stryker-redundant Vitest tests with zero mutation loss by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1345
+* perf(ci): consolidate cold reloads across ui-compat Playwright specs by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1346
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.71.0...v0.72.0
+
+## [0.71.0] - 2026-12-06
+
+<!-- Release notes generated using configuration in .github/release.yml at b73b184528bf79b1580ed643037fde7a9d774f04 -->
+
+## What's Changed
+### Other Changes
+* feat(insights): opt-in weekly pace trend card by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1247
+* chore(agents): replace agent-facing prose with checks; prune text an ablation showed adds nothing by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1248
+* fix(overlay): keep Live Words through pauses in long dictations by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1249
+* fix(overlay): give every dictation ending its own cue; stop offering a retry that cannot paste by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1250
+* fix(text): honour "no wait, make that", join dashed CLI flags, render "4 30 p.m." by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1251
+* fix: UI polish from the native bug hunt (8 low-severity items) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1252
+* fix: land native bug-hunt fixes #1253–#1259 together by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1260
+* fix(delivery): join back-to-back dictations with a space and a lowercase continuation by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1253
+* fix(meetings): start system audio without playback and wait for the macOS prompt by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1254
+* fix(meetings): hide speaker echoes when a meeting plays on laptop speakers by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1255
+* fix(settings): find every setting by its on-screen label; no spurious Customize back button by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1256
+* fix(settings): Session limit commits on blur; key-only keycaps; anchored Aliases sheet by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1257
+* fix(history): visible delete confirm; apply cleanup, aliases and numbers to imported files by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1258
+* fix(meetings): round 3 UI fixes (N4–N7) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1259
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.70.0...v0.71.0
+
+## [0.70.0] - 2026-11-28
+
+<!-- Release notes generated using configuration in .github/release.yml at 638a26f9e24de55db23b07f49e1881abb6142c14 -->
+
+## What's Changed
+### Other Changes
+* perf(dictation): gate toggle-stop previews and eliminate zero-offset duplicate decode by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1246
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.69.0...v0.70.0
+
+## [0.69.0] - 2026-11-28
+
+<!-- Release notes generated using configuration in .github/release.yml at d3d97bb4b983c628b2f9a53da22fd24e207736bf -->
+
+## What's Changed
+### Other Changes
+* fix: purge refused auto-stop capture; overlay feedback on refused start (#1183, #1184) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1223
+* docs: state the meeting audio-bundle size and completeness contracts (Refs #735) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1225
+* feat(dev): fake permission provider for native onboarding tests (Refs #972) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1226
+* fix(dictation): an unwinding stop or pipeline guard claims its terminal (PD-13, Refs #1191) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1227
+* test: pre-scan visual-fixtures deps so a cold Vite server never reloads mid-test (Refs #1224) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1228
+* test(dictation): cover the PD-25 earlier-take tombstone writes and its bound (Refs #1186) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1230
+* fix(dictation): a double-tap during microphone cleanup shows the cleanup notice (Refs #486) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1233
+* test(capture): offline AEC3 feasibility evaluation for meeting echo — no-go for shipped config (Refs #594) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1235
+* feat(history): opt-in "Show what Murmur changed" comparison per transcript by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1236
+* feat(insights): opt-in daily word goal with progress and streak by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1237
+* fix(dictation): an unwinding stop or pipeline guard emits idle (Refs #1231) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1232
+* feat(history): opt-in automatic deletion of old transcripts by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1238
+* feat(history): select several transcripts and copy them as one block by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1239
+* feat(vocabulary): opt-in saved-spelling suggestions from local history by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1240
+* feat(history): opt-in app-profile tag and App filter in History by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1241
+* feat(insights): opt-in personal bests card by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1242
+* feat(palette): opt-in transcript search in the command palette by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1243
+* feat(insights): opt-in "When you dictate" hour-of-day card by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1244
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.68.4...v0.69.0
+
 ## [0.68.4] - 2026-11-24
 
 <!-- Release notes generated using configuration in .github/release.yml at 62d9270dfc745d9bfd03c7333070c3d582509296 -->

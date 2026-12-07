@@ -47,8 +47,8 @@ describe('useMeetings selected meeting finalization', () => {
     current = useMeetings(DEFAULT_SETTINGS);
     return current.detail ? <MeetingReviewWorkspace meetings={current} segments={current.detail.segments} captureBusy={false} onNotice={() => {}} /> : null;
   }
-  async function status(phase: MeetingRuntimeStatus['phase'], sessionId: string | null = 'first', generation = 1) {
-    const payload: MeetingRuntimeStatus = { ...IDLE_MEETING_STATUS, phase, sessionId, generation };
+  async function status(phase: MeetingRuntimeStatus['phase'], sessionId: string | null = 'first', generation = 1, discardedSessionId?: string) {
+    const payload: MeetingRuntimeStatus = { ...IDLE_MEETING_STATUS, phase, sessionId, generation, discardedSessionId };
     await act(async () => events.get('meeting-status-changed')!({ payload }));
   }
   beforeEach(async () => {
@@ -86,6 +86,33 @@ describe('useMeetings selected meeting finalization', () => {
     mocks.get.mockResolvedValue(workspace('first', 'failed'));
     await status('failed');
     expect(current.detail?.session.status).toBe('failed');
+  });
+
+  it('clears a discarded meeting from the list and selection without fetching missing detail', async () => {
+    const page = { sessions: [workspace().session], searchMatches: {}, total: 1, offset: 0, limit: 50 };
+    mocks.list.mockResolvedValueOnce(page);
+    await act(async () => current.refresh());
+    await act(async () => current.select('first'));
+    expect(current.page.sessions).toHaveLength(1);
+    await status('processing');
+    await status('idle', null, 1, 'first');
+    expect(current.page.sessions).toEqual([]);
+    expect(current.detail).toBeNull();
+    expect(current.error).toBeNull();
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a late selection response for the discarded session without clearing another meeting', async () => {
+    const pending = deferred<MeetingDetail>();
+    mocks.get.mockReturnValueOnce(pending.promise);
+    let selecting!: Promise<void>;
+    await act(async () => { selecting = current.select('first'); });
+    await status('processing');
+    await status('idle', null, 1, 'first');
+    await act(async () => current.select('second'));
+    await act(async () => { pending.reject(new Error('Discarded session no longer exists')); await selecting; });
+    expect(current.detail?.session.id).toBe('second');
+    expect(current.error).toBeNull();
   });
 
   it('does not refresh another selection or infer an unknown id from the selection', async () => {

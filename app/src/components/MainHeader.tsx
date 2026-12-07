@@ -7,6 +7,7 @@ import type { DictationStatus } from '../lib/types';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { WindowHeader } from './ui/WindowHeader';
+import { DevBadge } from './DevBadge';
 import type { MeetingRuntimePhase } from '../lib/meetings';
 
 interface MainHeaderProps {
@@ -20,6 +21,7 @@ interface MainHeaderProps {
   onRecord: () => void;
   onStop: () => void;
   onOpenSettings: () => void;
+  settingsButtonRef?: Ref<HTMLButtonElement>;
   settingsOpen: boolean;
   updateIndicator?: ReactNode;
   mode?: 'main' | 'settings';
@@ -61,6 +63,7 @@ export function MainHeader({
   onRecord,
   onStop,
   onOpenSettings,
+  settingsButtonRef,
   settingsOpen,
   updateIndicator,
   mode = 'main',
@@ -89,6 +92,7 @@ export function MainHeader({
     <WindowHeader
       className={mode === 'settings' ? 'settings-window-header' : ''}
       showWordmark={false}
+      decoration={<DevBadge />}
     >
       {mode === 'settings' && <span className="settings-window-title">Settings</span>}
       {mode === 'main' && sidebar && (
@@ -212,6 +216,7 @@ export function MainHeader({
           {updateIndicator}
 
           <button
+            ref={settingsButtonRef}
             type="button"
             onClick={onOpenSettings}
             aria-label={settingsOpen ? 'Close settings' : 'Open customization and settings'}

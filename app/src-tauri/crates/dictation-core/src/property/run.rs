@@ -3,7 +3,7 @@
 //! pipelines, tickers) one atomic step at a time, and the run loop that checks
 //! every prefix and the end of the run.
 //!
-//! Two scheduling rules from the README (Stage 2b): a dictation future is never
+//! Two scheduling rules (Stage 2b): a dictation future is never
 //! polled inline inside a span and never dropped inside one (a step is the whole
 //! span; a start can only be dropped *between* steps, at its await), and a future
 //! is polled once per step and the self-wake is not followed (a blocked step

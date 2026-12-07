@@ -197,6 +197,7 @@
   --ui-history-day-space: 20px;
   --ui-history-time-width: 64px;
   --ui-history-actions-width: 60px;
+  --ui-history-select-width: 1rem;
   --ui-empty-history-top: 120px;
   --ui-empty-history-inset: 24px;
   --ui-sidebar-compact-width: 184px;
@@ -975,6 +976,50 @@ textarea {
   line-height: 1rem;
 }
 
+/* Opt-in "Show what Murmur changed" panel. Removed words keep a strikethrough
+   and added words an underline, so the meaning never depends on colour alone. */
+.transcript-compare {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  margin-top: 0.375rem;
+  border-left: 2px solid var(--murmur-outline-variant);
+  padding-left: 0.625rem;
+  cursor: auto;
+}
+.transcript-compare-summary {
+  color: var(--murmur-on-surface-variant);
+  font-size: var(--ui-font-caption);
+  line-height: 1rem;
+}
+.transcript-compare-diff,
+.transcript-compare-raw {
+  color: var(--murmur-on-surface);
+  font-size: var(--ui-font-caption);
+  line-height: var(--ui-leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.transcript-compare-label {
+  margin-right: 0.375rem;
+  color: var(--murmur-on-surface-variant);
+  font-weight: 600;
+}
+.transcript-compare-diff del {
+  border-radius: 0.125rem;
+  background: color-mix(in srgb, var(--murmur-error) 12%, transparent);
+  color: var(--murmur-error);
+  text-decoration: line-through;
+}
+.transcript-compare-diff ins {
+  border-radius: 0.125rem;
+  background: color-mix(in srgb, var(--murmur-success) 12%, transparent);
+  color: var(--murmur-success);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.transcript-compare-diff del + ins { margin-left: 0.1875rem; }
+
 /* Main dashboard shell. The sidebar and content insets deliberately consume
    the whole native window instead of centering another max-width canvas. */
 .home-sidebar {
@@ -1114,6 +1159,22 @@ textarea {
   border-radius: var(--ui-radius-popover);
   background: var(--murmur-surface-container-lowest);
   padding: var(--ui-space-3) var(--ui-space-3) var(--ui-space-3) var(--ui-space-4);
+  box-shadow: var(--ui-card-shadow);
+}
+
+/* Undo reserves space in the workspace; it never overlaps the scrolling rows. */
+.trash-undo-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  align-self: start;
+  gap: var(--ui-space-3);
+  margin: 0 var(--ui-dashboard-inset) var(--ui-dashboard-inset);
+  border: 1px solid var(--ui-dashboard-border-subtle);
+  border-radius: var(--ui-radius-popover);
+  background: var(--murmur-surface-container-lowest);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-2) var(--ui-space-4);
   box-shadow: var(--ui-card-shadow);
 }
 
@@ -1301,6 +1362,37 @@ textarea {
 .home-history .transcript-actions:has([data-popup-open]) { opacity: 1; }
 @media (hover: none) { .home-history .transcript-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); } }
 .home-history .transcript-derived { justify-self: start; }
+/* Selection mode: a checkbox column replaces the hover actions, and the bar
+   stays pinned to the bottom of the scroll view while older rows are chosen. */
+.home-history .transcript-card[data-selecting] { grid-template-columns: var(--ui-history-select-width) var(--ui-history-time-width) minmax(0, 1fr); column-gap: var(--ui-space-4); cursor: default; }
+.home-history .transcript-card[data-selecting] .transcript-time { grid-column: 2; }
+.home-history .transcript-card[data-selecting] .transcript-body { grid-column: 3; }
+.home-history .transcript-card[data-selected="true"] { background: color-mix(in srgb, var(--murmur-primary) 8%, transparent); }
+.transcript-select { grid-column: 1; grid-row: 1; justify-self: center; width: 0.875rem; height: 0.875rem; margin-top: 0.25rem; accent-color: var(--murmur-primary); cursor: pointer; }
+.history-selection-bar {
+  position: sticky;
+  bottom: var(--ui-space-3);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+  margin-top: var(--ui-space-4);
+  border: 1px solid var(--ui-dashboard-border-subtle);
+  border-radius: var(--ui-radius-card);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--murmur-surface-container);
+  box-shadow: var(--ui-shadow-2);
+  font-size: var(--ui-font-caption);
+  line-height: var(--ui-leading-caption);
+}
+.history-selection-count { flex: 1 1 8rem; min-width: 0; color: var(--murmur-on-surface-variant); font-variant-numeric: tabular-nums; }
+.history-selection-bar button { min-height: var(--ui-control-compact); border-radius: var(--ui-radius-control); padding-inline: var(--ui-space-4); color: var(--murmur-on-surface); font-weight: var(--ui-weight-label); white-space: nowrap; }
+.history-selection-bar button:hover:not(:disabled) { background: color-mix(in srgb, var(--murmur-on-surface) 6%, transparent); }
+.history-selection-bar button:disabled { opacity: 0.45; cursor: default; }
+.history-selection-bar button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 1px; }
+.history-selection-bar .history-selection-primary { background: var(--murmur-primary); color: var(--murmur-on-primary); }
+.history-selection-bar .history-selection-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--murmur-primary) 88%, var(--murmur-on-primary)); }
 .transcript-expand { border-radius: 0.25rem; padding: 0; color: var(--murmur-primary); font-size: var(--ui-font-caption); font-weight: 600; line-height: 1rem; }
 .transcript-expand:hover { text-decoration: underline; }
 .transcript-expand:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
@@ -1317,6 +1409,20 @@ textarea {
 .home-month-stat-label { margin-right: var(--ui-space-5); }
 .home-history .history-search kbd { border-radius: var(--home-radius-key); }
 .home-history .transcript-meta .rounded-full { border-radius: var(--ui-radius-control); }
+/* Opt-in app-profile tag: neutral so it never competes with the file tag or pin. */
+.transcript-profile-tag {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 12rem;
+  align-items: center;
+  border-radius: var(--ui-radius-control);
+  padding-inline: 0.375rem;
+  background: color-mix(in srgb, var(--murmur-on-surface) 7%, transparent);
+  color: var(--murmur-on-surface-variant);
+  font-size: var(--ui-font-micro);
+  font-weight: 600;
+  line-height: 1rem;
+}
 .home-dashboard .dashboard-eyebrow { font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; font-size: 0.6875rem; line-height: var(--ui-leading-micro); font-weight: 500; letter-spacing: 0; text-transform: none; }
 .home-month-stat-value strong { color: var(--murmur-on-surface); font-weight: 600; font-variant-numeric: tabular-nums; }
 .home-month-stat .ui-dashboard-action { flex-shrink: 0; min-height: var(--ui-control-compact); padding-block: 0; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
@@ -1355,7 +1461,7 @@ textarea {
 .meetings-day-label { position: static; padding: 0 8px; margin: 16px 0 6px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-meeting-micro); line-height: var(--ui-leading-micro); font-weight: 500; }
 .meetings-row { min-height: 56px; display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--ui-space-1) var(--ui-space-4); border-radius: var(--ui-radius-control); padding: var(--ui-space-4); text-align: left; transition: background-color var(--ui-motion-fast); }
 .meetings-row:hover { background: var(--ui-dashboard-hover); }
-.meetings-row[aria-pressed="true"] { background: var(--ui-tint-accent-subtle); box-shadow: inset 2px 0 0 var(--murmur-primary); }
+.meetings-row[aria-current="true"] { background: var(--ui-tint-accent-subtle); box-shadow: inset 2px 0 0 var(--murmur-primary); }
 .meetings-row:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: -2px; }
 .meetings-row-title { display: flex; min-width: 0; align-items: center; gap: var(--ui-space-3); color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; white-space: nowrap; }
 .meetings-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1415,6 +1521,9 @@ textarea {
 .meeting-export-format select { height: 1.75rem; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-pill); background: var(--murmur-surface-container-lowest); padding: 0 var(--ui-space-4); color: var(--murmur-on-surface); font-size: var(--ui-font-caption); }
 .meeting-transcript { border-top: 1px solid var(--ui-hairline); padding-top: 8px; }
 .meeting-transcript-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.meeting-transcript-header { column-gap: 12px; }
+/* Hint sentences get their own row, so no line ever starts with a separator however the header wraps. */
+.meeting-transcript-hint { order: 1; flex-basis: 100%; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .meeting-transcript-header h3 { color: var(--murmur-on-surface); font-size: var(--ui-font-body); font-weight: var(--ui-weight-title); }
 .meeting-transcript-count { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 /* The panel anchors to the transcript header, not the summary, so it never exceeds the detail pane. */

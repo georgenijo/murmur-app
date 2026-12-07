@@ -8,53 +8,39 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+DEPENDENCY_AUDIT_WORKFLOW = ROOT / ".github/workflows/dependency-audit.yml"
+MERGE_TRAIN_WORKFLOW = ROOT / ".github/workflows/merge-train.yml"
+FRONTEND_CACHE_WORKFLOW = ROOT / ".github/workflows/frontend-cache.yml"
+FRONTEND_SETUP_ACTION = ROOT / ".github/actions/setup-frontend/action.yml"
 RELEASE_BUILD_WORKFLOW = ROOT / ".github/workflows/release-build.yml"
 RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 RELEASE_START_WORKFLOW = ROOT / ".github/workflows/release-start.yml"
 OTA_CANARY_WORKFLOW = ROOT / ".github/workflows/ota-canary.yml"
+PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
 CARGO_TOML = ROOT / "app/src-tauri/Cargo.toml"
 NEXTEST_CONFIG = ROOT / "app/src-tauri/.config/nextest.toml"
 
-CI_GUARD = (
-    '"${{ github.event_name != \'push\' || '
-    "!startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
-)
-CI_PASS_GUARD = (
-    '"${{ always() && (github.event_name != \'push\' || '
-    "!startsWith(github.event.head_commit.message, 'chore: bump version')) }}\""
-)
 RELEASE_BUILD_GUARD = (
     '"${{ github.event_name == \'workflow_dispatch\' || '
     "startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
 )
-CI_BUILD_JOBS = (
-    "typecheck",
-    "ui-tests",
-    "rust-lint",
-    "rust-macos",
-)
-# The condition each build job runs under: the change filters that select it. A weaker or
-# narrower one (say `github` alone) would skip the job on a Rust-only PR, and `ci-pass`
-# accepts a skipped job unless its filter selected it.
+CI_FRONTEND_JOBS = ("unit-tests", "ui-tests", "ui-compat")
+CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-macos", "rust-linux", "site-check")
+FRONTEND_CONDITION = "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'"
 CI_JOB_CONDITIONS = {
-    "typecheck": "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'",
-    "ui-tests": "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'",
-    "rust-lint": "needs.changes.outputs.rust == 'true' || needs.changes.outputs.github == 'true'",
-    "rust-macos": "needs.changes.outputs.rust == 'true' || needs.changes.outputs.github == 'true'",
+    **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
+    "rust-macos": "needs.changes.outputs.native == 'true'",
+    "rust-linux": "needs.changes.outputs.linux == 'true'",
+    "site-check": "needs.changes.outputs.site == 'true'",
 }
-CI_SELECTED_JOB_CHECKS = (
-    (
-        ("rust", "github"),
-        ("rust-lint", "rust-macos"),
-        "Rust",
-    ),
-    (
-        ("frontend", "github"),
-        ("typecheck", "ui-tests"),
-        "frontend",
-    ),
-)
+CI_SELECTED_EXPRESSIONS = {
+    "policy": None,
+    **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
+    "rust-macos": "needs.changes.outputs.native",
+    "rust-linux": "needs.changes.outputs.linux",
+    "site-check": "needs.changes.outputs.site",
+}
 # The change filters and the outputs that select jobs from them. A misspelt glob
 # (`app/src-taurii/**`) or an output forced to `false` would skip the Rust jobs on a Rust-only
 # PR, and `ci-pass` accepts a job its filters did not select.
@@ -87,85 +73,80 @@ CI_FILTER_PATHS = {
         "rustfmt.toml",
     ),
     "github": (".github/**",),
-    "rust-cache": (
-        "scripts/configure_ci_rust_library.py",
-        "**/Cargo.toml",
-        "**/Cargo.lock",
-        "rust-toolchain*",
-        ".cargo/**",
-        ".github/workflows/ci.yml",
+    "site": (
+        "site/**",
+        ".github/actions/setup-frontend/**",
+        "app/package.json",
+        "app/package-lock.json",
     ),
 }
 CI_CHANGES_OUTPUTS = {
-    "verified": "${{ steps.verified.outputs.verified == 'true' }}",
-    "frontend": "${{ steps.verified.outputs.verified != 'true' && steps.filter.outputs.frontend == 'true' }}",
-    "rust": "${{ steps.verified.outputs.verified == 'true' && steps.filter.outputs.rust-cache == 'true' || steps.verified.outputs.verified != 'true' && steps.filter.outputs.rust == 'true' }}",
-    "github": "${{ steps.verified.outputs.verified != 'true' && steps.filter.outputs.github == 'true' }}",
-    # The `rust-macos` matrix: a verified push builds the default suite only.
-    "rust_suites": "${{ steps.verified.outputs.verified == 'true' && '[\"default\"]' || '[\"default\",\"internal-benchmark\",\"dictation-shadow\"]' }}",
+    'verified': "${{ steps.verified.outputs.verified == 'true' }}",
+    'cache_only': '${{ steps.mode.outputs.cache_only }}',
+    'frontend': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.frontend == 'true' }}",
+    'github': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}",
+    'linux': "${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}",
+    'native': '${{ steps.native.outputs.native }}',
+    'site': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}",
+    'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","lint"]\' }}',
 }
 CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
         env:
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           RUST: ${{ steps.filter.outputs.rust }}
           GITHUB_CHANGED: ${{ steps.filter.outputs.github }}
-          RUST_CACHE: ${{ steps.filter.outputs.rust-cache }}
+          SITE: ${{ steps.filter.outputs.site }}
+          NATIVE: ${{ steps.native.outputs.native }}
+          CACHE_ONLY: ${{ steps.mode.outputs.cache_only }}
         run: |
-          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$RUST_CACHE"; do
+          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$SITE" "$NATIVE" "$CACHE_ONLY"; do
             if [ "$value" != "true" ] && [ "$value" != "false" ]; then
               echo "the change filter produced no answer: '$value'"
               exit 1
             fi
           done
 """
-# Each test-running step of `rust-macos` and the matrix suite that runs it. A step must skip
-# on a verified push, and must run in exactly one suite: the suites are the feature sets, so a
-# step moved to another suite would run its tests with the wrong features.
-CI_RUST_TEST_STEPS = {
-    "Run tests": "default",
-    "Run golden dictation scenarios 100 times": "default",
-    "Run admission tests with internal-benchmark": "internal-benchmark",
-    "Run dictation shadow tests": "dictation-shadow",
-    "Run golden dictation scenarios 100 times with the dictation shadow": "dictation-shadow",
-    "Run capture worker unit tests": "default",
-    "Run deterministic dictation evaluation": "internal-benchmark",
-}
-CI_RUST_SUITES = ("default", "internal-benchmark", "dictation-shadow")
+CI_MODE_STEP = """      - name: Select cache-only Linux work
+        id: mode
+        env:
+          CACHE_ONLY: "${{ steps.verified.outputs.verified == 'true' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: bump version')) }}"
+        run: echo "cache_only=$CACHE_ONLY" >> "$GITHUB_OUTPUT"
+"""
+CI_NATIVE_STEP = """      - name: Select native macOS work
+        id: native
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A shared signature change can break an untouched macOS-only caller.
+          # Run the native check on every main push to cover that case.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci_native_changes.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+          fi"""
+CI_REQUIRED_RESULTS = """          if [ "${{ needs.changes.result }}" != "success" ]; then
+            echo "changes did not succeed"
+            exit 1
+          fi
+
+          require_selected() {
+            local selected="$1" result="$2" job="$3"
+            if [ "$result" = "success" ]; then
+              return
+            fi
+            if [ "$selected" = "false" ] && [ "$result" = "skipped" ]; then
+              return
+            fi
+            echo "$job did not succeed: $result"
+            exit 1
+          }"""
+CI_RUST_SUITES = ("default", "internal-benchmark", "lint")
 
 
 def suite_condition(suite: str) -> str:
-    return f"needs.changes.outputs.verified != 'true' && matrix.suite == '{suite}'"
+    return f"needs.changes.outputs.cache_only != 'true' && matrix.suite == '{suite}'"
 
-# What the dictation-shadow test step must select: the shadow's own tests, its build policy
-# tests, E8, the site-order check, and the read and allocation pins.
-SHADOW_TEST_SELECTIONS = (
-    "dictation_shadow::",
-    "dictation_shadow_policy_tests::",
-    "every_family_pd_is_witnessed",
-    "headers_leave_d",
-    "pd_witness_tests::under_d::",
-    "the_armed_shadow_adds_nothing_under_d_at_a_process_audio_refusal",
-    # The module E8 lives in: its controls (e8_rejects_a_fixture_the_compiled_harness_skips)
-    # and any added later run with it, not by name.
-    "pd_witness_tests::",
-    # The ready-handoff module, with the feature-only skip-reason test. A term that matches
-    # nothing is harmless in the union (nextest fails only on an empty selection).
-    "ready_handoff_tests::",
-    # The lifecycle cutover module (switched entries, the C8.6 re-sync, the not-called checks),
-    # which runs in both configs; the shadow step runs it with the comparator armed.
-    "lifecycle_cutover_tests::",
-    # The stop cutover module (switched entries, the C8.6 re-sync, the not-called checks, the
-    # PD-25 winners), which runs in both configs; the shadow step runs it with the comparator armed.
-    "stop_cutover_tests::",
-    # The cancel cutover module (the switched site-205 entry, the C8.6 re-sync, the not-called
-    # checks, R205.5's tail order, the R206 owner and ledger winner for both callers), which runs
-    # in both configs; the shadow step runs it with the comparator armed.
-    "cancel_cutover_tests::",
-    # The start cutover module (the switched site-101/102/103/104 entries and the queries 401-404,
-    # the C8.6 re-sync, the not-called checks, the late publish and the scoped cancel), which runs
-    # in both configs; the shadow step runs it with the comparator armed.
-    "start_cutover_tests::",
-)
 SEMVER = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
@@ -261,12 +242,6 @@ def validate_sherpa_refresh(job: str, build_marker: str) -> None:
     assert restore < job.index(guard) < job.index(build_marker)
 
 
-def should_run_ci(event_name: str, head_commit_message: Optional[str]) -> bool:
-    return event_name != "push" or not (head_commit_message or "").startswith(
-        "chore: bump version"
-    )
-
-
 def should_run_release_build(
     event_name: str, head_commit_message: Optional[str]
 ) -> bool:
@@ -329,77 +304,396 @@ def tag_action(existing_sha: Optional[str], source_sha: str) -> str:
     return "reuse"
 
 
-def validate_ci(ci: str) -> int:
-    assert "push:\n    branches: [main]" in ci
-    assert "\n  pull_request:" in ci
-    changes = job_block(ci, "changes")
-    policy = job_block(ci, "policy")
-    rust_lint = job_block(ci, "rust-lint")
-    rust_macos = job_block(ci, "rust-macos")
-    dependency_audit = job_block(ci, "dependency-audit")
-    ci_pass = job_block(ci, "ci-pass")
-    assert scalar(changes, "if") == CI_GUARD
-    # Every build job waits on `changes`; validation belongs in `policy`. The
-    # one exception is the push-only verified-tree lookup, a few API calls.
-    verified = named_step_block(
-        changes, "Check whether this tree already passed on its PR", 6
+def validate_frontend_jobs(ci: str) -> None:
+    unit, chromium, compatibility = (job_block(ci, job) for job in CI_FRONTEND_JOBS)
+    for job in (unit, chromium, compatibility):
+        assert scalar(job, "runs-on") == "ubuntu-latest"
+        assert "continue-on-error:" not in job, "frontend failures must reach ci-pass"
+    for job in (unit, chromium):
+        assert "\n    container:" not in job
+        shards = re.search(
+            r"^    strategy:\n      fail-fast: false\n      matrix:\n        shard: \[([0-9, ]+)\]$",
+            job,
+            re.MULTILINE,
+        )
+        assert shards, "frontend shard matrix missing"
+        indices = [int(index) for index in shards[1].split(",")]
+        assert indices == list(range(1, len(indices) + 1)), "frontend shards must cover 1 through N"
+        if job == unit:
+            assert 3 in indices, "unit-tests shard 3 runs TypeScript"
+        else:
+            assert 4 in indices, "ui-tests shard 4 runs the dev-server checks"
+        assert "      - uses: ./.github/actions/setup-frontend\n" in job
+
+    validate_exact_step(unit, "TypeScript check", {
+        "if": "matrix.shard == 3",
+        "working-directory": "app",
+        "run": "./node_modules/.bin/tsc --noEmit",
+    })
+    validate_exact_step(chromium, "Playwright dev-server checks", {
+        "if": "matrix.shard == 4",
+        "working-directory": "app",
+        "env": "MURMUR_VISUAL_PREVIEW: '0' PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
+        "run": "npm run test:visual -- --project=chromium-dev --workers=4",
+    })
+    for job, name, command in (
+        (unit, "Unit tests", "npm test -- --shard="),
+        (chromium, "Playwright Chromium UI tests", "npm run test:visual -- --project=chromium "),
+        (compatibility, "Playwright compatibility tests", "npm run test:visual -- --project=chromium-container --project=webkit "),
+    ):
+        step = step_fields(named_step_block(job.split("\n  #", 1)[0], name, 6), 6)
+        assert "if" not in step, f"{name} must run whenever its job is selected"
+        assert step.get("run", "").startswith(command), f"missing command for {name}"
+        if job in (unit, chromium):
+            assert "${{ matrix.shard }}/${{ strategy.job-total }}" in step["run"]
+
+
+def validate_frontend_cache(workflow: str, action: str) -> None:
+    triggers = workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    assert triggers.startswith("  push:\n    branches: [main]\n    paths:\n")
+    assert not re.search(r"^  (?!push:)[a-z_]", triggers, re.MULTILINE), (
+        "only a push to main may warm frontend caches"
     )
+    for name, miss in (
+        ("Save node_modules", "steps.modules.outputs.cache-hit != 'true'"),
+        (
+            "Save Chromium headless shell",
+            "inputs.chromium == 'true' && steps.chromium.outputs.cache-hit != 'true'",
+        ),
+    ):
+        step = step_fields(named_step_block(action, name, 4), 4)
+        assert step["uses"] == "actions/cache/save@v4"
+        assert step["if"] == "github.ref == 'refs/heads/main' && inputs.save == 'true' && " + miss
+    assert "uses: actions/cache@" not in action, "restore must never implicitly save a PR cache"
+
+
+def validate_linux_ci(job: str) -> None:
+    assert scalar(job, "runs-on") == "ubuntu-latest"
+    assert "components: clippy, rustfmt" in named_step_block(job, "Install Rust", 6)
+    metadata = (
+        "cargo nextest run --cargo-metadata target/ci-cargo-metadata.json"
+        " --binaries-metadata target/ci-test-binaries.json"
+    )
+    for step, suite, selection in (
+        ("Run tests", "default", "kind(lib) | binary(c13_3_bug_replays)"),
+        ("Run admission tests with internal-benchmark", "internal-benchmark", "test(/dictation_admission::/) | test(/corpus::/)"),
+    ):
+        validate_exact_step(job, step, {
+            "if": suite_condition(suite),
+            "run": f"{metadata} -E '{selection}'",
+        })
+    validate_exact_step(job, "Run golden dictation scenarios 100 times", {
+        "if": suite_condition("default"),
+        "timeout-minutes": "5",
+        "env": 'MURMUR_GOLDEN_REPEAT: "100"',
+        "run": f"{metadata} -E 'kind(lib) & test(/golden_tests::golden_/)'",
+    })
+    validate_exact_step(job, "Build and run deterministic dictation evaluation", {
+        "if": suite_condition("internal-benchmark"),
+        "run": "cargo build --locked --example murmur-eval"
+        " target/debug/examples/murmur-eval deterministic --output target/murmur-eval/ci-report.json",
+    })
+    needs_cache = "steps.rust-cache-lookup.outputs.cache-hit != 'true'"
+    lint = "matrix.suite == 'lint'"
+    validate_exact_step(job, "Check Rust formatting", {"if": lint, "run": "cargo fmt --all -- --check"})
+    lint_or_seed = (
+        f"{lint} || (github.ref == 'refs/heads/main' && matrix.suite == 'default' && "
+        f"{needs_cache} && steps.rust-cache.outputs.cache-hit != 'true')"
+    )
+    validate_exact_step(job, "Lint Rust", {
+        "if": lint_or_seed,
+        "run": "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    })
+    test_setup = f"{needs_cache} && matrix.suite != 'lint'"
+    assert step_fields(named_step_block(job, "Install cargo-nextest", 6), 6)["if"] == test_setup
+    build = step_fields(named_step_block(job, "Build test binaries", 6), 6)
+    assert set(build) == {"if", "env", "run"}
+    assert build["if"] == test_setup, "a cache miss must build test binaries outside the lint job"
+    assert build["env"] == "SUITE: ${{ matrix.suite }}"
+    for command in (
+        "default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;",
+        'internal-benchmark) targets=(--lib --features "$SUITE") ;;',
+        'cargo nextest list --locked "${targets[@]}" --message-format json --list-type binaries-only > target/ci-test-binaries.json',
+        "cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1 > target/ci-cargo-metadata.json",
+    ):
+        assert command in build["run"], command
+    cache = step_fields(named_step_block(job, "Cache Rust dependencies", 6), 6)
+    lookup = step_fields(named_step_block(job, "Look up the main Rust cache", 6), 6)
+    for step in (lookup, cache):
+        assert step["uses"] == "swatinem/rust-cache@v2"
+        assert "add-rust-environment-hash-key: false" in step["with"]
+        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}" in step["with"]
+    assert cache["if"] == needs_cache
+    assert cache["id"] == "rust-cache"
+    assert "save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}" in cache["with"]
+    assert lookup["id"] == "rust-cache-lookup"
+    assert lookup["if"] == "needs.changes.outputs.cache_only == 'true'"
+    assert 'lookup-only: "true"' in lookup["with"] and 'save-if: "false"' in lookup["with"]
+    key_recipe = named_step_block(job, "Read native dependency versions", 6)
+    assert '[p for p in packages if "source" in p]' in key_recipe
+    assert '["rustc", "--version"]' in key_recipe
+
+
+def validate_native_ci(job: str) -> None:
+    assert scalar(job, "runs-on") == "macos-latest"
+    assert not re.search(r"^    strategy:", job, re.MULTILINE), "one macOS runner per selected tree"
+    assert re.search(r'^      CI_RUST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
+    assert re.search(r'^      CI_NEXTEST_VERSION: "\d+\.\d+\.\d+"$', job, re.MULTILINE)
+    assert "configure_ci_rust_library.py" in named_step_block(job, "Configure test-only Rust library", 6)
+    assert job.index("name: Configure test-only Rust library") < job.index("name: Cache Rust dependencies")
+    validate_exact_step(job, "Read native dependency versions", {
+        "id": "native-deps",
+        "run": "python3 scripts/ci_macos_inputs.py key",
+    })
+    cache = step_fields(named_step_block(job, "Cache Rust dependencies", 6), 6)
+    assert cache["id"] == "rust-cache" and cache["uses"] == "swatinem/rust-cache@v2"
+    for setting in (
+        "add-rust-environment-hash-key: false",
+        "key: rust-${{ env.CI_RUST_VERSION }}-nextest-${{ env.CI_NEXTEST_VERSION }}-v1-${{ steps.native-deps.outputs.cache }}",
+        "save-if: ${{ github.ref == 'refs/heads/main' }}",
+        ".ci-macos",
+    ):
+        assert setting in cache["with"], setting
+    cache_miss = "steps.rust-cache.outputs.cache-hit != 'true'"
+    for name in ("Install Rust", "Install cargo-nextest", "Fetch native build inputs"):
+        step = step_fields(named_step_block(job, name, 6), 6)
+        assert step["if"] == cache_miss, f"{name} must run only on a cache miss"
+        assert 0 < int(step["timeout-minutes"]) < 10
+    assert 'rustup toolchain install "$CI_RUST_VERSION" --profile minimal --component clippy' in job
+    nextest_install = named_step_block(job, "Install cargo-nextest", 6)
+    assert "uses: taiki-e/install-action@v2" in nextest_install
+    assert "tool: cargo-nextest@${{ env.CI_NEXTEST_VERSION }}" in nextest_install
+    assert "run: python3 scripts/ci_macos_inputs.py prepare" in named_step_block(job, "Fetch native build inputs", 6)
+    setup = step_fields(named_step_block(job, "Set up offline native build", 6), 6)
+    assert set(setup) == {"run"}, "offline setup must apply on both cache paths"
+    assert 'test -d "$index/.cache"' in setup["run"]
+    assert "https://static.crates.io/crates" in setup["run"] and '> "$index/config.json"' in setup["run"]
+    assert "CARGO_NET_OFFLINE=true" in setup["run"]
+    assert "GIT_ALLOW_PROTOCOL=file" in setup["run"]
+    assert ".ci-macos/sherpa.tar.bz2" in setup["run"]
+    assert "SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/.ci-sherpa-onnx/lib" in job
+    assert "MESON_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.ci-macos/meson-packages" in job
+    assert "brew " not in job and "cargo clean -p sherpa-onnx-sys" not in job
+    assert job.index("name: Cache Rust dependencies") < job.index("name: Fetch native build inputs")
+    assert job.index("name: Fetch native build inputs") < job.index("name: Set up offline native build")
+    assert job.index("name: Set up offline native build") < job.index("name: Build capture isolation helpers")
+    capture = step_fields(named_step_block(job, "Build capture isolation helpers", 6), 6)
+    assert set(capture) == {"run"}, "always build native helpers on a selected tree"
+    for command in (
+        "swiftc -warnings-as-errors",
+        "sidecars/capture-agent/main.swift",
+        "MURMUR_CAPTURE_ROLE=worker cargo build --locked -p murmur-capture-helper",
+        "MURMUR_CAPTURE_ROLE=helper cargo build --locked -p murmur-capture-helper",
+        "binaries/murmur-capture-worker-aarch64-apple-darwin",
+    ):
+        assert command in capture["run"], command
+    assert "CARGO_TARGET_DIR" not in capture["run"]
+    build = step_fields(named_step_block(job, "Build native test binaries", 6), 6)
+    assert set(build) == {"run"}
+    for command in (
+        "cargo nextest list --locked -p ui -p murmur-capture-helper",
+        "--lib --bin murmur-capture-helper --test topology_watch",
+        "--message-format json --list-type binaries-only > target/ci-native-test-binaries.json",
+        "cargo metadata --locked --format-version 1 > target/ci-native-cargo-metadata.json",
+    ):
+        assert command in build["run"], command
+    nextest = (
+        "cargo nextest run --cargo-metadata target/ci-native-cargo-metadata.json"
+        " --binaries-metadata target/ci-native-test-binaries.json"
+    )
+    for name, command in (
+        ("Run native Rust tests", nextest + " --profile ci-macos-native"),
+        ("Run passive capture topology test", nextest + " --run-ignored only -E 'binary(=topology_watch)'"),
+        ("Lint Rust", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
+    ):
+        validate_exact_step(job, name, {"run": f"cd app/src-tauri && {command}"})
+    assert job.count("cargo clippy") == 1
+    assert "cargo fmt" not in job and "MURMUR_GOLDEN_REPEAT" not in job
+
+
+def validate_policy_job(policy: str) -> None:
+    assert not re.search(r"^    if:", policy, re.MULTILINE), "policy must run on every CI event"
+    assert "needs:" not in policy, "policy must start without waiting"
+    assert "continue-on-error:" not in policy, "policy failures must reach ci-pass"
+    validate_exact_step(
+        policy,
+        "Run repository policy checks",
+        {
+            "env": (
+                "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }} "
+                "PYTHONPATH: ${{ runner.temp }}/policy-python"
+            ),
+            "run": "python3 scripts/run_policy.py",
+        },
+    )
+    install = named_step_block(policy, "Install pinned Python test dependencies", 6)
+    assert "install --target \"$RUNNER_TEMP/policy-python\" -r requirements-test.txt" in install
+    restore = named_step_block(policy, "Restore Python test dependencies", 6)
+    assert "hashFiles('requirements-test.txt')" in restore
+    save = named_step_block(policy, "Save Python test dependencies on main", 6)
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in save
+
+
+def validate_dependency_audit(workflow: str) -> None:
+    paths = (
+        "    paths:\n"
+        "      - '**/Cargo.lock'\n"
+        "      - '**/package-lock.json'\n"
+        "      - '**/.cargo/audit.toml'\n"
+        "      - '**/.npmrc'\n"
+        "      - '.github/workflows/dependency-audit.yml'\n"
+    )
+    assert f"\non:\n  pull_request:\n{paths}  push:\n    branches: [main]\n{paths}" in workflow
+    assert re.search(r"^  schedule:\n    - cron: '[0-9]+ [0-9]+ \* \* [0-6]'$", workflow, re.M)
+    dependency_audit = job_block(workflow, "dependency-audit")
+    rust_audit = named_step_block(
+        dependency_audit, "Audit Rust dependencies (advisory)", 6
+    )
+    assert "continue-on-error: true" in rust_audit
+    assert "cargo audit" in rust_audit
+    audit_install = named_step_block(dependency_audit, "Install cargo-audit", 6)
+    assert "uses: taiki-e/install-action@v2" in audit_install
+    assert "tool: cargo-audit@0.22.2" in audit_install
+    npm_audit = named_step_block(
+        dependency_audit, "Audit npm dependencies (advisory)", 6
+    )
+    assert "continue-on-error: true" in npm_audit
+    assert "npm audit --audit-level=high" in npm_audit
+
+
+def validate_site_check(job: str) -> None:
+    """The landing-page check runs the whole suite and leaves the tracked screenshots alone."""
+    assert scalar(job, "runs-on") == "ubuntu-latest"
+    assert "continue-on-error:" not in job, "site failures must reach ci-pass"
+    validate_exact_step(job, "Set up frontend and Chromium", {
+        "uses": "./.github/actions/setup-frontend",
+        "timeout-minutes": "4",
+        "with": "chromium: 'true'",
+    })
+    validate_exact_step(job, "Check the landing page", {
+        "env": "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
+        "run": "node site/tools/check-landing.mjs --no-shots",
+    })
+
+
+def validate_pages(workflow: str) -> None:
+    """Pages deploys only staged public files from main, with least privilege."""
+    assert (
+        "\non:\n  push:\n    branches: [main]\n    paths:\n      - 'site/**'\n"
+        "      - '.github/workflows/pages.yml'\n  workflow_dispatch:\n"
+    ) in workflow, "Pages must deploy on main pushes touching site/ and on manual dispatch"
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: read",
+        "  pages: write",
+        "  id-token: write",
+    }, "Pages must use only the permission scopes the deploy needs"
+    assert workflow.count("permissions:") == 1, "Pages permissions must be declared once"
+    assert "\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n" in workflow
+    assert "secrets." not in workflow, "Pages must use only the built-in token"
+
+    preflight = job_block(workflow, "preflight")
+    assert scalar(preflight, "if") == "github.ref == 'refs/heads/main'", (
+        "Pages preflight must only run on main"
+    )
+    assert "continue-on-error:" not in preflight
+    assert (
+        "    outputs:\n"
+        "      enabled: ${{ steps.pages_status.outputs.enabled }}\n"
+    ) in preflight, "Pages preflight must forward pages_status.outputs.enabled"
+    status_step = named_step_block(preflight, "Check whether GitHub Pages is enabled", 6)
+    status_fields = step_fields(status_step, 6)
+    assert set(status_fields) == {"id", "env", "run"}, f"unexpected preflight fields: {status_fields}"
+    assert status_fields["id"] == "pages_status"
+    assert status_fields["env"] == "GH_TOKEN: ${{ github.token }}", (
+        "Pages preflight must pass github.token as GH_TOKEN"
+    )
+    assert "/repos/${GITHUB_REPOSITORY}/pages" in status_fields["run"]
+    assert '"$code" = "200"' in status_fields["run"]
+    assert '"$code" = "404"' in status_fields["run"]
+    assert "exit 1" in status_fields["run"]
+
+    deploy = job_block(workflow, "deploy")
+    assert scalar(deploy, "needs") == "preflight"
+    assert (
+        scalar(deploy, "if")
+        == "github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'"
+    ), "Pages deploy must require main and an enabled Pages site"
+    assert "continue-on-error:" not in deploy
+    assert (
+        "    environment:\n"
+        "      name: github-pages\n"
+        "      url: ${{ steps.deployment.outputs.page_url }}\n"
+    ) in deploy, "Pages deploy must target the github-pages environment"
+    stage_step = named_step_block(deploy, "Stage public site files", 6)
+    assert stage_step.rstrip("\n") == (
+        "      - name: Stage public site files\n"
+        "        run: |\n"
+        '          out="$RUNNER_TEMP/site-dist"\n'
+        '          rm -rf "$out"\n'
+        '          mkdir -p "$out"\n'
+        '          cp site/index.html site/styles.css site/main.js "$out/"\n'
+        '          cp -R site/assets "$out/assets"\n'
+        '          test -f "$out/index.html"\n'
+        '          test ! -e "$out/tools"\n'
+        '          test ! -e "$out/README.md"'
+    ), f"Pages staging step must preserve exact line-separated commands: {stage_step!r}"
+    validate_exact_step(deploy, "Configure Pages", {
+        "uses": "actions/configure-pages@v5",
+    })
+    validate_exact_step(deploy, "Upload Pages artifact", {
+        "uses": "actions/upload-pages-artifact@v3",
+        "with": "path: ${{ runner.temp }}/site-dist",
+    })
+    validate_exact_step(deploy, "Deploy to GitHub Pages", {
+        "id": "deployment",
+        "uses": "actions/deploy-pages@v4",
+    })
+
+
+def validate_ci(ci: str) -> None:
+    assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
+    changes = job_block(ci, "changes")
+    validate_policy_job(job_block(ci, "policy"))
+    rust_macos = job_block(ci, "rust-macos")
+    rust_linux = job_block(ci, "rust-linux")
+    ci_pass = job_block(ci, "ci-pass")
+    assert not re.search(r"^    if:", changes, re.MULTILINE), "main pushes must check native code and warm Rust caches"
+    verified = named_step_block(changes, "Check whether this tree already passed on its PR", 6)
     assert "if: github.event_name == 'push'" in verified
     assert "run: bash scripts/ci_verified_tree.sh" in verified
-    assert changes.count("run:") == 2, "changes must only filter paths"
-    assert (
-        "verified: ${{ steps.verified.outputs.verified == 'true' }}" in changes
-    )
-    # A verified push skips tests, never `ci-pass` itself.
-    assert (
-        "if: needs.changes.outputs.verified != 'true'"
-        in named_step_block(rust_lint, "Check Rust formatting", 6)
-    ), "rust-lint: Check Rust formatting must skip on a verified push"
-    for step, suite in CI_RUST_TEST_STEPS.items():
-        assert (
-            f"if: {suite_condition(suite)}\n" in named_step_block(rust_macos, step, 6)
-        ), f"rust-macos: {step} must skip on a verified push and run only in the {suite} suite"
-    # The matrix is exactly the three feature sets, read from the `changes` output (a verified
-    # push builds the default suite only), and one suite failing does not hide the others.
+    assert "fetch-depth: 0" in changes, "the PR-head diff needs its merge base"
+    assert changes.count("run:") == 4, "changes must only filter paths and inspect the verified tree"
+    assert CI_MODE_STEP in changes, "verified and release-bump pushes only refresh Linux caches"
+    assert CI_NATIVE_STEP in changes, "native checks must run for changed Apple code and every main push"
     assert re.search(
         r"^    strategy:\n      fail-fast: false\n      matrix:\n"
         r"        suite: \$\{\{ fromJSON\(needs\.changes\.outputs\.rust_suites\) \}\}\n",
-        rust_macos,
+        rust_linux,
         re.MULTILINE,
-    ), "rust-macos must run one job per feature set from the rust_suites output"
+    ), "Linux must run the selected test and lint jobs from the rust_suites output"
+    validate_linux_ci(rust_linux)
+    validate_native_ci(rust_macos)
+    assert not re.search(r"^  rust-lint:", ci, re.MULTILINE), "macOS lint belongs in the single native job"
     for suite in CI_RUST_SUITES:
         assert f'"{suite}"' in CI_CHANGES_OUTPUTS["rust_suites"], suite
-    assert scalar(policy, "if") == CI_GUARD
-    assert "needs:" not in policy, "policy must start without waiting"
     for job in CI_BUILD_JOBS:
         assert scalar(job_block(ci, job), "needs") == "changes"
         assert scalar(job_block(ci, job), "if") == CI_JOB_CONDITIONS[job], (
             f"{job} must run when its change filters select it"
         )
-    assert scalar(dependency_audit, "if") == CI_GUARD
+    validate_frontend_jobs(ci)
+    validate_site_check(job_block(ci, "site-check"))
     assert scalar(ci_pass, "needs") == f"[changes, policy, {', '.join(CI_BUILD_JOBS)}]"
-    assert scalar(ci_pass, "if") == CI_PASS_GUARD
+    assert scalar(ci_pass, "if") == "always()"
     ci_pass_step = named_step_block(ci_pass, "Check CI result", 6)
-    for job in ("changes", "policy", *CI_BUILD_JOBS):
-        assert f"${{{{ needs.{job}.result }}}}" in ci_pass_step, job
-    # A job its filters select must have succeeded: `ci-pass` accepts a skipped job only when
-    # no filter selected it.
-    for outputs, jobs, label in CI_SELECTED_JOB_CHECKS:
-        condition = " || \\\n             ".join(
-            f'[ "${{{{ needs.changes.outputs.{name} }}}}" = "true" ]' for name in outputs
-        )
-        results = " \\\n              ".join(f'"${{{{ needs.{job}.result }}}}"' for job in jobs)
-        selected = (
-            f"          if {condition}; then\n"
-            f"            for result in \\\n              {results}; do\n"
-            '              if [ "$result" != "success" ]; then\n'
-            f'                echo "a selected {label} job did not succeed: $result"\n'
-            "                exit 1\n"
-            "              fi\n"
-            "            done\n"
-            "          fi\n"
-        )
-        assert selected in ci_pass_step, f"ci-pass must require success from {jobs} when {outputs} select them"
+    assert CI_REQUIRED_RESULTS in ci_pass_step, "only unselected jobs may be skipped"
+    for job, condition in CI_SELECTED_EXPRESSIONS.items():
+        selected = f'${{{{ {condition} }}}}' if condition else 'true'
+        assert (
+            f'          require_selected "{selected}" "${{{{ needs.{job}.result }}}}" {job}\n'
+            in ci_pass_step
+        ), f"ci-pass must check {job} against its selector"
     # The filter step and what it selects, pinned exactly (a glob that matches nothing, or an
     # output that is always false, would let a Rust-only PR skip both Rust jobs).
     assert "      - uses: dorny/paths-filter@v3\n        id: filter\n        with:\n" in changes
@@ -408,6 +702,10 @@ def validate_ci(ci: str) -> int:
     filter_start = changes.index("      - uses: dorny/paths-filter@v3\n")
     filter_end = changes.find("\n      - ", filter_start + 1)
     filter_step = changes[filter_start : filter_end if filter_end >= 0 else len(changes)]
+    assert (
+        "          base: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}\n"
+        in filter_step
+    ), "dispatched CI must filter the train against main"
     assert not re.search(r"^        (if|continue-on-error):", filter_step, re.MULTILINE), (
         "the paths-filter step must run unconditionally"
     )
@@ -433,249 +731,35 @@ def validate_ci(ci: str) -> int:
         for line in outputs.group("body").splitlines()
     )
     assert declared == CI_CHANGES_OUTPUTS, f"the changes outputs are not the pinned expressions: {declared}"
-    validation = named_step_block(policy, "Validate workflow policy", 6)
-    for marker in (
-        "python3 -m pip install -r requirements-test.txt",
-        "| xargs -P 6 -I{} python3 scripts/{}.py",
-        "            validate_workflow_policy \\\n",
-        "            validate_capture_boundary \\\n",
-        "            validate_reference_docs \\\n",
-        "            validate_markdown_links \\\n",
-        "            check_hunt_sites \\\n",
-        "            check_shadow_sites \\\n",
-        # Every test under tests/ runs, in parallel; a hand-kept list of test files could
-        # silently drop a new one.
-        "python3 -m pytest tests -q -n auto --dist worksteal\n",
-    ):
-        assert marker in validation, marker
-    assert "python3 -m unittest" not in validation, "the Python tests run through pytest"
-    capture_build = named_step_block(
-        rust_macos, "Build capture isolation helpers", 6
-    )
-    assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(
-        rust_macos, "Install Rust", 6
-    )
-    rust_install = named_step_block(rust_lint, "Install Rust", 6)
-    assert "uses: dtolnay/rust-toolchain@1.96.0" in rust_install
-    assert "components: clippy, rustfmt" in rust_install
-    rust_format = named_step_block(rust_lint, "Check Rust formatting", 6)
-    assert "cargo fmt --all -- --check" in rust_format
-    # Clippy's --all-targets pass is the compile check for tests and examples.
-    lint_step = named_step_block(rust_lint, "Lint Rust", 6)
-    assert (
-        "cargo clippy --workspace --all-targets -- -D warnings"
-        in lint_step
-    )
-    assert "cargo clippy" not in capture_build
-    # The shadow feature is off in every other step: its own lint, build and tests are
-    # pinned here (D-S2c-15 C1), so a PR cannot drop the only job that compiles it.
-    validate_exact_step(
-        rust_lint,
-        "Lint Rust with the dictation shadow",
-        {"run": "cd app/src-tauri && cargo clippy --all-targets --features dictation-shadow -- -D warnings"},
-    )
-    selection = " | ".join(f"test(/{name}/)" for name in SHADOW_TEST_SELECTIONS)
-    # Each feature suite builds its test binary once, with its own feature, and every run step
-    # reuses that build through nextest's binaries metadata. A run step without the metadata
-    # would build again (about 100 s), and a build without the feature would test the wrong
-    # configuration, so both halves are pinned exactly.
-    metadata = (
-        "cargo nextest run --cargo-metadata target/ci-cargo-metadata.json"
-        " --binaries-metadata target/ci-{name}-binaries.json"
-    )
-    for suite, name, build_step, build_timeout in (
-        ("internal-benchmark", "benchmark", "Build internal-benchmark test binaries", "15"),
-        ("dictation-shadow", "shadow", "Build dictation shadow test binaries", "25"),
-    ):
-        validate_exact_step(
-            rust_macos,
-            build_step,
-            {
-                "if": suite_condition(suite),
-                "timeout-minutes": build_timeout,
-                "run": f"cd app/src-tauri && cargo nextest list --lib --features {suite}"
-                f" --message-format json --list-type binaries-only > target/ci-{name}-binaries.json"
-                " && cargo metadata --format-version 1 > target/ci-cargo-metadata.json",
-            },
-        )
-    validate_exact_step(
-        rust_macos,
-        "Run admission tests with internal-benchmark",
-        {
-            "if": suite_condition("internal-benchmark"),
-            "timeout-minutes": "15",
-            "run": "cd app/src-tauri && " + metadata.format(name="benchmark")
-            + " -E 'test(/dictation_admission::/) | test(/corpus::/)'",
-        },
-    )
-    validate_exact_step(
-        rust_macos,
-        "Run dictation shadow tests",
-        {
-            "if": suite_condition("dictation-shadow"),
-            "timeout-minutes": "25",
-            "run": "cd app/src-tauri && " + metadata.format(name="shadow") + f" -E '{selection}'",
-        },
-    )
-    validate_exact_step(
-        rust_macos,
-        "Run golden dictation scenarios 100 times with the dictation shadow",
-        {
-            "if": suite_condition("dictation-shadow"),
-            "timeout-minutes": "10",
-            "env": 'MURMUR_GOLDEN_REPEAT: "100"',
-            "run": "cd app/src-tauri && " + metadata.format(name="shadow")
-            + " -E 'kind(lib) & test(/golden_tests::golden_/)'",
-        },
-    )
-    for build_step, run_steps in (
-        ("Build internal-benchmark test binaries", ("Run admission tests with internal-benchmark",)),
-        (
-            "Build dictation shadow test binaries",
-            (
-                "Run dictation shadow tests",
-                "Run golden dictation scenarios 100 times with the dictation shadow",
-            ),
-        ),
-    ):
-        for run_step in run_steps:
-            assert rust_macos.index(f"- name: {build_step}\n") < rust_macos.index(
-                f"- name: {run_step}\n"
-            ), f"{run_step} must come after the build it reuses"
-    # The feature sets stay apart: neither feature is on the default suite's build or runs, and
-    # no step turns both on at once.
-    default_steps = (
-        "Build test binaries",
-        "Run tests",
-        "Run golden dictation scenarios 100 times",
-        "Run capture worker unit tests",
-    )
-    for step in default_steps:
-        block = named_step_block(rust_macos, step, 6)
-        assert "--features" not in block, f"{step} is the default suite and takes no feature"
-        assert "matrix.suite == 'default'" in block, f"{step} must run only in the default suite"
-    assert "--features" not in "".join(
-        named_step_block(rust_macos, step, 6)
-        for step in ("Build capture isolation helpers",)
-    )
-    assert "internal-benchmark,dictation-shadow" not in ci and "dictation-shadow,internal-benchmark" not in ci
-    # No failure of either job is suppressed, and `ci-pass` waits on both of them.
-    for job_name, job in (("rust-lint", rust_lint), ("rust-macos", rust_macos)):
-        assert "continue-on-error" not in job, f"{job_name} must not suppress a failure"
-        assert f"needs.{job_name}.result" in ci_pass, f"ci-pass must read {job_name}"
-    # Only main saves a Rust cache. The suites of `rust-macos` share one cache key, and only the
-    # default suite builds the whole dependency graph, so only it saves.
-    for job_name, job, save_if in (
-        ("rust-lint", rust_lint, "github.ref == 'refs/heads/main'"),
-        (
-            "rust-macos",
-            rust_macos,
-            "github.ref == 'refs/heads/main' && matrix.suite == 'default'",
-        ),
-    ):
-        cache = named_step_block(job, "Cache Rust dependencies", 6)
-        assert (
-            f"save-if: ${{{{ {save_if} }}}}" in cache
-        ), f"{job_name} must not save PR caches"
-    test_library = named_step_block(rust_macos, "Configure test-only Rust library", 6)
-    assert "python3 scripts/configure_ci_rust_library.py" in test_library
-    assert rust_macos.index("name: Configure test-only Rust library") < rust_macos.index("name: Cache Rust dependencies")
-    assert "configure_ci_rust_library.py" not in rust_lint
-    nextest_install = named_step_block(rust_macos, "Install cargo-nextest", 6)
+    assert all("continue-on-error" not in job for job in (rust_macos, rust_linux)), "Rust failures must fail CI"
+    assert "uses: dtolnay/rust-toolchain@1.96.0" in named_step_block(rust_linux, "Install Rust", 6)
+    nextest_install = named_step_block(rust_linux, "Install cargo-nextest", 6)
     assert "uses: taiki-e/install-action@v2" in nextest_install
     assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
-    # A `--config-file` argument replaces the workspace's `.config/nextest.toml`, and
-    # with it the per-test kill budget that keeps a hung test from holding the job.
-    ci_commands = "\n".join(
-        line for line in ci.splitlines() if not line.lstrip().startswith("#")
-    )
-    assert (
-        "--config-file" not in ci_commands
-    ), "a nextest --config-file replaces the per-test timeout in .config/nextest.toml"
-    macos_lib_tests = named_step_block(rust_macos, "Run tests", 6)
-    # nextest runs each test in its own process, so shared process state stays
-    # isolated exactly as `cargo test -- --test-threads=1` guaranteed.
-    nextest_reuse = (
-        "cargo nextest run --cargo-metadata target/ci-cargo-metadata.json"
-        " --binaries-metadata target/ci-test-binaries.json"
-    )
-    # kind(lib) plus the dictation-core C13.3 bug replays, a separate
-    # integration-test target that kind(lib) alone would skip.
-    assert (
-        nextest_reuse + " -E 'kind(lib) | binary(c13_3_bug_replays)'"
-        in " ".join(macos_lib_tests.split())
-    )
-    # The prebuild must use the run steps' package selection.
-    test_build = " ".join(named_step_block(rust_macos, "Build test binaries", 6).split())
-    assert (
-        "cargo nextest list --workspace --lib"
-        " --bin murmur-capture-helper --test topology_watch"
-        " --test c13_3_bug_replays"
-    ) in test_build
-    assert "--example" not in test_build, "the example is built by its own step, in the evaluation suite"
-    # The evaluation runs the example binary the step before it built, with the default features.
-    validate_exact_step(
-        rust_macos,
-        "Build the dictation evaluation example",
-        {
-            "if": suite_condition("internal-benchmark"),
-            "run": "cd app/src-tauri && cargo build --workspace --example murmur-eval",
-        },
-    )
-    validate_exact_step(
-        rust_macos,
-        "Run deterministic dictation evaluation",
-        {
-            "if": suite_condition("internal-benchmark"),
-            "run": "cd app/src-tauri && target/debug/examples/murmur-eval deterministic"
-            " --output target/murmur-eval/ci-report.json",
-        },
-    )
-    assert rust_macos.index("- name: Build the dictation evaluation example\n") < rust_macos.index(
-        "- name: Run deterministic dictation evaluation\n"
-    )
-    assert (
-        "--message-format json --list-type binaries-only > target/ci-test-binaries.json"
-        in test_build
-    )
-    assert "cargo metadata --format-version 1 > target/ci-cargo-metadata.json" in test_build
-    assert "swiftc -warnings-as-errors" in capture_build
-    assert "sidecars/capture-agent/main.swift" in capture_build
-    assert "cargo build -p murmur-capture-helper" in capture_build
-    assert "MURMUR_CAPTURE_ROLE=worker cargo build -p murmur-capture-helper" in capture_build
-    assert "MURMUR_CAPTURE_ROLE=helper cargo build -p murmur-capture-helper" in capture_build
-    # One shared target directory: a second target dir recompiles the whole
-    # dependency graph (webrtc/abseil alone is ~25 s) for a plist-only difference.
-    assert "CARGO_TARGET_DIR" not in capture_build
-    assert "binaries/murmur-capture-worker-aarch64-apple-darwin" in capture_build
-    capture_tests = named_step_block(rust_macos, "Run capture worker unit tests", 6)
-    assert (
-        nextest_reuse + " -E 'package(=murmur-capture-helper)'"
-        in " ".join(capture_tests.split())
-    )
-    rust_audit = named_step_block(
-        dependency_audit, "Audit Rust dependencies (advisory)", 6
-    )
-    assert "continue-on-error: true" in rust_audit
-    assert "cargo audit" in rust_audit
-    audit_install = named_step_block(dependency_audit, "Install cargo-audit", 6)
-    assert "uses: taiki-e/install-action@v2" in audit_install
-    assert "tool: cargo-audit@0.22.2" in audit_install
-    npm_audit = named_step_block(
-        dependency_audit, "Audit npm dependencies (advisory)", 6
-    )
-    assert "continue-on-error: true" in npm_audit
-    assert "npm audit --audit-level=high" in npm_audit
-    cases = (
-        ("push", "chore: bump version to 0.17.0", False),
-        ("push", "chore: bump version", False),
-        ("push", "feat: add a normal feature", True),
-        ("pull_request", "chore: bump version to 0.17.0", True),
-        ("pull_request", None, True),
-    )
-    for event_name, message, expected in cases:
-        assert should_run_ci(event_name, message) is expected
-    return len(cases)
+    ci_commands = "\n".join(line for line in ci.splitlines() if not line.lstrip().startswith("#"))
+    assert "--config-file" not in ci_commands, "a nextest --config-file replaces the per-test timeout"
+
+
+def validate_merge_train(workflow: str) -> None:
+    triggers = re.search(r"^on:\n(?P<body>(?: +[^\n]+\n)+)", workflow, re.MULTILINE)
+    assert triggers and re.findall(r"^  ([\w-]+):", triggers["body"], re.MULTILINE) == [
+        "workflow_dispatch"
+    ], "merge train must only run on manual dispatch"
+    assert "\nconcurrency:\n  group: merge-train\n  cancel-in-progress: false\n" in workflow
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: write",
+        "  pull-requests: write",
+        "  actions: write",
+        "  checks: read",
+    }, "merge train must use only the permission scopes needed to publish and verify"
+    assert workflow.count("permissions:") == 1, "merge train permissions must be declared once"
+    assert "secrets." not in workflow, "merge train must use only GITHUB_TOKEN"
+    train = job_block(workflow, "train")
+    assert scalar(train, "runs-on") == "ubuntu-latest"
+    assert "          GH_TOKEN: ${{ github.token }}\n" in train
+    assert "          PR_NUMBERS: ${{ inputs.prs }}\n" in train
+    assert "        run: bash scripts/ci_merge_train.sh\n" in train
 
 
 def _kill_budget(slow_timeout: object, where: str) -> int:
@@ -1050,7 +1134,11 @@ def main() -> None:
     release = RELEASE_WORKFLOW.read_text()
     cargo_toml = CARGO_TOML.read_text()
 
-    ci_cases = validate_ci(ci)
+    validate_ci(ci)
+    validate_dependency_audit(DEPENDENCY_AUDIT_WORKFLOW.read_text())
+    validate_pages(PAGES_WORKFLOW.read_text())
+    validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
+    validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
     release_build_cases = validate_release_build(release_build)
     rehearsal_jobs = validate_release_rehearsal(release_rehearsal)
@@ -1067,7 +1155,7 @@ def main() -> None:
 
     print(
         "workflow policy validation passed "
-        f"({ci_cases} CI cases; {release_build_cases} release-build cases; "
+        f"({release_build_cases} release-build cases; "
         f"{rehearsal_jobs} secretless rehearsal jobs; "
         f"{publication_steps} publication gates; trusted cache ownership intact)"
     )

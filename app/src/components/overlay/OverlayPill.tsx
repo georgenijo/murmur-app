@@ -4,7 +4,8 @@ import { PILL_WAVE_BARS_FULL, PILL_WAVE_BARS_MINI, pillWordsMaxText, waveWidth }
 import { OVERLAY_FIT_EASE, OVERLAY_FIT_MS, OVERLAY_WAVE_FOLD_MS } from '../../lib/overlayMotion';
 import type { DictationStatus } from '../../lib/types';
 import { NOTCH_BAR_COUNT, PILL_BAR_COUNT } from '../../lib/hooks/useWaveform';
-import type { OverlayDeliveryCue } from '../../lib/hooks/useOverlayRuntime';
+import { canRetryOverlayDelivery, type OverlayDeliveryCue } from '../../lib/hooks/useOverlayRuntime';
+import type { OverlayFinish } from '../../lib/hooks/useOverlayFinish';
 import { CLEANUP_REFUSED_LABEL, type OverlayIndicator, type OverlayVisual } from './deriveVisual';
 import { PILL_BORDER } from './OverlayIsland';
 import { bezelCue, type BezelGlyph } from './bezelCue';
@@ -18,11 +19,14 @@ interface OverlayPillProps {
   smartAutoSummary?: OverlaySmartAutoSummary | null;
   deliveryCue?: OverlayDeliveryCue | null;
   /** The finish just landed (the floating pill shows a check for it). */
-  done?: boolean;
+  finish?: OverlayFinish | null;
   /** The floating pill's live words while recording, shown on a word
    * wheel. `null` when Live Words is off (the pill is then just the dot and
    * the waveform). */
   liveWords?: string | null;
+  /** The live words came from a decode window that has slid past the start
+   * of the recording (see `stitchWheelTokens`). */
+  liveWordsClipped?: boolean;
   /** The capsule's drawn width when it hugs the words (see overlayPillFit);
    * undefined keeps the size's own width. */
   fitW?: number;
@@ -60,8 +64,9 @@ export function OverlayPill({
   barRefs,
   smartAutoSummary = null,
   deliveryCue = null,
-  done = false,
+  finish = null,
   liveWords = null,
+  liveWordsClipped = false,
   fitW,
   onFrontWidth,
   onFinishedLines,
@@ -75,7 +80,7 @@ export function OverlayPill({
   const retryProps = { deliveryCue, onRetryDelivery, onPauseDeliveryTimer, onResumeDeliveryTimer };
 
   if (geometry.floating) {
-    const cue = bezelCue(visual.indicator, deliveryCue, done);
+    const cue = bezelCue(visual.indicator, deliveryCue, finish);
     const a11y = indicatorA11y(visual.indicator, deliveryCue);
     return (
       // The capsule's hairline border takes layout space; centre the row inside it.
@@ -94,7 +99,7 @@ export function OverlayPill({
             {/* Alongside words the waveform folds to four bars. */}
             <Waveform barRefs={barRefs} count={PILL_BAR_COUNT} status={status} visible={visual.waveformVisible} height={16}
               shown={liveWords?.trim() ? PILL_WAVE_BARS_MINI : PILL_WAVE_BARS_FULL} />
-            {liveWords !== null && <LiveWordsWheel text={liveWords} onFrontWidth={onFrontWidth}
+            {liveWords !== null && <LiveWordsWheel text={liveWords} clipped={liveWordsClipped} onFrontWidth={onFrontWidth}
               onFinishedLines={onFinishedLines} maxWidth={pillWordsMaxText(geometry.island.pillW)} hint={fitW === undefined} />}
           </>
         ) : cue.retry ? (
@@ -340,8 +345,11 @@ function DeliveryRetry({ deliveryCue = null, onRetryDelivery, onPauseDeliveryTim
         <span className="text-[8px] font-medium leading-none text-emerald-200">Pasted</span>
       ) : deliveryCue?.kind === 'retrying' ? (
         <span className="text-[8px] font-medium leading-none text-white/70">Trying…</span>
-      ) : deliveryCue?.kind === 'empty' ? (
-        <span className="text-[8px] font-medium leading-none text-amber-200">Nothing</span>
+      ) : deliveryCue && (deliveryCue.kind === 'empty' || !canRetryOverlayDelivery(deliveryCue)) ? (
+        // No retry can paste: say what happened instead of offering one.
+        <span className="text-[8px] font-medium leading-none text-amber-200">
+          {deliveryCue.kind === 'empty' ? 'Nothing' : deliveryCue.kind === 'confirmed_clipboard' ? 'Copied' : 'Not pasted'}
+        </span>
       ) : (
         <button
           type="button"
