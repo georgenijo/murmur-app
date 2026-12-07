@@ -16,6 +16,7 @@ from scripts.validate_workflow_policy import (
     validate_frontend_cache,
     validate_merge_train,
     validate_nextest_config,
+    validate_pages,
     validate_promotion_policy,
     validate_release_build,
     validate_release_rehearsal,
@@ -528,7 +529,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
 
     def test_ci_pass_requires_every_parallel_job(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for job in ("policy", "unit-tests", "ui-tests", "ui-compat", "rust-macos", "rust-linux"):
+        for job in ("policy", "unit-tests", "ui-tests", "ui-compat", "rust-macos", "rust-linux", "site-check"):
             with self.subTest(job=job):
                 result = f"needs.{job}.result"
                 mutated = "".join(
@@ -536,11 +537,53 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 )
                 with self.assertRaises(AssertionError):
                     validate_ci(mutated)
-                needs = "needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux]"
+                needs = "needs: [changes, policy, unit-tests, ui-tests, ui-compat, rust-macos, rust-linux, site-check]"
                 dropped = workflow.replace(needs, needs.replace(f", {job}", ""), 1)
                 self.assertNotEqual(workflow, dropped)
                 with self.assertRaises(AssertionError):
                     validate_ci(dropped)
+
+    def test_landing_page_check_runs_the_suite_without_rewriting_screenshots(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for old, new in (
+            ("        run: node site/tools/check-landing.mjs --no-shots\n", "        run: node site/tools/check-landing.mjs\n"),
+            ("        run: node site/tools/check-landing.mjs --no-shots\n", "        run: node site/tools/check-landing.mjs --no-shots || true\n"),
+            ("        with:\n          chromium: 'true'\n\n      - name: Check the landing page", "        with:\n          chromium: 'false'\n\n      - name: Check the landing page"),
+            ("      - name: Set up frontend and Chromium\n        uses: ./.github/actions/setup-frontend\n        timeout-minutes: 4\n        with:\n          chromium: 'true'\n\n      - name: Check the landing page", "      - name: Set up frontend and Chromium\n        uses: ./.github/actions/setup-frontend\n        timeout-minutes: 4\n        with:\n          chromium: 'true'\n        if: runner.os == 'macOS'\n\n      - name: Check the landing page"),
+            ("            site:\n              - 'site/**'\n", "            site:\n              - 'sites/**'\n"),
+            ("              - '.github/actions/setup-frontend/**'\n", ""),
+            ("      site: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}\n", "      site: false\n"),
+            ('"$GITHUB_CHANGED" "$SITE" "$NATIVE"', '"$GITHUB_CHANGED" "$NATIVE"'),
+        ):
+            with self.subTest(old=old.strip()[:50], new=new.strip()[:40]):
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(workflow, mutated)
+                with self.assertRaises(AssertionError):
+                    validate_ci(mutated)
+
+    def test_pages_deploys_only_site_from_main_with_least_privilege(self) -> None:
+        workflow = (ROOT / ".github/workflows/pages.yml").read_text()
+        validate_pages(workflow)
+        for old, new in (
+            ("    branches: [main]\n", "    branches: [main, dev]\n"),
+            ("  pages: write\n", "  pages: write\n  contents: write\n"),
+            ("  cancel-in-progress: false\n", "  cancel-in-progress: true\n"),
+            ("    if: github.ref == 'refs/heads/main'\n", ""),
+            ("      enabled: ${{ steps.pages_status.outputs.enabled }}\n", "      enabled: ${{ steps.missing.outputs.enabled }}\n"),
+            ("          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ''\n"),
+            ("    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'\n", "    if: needs.preflight.outputs.enabled == 'true'\n"),
+            ("    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}\n", ""),
+            ("          path: ${{ runner.temp }}/site-dist\n", "          path: site\n"),
+            ("      - name: Stage public site files\n        run: |\n", "      - name: Stage public site files\n        run: >\n"),
+            ('          test ! -e "$out/tools"\n', '          # test ! -e "$out/tools"\n'),
+            ("      - name: Configure Pages\n        uses: actions/configure-pages@v5\n\n", ""),
+            ("      - name: Deploy to GitHub Pages\n        id: deployment\n", "      - name: Deploy to GitHub Pages\n        if: false\n        id: deployment\n"),
+        ):
+            with self.subTest(old=old.strip()[:50]):
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(workflow, mutated)
+                with self.assertRaises(AssertionError):
+                    validate_pages(mutated)
 
     def test_frontend_checks_keep_all_shards_and_browsers(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -574,6 +617,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         for condition in (
             "needs.changes.outputs.native == 'true'",
             "needs.changes.outputs.linux == 'true'",
+            "needs.changes.outputs.site == 'true'",
             "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'",
         ):
             old = f"    if: {condition}\n"
@@ -675,10 +719,10 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         block = workflow[start : workflow.index("  policy:\n")]
         script = block.split("        run: |\n", 1)[1]
         script = "\n".join(line[10:] for line in script.splitlines())
-        base = {"FRONTEND": "false", "RUST": "true", "GITHUB_CHANGED": "false", "NATIVE": "false", "CACHE_ONLY": "false", "PATH": "/usr/bin:/bin"}
+        base = {"FRONTEND": "false", "RUST": "true", "GITHUB_CHANGED": "false", "SITE": "false", "NATIVE": "false", "CACHE_ONLY": "false", "PATH": "/usr/bin:/bin"}
         ok = subprocess.run(["bash", "-c", script], env=base, capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
-        for key in ("FRONTEND", "RUST", "GITHUB_CHANGED", "NATIVE", "CACHE_ONLY"):
+        for key in ("FRONTEND", "RUST", "GITHUB_CHANGED", "SITE", "NATIVE", "CACHE_ONLY"):
             for bad in ("", "True", "yes"):
                 with self.subTest(key=key, value=bad):
                     result = subprocess.run(["bash", "-c", script], env={**base, key: bad}, capture_output=True, text=True)

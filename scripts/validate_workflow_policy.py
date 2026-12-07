@@ -17,6 +17,7 @@ RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 RELEASE_START_WORKFLOW = ROOT / ".github/workflows/release-start.yml"
 OTA_CANARY_WORKFLOW = ROOT / ".github/workflows/ota-canary.yml"
+PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
 CARGO_TOML = ROOT / "app/src-tauri/Cargo.toml"
 NEXTEST_CONFIG = ROOT / "app/src-tauri/.config/nextest.toml"
 
@@ -25,18 +26,20 @@ RELEASE_BUILD_GUARD = (
     "startsWith(github.event.head_commit.message, 'chore: bump version') }}\""
 )
 CI_FRONTEND_JOBS = ("unit-tests", "ui-tests", "ui-compat")
-CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-macos", "rust-linux")
+CI_BUILD_JOBS = (*CI_FRONTEND_JOBS, "rust-macos", "rust-linux", "site-check")
 FRONTEND_CONDITION = "needs.changes.outputs.frontend == 'true' || needs.changes.outputs.github == 'true'"
 CI_JOB_CONDITIONS = {
     **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
     "rust-macos": "needs.changes.outputs.native == 'true'",
     "rust-linux": "needs.changes.outputs.linux == 'true'",
+    "site-check": "needs.changes.outputs.site == 'true'",
 }
 CI_SELECTED_EXPRESSIONS = {
     "policy": None,
     **{job: FRONTEND_CONDITION for job in CI_FRONTEND_JOBS},
     "rust-macos": "needs.changes.outputs.native",
     "rust-linux": "needs.changes.outputs.linux",
+    "site-check": "needs.changes.outputs.site",
 }
 # The change filters and the outputs that select jobs from them. A misspelt glob
 # (`app/src-taurii/**`) or an output forced to `false` would skip the Rust jobs on a Rust-only
@@ -70,6 +73,12 @@ CI_FILTER_PATHS = {
         "rustfmt.toml",
     ),
     "github": (".github/**",),
+    "site": (
+        "site/**",
+        ".github/actions/setup-frontend/**",
+        "app/package.json",
+        "app/package-lock.json",
+    ),
 }
 CI_CHANGES_OUTPUTS = {
     'verified': "${{ steps.verified.outputs.verified == 'true' }}",
@@ -78,6 +87,7 @@ CI_CHANGES_OUTPUTS = {
     'github': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.github == 'true' }}",
     'linux': "${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}",
     'native': '${{ steps.native.outputs.native }}',
+    'site': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}",
     'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","dictation-shadow","lint"]\' }}',
 }
 CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
@@ -85,10 +95,11 @@ CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           RUST: ${{ steps.filter.outputs.rust }}
           GITHUB_CHANGED: ${{ steps.filter.outputs.github }}
+          SITE: ${{ steps.filter.outputs.site }}
           NATIVE: ${{ steps.native.outputs.native }}
           CACHE_ONLY: ${{ steps.mode.outputs.cache_only }}
         run: |
-          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$NATIVE" "$CACHE_ONLY"; do
+          for value in "$FRONTEND" "$RUST" "$GITHUB_CHANGED" "$SITE" "$NATIVE" "$CACHE_ONLY"; do
             if [ "$value" != "true" ] && [ "$value" != "false" ]; then
               echo "the change filter produced no answer: '$value'"
               exit 1
@@ -584,6 +595,96 @@ def validate_dependency_audit(workflow: str) -> None:
     assert "npm audit --audit-level=high" in npm_audit
 
 
+def validate_site_check(job: str) -> None:
+    """The landing-page check runs the whole suite and leaves the tracked screenshots alone."""
+    assert scalar(job, "runs-on") == "ubuntu-latest"
+    assert "continue-on-error:" not in job, "site failures must reach ci-pass"
+    validate_exact_step(job, "Set up frontend and Chromium", {
+        "uses": "./.github/actions/setup-frontend",
+        "timeout-minutes": "4",
+        "with": "chromium: 'true'",
+    })
+    validate_exact_step(job, "Check the landing page", {
+        "env": "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
+        "run": "node site/tools/check-landing.mjs --no-shots",
+    })
+
+
+def validate_pages(workflow: str) -> None:
+    """Pages deploys only staged public files from main, with least privilege."""
+    assert (
+        "\non:\n  push:\n    branches: [main]\n    paths:\n      - 'site/**'\n"
+        "      - '.github/workflows/pages.yml'\n  workflow_dispatch:\n"
+    ) in workflow, "Pages must deploy on main pushes touching site/ and on manual dispatch"
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: read",
+        "  pages: write",
+        "  id-token: write",
+    }, "Pages must use only the permission scopes the deploy needs"
+    assert workflow.count("permissions:") == 1, "Pages permissions must be declared once"
+    assert "\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n" in workflow
+    assert "secrets." not in workflow, "Pages must use only the built-in token"
+
+    preflight = job_block(workflow, "preflight")
+    assert scalar(preflight, "if") == "github.ref == 'refs/heads/main'", (
+        "Pages preflight must only run on main"
+    )
+    assert "continue-on-error:" not in preflight
+    assert (
+        "    outputs:\n"
+        "      enabled: ${{ steps.pages_status.outputs.enabled }}\n"
+    ) in preflight, "Pages preflight must forward pages_status.outputs.enabled"
+    status_step = named_step_block(preflight, "Check whether GitHub Pages is enabled", 6)
+    status_fields = step_fields(status_step, 6)
+    assert set(status_fields) == {"id", "env", "run"}, f"unexpected preflight fields: {status_fields}"
+    assert status_fields["id"] == "pages_status"
+    assert status_fields["env"] == "GH_TOKEN: ${{ github.token }}", (
+        "Pages preflight must pass github.token as GH_TOKEN"
+    )
+    assert "/repos/${GITHUB_REPOSITORY}/pages" in status_fields["run"]
+    assert '"$code" = "200"' in status_fields["run"]
+    assert '"$code" = "404"' in status_fields["run"]
+    assert "exit 1" in status_fields["run"]
+
+    deploy = job_block(workflow, "deploy")
+    assert scalar(deploy, "needs") == "preflight"
+    assert (
+        scalar(deploy, "if")
+        == "github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'"
+    ), "Pages deploy must require main and an enabled Pages site"
+    assert "continue-on-error:" not in deploy
+    assert (
+        "    environment:\n"
+        "      name: github-pages\n"
+        "      url: ${{ steps.deployment.outputs.page_url }}\n"
+    ) in deploy, "Pages deploy must target the github-pages environment"
+    stage_step = named_step_block(deploy, "Stage public site files", 6)
+    assert stage_step.rstrip("\n") == (
+        "      - name: Stage public site files\n"
+        "        run: |\n"
+        '          out="$RUNNER_TEMP/site-dist"\n'
+        '          rm -rf "$out"\n'
+        '          mkdir -p "$out"\n'
+        '          cp site/index.html site/styles.css site/main.js "$out/"\n'
+        '          cp -R site/assets "$out/assets"\n'
+        '          test -f "$out/index.html"\n'
+        '          test ! -e "$out/tools"\n'
+        '          test ! -e "$out/README.md"'
+    ), f"Pages staging step must preserve exact line-separated commands: {stage_step!r}"
+    validate_exact_step(deploy, "Configure Pages", {
+        "uses": "actions/configure-pages@v5",
+    })
+    validate_exact_step(deploy, "Upload Pages artifact", {
+        "uses": "actions/upload-pages-artifact@v3",
+        "with": "path: ${{ runner.temp }}/site-dist",
+    })
+    validate_exact_step(deploy, "Deploy to GitHub Pages", {
+        "id": "deployment",
+        "uses": "actions/deploy-pages@v4",
+    })
+
+
 def validate_ci(ci: str) -> None:
     assert "\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n" in ci
     changes = job_block(ci, "changes")
@@ -616,6 +717,7 @@ def validate_ci(ci: str) -> None:
             f"{job} must run when its change filters select it"
         )
     validate_frontend_jobs(ci)
+    validate_site_check(job_block(ci, "site-check"))
     assert scalar(ci_pass, "needs") == f"[changes, policy, {', '.join(CI_BUILD_JOBS)}]"
     assert scalar(ci_pass, "if") == "always()"
     ci_pass_step = named_step_block(ci_pass, "Check CI result", 6)
@@ -1069,6 +1171,7 @@ def main() -> None:
 
     validate_ci(ci)
     validate_dependency_audit(DEPENDENCY_AUDIT_WORKFLOW.read_text())
+    validate_pages(PAGES_WORKFLOW.read_text())
     validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
     validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
