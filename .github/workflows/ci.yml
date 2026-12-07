@@ -596,7 +596,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ./.github/actions/setup-frontend
+      - name: Set up frontend and Chromium
+        uses: ./.github/actions/setup-frontend
         timeout-minutes: 4
         with:
           chromium: 'true'

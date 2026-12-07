@@ -599,13 +599,11 @@ def validate_site_check(job: str) -> None:
     """The landing-page check runs the whole suite and leaves the tracked screenshots alone."""
     assert scalar(job, "runs-on") == "ubuntu-latest"
     assert "continue-on-error:" not in job, "site failures must reach ci-pass"
-    setup_block = (
-        "      - uses: ./.github/actions/setup-frontend\n"
-        "        timeout-minutes: 4\n"
-        "        with:\n"
-        "          chromium: 'true'\n"
-    )
-    assert setup_block in job, "site-check must install frontend dependencies and Chromium"
+    validate_exact_step(job, "Set up frontend and Chromium", {
+        "uses": "./.github/actions/setup-frontend",
+        "timeout-minutes": "4",
+        "with": "chromium: 'true'",
+    })
     validate_exact_step(job, "Check the landing page", {
         "env": "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/murmur-chromium",
         "run": "node site/tools/check-landing.mjs --no-shots",
@@ -633,10 +631,17 @@ def validate_pages(workflow: str) -> None:
         "Pages preflight must only run on main"
     )
     assert "continue-on-error:" not in preflight
+    assert (
+        "    outputs:\n"
+        "      enabled: ${{ steps.pages_status.outputs.enabled }}\n"
+    ) in preflight, "Pages preflight must forward pages_status.outputs.enabled"
     status_step = named_step_block(preflight, "Check whether GitHub Pages is enabled", 6)
     status_fields = step_fields(status_step, 6)
     assert set(status_fields) == {"id", "env", "run"}, f"unexpected preflight fields: {status_fields}"
     assert status_fields["id"] == "pages_status"
+    assert status_fields["env"] == "GH_TOKEN: ${{ github.token }}", (
+        "Pages preflight must pass github.token as GH_TOKEN"
+    )
     assert "/repos/${GITHUB_REPOSITORY}/pages" in status_fields["run"]
     assert '"$code" = "200"' in status_fields["run"]
     assert '"$code" = "404"' in status_fields["run"]
@@ -654,18 +659,18 @@ def validate_pages(workflow: str) -> None:
         "      name: github-pages\n"
         "      url: ${{ steps.deployment.outputs.page_url }}\n"
     ) in deploy, "Pages deploy must target the github-pages environment"
-    stage_step = named_step_block(deploy, "Stage public site files", 6)
-    stage_fields = step_fields(stage_step, 6)
-    assert set(stage_fields) == {"run"}, f"unexpected stage step fields: {stage_fields}"
-    for marker in (
-        'out="$RUNNER_TEMP/site-dist"',
-        'cp site/index.html site/styles.css site/main.js "$out/"',
-        'cp -R site/assets "$out/assets"',
-        'test -f "$out/index.html"',
-        'test ! -e "$out/tools"',
-        'test ! -e "$out/README.md"',
-    ):
-        assert marker in stage_fields["run"], f"missing staging guard: {marker}"
+    validate_exact_step(deploy, "Stage public site files", {
+        "run": (
+            'out="$RUNNER_TEMP/site-dist" '
+            'rm -rf "$out" '
+            'mkdir -p "$out" '
+            'cp site/index.html site/styles.css site/main.js "$out/" '
+            'cp -R site/assets "$out/assets" '
+            'test -f "$out/index.html" '
+            'test ! -e "$out/tools" '
+            'test ! -e "$out/README.md"'
+        ),
+    })
     validate_exact_step(deploy, "Configure Pages", {
         "uses": "actions/configure-pages@v5",
     })
