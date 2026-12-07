@@ -42,7 +42,10 @@ vi.mock('../deliveryRecovery', async (importOriginal) => ({
 
 import { MODEL_UNAVAILABLE_FLASH_MS } from '../modelUnavailable';
 import {
+  canRetryOverlayDelivery,
   CLIPBOARD_ONLY_FLASH_MS,
+  COPIED_ONLY_MESSAGE,
+  COPIED_RETRY_MESSAGE,
   MICROPHONE_FAILURE_FLASH_MS,
   type OverlayRuntime,
   useOverlayRuntime,
@@ -102,10 +105,10 @@ describe('useOverlayRuntime transient cues', () => {
     vi.useRealTimers();
   });
 
-  async function emitDelivery(recordingId: number, outcome = 'clipboardOnly') {
+  async function emitDelivery(recordingId: number, outcome = 'clipboardOnly', retryable?: boolean) {
     await act(async () => {
       mocks.handlers.get('dictation-delivery-outcome')?.({
-        payload: { recordingId, outcome },
+        payload: { recordingId, outcome, ...(retryable === undefined ? {} : { retryable }) },
       });
     });
   }
@@ -352,6 +355,8 @@ describe('useOverlayRuntime transient cues', () => {
     expect(current?.showMicrophoneFailure).toBe('chooseMicrophone');
     await emitGeneration(6);
     expect(current?.showMicrophoneFailure).toBeNull();
+    // Without outcomes the finish cue cannot tell success from nothing.
+    expect(current?.finishedDelivery).toBe('unknown');
   });
 
   it('clears microphone failure on active status when generation listeners are unavailable', async () => {
@@ -571,6 +576,63 @@ describe('useOverlayRuntime transient cues', () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it('offers no retry for a copied delivery whose target app was never identified', async () => {
+    await emitDelivery(1, 'clipboardOnly', false);
+    expect(current?.deliveryCue).toEqual({
+      kind: 'confirmed_clipboard', message: COPIED_ONLY_MESSAGE, retryable: false,
+    });
+    expect(canRetryOverlayDelivery(current!.deliveryCue!)).toBe(false);
+    // Pressing the pill cannot keep a non-retryable cue alive.
+    await act(async () => current?.pauseDeliveryTimer());
+    await act(async () => vi.advanceTimersByTime(CLIPBOARD_ONLY_FLASH_MS));
+    expect(current?.deliveryCue).toBeNull();
+
+    await emitDelivery(2, 'clipboardOnly', true);
+    expect(current?.deliveryCue).toEqual({
+      kind: 'confirmed_clipboard', message: COPIED_RETRY_MESSAGE, retryable: true,
+    });
+  });
+
+  it('keeps the non-retryable refusal a retry returns', async () => {
+    mocks.retryLastDelivery.mockResolvedValueOnce({ kind: 'clipboard_only', message: 'Press Cmd+V.', retryable: false });
+    await emitDelivery(1);
+    await act(async () => {
+      current?.retryDelivery();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(current?.deliveryCue).toEqual({ kind: 'clipboard_only', message: 'Press Cmd+V.', retryable: false });
+    expect(canRetryOverlayDelivery(current!.deliveryCue!)).toBe(false);
+  });
+
+  it('reports how the latest recording delivered for the finish cue', async () => {
+    expect(current?.finishedDelivery).toBeNull();
+    await act(async () => root.render(<Harness status="starting" />));
+    await emitGeneration(40);
+    await act(async () => root.render(<Harness status="processing" />));
+    await emitDelivery(40, 'autoPastePosted');
+    await act(async () => root.render(<Harness status="idle" />));
+    expect(current?.finishedDelivery).toBe('autoPastePosted');
+
+    // The next recording delivers nothing (no speech): its finish must not
+    // inherit the previous paste.
+    await act(async () => root.render(<Harness status="starting" />));
+    await emitGeneration(41);
+    await act(async () => root.render(<Harness status="recording" />));
+    await act(async () => root.render(<Harness status="processing" />));
+    await act(async () => root.render(<Harness status="idle" />));
+    expect(current?.finishedDelivery).toBeNull();
+
+    await act(async () => root.render(<Harness status="starting" />));
+    await emitGeneration(42);
+    await act(async () => root.render(<Harness status="processing" />));
+    await emitDelivery(42, 'clipboardWriteFailed');
+    expect(current?.finishedDelivery).toBe('clipboardWriteFailed');
+    // A stale outcome from an older recording cannot change it.
+    await emitDelivery(41, 'autoPastePosted');
+    expect(current?.finishedDelivery).toBe('clipboardWriteFailed');
+  });
 
   it('clears an older cue when a newer automatic paste completes', async () => {
     await emitDelivery(11);

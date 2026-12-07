@@ -33,7 +33,7 @@
 //! as a **separate shell tail**, outside the row (`pipeline_result?`). The shadow
 //! contract therefore covers R302.2's reply only for a pipeline that succeeded.
 //!
-//! Code wins over the appendix in three places (listed in the README):
+//! Code wins over the appendix in three places:
 //! the meeting check (R301.1) is a pure function of the input and runs with no D
 //! ([`decide_process_audio_start_pre`], the `decide_start_request_pre` precedent);
 //! `benchmark.is_running()` is read through `NeedObservation(BenchmarkRunning)`

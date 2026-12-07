@@ -22,15 +22,11 @@
 //!
 //! What each test proves, and why the golden invariant alone is not enough:
 //!
-//! * `no_start_entry_or_query_projects` - no function in **start's scope** names the `project()`
-//!   entry (`FieldAdapter::project_lifecycle_view`) or `DictationCore::project`, by source and,
-//!   for every fixture, by the **call sites** it reached (`probe::take_projection_sites()`,
-//!   filtered to start's scope: everything in `recording.rs` but the other families' own
-//!   functions, the import's only inside its capture check), so a helper that projects for an
-//!   entry or a query is caught too, and each fixture reads exactly the entries and queries it
-//!   crosses, by name. The scope keeps the stop, cancel and lifecycle cutovers independently
-//!   revertible: a family whose cutover is not applied still projects, and says so in its own
-//!   tests. That no production code projects at all is the #1154 cleanup's check.
+//! * `no_start_entry_or_query_projects` - no function of `recording.rs` calls
+//!   `DictationCore::project`, the persisted entries and queries are where the table above
+//!   says, by source, and each fixture reads exactly the entries and queries it crosses, by
+//!   name. That no production code projects anywhere is the SP5 ratchet's
+//!   `no_production_code_projects`.
 //! * `every_start_entry_reads_the_persisted_fields_and_resyncs_a_divergence` - the evidence is
 //!   captured **at the entry**, from the actual persisted fields, before any adapter write could
 //!   repair them: a core planted off live is read as planted, counted once (`raw_core_divergences`,
@@ -51,6 +47,7 @@ use super::*;
 use crate::core_history::ContinuationGuard;
 use crate::dictation_executor::adapter::{raw_core_divergences, start_forgive_planted_divergences};
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{fn_spans, lines_with, recording_source};
 use murmur_dictation_core::decision::{ContKind, ContinuationSpec};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
@@ -59,65 +56,6 @@ use std::sync::Mutex as StdMutex;
 
 /// A `(status, generation)` pair, as an entry read it of the persisted core or of live.
 type Pair = (Status, RecordingId);
-
-/// `recording.rs`, read from the source tree.
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
-/// Every free function and method of `recording.rs` (not those of its test modules), as
-/// `(name, first line, last line)`.
-fn fn_spans(source: &str) -> Vec<(String, usize, usize)> {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let mut spans = Vec::new();
-    for item in &file.items {
-        match item {
-            syn::Item::Fn(function) => spans.push((
-                function.sig.ident.to_string(),
-                function.span().start().line,
-                function.span().end().line,
-            )),
-            syn::Item::Impl(implementation) => {
-                for member in &implementation.items {
-                    if let syn::ImplItem::Fn(function) = member {
-                        spans.push((
-                            function.sig.ident.to_string(),
-                            function.span().start().line,
-                            function.span().end().line,
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    spans
-}
-
-/// The lines of `source` (1-based) that hold `needle`, inside the function `name`.
-fn lines_with(
-    source: &str,
-    spans: &[(String, usize, usize)],
-    name: &str,
-    needle: &str,
-) -> Vec<usize> {
-    let (_, first, last) = spans
-        .iter()
-        .find(|(candidate, _, _)| candidate == name)
-        .unwrap_or_else(|| panic!("`{name}` is in recording.rs"));
-    source
-        .lines()
-        .enumerate()
-        // Only the function's own lines: scanning the whole file for every function made
-        // these tests quadratic in the size of `recording.rs`.
-        .skip(first.saturating_sub(1))
-        .take((*last + 1).saturating_sub(*first))
-        .filter(|(_, line)| line.contains(needle))
-        .map(|(at, _)| at + 1)
-        .collect()
-}
 
 /// The terminal the telemetry ledger holds for `id`.
 fn terminal(world: &Arc<World>, id: u64) -> Option<(DictationTerminalOutcome, DictationErrorCode)> {
@@ -254,12 +192,8 @@ const E1030: &str = "start_after_capture#1";
 const E103: &str = "start_after_capture#2";
 const E104: &str = "publish_recording_ready_with#0";
 const E402_IMPORT: &str = "process_audio_inner#0";
-/// The ticker registration query (401/404): the shadow build's ports register through the
-/// observed copy of the same gate.
-#[cfg(not(feature = "dictation-shadow"))]
+/// The ticker registration query (401/404).
 const Q401: &str = "register_partial_ticker_locked#0";
-#[cfg(feature = "dictation-shadow")]
-const Q401: &str = "register_partial_ticker_locked_observed#0";
 
 // ------------------------------------------------------------------------ probes
 
@@ -274,8 +208,6 @@ impl Drop for Probes {
         probe::take_start_entries();
         probe::record_start_queries(false);
         probe::take_start_queries();
-        probe::record_projections(false);
-        probe::take_projection_sites();
         start_forgive_planted_divergences(0);
     }
 }
@@ -288,8 +220,6 @@ fn serialized() -> Probes {
     crate::commands::settings_store::test_data_dir::take_returned();
     probe::record_start_entries(true);
     probe::record_start_queries(true);
-    probe::take_projection_sites();
-    probe::record_projections(true);
     start_forgive_planted_divergences(0);
     Probes(gate)
 }
@@ -318,7 +248,7 @@ fn label(source: &str, spans: &[(String, usize, usize)], line: usize, needle: &s
 
 fn labelled(reads: Vec<probe::StartEntryRead>, needle: &str) -> Vec<(String, Pair, Pair)> {
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
     reads
         .into_iter()
         .map(|((persisted, live), (file, line))| {
@@ -326,11 +256,7 @@ fn labelled(reads: Vec<probe::StartEntryRead>, needle: &str) -> Vec<(String, Pai
                 file.ends_with("commands/recording.rs"),
                 "a start read outside recording.rs: {file}:{line}"
             );
-            (
-                label(&source, &spans, line as usize, needle),
-                persisted,
-                live,
-            )
+            (label(source, spans, line as usize, needle), persisted, live)
         })
         .collect()
 }
@@ -606,7 +532,7 @@ fn run_import(world: &Arc<World>, host: ImportHost) {
             let audio = import_audio();
             async move {
                 let state = world.state();
-                commanded_reply(process_audio_inner(&host, state.inner(), &audio)).await
+                process_audio_inner(&host, state.inner(), &audio).await
             }
         });
         complete(&mut run)
@@ -789,12 +715,10 @@ fn cases() -> Vec<Case> {
 }
 
 /// What a run read: each start entry as `(label, persisted, live)`, oldest first, the queries
-/// likewise, the start-owned `DictationCore::project` call sites the run reached (none), the
-/// divergences counted, and the trace.
+/// likewise, the divergences counted, and the trace.
 struct Run {
     entries: Vec<(String, Pair, Pair)>,
     queries: Vec<(String, Pair, Pair)>,
-    projections: Vec<String>,
     divergences: u64,
     trace: Vec<String>,
 }
@@ -807,11 +731,6 @@ fn run_case(case: &Case, plant: Plant) -> Run {
     probe::take_start_entries();
     probe::take_start_queries();
     crate::commands::settings_store::test_data_dir::take_returned();
-    // Every `project()` call site start owns that the sub-run reached (its setup, its body, the
-    // ports' hooks and the bridge's detached work), not a count a body keeps for itself: a body
-    // that does not keep one (the import's) or a read outside the command's own window (the
-    // bridge's 404 in `release_ready()`) is inside it too.
-    probe::take_projection_sites();
     // A plant of an earlier run allowed one divergence in that run only.
     start_forgive_planted_divergences(0);
     let divergences = raw_core_divergences();
@@ -820,13 +739,11 @@ fn run_case(case: &Case, plant: Plant) -> Run {
         setup: (case.setup)(),
         body: case.body,
     });
-    let projections = start_projection_sites();
     PLAN.with(|slot| *slot.borrow_mut() = Plant::Nowhere);
     assert_no_data_dir(case.name);
     Run {
         entries: entries_read(),
         queries: queries_read(),
-        projections,
         divergences: raw_core_divergences() - divergences,
         trace,
     }
@@ -843,72 +760,6 @@ fn assert_no_data_dir(name: &str) {
     );
 }
 
-/// The functions of `recording.rs` that belong to the other families' entries. Each still
-/// projects while its own cutover is not applied (stop's, cancel's and the lifecycle's, so
-/// reverting one of them alone leaves this module passing), and the start cutover's tests say
-/// nothing about them: theirs do. Everything else in `recording.rs` is start's scope, helpers
-/// included, so a helper that projects for a start entry or query is caught. The legacy import's
-/// function is shared: its own entries are the other families', and only its capture check (402)
-/// is start's (see [`capture_check_lines`]).
-const OTHER_FAMILIES: [&str; 6] = [
-    "finish_section",
-    "run_pipeline_idle_emit",
-    "handle_audio_lifecycle_events",
-    "stop_native_recording_admitted",
-    "run_stop_capture_rows",
-    "cancel_native_recording_inner",
-];
-
-/// The lines of the import's capture check, query 402 (the block `let capture_is_current = {`
-/// to its `};`), the one place `process_audio_inner` is start's.
-fn capture_check_lines(source: &str) -> std::ops::RangeInclusive<usize> {
-    let lines: Vec<&str> = source.lines().collect();
-    let first = lines
-        .iter()
-        .position(|line| line.trim() == "let capture_is_current = {")
-        .expect("the import's capture check")
-        + 1;
-    let last = lines[first..]
-        .iter()
-        .position(|line| line.trim() == "};")
-        .expect("the capture check's end")
-        + first;
-    first..=last
-}
-
-/// Whether the `project()` call at `file:line` is **start's**: in `recording.rs`, a function not
-/// listed in [`OTHER_FAMILIES`] (the import's only inside its capture check), or in any other
-/// file (start's ports and the bridge's 404 closure; no other family projects there).
-fn is_start_site(
-    spans: &[(String, usize, usize)],
-    capture: &std::ops::RangeInclusive<usize>,
-    file: &str,
-    line: usize,
-) -> bool {
-    if !file.ends_with("commands/recording.rs") {
-        return true;
-    }
-    let function = enclosing(spans, line);
-    if function == "process_audio_inner" {
-        return capture.contains(&line);
-    }
-    !OTHER_FAMILIES.contains(&function.as_str())
-}
-
-/// The `file:line` of every start-owned `DictationCore::project` entry since the last
-/// `take_projection_sites`, in order. Entries other families still make (when their cutover is
-/// not applied) are not start's and not counted.
-fn start_projection_sites() -> Vec<String> {
-    let source = recording_source();
-    let spans = fn_spans(&source);
-    let capture = capture_check_lines(&source);
-    probe::take_projection_sites()
-        .into_iter()
-        .filter(|(file, line)| is_start_site(&spans, &capture, file, *line as usize))
-        .map(|(file, line)| format!("{file}:{line}"))
-        .collect()
-}
-
 fn names(reads: &[(String, Pair, Pair)]) -> Vec<&str> {
     reads.iter().map(|(name, _, _)| name.as_str()).collect()
 }
@@ -919,27 +770,17 @@ fn names(reads: &[(String, Pair, Pair)]) -> Vec<&str> {
 fn no_start_entry_or_query_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
 
-    // By source: no function of `recording.rs` that is start's scope (see `OTHER_FAMILIES`: the
-    // shell, its helpers, its entries; the import's capture check) names the `project()` entry,
-    // and the persisted entries are where the table above says. (That no production code
-    // projects anywhere is the #1154 cleanup's check, not this cutover's.)
-    let capture = capture_check_lines(&source);
-    for (function, first, last) in &spans {
-        if OTHER_FAMILIES.contains(&function.as_str()) {
-            continue;
-        }
-        for needle in ["project_lifecycle_view", "DictationCore::project"] {
-            let hits: Vec<usize> = lines_with(&source, &spans, function, needle)
-                .into_iter()
-                .filter(|line| function != "process_audio_inner" || capture.contains(line))
-                .collect();
-            assert!(
-                hits.is_empty(),
-                "`{function}` ({first}-{last}) names `{needle}` at {hits:?}"
-            );
-        }
+    // By source: no function of `recording.rs` projects, and the persisted entries are where
+    // the table above says. (The SP5 ratchet's `no_production_code_projects` covers every other
+    // production file.)
+    for (function, first, last) in spans {
+        let hits = lines_with(source, spans, function, "DictationCore::project");
+        assert!(
+            hits.is_empty(),
+            "`{function}` ({first}-{last}) calls `DictationCore::project` at {hits:?}"
+        );
     }
     for (function, views, queries) in [
         ("start_native_recording_inner", 2, 0),
@@ -947,37 +788,21 @@ fn no_start_entry_or_query_projects() {
         ("publish_recording_ready_with", 1, 0),
         ("process_audio_inner", 1, 0),
         ("register_partial_ticker_locked", 0, 1),
-        ("register_partial_ticker_locked_observed", 0, 1),
         ("owns_delivery", 1, 0),
     ] {
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::start_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::start_view(").len(),
             views,
             "`{function}` reads the persisted core once per D entry"
         );
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::start_query_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::start_query_view(").len(),
             queries,
             "`{function}` reads the persisted core once per query"
         );
     }
-    // The start ports and the bridge's 404 closure hold no `project()` entry either.
-    for file in [
-        "src/commands/recording/start_ports.rs",
-        "src/commands/recording/ready_ports.rs",
-        "src/commands/recording/lifecycle_ports.rs",
-    ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{file}"));
-        assert!(
-            !text.contains("project_lifecycle_view") && !text.contains("DictationCore::project("),
-            "{file} reaches the `project()` entry"
-        );
-    }
 
-    // At run time: every fixture reads exactly the entries and queries it crosses, by name,
-    // and reaches `project()` not at all. A count, not a line span: a helper outside the
-    // functions that projects for an entry or a query is caught.
+    // At run time: every fixture reads exactly the entries and queries it crosses, by name.
     for case in cases() {
         let run = run_case(&case, Plant::Nowhere);
         assert_eq!(
@@ -990,12 +815,6 @@ fn no_start_entry_or_query_projects() {
             names(&run.queries),
             case.queries,
             "{}: the queries it read (by name)",
-            case.name
-        );
-        assert_eq!(
-            run.projections,
-            Vec::<String>::new(),
-            "{}: the start command reached `DictationCore::project`",
             case.name
         );
         assert_eq!(
@@ -1090,7 +909,6 @@ fn every_start_entry_reads_the_persisted_fields_and_resyncs_a_divergence() {
             "{}: the divergence was re-synced before the decision, not decided on",
             case.name
         );
-        assert_eq!(planted.projections, Vec::<String>::new(), "{}", case.name);
         covered.insert(name.clone());
     }
     // Every start entry of the table was planted at least once, by name.
@@ -1305,11 +1123,6 @@ fn the_queries_follow_the_persisted_core() {
     }
     queries_read();
 
-    assert_eq!(
-        start_projection_sites(),
-        Vec::<String>::new(),
-        "a query projected"
-    );
     crate::commands::dictation_preview::reset_ownership_for_test();
 }
 
@@ -1354,11 +1167,6 @@ fn the_r104_5_late_publish_holds_through_the_switched_entry() {
         "R104.5",
     );
     assert_eq!(
-        start_projection_sites(),
-        Vec::<String>::new(),
-        "something projected"
-    );
-    assert_eq!(
         raw_core_divergences(),
         divergences,
         "an equal core is never counted"
@@ -1382,11 +1190,6 @@ fn a_flowing_speculative_capture_holds_through_the_switched_entry() {
     ];
     let both: Vec<(&str, Status, u64)> = one.iter().chain(one.iter()).copied().collect();
     assert_reads(entries_read(), &both, "speculative capture");
-    assert_eq!(
-        start_projection_sites(),
-        Vec::<String>::new(),
-        "something projected"
-    );
     assert_eq!(
         raw_core_divergences(),
         divergences,
@@ -1602,11 +1405,6 @@ fn a_start_reply_names_the_generation_a_scoped_cancel_acts_on() {
             .iter()
             .any(|line| line == "publish_recording_ready 2 -> true"),
         "the new attempt published: {lines:#?}"
-    );
-    assert_eq!(
-        start_projection_sites(),
-        Vec::<String>::new(),
-        "something projected"
     );
     assert_eq!(
         raw_core_divergences(),

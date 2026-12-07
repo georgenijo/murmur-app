@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getActivityInsights } from './activityStats';
 import { loadStats, resetStats, saveStats, updateActivityStats, updateStats } from './stats';

@@ -1,6 +1,6 @@
 [package]
 name = "ui"
-version = "0.68.4"
+version = "0.72.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -52,12 +52,10 @@ capture-test-support = []
 # Private corpus capture/replay tools. Off by default: production builds do not
 # compile the corpus command module or register its IPC surface.
 internal-benchmark = []
-# Dictation shadow mode (appendix C8, Stage 2c): an off-thread comparison of the
-# extracted `DictationCore` decisions against what the live path did. Dev and
-# internal builds only, never a user setting, and it also needs `MURMUR_SHADOW=1`
-# at process start. A default build contains none of its code. Removal is tracked
-# in #1154.
-dictation-shadow = []
+# Dev-only fake permission provider for native onboarding tests (#972). Only the
+# `tauri:dev:fake-permissions` npm script enables it; it refuses to compile
+# without debug assertions, and it is idle unless MURMUR_FAKE_PERMISSIONS is set.
+fake-permissions = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -126,12 +124,15 @@ quote = "1"
 # The SP5 ratchet parses this manifest to check the production targets. Resolves to the
 # `toml` 1.0.6 already in the lockfile (through tauri-utils).
 toml = "1"
+# Throwaway Ed25519 keys for the updater signature tests
+# (`commands/updater_signature_tests.rs`). Already in the lockfile through rustls.
+ring = "0.17"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.15", features = ["metal"] }
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-event-kit = { version = "0.3.2", default-features = false, features = ["std", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKTypes", "block2"] }
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSScreen", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSPanel", "NSScreen", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = "0.3"
 # Bezel material layers for the floating pill (overlay_material.rs).
 objc2-quartz-core = "0.3"
@@ -149,6 +150,9 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFArray"] }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fluidaudio-rs = { git = "https://github.com/FluidInference/fluidaudio-rs", rev = "2d1083314104c812944b5150866d1e334db8eed7", default-features = false, features = ["asr"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rdev = { git = "https://github.com/georgenijo/rdev", rev = "9f510e406327b797eaf2acdc30adcda3dc1e1bb3", features = ["x11"] }
+
 [profile.release]
 panic = "abort"
 # Parallel codegen without LTO: release CI was dominated by fat LTO + CGU=1
@@ -159,12 +163,3 @@ codegen-units = 16
 lto = false
 opt-level = "s"
 strip = false
-
-# Native shadow soak builds (Stage 2c, #1154): the release profile with unwinding.
-# The `dictation-shadow` feature catches the shadow's own panics so they can never
-# reach the live path, and `catch_unwind` does nothing under `panic = "abort"`, so
-# the feature refuses to build in the release profile (`compile_error!` in lib.rs).
-# Build with `cargo build --profile shadow-soak --features dictation-shadow`.
-[profile.shadow-soak]
-inherits = "release"
-panic = "unwind"

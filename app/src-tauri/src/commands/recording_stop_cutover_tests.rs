@@ -14,15 +14,13 @@
 //!
 //! Sites 202.1/202.2 (context present), the stale stop (R201.1) and 206 are D-less: their
 //! lock-free reads stay. The delivery and capture queries (402, 403) are shared with the
-//! start family and move with the **start** cutover, so the import still reads `project()`
-//! once, for query 402 (counted below, by name).
+//! start family and were switched by the **start** cutover.
 //!
 //! What each test proves, and why the golden invariant alone is not enough:
 //!
-//! * `no_stop_entry_projects` - none of the entries calls the `project()` entry
-//!   (`FieldAdapter::project_lifecycle_view`), by source and, for every fixture, by the
-//!   **count** (`probe::projections()`), so a helper that projects for an entry is caught
-//!   too, and each fixture reads exactly the entries it crosses, by name.
+//! * `no_stop_entry_projects` - none of the entries calls `DictationCore::project`, by
+//!   source, and each fixture reads exactly the entries it crosses, by name. That no
+//!   production code projects anywhere is the SP5 ratchet's `no_production_code_projects`.
 //! * `every_stop_entry_reads_the_persisted_fields_and_resyncs_a_divergence` - the evidence
 //!   is captured **at the entry**, from the actual persisted fields, before any adapter
 //!   write could repair them: a core planted off live is read as planted, counted once
@@ -43,6 +41,7 @@ use super::pd25_tests::{
 use super::*;
 use crate::dictation_executor::adapter::core_divergences;
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{fn_spans, lines_with, recording_source};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
 use std::cell::RefCell;
@@ -59,64 +58,6 @@ const E301: &str = "process_audio_inner#0";
 const E3016: &str = "process_audio_inner#1";
 
 type Pair = (Status, RecordingId);
-
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
-/// Every free function and method of `recording.rs` (not those of its test modules), as
-/// `(name, first line, last line)`.
-fn fn_spans(source: &str) -> Vec<(String, usize, usize)> {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let mut spans = Vec::new();
-    for item in &file.items {
-        match item {
-            syn::Item::Fn(function) => spans.push((
-                function.sig.ident.to_string(),
-                function.span().start().line,
-                function.span().end().line,
-            )),
-            syn::Item::Impl(implementation) => {
-                for member in &implementation.items {
-                    if let syn::ImplItem::Fn(function) = member {
-                        spans.push((
-                            function.sig.ident.to_string(),
-                            function.span().start().line,
-                            function.span().end().line,
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    spans
-}
-
-/// The lines of `source` (1-based) that hold `needle`, inside the function `name`.
-fn lines_with(
-    source: &str,
-    spans: &[(String, usize, usize)],
-    name: &str,
-    needle: &str,
-) -> Vec<usize> {
-    let (_, first, last) = spans
-        .iter()
-        .find(|(candidate, _, _)| candidate == name)
-        .unwrap_or_else(|| panic!("`{name}` is in recording.rs"));
-    source
-        .lines()
-        .enumerate()
-        // Only the function's own lines: scanning the whole file for every function made
-        // these tests quadratic in the size of `recording.rs`.
-        .skip(first.saturating_sub(1))
-        .take((*last + 1).saturating_sub(*first))
-        .filter(|(_, line)| line.contains(needle))
-        .map(|(at, _)| at + 1)
-        .collect()
-}
 
 /// The entry label of a `stop_view` call at `line`: the enclosing function and the call's
 /// ordinal inside it.
@@ -157,18 +98,17 @@ fn serialized() -> Probes {
     Probes(gate)
 }
 
-/// What a run read: each stop entry as `(label, persisted, live)`, oldest first, the
-/// `DictationCore::project` entries made while it ran, and the divergences it counted.
+/// What a run read: each stop entry as `(label, persisted, live)`, oldest first, and the
+/// divergences it counted.
 struct Run {
     entries: Vec<(String, Pair, Pair)>,
-    projections: u64,
     divergences: u64,
     trace: Vec<String>,
 }
 
 fn labelled(reads: Vec<probe::StopEntryRead>) -> Vec<(String, Pair, Pair)> {
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
     reads
         .into_iter()
         .map(|((persisted, live), (file, line))| {
@@ -176,7 +116,7 @@ fn labelled(reads: Vec<probe::StopEntryRead>) -> Vec<(String, Pair, Pair)> {
                 file.ends_with("commands/recording.rs"),
                 "a stop entry outside recording.rs: {file}:{line}"
             );
-            (label(&source, &spans, line as usize), persisted, live)
+            (label(source, spans, line as usize), persisted, live)
         })
         .collect()
 }
@@ -246,10 +186,6 @@ struct Case {
     body: fn(&Arc<World>),
     /// The stop entries the run reads, in order.
     entries: &'static [&'static str],
-    /// `DictationCore::project` entries the run may still make: the other families' queries that
-    /// stay on `project()` until their own cutover (the import's 402 until the start cutover is
-    /// applied; none once it is).
-    queries: u64,
     /// Where a divergence is planted so that `entries[planted_entry]` is the first read
     /// after it: `(plant, index into entries)`.
     plant: Option<(Plant, usize)>,
@@ -341,7 +277,7 @@ fn import_with(
         let audio = audio.to_string();
         async move {
             let state = world.state();
-            commanded_reply(process_audio_inner(&host, state.inner(), &audio)).await
+            process_audio_inner(&host, state.inner(), &audio).await
         }
     });
     let reply = complete(&mut run);
@@ -386,7 +322,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_long,
             entries: &[E201, E204A, E204B],
-            queries: 0,
             plant: Some((Plant::Now, 0)),
         },
         Case {
@@ -394,7 +329,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_long,
             entries: &[E201, E204A, E204B],
-            queries: 0,
             plant: Some((Plant::AtPort("pipeline"), 1)),
         },
         Case {
@@ -402,7 +336,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_long,
             entries: &[E201, E204A, E204B],
-            queries: 0,
             plant: Some((Plant::AtBarrier("pipeline_idle_emit"), 2)),
         },
         Case {
@@ -410,7 +343,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_without_context,
             entries: &[E201, E202],
-            queries: 0,
             plant: Some((Plant::AtPort("keyboard.stop_gesture_take_for"), 1)),
         },
         Case {
@@ -418,7 +350,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_short,
             entries: &[E201, E203],
-            queries: 0,
             plant: Some((Plant::AtPort("supervisor.stop"), 1)),
         },
         Case {
@@ -426,7 +357,6 @@ fn cases() -> Vec<Case> {
             setup: recording_1,
             body: stop_failed,
             entries: &[E201, E203],
-            queries: 0,
             plant: None,
         },
         Case {
@@ -434,7 +364,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: stop_idle,
             entries: &[E201],
-            queries: 0,
             plant: Some((Plant::Now, 0)),
         },
         Case {
@@ -445,7 +374,6 @@ fn cases() -> Vec<Case> {
             },
             body: stop_processing,
             entries: &[E201],
-            queries: 0,
             plant: None,
         },
         Case {
@@ -456,7 +384,6 @@ fn cases() -> Vec<Case> {
             },
             body: stop_stale,
             entries: &[],
-            queries: 0,
             plant: None,
         },
         Case {
@@ -464,7 +391,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: import_accepted,
             entries: &[E301, E204A, E204B],
-            queries: 1,
             plant: Some((Plant::Now, 0)),
         },
         Case {
@@ -472,7 +398,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: import_accepted,
             entries: &[E301, E204A, E204B],
-            queries: 1,
             plant: Some((Plant::AtBarrier("process_audio.accepted"), 1)),
         },
         Case {
@@ -480,7 +405,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: import_accepted,
             entries: &[E301, E204A, E204B],
-            queries: 1,
             plant: Some((Plant::AtBarrier("pipeline_idle_emit"), 2)),
         },
         Case {
@@ -488,7 +412,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: import_with_destination,
             entries: &[E301, E3016, E204A, E204B],
-            queries: 1,
             // Before the row's own D section: a plant at the capture is read first by the
             // import's capture check (402), a start entry.
             plant: Some((Plant::AtBarrier("process_audio.destination"), 1)),
@@ -498,7 +421,6 @@ fn cases() -> Vec<Case> {
             setup: idle,
             body: import_parse_failure,
             entries: &[E301, E204A],
-            queries: 1,
             plant: Some((Plant::AtBarrier("process_audio.accepted"), 1)),
         },
     ]
@@ -512,7 +434,6 @@ fn run_case(case: &Case, plan: Plant) -> Run {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     probe::take_stop_entries();
     crate::commands::settings_store::test_data_dir::take_returned();
-    let projections = probe::projections();
     let divergences = core_divergences();
     let sub_run = SubRun {
         title: case.name,
@@ -532,7 +453,6 @@ fn run_case(case: &Case, plan: Plant) -> Run {
     );
     Run {
         entries: labelled(probe::take_stop_entries()),
-        projections: probe::projections() - projections,
         divergences: core_divergences() - divergences,
         trace,
     }
@@ -560,49 +480,35 @@ fn names(run: &Run) -> Vec<&str> {
 fn no_stop_entry_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let spans = fn_spans(&source);
+    let spans = fn_spans();
 
-    // By source: none of the stop entries names the `project()` entry; each names the
-    // persisted one once per D entry it holds. `process_audio_inner` keeps exactly one
-    // `project_lifecycle_view`: query 402, shared with the start family.
-    for (function, views, projections) in [
-        ("stop_native_recording_admitted", 2, 0),
-        ("run_stop_capture_rows", 1, 0),
-        ("finish_section", 1, 0),
-        ("run_pipeline_idle_emit", 1, 0),
-        ("process_audio_inner", 2, 1),
+    // By source: none of the stop entries projects; each names the persisted entry once per
+    // D entry it holds.
+    for (function, views) in [
+        ("stop_native_recording_admitted", 2),
+        ("run_stop_capture_rows", 1),
+        ("finish_section", 1),
+        ("run_pipeline_idle_emit", 1),
+        ("process_audio_inner", 2),
     ] {
-        // `projections` is the most the function may still hold: the import's query 402 moves
-        // with the start cutover.
         assert_eq!(
-            lines_with(&source, &spans, function, "FieldAdapter::stop_view(").len(),
+            lines_with(source, spans, function, "FieldAdapter::stop_view(").len(),
             views,
             "`{function}` reads the persisted core once per D entry"
         );
         assert!(
-            lines_with(&source, &spans, function, "project_lifecycle_view").len() <= projections,
-            "`{function}` still builds a view with `project()`"
-        );
-        assert!(
-            lines_with(&source, &spans, function, "DictationCore::project").is_empty(),
+            lines_with(source, spans, function, "DictationCore::project").is_empty(),
             "`{function}` calls `DictationCore::project`"
         );
     }
 
-    // At run time: every fixture reads exactly the entries it crosses, by name, and
-    // reaches `project()` only for the query the import shares with start. A count, not a
-    // line span: a helper outside these functions that projects for an entry is caught.
+    // At run time: every fixture reads exactly the entries it crosses, by name.
     for case in cases() {
         let run = run_case(&case, Plant::Nowhere);
         assert_eq!(
             names(&run),
             case.entries,
             "{}: the entries it read (by name)",
-            case.name
-        );
-        assert!(
-            run.projections <= case.queries,
-            "{}: `DictationCore::project` was reached beyond the shared query",
             case.name
         );
         assert_eq!(
@@ -796,7 +702,6 @@ fn every_idle_guard_origin_reads_the_persisted_core_and_resyncs_a_divergence() {
                 }
             }
             probe::take_stop_entries();
-            let projections = probe::projections();
             let divergences = core_divergences();
             GUARD_FINISH_ROW.with(|slot| *slot.borrow_mut() = None);
             {
@@ -844,11 +749,6 @@ fn every_idle_guard_origin_reads_the_persisted_core_and_resyncs_a_divergence() {
                 core_divergences() - divergences,
                 u64::from(diverged),
                 "{name}: a divergence is counted exactly once, an equal core never"
-            );
-            assert_eq!(
-                probe::projections(),
-                projections,
-                "{name}: `DictationCore::project` was not reached"
             );
             // Decided as an equal core is: the id matches, so `Idle` is written, and the
             // persisted core follows live through the effect (`ST`).

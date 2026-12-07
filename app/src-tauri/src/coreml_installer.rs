@@ -8,24 +8,29 @@
 //! worker can begin.
 
 use crate::managed_child::ManagedChild;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::transcriber::coreml::{
     self, ModelPreparationError, ModelPreparationPhase, COREML_MODEL_NAME,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader};
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
 use std::sync::OnceLock;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const WORKER_ARGUMENT: &str = "--coreml-install-worker-v1";
 const PROTOCOL_PREFIX: &str = "MRMR_COREML_INSTALL_V1 ";
 const MAX_PROTOCOL_LINE_BYTES: usize = 4 * 1024;
 const MAX_PROTOCOL_MESSAGES: usize = 32;
 const MAX_IGNORED_STDOUT_LINES: usize = 256;
 const TERMINATION_GRACE: Duration = Duration::from_secs(2);
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) const DEFAULT_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 static UNCONFIRMED_INSTALLER: LazyLock<Mutex<Option<ManagedChild>>> =
     LazyLock::new(|| Mutex::new(None));
@@ -39,6 +44,7 @@ pub(crate) enum InstallPhase {
     Validating,
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 impl InstallPhase {
     pub(crate) fn code(self) -> &'static str {
         match self {
@@ -63,6 +69,7 @@ enum WorkerOutcome {
 }
 
 impl WorkerOutcome {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn from_preparation_error(error: ModelPreparationError) -> Self {
         match error {
             ModelPreparationError::UnknownModel => Self::UnknownModel,
@@ -114,6 +121,7 @@ pub(crate) struct InstallFailure {
     pub(crate) termination_confirmed: bool,
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 impl InstallFailure {
     pub(crate) fn user_message(self) -> String {
         let detail = match self.code {
@@ -200,6 +208,7 @@ pub(crate) fn clear_quarantined_installer() -> bool {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn emit_worker_message(message: &WorkerMessage) -> Result<(), ()> {
     let encoded = serde_json::to_string(message).map_err(|_| ())?;
     if PROTOCOL_PREFIX.len() + encoded.len() + 1 > MAX_PROTOCOL_LINE_BYTES {
@@ -236,6 +245,7 @@ fn read_bounded_protocol_line<R: BufRead>(reader: &mut R) -> Result<Option<Vec<u
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn start_parent_watchdog() {
     std::thread::spawn(|| {
         let mut input = std::io::stdin();
@@ -259,7 +269,7 @@ fn start_parent_watchdog() {
     });
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
 fn run_debug_scenario(scenario: &str) -> Option<i32> {
     let phase = |phase, repeated_repair| {
         emit_worker_message(&WorkerMessage::Phase {
@@ -331,6 +341,7 @@ fn run_debug_scenario(scenario: &str) -> Option<i32> {
 }
 
 /// Dispatch the internal worker before Tauri/AppKit startup.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub fn run_cli_if_requested() -> Option<i32> {
     let mut arguments = std::env::args();
     let _executable = arguments.next();
@@ -384,6 +395,11 @@ pub fn run_cli_if_requested() -> Option<i32> {
     } else {
         20
     })
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+pub fn run_cli_if_requested() -> Option<i32> {
+    None
 }
 
 fn reader_thread(stdout: std::process::ChildStdout, sender: mpsc::Sender<ReaderEvent>) {
@@ -603,6 +619,7 @@ where
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn configured_install_timeout() -> Duration {
     #[cfg(debug_assertions)]
     if let Ok(value) = std::env::var("MURMUR_COREML_INSTALL_TIMEOUT_MS") {
@@ -613,6 +630,7 @@ pub(crate) fn configured_install_timeout() -> Duration {
     DEFAULT_INSTALL_TIMEOUT
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn install<F>(
     model_name: &str,
     timeout: Duration,

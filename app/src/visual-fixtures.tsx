@@ -1,3 +1,4 @@
+import App from './App';
 import { useHomeSidebar } from './lib/hooks/useHomeSidebar';
 import { AppSurface } from './components/ui/AppSurface';
 import React from 'react';
@@ -51,11 +52,15 @@ import { sanitizeActivityStats } from './lib/activityStats';
 import { useMeetings } from './lib/hooks/useMeetings';
 import type { MeetingSession } from './lib/meetings';
 import { DEFAULT_THEME, OPENCODE_THEME, applyResolvedTheme, parseVsCodeThemeFile, resolveTheme, type ThemeConfigV1 } from './lib/appearance';
+import { createAppearanceDocument } from './lib/appearance/storage';
 import { VoiceIslandFixture } from './visual-fixtures/VoiceIslandFixture';
+import { transcriptPaletteCommands } from './lib/paletteTranscripts';
 import './styles.css';
 
 const query = new URLSearchParams(window.location.search);
 const requestedState = query.get('state') ?? 'idle';
+const trashFixture = requestedState === 'trash-flow';
+const fixtureVocabularySuggestions = query.get('suggestions') === '1';
 const longSpeakerLabels = query.get('speaker-labels') === 'long';
 const homeFixture = query.get('proposal') ?? requestedState;
 const copyFixture = requestedState === 'settings-copy';
@@ -267,6 +272,10 @@ const manyMeetingDetail = (id: string) => {
 let fixtureDownloadDone: (() => void) | null = null;
 const fixturePermissionGrants = new Set<string>();
 
+let fixtureMeetingTrashEmpty = false;
+let fixtureMeetingActive = true;
+let fixtureMeetingDeletedAt: number | null = null;
+
 mockIPC((command, payload) => {
   // #850 regression states use synthetic captures and record only invoked IDs.
   if (requestedState === 'copy-diagnostics') {
@@ -344,6 +353,51 @@ mockIPC((command, payload) => {
     if (command === 'get_calendar_permission_status') return permission === 'unknown' || permission === 'loading' ? 'notDetermined' : permission;
     if (command === 'request_system_audio_permission' || command === 'request_calendar_permission') return new Promise(() => {});
   }
+  if (trashFixture) {
+    if (command === 'check_specific_model_exists') return true;
+    if (command === 'get_model_runtime_catalog') return [{
+      generation: 1, modelName: fixtureSettings.model, label: 'Whisper Base', size: '142 MB',
+      backend: 'whisper', accelerator: 'cpu', supportedPlatforms: ['macos'], supported: true,
+      unavailableReason: null, installState: 'installed', lifecycleState: 'unloaded', failurePresent: false,
+      capabilities: { partialResults: false, initialPrompts: true, multilingual: false, translation: false,
+        timestamps: true, confidence: false, punctuationControl: false },
+    }];
+    if (command === 'configure_dictation') return { status: 'success', state: 'idle', message: '' };
+    if (command === 'check_microphone_permission_status') return 'granted';
+    if (command === 'check_accessibility_permission') return true;
+    if (command === 'list_meetings') return {
+      sessions: fixtureMeetingActive ? [meetingFixture.session] : [],
+      total: fixtureMeetingActive ? 1 : 0, searchMatches: {}, offset: 0, limit: 50,
+    };
+    if (command === 'delete_meeting') {
+      fixtureMeetingActive = false;
+      fixtureMeetingDeletedAt = Date.now();
+      return;
+    }
+    if (command === 'list_meeting_trash') return [
+      ...(!fixtureMeetingTrashEmpty ? [{
+        id: 'trashed-fixture', title: 'Synthetic trashed meeting', startedAtMs: Date.now() - 3 * 86_400_000,
+        deletedAtMs: Date.now() - 86_400_000, preview: '',
+      }] : []),
+      ...(fixtureMeetingDeletedAt !== null ? [{
+        id: meetingFixture.session.id, title: meetingFixture.session.title,
+        startedAtMs: meetingFixture.session.startedAtMs, deletedAtMs: fixtureMeetingDeletedAt, preview: meetingFixture.session.preview,
+      }] : []),
+    ];
+    if (command === 'empty_meeting_trash') {
+      fixtureMeetingTrashEmpty = true;
+      fixtureMeetingDeletedAt = null;
+      return;
+    }
+    if (command === 'delete_trashed_meeting' || command === 'restore_trashed_meeting') {
+      const { id } = payload as { id: string };
+      if (id === meetingFixture.session.id) {
+        fixtureMeetingDeletedAt = null;
+        fixtureMeetingActive = command === 'restore_trashed_meeting';
+      } else fixtureMeetingTrashEmpty = true;
+      return;
+    }
+  }
   if (manyMeetings) {
     if (command === 'get_system_audio_permission_status') return meetingDenied ? 'denied' : meetingCapturing ? 'granted' : 'unknown';
     if (command === 'list_meetings') {
@@ -352,6 +406,10 @@ mockIPC((command, payload) => {
     if (command === 'get_meeting') {
       const id = payload && typeof payload === 'object' && 'id' in payload ? String(payload.id) : 'meeting-0';
       return manyMeetingDetail(id);
+    }
+    if (command === 'save_meeting_review') {
+      const request = payload && typeof payload === 'object' && 'request' in payload ? payload.request as { sessionId?: string } : null;
+      return manyMeetingDetail(request?.sessionId ?? 'meeting-0');
     }
     if (command === 'get_meeting_audio_manifest') {
       if (meetingCapturing) return { kind: 'unavailable', reason: 'notFinished' };
@@ -384,6 +442,7 @@ mockIPC((command, payload) => {
     }
   }
   if (command === 'configure_smart_auto_probe' || command === 'retry_smart_auto_probe') return 1;
+  if (command === 'preview_vocabulary_aliases') return (payload as { text: string }).text;
   if (command === 'get_meeting_status') {
     return {
       phase: meetingCapturePhase,
@@ -547,6 +606,28 @@ const entries: HistoryEntry[] = [
       duration: 6 + index,
       source,
       ...(source === 'file' ? { sourceName: `local-note-${index + 1}.wav` } : {}),
+      ...(dayOffset === 0 && requestedState === 'home-history-changes' ? {
+        rawText: 'um so history owns the window with the newest work close at hand and older notes one scroll away',
+        recording: {
+          recordingId: 41,
+          modelId: 'parakeet-v3',
+          profileId: null,
+          stages: [
+            { stage: 'cleanup', outcome: 'applied' as const, changed: true },
+            { stage: 'smart_correction', outcome: 'applied' as const, changed: false },
+          ],
+        },
+      } : {}),
+      ...(requestedState === 'home-history-profile' && source === 'recording' && index % 3 !== 2 ? {
+        recording: {
+          recordingId: 60 + index,
+          modelId: 'parakeet-v3',
+          profileId: dayOffset === 0
+            ? 'Work notes for the quarterly planning review and launch checklist'
+            : index % 2 === 0 ? 'Slack' : 'Code editor',
+          stages: [],
+        },
+      } : {}),
     };
   }),
   {
@@ -565,14 +646,27 @@ const entries: HistoryEntry[] = [
     timestamp: fixtureTimestamp(0, 15, 26),
     duration: 8,
     source: 'recording',
+    ...(requestedState === 'home-history-profile' ? {
+      pinned: true,
+      recording: { recordingId: 80, modelId: 'parakeet-v3', profileId: 'Slack', stages: [] },
+    } : {}),
   },
 ];
 
 const shortcutFixtureEnabled = requestedState === 'settings-shortcuts';
 const fixturePasteLastShortcut: Settings['pasteLastShortcut'] = shortcutFixtureEnabled ? 'command_option_v' : null;
 
+const fixtureRecordingMode = (['hold_down', 'double_tap', 'both'] as const)
+  .find((mode) => mode === query.get('trigger')) ?? DEFAULT_SETTINGS.recordingMode;
+const fixtureTriggerKey = (['fn', 'shift_l', 'alt_l', 'ctrl_r'] as const)
+  .find((key) => key === query.get('key')) ?? DEFAULT_SETTINGS.doubleTapKey;
+
 const fixtureSettings = {
   ...DEFAULT_SETTINGS,
+  recordingMode: fixtureRecordingMode,
+  doubleTapKey: fixtureTriggerKey,
+  historyShowRecognition: requestedState === 'home-history-changes',
+  historyShowProfile: requestedState === 'home-history-profile',
   smartAutoMicrophoneEnabled: requestedState.startsWith('settings-smart-auto'),
   smartAutoProbeEnabled: requestedState === 'settings-smart-auto',
   smartAutoApprovedDeviceIds: requestedState === 'settings-smart-auto' || requestedState === 'settings-smart-auto-no-probes'
@@ -582,6 +676,11 @@ const fixtureSettings = {
     ? ['fixture-built-in']
     : [],
   pasteLastShortcut: fixturePasteLastShortcut,
+  vocabularySuggestions: fixtureVocabularySuggestions,
+  dailyWordGoal: requestedState === 'insights-goal' ? 1000 : requestedState === 'insights-goal-met' ? 500 : 0,
+  showPersonalBests: requestedState === 'insights-bests',
+  showDictationHours: requestedState === 'insights-hours' || requestedState === 'insights-hours-empty',
+  showPaceTrend: requestedState === 'insights-pace' || requestedState === 'insights-pace-empty',
   vocabularyEntries: [{
     id: 'fixture-term',
     written: 'Murmur',
@@ -608,7 +707,38 @@ const fixtureBuckets = Object.fromEntries(Array.from({ length: 7 }, (_, index) =
 
 // Explicit Insights states seed the production data path; no screenshot-time layer.
 const fixtureStats = loadStats();
-const insightsEmpty = requestedState === 'insights-empty';
+if (fixtureVocabularySuggestions) {
+  // Synthetic transcripts for the opt-in Suggestions from history card.
+  localStorage.setItem('dictation-history', JSON.stringify([
+    'Ask Priya to review the GitHub branch before the Kubernetes rollout.',
+    'Priya says the Kubernetes job needs the new GitHub token scope.',
+    'Send the Zustand notes to Priya and the GitHub link to Mateo.',
+    'Mateo wants Zustand in the onboarding prototype.',
+  ].map((text, index) => ({ schemaVersion: 2, id: `suggestion-${index}`, text, timestamp: Date.UTC(2026, 10, 20 + index), duration: 6, source: 'recording', pinned: false }))));
+}
+// Synthetic spoken dictations spread over the day for the opt-in time-of-day card:
+// a morning peak at 9 AM, a smaller afternoon rise and a few late entries.
+const dictationHoursEntries: HistoryEntry[] = [
+  [8, 3], [9, 7], [10, 4], [11, 2], [13, 2], [14, 3], [15, 5], [16, 2], [19, 2], [21, 1], [23, 1],
+].flatMap(([hour, count]) => Array.from({ length: count }, (_, index): HistoryEntry => ({
+  schemaVersion: 2,
+  id: `hours-${hour}-${index}`,
+  text: 'Synthetic fixture dictation for the time-of-day card.',
+  timestamp: fixtureTimestamp(-index, hour, 10 + index),
+  duration: 8,
+  source: 'recording',
+})));
+const insightsEmpty = requestedState === 'insights-empty' || requestedState === 'insights-pace-empty';
+if (requestedState === 'insights-pace') {
+  // Synthetic weekly pace for the opt-in Pace trend card: one five-minute day per
+  // earlier week, slowly speeding up, with one week left empty to show a gap.
+  [118, 122, 121, 127, 0, 131, 134, 133, 139, 142, 146].forEach((wpm, index) => {
+    if (wpm === 0) return;
+    const date = new Date();
+    date.setDate(date.getDate() - (80 - index * 7));
+    fixtureBuckets[dayKey(date)] = { words: Math.round(wpm * 5), recordings: 3, recordingSeconds: 300 };
+  });
+}
 if (requestedState === 'insights-gap') {
   const missingDay = Object.keys(fixtureBuckets)[3];
   fixtureBuckets[missingDay] = { words: 0, recordings: 0, recordingSeconds: 0 };
@@ -688,18 +818,19 @@ function VisualFixture() {
     return () => cancelAnimationFrame(frame);
   }, [meetings.detail]);
 
-  if (requestedState === 'copy-diagnostics') return <div data-visual-ready="true" className="h-full overflow-auto bg-background text-on-surface">
+  if (requestedState === 'copy-diagnostics') return <main data-visual-ready="true" className="h-full overflow-auto bg-background text-on-surface">
+    <h1 className="sr-only">Diagnostics</h1>
     {query.get('panel') === 'runs' ? <RunsView runs={[]} loading={false} error={null} cleared={false} clearing={false} clearError={null} onRetry={() => {}}
         onClear={async () => { document.documentElement.setAttribute('data-copy-cleared-runs', 'true'); }} onShowEvents={() => {}} />
       : <DictationDiagnosticsView />}
-  </div>;
+  </main>;
 
-  if (requestedState === 'first-run-model') return <div className="main-first-run main-first-run-model">
+  if (requestedState === 'first-run-model') return <main className="main-first-run main-first-run-model">
     <ModelDownloader initialModel={fixtureSettings.model} onComplete={() => {}} />
-  </div>;
-  if (requestedState === 'first-run-onboarding' || requestedState === 'copy-onboarding') return <div className="main-first-run main-first-run-onboarding">
+  </main>;
+  if (requestedState === 'first-run-onboarding' || requestedState === 'copy-onboarding') return <main className="main-first-run main-first-run-onboarding">
     <OnboardingFlow initialModel={fixtureSettings.model} recordingMode="both" triggerKey="shift_l" onComplete={() => {}} />
-  </div>;
+  </main>;
 
   return (
     <div
@@ -708,7 +839,7 @@ function VisualFixture() {
       data-appearance={appearance}
       data-theme-fixture={importedThemeFixture ?? 'sonic'}
       data-visual-ready="true"
-      className="main-app-shell flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
+      className="main-app-shell relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
     >
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
@@ -772,7 +903,7 @@ function VisualFixture() {
                         : undefined}
         />
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="flex min-h-0 flex-1 overflow-hidden">
           <HomeSidebar
             sidebar={homeSidebar}
             navId={homeNavId}
@@ -787,6 +918,15 @@ function VisualFixture() {
                 initialMetric={['insights-speed', 'insights-gap', 'insights-no-speed'].includes(requestedState) ? 'wpm' : 'words'}
                 defaultMoreOpen={requestedState === 'insights-more'}
                 statsVersion={0}
+                dailyWordGoal={settings.dailyWordGoal}
+                onDailyWordGoalChange={(dailyWordGoal) => setSettings((current) => ({ ...current, dailyWordGoal }))}
+                showPersonalBests={settings.showPersonalBests}
+                onShowPersonalBestsChange={(showPersonalBests) => setSettings((current) => ({ ...current, showPersonalBests }))}
+                historyEntries={requestedState === 'insights-hours-empty' ? [] : requestedState === 'insights-hours' ? dictationHoursEntries : historyEntries}
+                showDictationHours={settings.showDictationHours}
+                onShowDictationHoursChange={(showDictationHours) => setSettings((current) => ({ ...current, showDictationHours }))}
+                showPaceTrend={settings.showPaceTrend}
+                onShowPaceTrendChange={(showPaceTrend) => setSettings((current) => ({ ...current, showPaceTrend }))}
                 onBackToHome={backToHome}
               />
             ) : destination === 'meetings' ? (
@@ -814,11 +954,15 @@ function VisualFixture() {
               />
             )}
           </div>
-        </div>
+        </main>
       )}
       <CommandPalette
-        isOpen={requestedState === 'palette'}
+        isOpen={requestedState === 'palette' || requestedState === 'palette-transcripts'}
         onClose={() => {}}
+        initialQuery={requestedState === 'palette-transcripts' ? (query.get('q') ?? 'transcript') : ''}
+        extraResults={requestedState === 'palette-transcripts'
+          ? (paletteQuery) => transcriptPaletteCommands(entries, paletteQuery, () => {})
+          : undefined}
         commands={[
           { id: 'record', title: 'Start dictation', section: 'Dictation', hintPrefix: 'Hold', hint: '⇧ Left Shift', run: () => {} },
           { id: 'transcribe', title: 'Transcribe audio or video file…', section: 'Dictation', run: () => {} },
@@ -913,6 +1057,7 @@ function MeetingSuggestionOverlayFixture() {
 function SettingsGeometryFixture() {
   const [changed, setChanged] = React.useState(true);
   return <main data-visual-ready="true" className="settings-workspace" style={{ padding: 24, display: 'block', overflow: 'auto', height: '100%' }}>
+    <h1 className="sr-only">Settings geometry</h1>
     <SettingsSection pageId="geometry" title="Delivery geometry">
       <SettingToggle title="Clipboard delivery" description="Copy the complete transcript locally. A long description remains readable at every width without clamping." checked={changed} defaultChecked={false} onChange={() => setChanged(!changed)} />
       <SettingsRow title="Language" description="Choose the language for recognition." control={<Select value="auto" onChange={() => {}} items={[{ value: 'auto', label: 'Automatic' }]} />} />
@@ -946,7 +1091,7 @@ function TypographyFixture() {
       <DashboardAction variant="primary" onActivate={() => {}}>Primary action</DashboardAction>
       <button type="button" className="ui-icon-button" aria-label="Copy"><Copy /></button>
       <AnimatedDropdown>
-        <AnimatedDropdownTrigger aria-label="Fixture menu">Open menu</AnimatedDropdownTrigger>
+        <AnimatedDropdownTrigger>Open menu</AnimatedDropdownTrigger>
         <AnimatedDropdownContent>
           <AnimatedDropdownItem icon={<Folder />}>Open folder <span className="ui-menu-shortcut">⌘O</span></AnimatedDropdownItem>
           <AnimatedDropdownSeparator />
@@ -967,6 +1112,7 @@ function SelectFoldReviewFixture() {
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState('30');
   return <main style={{ width: 360, margin: '80px auto' }}>
+    <h1 className="sr-only">Select folding</h1>
     <button type="button" onClick={() => setOpen(true)}>Expand timeout</button>
     <SettingsBranch open={open}>
       <SettingsRow title="Timeout" control={<Select value={value} onChange={setValue}
@@ -975,12 +1121,23 @@ function SelectFoldReviewFixture() {
   </main>;
 }
 
+if (trashFixture) {
+  document.documentElement.classList.add('murmur-main-window');
+  localStorage.setItem('murmur-appearance', JSON.stringify(createAppearanceDocument(appearance)));
+  localStorage.setItem('murmur_onboarding_complete', 'true');
+  localStorage.setItem('dictation-settings', JSON.stringify(fixtureSettings));
+  localStorage.setItem('dictation-history', JSON.stringify(entries));
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    {requestedState === 'settings-geometry' ? (
+    {trashFixture ? (
+      <AppearanceProvider><App /></AppearanceProvider>
+    ) : requestedState === 'settings-geometry' ? (
       <SettingsGeometryFixture />
     ) : requestedState === 'production-font-roots' ? (
       <main data-visual-ready="true">
+        <h1 className="sr-only">Production typography</h1>
         {(['main', 'onboarding', 'diagnostics'] as const).map(surface => (
           <AppSurface key={surface} surface={surface} className="font-serif"><p>{surface} production text</p></AppSurface>
         ))}

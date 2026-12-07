@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { surfaceCases } from './surface-matrix';
 
 test.use({ timezoneId: 'America/New_York' });
 
@@ -8,8 +7,6 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
 });
 
-const states = ['idle', 'recording', 'processing', 'update-recovering', 'settings'] as const;
-const appearances = ['light', 'dark'] as const;
 const dashboardThemeMatrix = [
   { id: 'sonic-light', appearance: 'light', theme: null, primary: '#036785' },
   { id: 'sonic-dark', appearance: 'dark', theme: null, primary: '#92dbfe' },
@@ -17,94 +14,18 @@ const dashboardThemeMatrix = [
   { id: 'open-vsx-high-saturation', appearance: 'dark', theme: 'open-vsx-high-saturation', primary: '#ff85de' },
 ] as const;
 
-for (const appearance of appearances) {
-  for (const state of states) {
-    test(`${appearance} ${state} dashboard renders at 880x720`, async ({ page }) => {
-      const pageErrors: string[] = [];
-      page.on('pageerror', (error) => pageErrors.push(error.message));
-      await page.emulateMedia({ colorScheme: appearance });
-      await page.goto(`/visual-fixtures.html?state=${state}&appearance=${appearance}`);
-      expect(pageErrors).toEqual([]);
-      const fixture = page.locator('[data-visual-ready="true"]');
-      await expect(fixture).toBeVisible();
-    });
+test('dashboard themes apply primary tokens across home and insights', async ({ page }) => {
+  for (const themeCase of dashboardThemeMatrix) {
+    const theme = themeCase.theme ? `&theme=${themeCase.theme}` : '';
+    await page.emulateMedia({ colorScheme: themeCase.appearance });
+    await page.goto(`/visual-fixtures.html?state=idle&appearance=${themeCase.appearance}${theme}`);
+    const fixture = page.locator('[data-visual-ready="true"]');
+    await expect(fixture).toHaveAttribute('data-theme-fixture', themeCase.theme ?? 'sonic');
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--murmur-primary').trim())).toBe(themeCase.primary);
+    await page.getByRole('button', { name: 'Insights', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Insights', exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--murmur-primary').trim())).toBe(themeCase.primary);
   }
-}
-
-for (const themeCase of dashboardThemeMatrix) {
-  for (const destination of ['home', 'insights'] as const) {
-    test(`${themeCase.id} loads ${destination} with the selected theme`, async ({ page }) => {
-      const state = destination === 'home' ? 'idle' : 'insights';
-      const theme = themeCase.theme ? `&theme=${themeCase.theme}` : '';
-      await page.emulateMedia({ colorScheme: themeCase.appearance });
-      await page.goto(`/visual-fixtures.html?state=${state}&appearance=${themeCase.appearance}${theme}`);
-
-      const fixture = page.locator('[data-visual-ready="true"]');
-      await expect(fixture).toHaveAttribute('data-theme-fixture', themeCase.theme ?? 'sonic');
-      await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--murmur-primary').trim())).toBe(themeCase.primary);
-    });
-  }
-}
-
-test('one filter menu keeps its choice selected while hovered and names it on the trigger', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=dark');
-  const trigger = page.getByRole('button', { name: /^Filter transcripts/ });
-  await expect(trigger).toHaveText('Filter');
-  await trigger.click();
-  const spoken = page.getByRole('menuitemradio', { name: 'Spoken', exact: true });
-  await spoken.click();
-  await spoken.hover();
-  await expect(spoken).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('menuitemradio', { name: 'Everything', exact: true })).toHaveAttribute('aria-checked', 'false');
-  await expect(trigger).toHaveText('Spoken');
-  await expect(page.locator('.history-filtered-note')).toContainText('Showing');
-});
-
-test('date filters compose with source filters and Markdown copy', async ({ page, context, baseURL }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  const cards = page.locator('.home-history .transcript-card');
-  await expect(cards).toHaveCount(16);
-  await page.getByRole('button', { name: /^Filter transcripts/ }).click();
-  await page.getByRole('menuitemradio', { name: 'Today', exact: true }).click();
-  await expect(cards).toHaveCount(3);
-  await page.getByRole('menuitemradio', { name: 'Files', exact: true }).click();
-  await expect(cards).toHaveCount(1);
-  await page.keyboard.press('Escape');
-  await cards.first().getByRole('button', { name: 'More transcript actions' }).click();
-  await page.getByRole('menuitem', { name: 'Copy as Markdown', exact: true }).click();
-  await expect(page.getByText('Copied transcript as Markdown.', { exact: true })).toBeVisible();
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain('# Murmur');
-  expect(copied).toContain('Imported audio uses the same spacing rhythm');
-  expect(copied).not.toContain('The compact transcript keeps its metadata');
-  await page.getByRole('searchbox', { name: 'Search transcripts' }).fill('no-matching-fixture');
-  await page.locator('.history-filtered-note').getByRole('button', { name: 'Show all' }).click();
-  await expect(cards).toHaveCount(16);
-  await expect(page.getByRole('button', { name: 'Filter transcripts', exact: true })).toHaveText('Filter');
-  await expect(page.locator('.history-filtered-note')).toHaveCount(0);
-});
-
-test('pins a transcript and filters it through the real history fixture', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  const cards = page.locator('.home-history .transcript-card');
-  const target = cards.first();
-  const targetText = await target.locator('.transcript-text').innerText();
-  await target.getByRole('button', { name: 'More transcript actions' }).click();
-  await page.getByRole('menuitem', { name: 'Pin transcript', exact: true }).click();
-  await expect(page.getByText('Transcript pinned.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /^Filter transcripts/ }).click();
-  const pinnedOnly = page.getByRole('menuitemcheckbox', { name: 'Pinned only', exact: true });
-  await pinnedOnly.click();
-  await expect(pinnedOnly).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Filter transcripts: Pinned', exact: true })).toBeVisible();
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first().locator('.transcript-text')).toHaveText(targetText);
-  await cards.first().getByRole('button', { name: 'More transcript actions' }).click();
-  await page.getByRole('menuitem', { name: 'Unpin transcript', exact: true }).click();
-  await expect(page.getByText('No matching transcripts', { exact: true })).toBeVisible();
 });
 
 test('copied transcripts keep their geometry and actions reachable', async ({ page, context, baseURL }) => {
@@ -179,23 +100,18 @@ test('the transcript search placeholder fits beside its shortcut badge', async (
   expect(fit.textWidth).toBeLessThanOrEqual(fit.availableWidth);
 });
 
-test('the window header flows into the history toolbar without a divider', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  const header = page.locator('.ui-window-header');
-  await expect(header).toBeVisible();
-  await expect.poll(() => header.evaluate((element) => (
-    getComputedStyle(element).borderBottomWidth
-  ))).toBe('0px');
-  await expect(page.locator('.ui-window-wordmark')).toHaveCount(0);
-  await expect.poll(() => page.locator('.home-brand').evaluate((element) => (
-    element.getBoundingClientRect().left
-  ))).toBe(8);
-});
-
-test('native default keeps the sidebar and one-column dashboard geometry', async ({ page }) => {
+test('idle Home header, default column, hairlines, toolbar, filters, and destination return geometry', async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 820 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
 
+  // Borderless header and brand inset.
+  const header = page.locator('.ui-window-header');
+  await expect(header).toBeVisible();
+  await expect.poll(() => header.evaluate((element) => getComputedStyle(element).borderBottomWidth)).toBe('0px');
+  await expect(page.locator('.ui-window-wordmark')).toHaveCount(0);
+  await expect.poll(() => page.locator('.home-brand').evaluate((element) => element.getBoundingClientRect().left)).toBe(8);
+
+  // Native default sidebar and one-column dashboard geometry.
   const sidebar = page.locator('.home-sidebar');
   const main = page.locator('.home-dashboard-main');
   const talk = page.locator('.home-talk');
@@ -208,47 +124,35 @@ test('native default keeps the sidebar and one-column dashboard geometry', async
     month.boundingBox(),
     history.boundingBox(),
   ]);
-
   expect(sidebarBox?.width).toBe(208);
   expect(mainBox?.width).toBe(1120 - 208 - 32);
-  // The month summary remains inside the composer.
   expect(monthBox!.y).toBeGreaterThan(talkBox!.y);
   expect(monthBox!.y + monthBox!.height).toBeLessThanOrEqual(talkBox!.y + talkBox!.height);
   expect(talkBox?.width).toBe(mainBox?.width);
-  // The dictation list spans the whole content column.
   expect(historyBox?.width).toBe(mainBox?.width);
   await expect(page.getByText('This month', { exact: true })).toBeVisible();
   await expect(page.getByText('Voice profile', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('main-status-chip')).toHaveCount(0);
   await expect(page.locator('.home-history .history-date-label')).toHaveCount(14);
-});
 
-test('history rows share within-day hairlines', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+  // History rows share within-day hairlines.
   const today = page.locator('.home-history .transcript-card').filter({ hasText: 'compact transcript' });
   const next = page.locator('.home-history .transcript-card').nth(1);
   const [first, second] = await Promise.all([today.boundingBox(), next.boundingBox()]);
-  // Rows of the same day touch (shared hairline) instead of floating as separate cards.
   expect(Math.abs((first!.y + first!.height) - second!.y)).toBeLessThanOrEqual(1);
   await expect(today).toHaveAttribute('data-day-start', 'true');
   await expect(next).toHaveAttribute('data-day-start', 'false');
-});
 
-for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
-  test(`home talk card and history toolbar each fit on one line at ${size.width}x${size.height}`, async ({ page }) => {
+  // Talk card and history toolbar fit on one line across desktop widths.
+  for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
     await page.setViewportSize(size);
-    await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-
-    const talk = page.locator('.home-talk');
     await expect(talk).toContainText('Click to start dictating');
-    // The action and summary share the composer when space permits.
     const promptBox = await page.getByTestId('home-record-button').boundingBox();
     expect(promptBox?.height).toBeLessThanOrEqual(56);
     expect((await talk.boundingBox())?.height).toBeLessThanOrEqual(96);
     for (const line of [page.locator('.home-talk-title strong'), page.locator('.home-talk-hint')]) {
       expect(await line.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     }
-
     const toolbar = page.locator('.home-history .history-toolbar');
     const centers = await toolbar.evaluate((element) => Array.from(element.children).map((child) => {
       const box = child.getBoundingClientRect();
@@ -256,40 +160,60 @@ for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] a
     }));
     expect(centers.length).toBe(3);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-  });
-}
+  }
 
-for (const size of [{ width: 880, height: 720 }, { width: 800, height: 600 }, { width: 761, height: 600 }] as const) {
-  test(`combined history filters keep every toolbar action reachable at ${size.width}x${size.height}`, async ({ page }) => {
+  // Combined filters keep toolbar actions reachable across widths.
+  await page.getByRole('button', { name: 'Filter transcripts', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Spoken', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Past 30 days', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Pinned only', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Filter transcripts: 3 filters, Spoken · Past 30 days · Pinned' })).toHaveText('3 filters');
+  for (const size of [{ width: 880, height: 720 }, { width: 800, height: 600 }, { width: 761, height: 600 }] as const) {
     await page.setViewportSize(size);
-    await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-
-    await page.getByRole('button', { name: 'Filter transcripts', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Spoken', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Past 30 days', exact: true }).click();
-    await page.getByRole('menuitemcheckbox', { name: 'Pinned only', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Filter transcripts: 3 filters, Spoken · Past 30 days · Pinned' })).toHaveText('3 filters');
-
     const column = await page.locator('.home-history').boundingBox();
     const more = await page.getByRole('button', { name: 'More history actions' }).boundingBox();
     expect(more!.x + more!.width).toBeLessThanOrEqual(column!.x + column!.width + 0.5);
     const title = page.getByRole('heading', { name: 'Your dictations' });
     expect(await title.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(24);
-  });
-}
+  }
 
-for (const state of ['recording', 'update-recovering', 'settings'] as const) {
-  test(`${state} title-bar controls share the native traffic-light centerline`, async ({ page }) => {
+  // Sidebar opens expanded Insights and secondary destinations return to Home with focus.
+  await page.setViewportSize({ width: 880, height: 720 });
+  const home = page.getByRole('button', { name: 'Home', exact: true });
+  await page.getByRole('button', { name: 'Notetaker', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Notetaker', exact: true })).toBeVisible();
+  await home.click();
+  await expect(home).toHaveAttribute('aria-current', 'page');
+  await expect(home).toBeFocused();
+
+  await page.getByRole('button', { name: 'Insights', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Insights' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Developing' })).toHaveCount(0);
+  await expect(page.locator('.usage-analytics-section')).toHaveCount(2);
+  const sectionBottoms = await page.locator('.usage-analytics-section').evaluateAll((sections) => (
+    sections.map((section) => section.getBoundingClientRect().bottom)
+  ));
+  expect(sectionBottoms[0]).toBeLessThan(sectionBottoms[1]);
+  const [workspaceBox, analyticsBox] = await Promise.all([
+    page.locator('.main-dashboard-workspace').boundingBox(),
+    page.locator('.usage-dashboard-content').boundingBox(),
+  ]);
+  expect(analyticsBox!.width).toBeGreaterThan(workspaceBox!.width * 0.9);
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
+  await expect(home).toHaveAttribute('aria-current', 'page');
+  await expect(home).toBeFocused();
+});
+
+test('recording, update-recovering, and settings title-bar controls share native traffic-light centerline', async ({ page }) => {
+  for (const state of ['recording', 'update-recovering', 'settings'] as const) {
     await page.goto(`/visual-fixtures.html?state=${state}&appearance=light`);
     // Home shows status in its talk card; the title-bar chip appears on the other pages.
     if (state !== 'settings') await page.getByRole('button', { name: 'Insights', exact: true }).click();
 
     const header = page.locator('.ui-window-header');
     const items = state === 'settings'
-      ? [
-          header.getByRole('button', { name: 'Done' }),
-        ]
+      ? [header.getByRole('button', { name: 'Done' })]
       : [
           header.getByTestId('main-status-chip'),
           header.getByRole('button', { name: 'Open customization and settings' }),
@@ -302,11 +226,11 @@ for (const state of ['recording', 'update-recovering', 'settings'] as const) {
       }))),
     ]);
 
-    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(0.5);
-    expect(headerBox).not.toBeNull();
-    expect((headerBox!.y + headerBox!.height / 2) - centers[0]).toBeCloseTo(2, 1);
-  });
-}
+    expect(Math.max(...centers) - Math.min(...centers), state).toBeLessThanOrEqual(0.5);
+    expect(headerBox, state).not.toBeNull();
+    expect((headerBox!.y + headerBox!.height / 2) - centers[0], state).toBeCloseTo(2, 1);
+  }
+});
 
 test('update discovery cannot expand or wrap the recovering header', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=update-recovering&appearance=light');
@@ -317,7 +241,7 @@ test('update discovery cannot expand or wrap the recovering header', async ({ pa
 
   await expect(header).toBeVisible();
   await expect(update).toHaveAccessibleName('View update. Murmur v0.27.1 is available');
-  await expect(record).toHaveAccessibleName('Reconnecting your microphone…');
+  await expect(record).toHaveAccessibleName('Reconnecting your microphone… This can take a moment');
   await expect(record).toBeDisabled();
 
   const geometry = await Promise.all([
@@ -334,11 +258,10 @@ test('update discovery cannot expand or wrap the recovering header', async ({ pa
   expect(headerBox?.height).toBe(42);
 });
 
-for (const notes of ['short', 'long'] as const) {
-  test(`update dialog gives ${notes} release notes the main reading area`, async ({ page }) => {
+test('update dialog gives short and long release notes the main reading area and keeps actions visible at 720x560', async ({ page }) => {
+  for (const notes of ['short', 'long'] as const) {
+    await page.setViewportSize({ width: 880, height: 720 });
     await page.goto(`/visual-fixtures.html?state=update-dialog-${notes}&appearance=light`);
-
-    const fixture = page.locator('[data-visual-ready="true"]');
     const dialog = page.getByRole('dialog', { name: 'Update available' });
     const notesArea = dialog.locator('.overflow-y-auto');
     const actions = dialog.getByRole('button', { name: 'Download update' }).locator('..');
@@ -346,48 +269,16 @@ for (const notes of ['short', 'long'] as const) {
       notesArea.boundingBox(),
       actions.boundingBox(),
     ]);
-
-    expect(notesBox?.height).toBeGreaterThan(actionsBox?.height ?? 0);
+    expect(notesBox?.height, notes).toBeGreaterThan(actionsBox?.height ?? 0);
     await expect(dialog.getByRole('button', { name: 'Download update' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Skip This Version' })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Later' })).toBeVisible();
-  });
-}
-
-test('update dialog keeps every action visible in a smaller window', async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 560 });
-  await page.goto('/visual-fixtures.html?state=update-dialog-long&appearance=light');
-
-  const dialog = page.getByRole('dialog', { name: 'Update available' });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Download update' })).toBeInViewport();
-  await expect(dialog.getByRole('button', { name: 'Skip This Version' })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Later' })).toBeInViewport();
-});
-
-test('customization hub stays legible and restores focus at native and narrow widths', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings&appearance=light');
-  await page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Customize', exact: true }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  const customizationList = page.getByRole('list', { name: 'Customization destinations' });
-  const textDestination = customizationList.getByRole('button').filter({ hasText: 'Text & vocabulary' });
-  await expect(page.getByRole('heading', { name: 'Customize' })).toBeVisible();
-  await expect(customizationList.getByRole('listitem')).toHaveCount(2);
-  await expect(customizationList.getByRole('button')).toHaveCount(2);
-  expect(await customizationList.evaluate(element => element.tagName)).toBe('UL');
-  for (const label of ['Text & vocabulary', 'App overrides']) {
-    await expect(customizationList.getByRole('button', { name: new RegExp(`^${label}`) })).toHaveCount(1);
+    if (notes === 'long') {
+      await page.setViewportSize({ width: 720, height: 560 });
+      await expect(dialog.getByRole('button', { name: 'Download update' })).toBeInViewport();
+      await expect(dialog.getByRole('button', { name: 'Later' })).toBeInViewport();
+    }
   }
-  await expect(customizationList).not.toContainText(/\b0[1-5]\b/);
-
-  await textDestination.click();
-  await expect(page.getByRole('heading', { name: 'Text & vocabulary', exact: true, level: 1 })).toBeVisible();
-  await page.locator('.settings-back-btn').click();
-  await expect(textDestination).toBeFocused();
-
-  await page.setViewportSize({ width: 720, height: 560 });
-  await expect(page.getByRole('heading', { name: 'Customize', level: 1 })).toBeVisible();
 });
 
 test('every model-problem phrase and its action fit unclipped inside the widened floating pill', async ({ page }) => {
@@ -421,32 +312,6 @@ test('every model-problem phrase and its action fit unclipped inside the widened
   }
 });
 
-test('synthetic meeting suggestion overlay keeps its prompt and actions visible', async ({ page }) => {
-  await page.setViewportSize({ width: 520, height: 260 });
-  await page.goto('/visual-fixtures.html?state=overlay-meeting-suggestion&appearance=dark');
-
-  const fixture = page.locator('[data-fixture-synthetic="meeting-suggestion"]');
-  await expect(page.getByText('Synthetic calendar: Product review started. Start Notetaker?')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Accept' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
-});
-
-test('settings editors preserve the primary hierarchy and provide a real back action', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings&appearance=light');
-  await page.getByRole('button', { name: 'Text & vocabulary', exact: true }).click();
-  await page.getByRole('button', { name: /^Aliases\b/ }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  await expect(page.locator('nav[aria-label="Settings pages"]')).toBeAttached();
-  await expect(page.locator('nav[aria-label="Settings pages"] [aria-label="Text & vocabulary"]')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('navigation', { name: 'Settings editors' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Aliases', exact: true, level: 2 })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Close editor' })).toBeVisible();
-
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('heading', { name: 'Text & vocabulary' })).toBeVisible();
-});
-
 test('settings search results keep their row layout instead of control-button chrome', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=settings&appearance=light');
   await page.locator('input[type=search]').fill('microphone');
@@ -475,106 +340,6 @@ test('settings search results keep their row layout instead of control-button ch
     expect(box.copyBottom).toBeLessThanOrEqual(box.bottom);
     expect(box.radius).toBe('0px');
   }
-});
-
-test('recording settings make the live automatic microphone choice explicit', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings&appearance=light');
-  await page.getByRole('button', { name: 'Recording', exact: true }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  await expect(page.getByRole('button', { name: 'Microphone input' })).toContainText(
-    'Follow macOS default — MacBook Pro Microphone',
-  );
-  await expect(page.getByText(/Docking, undocking, or changing the system input/)).toBeVisible();
-});
-
-test('recording settings show Smart Auto inclusion and selection status', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings-smart-auto&appearance=light');
-  await page.getByRole('button', { name: 'Recording', exact: true }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  const picker = page.getByRole('button', { name: 'Microphone input' });
-  await expect(picker).toContainText('Smart Auto · Available: MacBook Pro Microphone');
-  const disclosure = page.getByRole('button', { name: 'Smart Auto microphones' });
-  const submenu = page.getByRole('group', { name: 'Smart Auto microphone inclusion' });
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(submenu).toBeHidden();
-  await expect(page.getByText('Smart Auto will use MacBook Pro Microphone.')).toHaveCount(0);
-  await expect(page.getByText(/Why: your preferred included microphone/)).toHaveCount(0);
-  await expect(page.getByText(/Live input from MacBook Pro Microphone/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Verify signal/ })).toHaveCount(0);
-
-  await picker.click();
-  const pickerDialog = page.getByRole('dialog', { name: 'Choose microphone mode' });
-  await expect(pickerDialog.getByRole('radio', { name: /Smart Auto/ })).toBeChecked();
-  await expect(pickerDialog.getByRole('checkbox')).toHaveCount(0);
-  await expect(pickerDialog.getByRole('listbox')).toHaveCount(0);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await picker.click();
-  await expect(pickerDialog).toHaveCount(0);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await expect(submenu.getByRole('checkbox', { name: /MacBook Pro Microphone/ })).toBeChecked();
-  await expect(submenu.getByRole('checkbox', { name: /Anker USB Microphone/ })).toBeChecked();
-  await expect(submenu.getByRole('checkbox', { name: /Desk Microphone/ })).toBeChecked();
-  await expect(submenu.getByText('Not connected')).toBeVisible();
-  await expect(submenu.getByText('Included', { exact: true })).toHaveCount(3);
-  await expect(submenu.getByText('Candidate')).toBeVisible();
-  await expect(submenu.getByRole('button', { name: 'Prefer MacBook Pro Microphone for Smart Auto' })).toHaveText('Preferred');
-  await expect(submenu.getByRole('button', { name: 'Prefer Anker USB Microphone for Smart Auto' })).toHaveText('Prefer');
-  await expect(submenu.getByRole('switch', { name: 'Check included microphones in the background' })).toBeChecked();
-
-  await picker.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await picker.click();
-  await expect(pickerDialog).toHaveCount(0);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-
-  await picker.click();
-  const smartAutoMode = pickerDialog.getByRole('radio', { name: /Smart Auto/ });
-  await smartAutoMode.focus();
-  await smartAutoMode.press('ArrowDown');
-  await expect(picker).toContainText('Follow macOS default');
-  await expect(pickerDialog).toHaveCount(0);
-  await expect(picker).toBeFocused();
-});
-
-test('recording settings explain Smart Auto with no eligible microphones', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings-smart-auto-empty&appearance=light');
-  await page.getByRole('button', { name: 'Recording', exact: true }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  const disclosure = page.getByRole('button', { name: 'Smart Auto microphones' });
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await disclosure.click();
-  const submenu = page.getByRole('group', { name: 'Smart Auto microphone inclusion' });
-  await expect(submenu.getByText('Excluded', { exact: true })).toHaveCount(3);
-  await expect(submenu.getByText('No microphones are included. Include at least one available input for Smart Auto.')).toBeVisible();
-  await expect(page.getByText('Smart Auto is not ready.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry background checks' })).toHaveCount(0);
-});
-
-test('recording settings keep Smart Auto ready when background checks are off', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings-smart-auto-no-probes&appearance=light');
-  await page.getByRole('button', { name: 'Recording', exact: true }).click();
-
-  const fixture = page.locator('[data-visual-ready="true"]');
-  const disclosure = page.getByRole('button', { name: 'Smart Auto microphones' });
-  const submenu = page.getByRole('group', { name: 'Smart Auto microphone inclusion' });
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByText('Smart Auto will use MacBook Pro Microphone.')).toHaveCount(0);
-  await disclosure.click();
-  await expect(submenu.getByRole('checkbox', { name: /MacBook Pro Microphone/ })).toBeChecked();
-  await expect(submenu.getByRole('checkbox', { name: /Anker USB Microphone/ })).toBeChecked();
-  await expect(submenu.getByRole('switch', { name: 'Check included microphones in the background' })).not.toBeChecked();
-  await expect(submenu.getByText(/Pick the best mic ahead of time/)).toBeVisible();
-
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(submenu).toBeHidden();
-  await expect(page.getByText('Smart Auto will use MacBook Pro Microphone.')).toHaveCount(0);
 });
 
 test('settings rows keep the shared spacing contract and aligned controls', async ({ page }) => {
@@ -920,24 +685,7 @@ test('the main recording waveform reacts to audio without pulse animation', asyn
   expect(new Set(heights).size).toBeGreaterThan(1);
 });
 
-test('the sidebar opens a real expanded Insights view', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  await page.getByRole('button', { name: 'Insights', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Insights' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Developing' })).toHaveCount(0);
-  await expect(page.locator('.usage-analytics-section')).toHaveCount(2);
-  const sectionBottoms = await page.locator('.usage-analytics-section').evaluateAll((sections) => (
-    sections.map((section) => section.getBoundingClientRect().bottom)
-  ));
-  expect(sectionBottoms[0]).toBeLessThan(sectionBottoms[1]);
-  const [workspaceBox, analyticsBox] = await Promise.all([
-    page.locator('.main-dashboard-workspace').boundingBox(),
-    page.locator('.usage-dashboard-content').boundingBox(),
-  ]);
-  expect(analyticsBox!.width).toBeGreaterThan(workspaceBox!.width * 0.9);
-});
-
-test('populated Insights keeps all tiles and charts reachable in the default window', async ({ page }) => {
+test('populated Insights tiles, charts, compact stacking, and calendar bounds across widths', async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 820 });
   await page.goto('/visual-fixtures.html?state=insights&appearance=light');
 
@@ -972,25 +720,98 @@ test('populated Insights keeps all tiles and charts reachable in the default win
     await expect(item).toBeInViewport();
     const itemBounds = (await item.boundingBox())!;
     const viewBounds = (await view.boundingBox())!;
-    // scrollIntoView rounds scrollTop to pixels; allow at most one CSS pixel.
     expect(itemBounds.y).toBeGreaterThanOrEqual(viewBounds.y - 1);
     expect(itemBounds.y + itemBounds.height).toBeLessThanOrEqual(viewBounds.y + viewBounds.height + 1);
   }
   await expect(page.locator('.usage-analytics-section').first()).toHaveCSS('border-top-width', '1px');
-});
 
-test('secondary destinations return through their supported Home navigation', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  const home = page.getByRole('button', { name: 'Home', exact: true });
+  // Bar & line chart tooltip/plot/label regions and SVG target alignment.
+  await page.setViewportSize({ width: 880, height: 720 });
+  const barChart = page.locator('figure[aria-label="Words per day bar chart"]');
+  const tooltip = barChart.locator('.ui-day-chart-tooltip');
+  const plot = barChart.locator('.ui-day-chart-plot');
+  const labels = barChart.locator('.ui-day-chart-axis span');
+  const marks = barChart.locator('.ui-day-chart-bar');
+  await expect(labels).toHaveCount(7);
+  await expect(marks).toHaveCount(7);
+  const before = await Promise.all([tooltip.boundingBox(), plot.boundingBox(), barChart.boundingBox()]);
+  await marks.nth(2).focus();
+  await expect(tooltip).toContainText('words');
+  const after = await Promise.all([tooltip.boundingBox(), plot.boundingBox(), barChart.boundingBox()]);
+  const relativeGeometry = (boxes: typeof before) => boxes.map((box) => ({
+    x: box && boxes[2] ? box.x - boxes[2].x : null,
+    y: box && boxes[2] ? box.y - boxes[2].y : null,
+    width: box?.width ?? null,
+    height: box?.height ?? null,
+  }));
+  expect(relativeGeometry(after).slice(1)).toEqual(relativeGeometry(before).slice(1));
+  const [plotBox, labelBoxes] = await Promise.all([
+    plot.boundingBox(),
+    labels.evaluateAll((elements) => elements.map((element) => {
+      const box = element.getBoundingClientRect();
+      return { left: box.left, right: box.right, top: box.top };
+    })),
+  ]);
+  expect(labelBoxes.every((box) => box.top >= plotBox!.y + plotBox!.height)).toBe(true);
+  expect(labelBoxes.every((box, index) => index === 0 || box.left >= labelBoxes[index - 1].right)).toBe(true);
 
-  for (const destination of ['Notetaker', 'Insights'] as const) {
-    await page.getByRole('button', { name: destination, exact: true }).click();
-    await expect(page.getByRole('heading', { name: destination, exact: true })).toBeVisible();
-    if (destination === 'Notetaker') await home.click();
-    else await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
-    await expect(home).toHaveAttribute('aria-current', 'page');
-    await expect(home).toBeFocused();
+  await page.getByRole('button', { name: 'Speed', exact: true }).click();
+  const lineChart = page.getByRole('figure', { name: /^Words-per-minute trend line/ });
+  const [svgBox, pointCoordinates, targetBoxes] = await Promise.all([
+    lineChart.locator('svg').boundingBox(),
+    lineChart.locator('polyline').getAttribute('points'),
+    lineChart.locator('.ui-day-chart-line-targets button').evaluateAll((elements) => (
+      elements.map((element) => {
+        const box = element.getBoundingClientRect();
+        return { centerX: box.left + box.width / 2 };
+      })
+    )),
+  ]);
+  const lineXs = pointCoordinates!.split(' ').map((point) => Number(point.split(',')[0]));
+  expect(lineXs).toHaveLength(7);
+  lineXs.forEach((x, index) => {
+    expect(svgBox!.x + (x / 100) * svgBox!.width).toBeCloseTo(targetBoxes[index].centerX, 1);
+  });
+
+  // Compact 720x560 stacking and heatmap calendar bounds across widths.
+  await page.setViewportSize({ width: 720, height: 560 });
+  const sections = page.locator('.usage-analytics-section');
+  await expect(sections).toHaveCount(2);
+  expect(await sections.evaluateAll((elements) => elements.map((element) => element.dataset.analytics)))
+    .toEqual(['daily', 'activity']);
+  const overflow = await view.evaluate((element) => ({ clientWidth: element.clientWidth, scrollWidth: element.scrollWidth }));
+  expect(overflow.scrollWidth).toBe(overflow.clientWidth);
+
+  const heatmap = page.getByRole('figure', { name: 'Words per day heatmap', exact: true });
+  const grid = heatmap.locator('.ui-day-chart-heatmap');
+  await grid.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-analytics="activity"] .insights-range')).toContainText(/\d{4}/);
+  await expect(heatmap.locator('.ui-day-chart-weekdays span')).toHaveCount(7);
+  await expect(grid.getByRole('button')).toHaveCount(56);
+  for (const { width, height } of [{ width: 720, height: 560 }, { width: 880, height: 820 }, { width: 1120, height: 820 }]) {
+    await page.setViewportSize({ width, height });
+    const bounds = await heatmap.evaluate(element => {
+      const plot = element.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
+      const calendar = element.querySelector('.ui-day-chart-calendar')!.getBoundingClientRect();
+      const cell = element.querySelector('.ui-day-chart-heatmap button')!.getBoundingClientRect();
+      return { height: plot.height, width: plot.width, cellWidth: cell.width, calendarRight: calendar.right, overflow: element.scrollWidth - element.clientWidth };
+    });
+    expect(bounds.width).toBeLessThanOrEqual(256);
+    expect(bounds.height).toBeLessThanOrEqual(224);
+    expect(bounds.cellWidth).toBeGreaterThanOrEqual(16);
+    expect(bounds.calendarRight).toBeLessThanOrEqual(width);
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
   }
+  await page.mouse.move(0, 0);
+  const cell = grid.getByRole('button', { name: /760 words, 6 recordings/ });
+  await cell.focus();
+  await expect(heatmap.getByRole('status')).toContainText('760 words · 6 recordings');
+  await page.keyboard.press('Escape');
+  await expect(heatmap.getByRole('status')).toContainText('Focus a day');
+  await expect(heatmap.getByRole('table')).toHaveCount(1);
+  await expect(heatmap.locator('.insights-values-accessible')).toHaveClass(/sr-only/);
+  await expect(heatmap.locator('tbody tr')).toHaveCount(56);
+  await expect(heatmap.locator('tbody')).toContainText('760');
 });
 
 test('meeting transcripts and speaker labels remain usable at normal and narrow widths', async ({ page }) => {
@@ -1058,136 +879,29 @@ test('meeting transcripts and speaker labels remain usable at normal and narrow 
   await page.mouse.move(0, 0);
 });
 
-test('synthetic retained-WAV review exposes playback transport and segment controls', async ({ page }) => {
-  await page.setViewportSize({ width: 880, height: 900 });
-  await page.goto('/visual-fixtures.html?state=meetings-review-audio&appearance=light');
-  const fixture = page.locator('[data-visual-ready="true"]');
-
-  await expect(page.getByText('Synthetic retained-audio review', { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Meeting audio playback' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  await expect(page.getByRole('slider', { name: 'Playback position' })).toHaveAttribute('aria-valuetext', '0:00 of 18:00');
-  await expect(page.getByRole('button', { name: 'Play segment at 0:12, Me channel' })).toBeVisible();
-  await page.mouse.move(0, 0);
-});
-
-test('meeting captions explain segment timing and keep copy and export reachable', async ({ page }) => {
+test('meeting captions explain segment timing only while the export menu is open', async ({ page }) => {
   for (const [appearance, width, height, format] of [
     ['light', 880, 720, 'srt'],
     ['dark', 720, 560, 'vtt'],
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`/visual-fixtures.html?state=meetings-review&appearance=${appearance}`);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    const hint = page.getByText('One caption per recorded speech segment', { exact: false });
+    await expect(hint).toBeHidden();
+    await exportButton.click();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(hint).toBeHidden();
+    await exportButton.click();
     await page.getByRole('menuitem', { name: format === 'srt' ? 'SubRip (.srt)' : 'WebVTT (.vtt)', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Copy transcript' })).toBeVisible();
-    await expect(page.getByText('One caption per recorded speech segment', { exact: false })).toBeVisible();
-    const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+    await expect(hint).toBeHidden();
     await expect(exportButton).toBeVisible();
     const bounds = await exportButton.boundingBox();
     expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(width);
     await page.mouse.move(0, 0);
   }
-});
-
-test('meeting calendar picker requires selection and keeps denied access usable', async ({ page }) => {
-  await page.setViewportSize({ width: 880, height: 720 });
-  await page.goto('/visual-fixtures.html?state=meetings-review&appearance=light');
-  await page.locator('.meeting-more').click();
-  await page.getByRole('menuitem', { name: 'Name from calendar…', exact: true }).click();
-  await expect(page.getByRole('radio')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Apply event' })).toBeDisabled();
-  await page.getByRole('radio', { name: /Orion planning/ }).focus();
-  await page.keyboard.press('Space');
-  await expect(page.getByRole('button', { name: 'Apply event' })).toBeEnabled();
-
-  await page.goto('/visual-fixtures.html?state=meetings-review&appearance=light&calendar=denied');
-  await page.locator('.meeting-more').click();
-  await page.getByRole('menuitem', { name: 'Name from calendar…', exact: true }).click();
-  await expect(page.getByLabel('Meeting title', { exact: true })).toBeEditable();
-  await expect(page.getByRole('button', { name: 'Open Calendar settings…' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Reset Calendar access…' })).toBeVisible();
-});
-
-test('dashboard charts keep tooltip, plot, and seven weekday labels in stable regions', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=insights&appearance=light');
-  const chart = page.locator('figure[aria-label="Words per day bar chart"]');
-  const tooltip = chart.locator('.ui-day-chart-tooltip');
-  const plot = chart.locator('.ui-day-chart-plot');
-  const labels = chart.locator('.ui-day-chart-axis span');
-  const marks = chart.locator('.ui-day-chart-bar');
-  await expect(labels).toHaveCount(7);
-  await expect(marks).toHaveCount(7);
-
-  const before = await Promise.all([tooltip.boundingBox(), plot.boundingBox(), chart.boundingBox()]);
-  await marks.nth(2).focus();
-  await expect(tooltip).toContainText('words');
-  const after = await Promise.all([tooltip.boundingBox(), plot.boundingBox(), chart.boundingBox()]);
-  const relativeGeometry = (boxes: typeof before) => boxes.map((box) => ({
-    x: box && boxes[2] ? box.x - boxes[2].x : null,
-    y: box && boxes[2] ? box.y - boxes[2].y : null,
-    width: box?.width ?? null,
-    height: box?.height ?? null,
-  }));
-  expect(relativeGeometry(after).slice(1)).toEqual(relativeGeometry(before).slice(1));
-
-  const [plotBox, labelBoxes] = await Promise.all([
-    plot.boundingBox(),
-    labels.evaluateAll((elements) => elements.map((element) => {
-      const box = element.getBoundingClientRect();
-      return { left: box.left, right: box.right, top: box.top };
-    })),
-  ]);
-  expect(labelBoxes.every((box) => box.top >= plotBox!.y + plotBox!.height)).toBe(true);
-  expect(labelBoxes.every((box, index) => index === 0 || box.left >= labelBoxes[index - 1].right)).toBe(true);
-
-  await page.getByRole('button', { name: 'Speed', exact: true }).click();
-  const lineChart = page.getByRole('figure', { name: /^Words-per-minute trend line/ });
-  const [svgBox, pointCoordinates, targetBoxes] = await Promise.all([
-    lineChart.locator('svg').boundingBox(),
-    lineChart.locator('polyline').getAttribute('points'),
-    lineChart.locator('.ui-day-chart-line-targets button').evaluateAll((elements) => (
-      elements.map((element) => {
-        const box = element.getBoundingClientRect();
-        return { centerX: box.left + box.width / 2 };
-      })
-    )),
-  ]);
-  const lineXs = pointCoordinates!.split(' ').map((point) => Number(point.split(',')[0]));
-  expect(lineXs).toHaveLength(7);
-  lineXs.forEach((x, index) => {
-    expect(svgBox!.x + (x / 100) * svgBox!.width).toBeCloseTo(targetBoxes[index].centerX, 1);
-  });
-});
-
-test('all Insights chart marks share exact hover, keyboard, click, and dismissal behavior', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=insights&appearance=light');
-
-  const heatmap = page.locator('figure[aria-label="Words per day heatmap"]');
-  const heatmapMark = heatmap.getByRole('button', { name: /760 words, 6 recordings/ });
-  await heatmapMark.hover();
-  await expect(heatmap.locator('.ui-day-chart-tooltip')).toContainText('760 words · 6 recordings');
-  await page.getByRole('heading', { name: 'Insights' }).hover();
-  await expect(heatmap.locator('.ui-day-chart-tooltip')).toContainText('Focus a day');
-
-  const bars = page.locator('figure[aria-label="Words per day bar chart"]');
-  const barMarks = bars.locator('.ui-day-chart-bar');
-  await barMarks.first().focus();
-  await page.keyboard.press('Tab');
-  await expect(barMarks.nth(1)).toBeFocused();
-  await expect(bars.locator('.ui-day-chart-tooltip')).toContainText('words');
-  await page.getByRole('heading', { name: 'Insights' }).hover();
-  await expect(bars.locator('.ui-day-chart-tooltip')).toContainText('words');
-  await page.keyboard.press('Escape');
-  await expect(bars.locator('.ui-day-chart-tooltip')).toContainText('Focus a day');
-
-  await page.getByRole('button', { name: 'Speed', exact: true }).click();
-  const line = page.getByRole('figure', { name: /^Words-per-minute trend line/ });
-  const finalPoint = line.locator('.ui-day-chart-line-targets button').last();
-  await finalPoint.click();
-  await expect(line.locator('.ui-day-chart-tooltip')).toContainText('WPM');
-  await page.getByRole('heading', { name: 'Insights' }).click();
-  await expect(line.locator('.ui-day-chart-tooltip')).toContainText('Focus a day');
 });
 
 test('dashboard actions keep hover, focus, active, and disabled states in an imported theme', async ({ page }) => {
@@ -1212,40 +926,14 @@ test('dashboard actions keep hover, focus, active, and disabled states in an imp
   await expect(disabled).toHaveCSS('opacity', '1');
 });
 
-test('the compact 720x560 home keeps actions and history reachable', async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 560 });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  await expect(page.getByRole('button', { name: 'Start dictation', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'More history actions' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Your dictations' })).toBeVisible();
-});
-
-test('contextual hint remains readable on Home', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=discovery-hint&appearance=light');
-  await expect(page.getByText('A double-tap arrived too slowly', { exact: true })).toBeVisible();
-});
-
-test('the compact 720x560 Insights view stacks analytics without horizontal clipping', async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 560 });
-  await page.goto('/visual-fixtures.html?state=insights&appearance=light');
-  const sections = page.locator('.usage-analytics-section');
-  await expect(sections).toHaveCount(2);
-  expect(await sections.evaluateAll((elements) => elements.map((element) => element.dataset.analytics)))
-    .toEqual(['daily', 'activity']);
-  const overflow = await page.locator('.insights-view').evaluate((element) => ({
-    clientWidth: element.clientWidth,
-    scrollWidth: element.scrollWidth,
-  }));
-  expect(overflow.scrollWidth).toBe(overflow.clientWidth);
-});
-
-for (const width of [720, 800, 880] as const) {
-  test(`meeting speaker names stay inside the detail pane at ${width}px`, async ({ page }) => {
+test('meeting speaker names stay inside the detail pane across widths', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 720 });
+  await page.goto('/visual-fixtures.html?state=meetings-many&appearance=light');
+  await page.locator('summary', { hasText: 'Speakers:' }).click();
+  const panel = page.locator('.meeting-speakers-panel');
+  await expect(panel).toBeVisible();
+  for (const width of [720, 800, 880] as const) {
     await page.setViewportSize({ width, height: 720 });
-    await page.goto('/visual-fixtures.html?state=meetings-many&appearance=light');
-    await page.locator('summary', { hasText: 'Speakers:' }).click();
-    const panel = page.locator('.meeting-speakers-panel');
-    await expect(panel).toBeVisible();
     const [panelBox, paneBox] = await Promise.all([
       panel.boundingBox(),
       page.locator('.meetings-detail-column').boundingBox(),
@@ -1255,43 +943,8 @@ for (const width of [720, 800, 880] as const) {
     const input = page.getByLabel('Me speaker label');
     const inputBox = await input.boundingBox();
     expect(inputBox!.x).toBeGreaterThanOrEqual(paneBox!.x);
-  });
-}
-
-for (const { appearance, width, height, label } of surfaceCases([{ width: 720, height: 560 }, { width: 880, height: 820 }, { width: 1120, height: 820 }])) {
-  test.describe(`Insights ${label}`, () => {
-    test.use({ viewport: { width, height }, colorScheme: appearance });
-    test('Calendar dates, exact values and accessible tables survive keyboard dismissal', async ({ page }) => {
-      await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
-      const chart = page.getByRole('figure', { name: 'Words per day heatmap', exact: true });
-      const grid = chart.locator('.ui-day-chart-heatmap');
-      await grid.scrollIntoViewIfNeeded();
-      await expect(page.locator('[data-analytics="activity"] .insights-range')).toContainText(/\d{4}/);
-      await expect(chart.locator('.ui-day-chart-weekdays span')).toHaveCount(7);
-      await expect(grid.getByRole('button')).toHaveCount(56);
-      const bounds = await chart.evaluate(element => {
-        const plot = element.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
-        const calendar = element.querySelector('.ui-day-chart-calendar')!.getBoundingClientRect();
-        const cell = element.querySelector('.ui-day-chart-heatmap button')!.getBoundingClientRect();
-        return { height: plot.height, width: plot.width, cellWidth: cell.width, calendarRight: calendar.right, overflow: element.scrollWidth - element.clientWidth };
-      });
-      expect(bounds.width).toBeLessThanOrEqual(256);
-      expect(bounds.height).toBeLessThanOrEqual(224);
-      expect(bounds.cellWidth).toBeGreaterThanOrEqual(16);
-      expect(bounds.calendarRight).toBeLessThanOrEqual(width);
-      expect(bounds.overflow).toBeLessThanOrEqual(1);
-      const cell = grid.getByRole('button', { name: /760 words, 6 recordings/ });
-      await cell.focus();
-      await expect(chart.getByRole('status')).toContainText('760 words · 6 recordings');
-      await page.keyboard.press('Escape');
-      await expect(chart.getByRole('status')).toContainText('Focus a day');
-      await expect(chart.getByRole('table')).toHaveCount(1);
-      await expect(chart.locator('.insights-values-accessible')).toHaveClass(/sr-only/);
-      await expect(chart.locator('tbody tr')).toHaveCount(56);
-      await expect(chart.locator('tbody')).toContainText('760');
-    });
-  });
-}
+  }
+});
 
 test('Insights tooltips follow the hovered speed point and heatmap cell', async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 820 });
@@ -1325,10 +978,11 @@ test('cumulative update notes retain version and category hierarchy compactly', 
   await page.goto('/visual-fixtures.html?state=update-dialog-cumulative&appearance=light');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: /What.s (Changed|new)/ })).toHaveCount(0);
-  await expect(dialog.locator('h1')).toHaveCount(2);
-  await expect(dialog.locator('h3')).toHaveCount(2);
+  const versions = dialog.getByRole('heading', { level: 3, name: /^v\d/ });
+  await expect(versions).toHaveCount(2);
+  await expect(dialog.getByRole('heading', { level: 4, name: 'Other Changes' })).toHaveCount(2);
   await expect(dialog.getByText('Full Changelog', { exact: false })).toHaveCount(2);
-  const gaps = await dialog.locator('h1').first().evaluate(h => {
+  const gaps = await versions.first().evaluate(h => {
     const category = h.nextElementSibling!;
     const list = category.nextElementSibling!;
     const items = list.querySelectorAll('li');

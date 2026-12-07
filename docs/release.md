@@ -203,8 +203,7 @@ SHA-named macOS artifact exists for the version-bump commit.
 
 ## Release authorization and recovery
 
-`prompts/PROMPT_RELEASE.md` requires explicit confirmation before pushing the
-version-bump commit. `scripts/release_version.py prepare X.Y.Z` synchronizes the
+Push the version-bump commit only after explicit confirmation. `scripts/release_version.py prepare X.Y.Z` synchronizes the
 five version surfaces and cuts `[Unreleased]` into the dated release section;
 its `check` command enforces the same contract locally and during promotion.
 That push is the release action: after its exact trusted build succeeds,

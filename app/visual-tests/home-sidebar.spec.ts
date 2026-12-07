@@ -7,47 +7,53 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
 });
 
-for (const appearance of ['light', 'dark']) {
-  for (const state of ['expanded', 'collapsed', 'narrow']) {
-    test(`${appearance} Home sidebar ${state}`, async ({ page }) => {
-      await page.setViewportSize(state === 'narrow' ? { width: 720, height: 560 } : { width: 1100, height: 780 });
-      await page.goto(fixture(appearance, state === 'collapsed' ? 'home-sidebar-collapsed' : 'idle'));
-      const sidebar = page.getByRole('complementary', { name: 'Murmur navigation' });
-      const collapsed = state !== 'expanded';
-      await expect(sidebar).toHaveCSS('width', collapsed ? '48px' : '208px');
-      await expect(sidebar).toHaveAttribute('data-collapsed', String(collapsed));
-      await expect(page.locator('.ui-window-header').getByRole('button', { name: collapsed ? 'Expand sidebar' : 'Collapse sidebar' })).toHaveAttribute('aria-expanded', String(!collapsed));
-      await expectNativeChromeClearance(page, page.locator('.ui-window-header'), 1, !collapsed);
-      const selected = sidebar.locator('[aria-current="page"]');
-      await expect(selected).toHaveCSS('box-shadow', 'none');
-      await expect(sidebar.getByRole('note')).toHaveCount(0);
-      const indicator = await selected.evaluate(el => { const style = getComputedStyle(el, '::before'); return { content: style.content, top: style.top, height: style.height, transform: style.transform }; });
-      if (collapsed) expect(indicator.content).toBe('none');
-      else {
-        const height = (await selected.boundingBox())!.height;
-        expect(parseFloat(indicator.top)).toBeCloseTo(height / 2, 1);
-        expect(indicator.transform).not.toBe('none');
+// Sidebar width, chrome clearance, and typography geometry are theme-independent.
+const appearance = 'light';
+test(`${appearance} Home sidebar expanded, collapsed, and narrow geometry`, async ({ page }) => {
+  const assertSidebar = async (state: 'expanded' | 'collapsed' | 'narrow') => {
+    const sidebar = page.getByRole('complementary', { name: 'Murmur navigation' });
+    const collapsed = state !== 'expanded';
+    await expect(sidebar).toHaveCSS('width', collapsed ? '48px' : '208px');
+    await expect(sidebar).toHaveAttribute('data-collapsed', String(collapsed));
+    await expect(page.locator('.ui-window-header').getByRole('button', { name: collapsed ? 'Expand sidebar' : 'Collapse sidebar' })).toHaveAttribute('aria-expanded', String(!collapsed));
+    await expectNativeChromeClearance(page, page.locator('.ui-window-header'), 1, !collapsed);
+    const selected = sidebar.locator('[aria-current="page"]');
+    await expect(selected).toHaveCSS('box-shadow', 'none');
+    await expect(sidebar.getByRole('note')).toHaveCount(0);
+    const indicator = await selected.evaluate(el => { const style = getComputedStyle(el, '::before'); return { content: style.content, top: style.top, height: style.height, transform: style.transform }; });
+    if (collapsed) expect(indicator.content).toBe('none');
+    else {
+      const height = (await selected.boundingBox())!.height;
+      expect(parseFloat(indicator.top)).toBeCloseTo(height / 2, 1);
+      expect(indicator.transform).not.toBe('none');
+    }
+    for (const selector of ['.home-month-stat-value', '.home-dashboard .dashboard-eyebrow', '.history-date-label']) {
+      const text = page.locator(selector).first();
+      if (await text.count()) {
+        await expect(text).toHaveCSS('font-variant-numeric', 'tabular-nums');
+        expect(await text.evaluate(el => getComputedStyle(el).fontFamily)).toBe(await page.locator('html').evaluate(el => getComputedStyle(el).fontFamily));
       }
-      for (const selector of ['.home-month-stat-value', '.home-dashboard .dashboard-eyebrow', '.history-date-label']) {
-        const text = page.locator(selector).first();
-        if (await text.count()) {
-          await expect(text).toHaveCSS('font-variant-numeric', 'tabular-nums');
-          expect(await text.evaluate(el => getComputedStyle(el).fontFamily)).toBe(await page.locator('html').evaluate(el => getComputedStyle(el).fontFamily));
-        }
+    }
+    for (const label of ['Home', 'Notetaker', 'Insights']) {
+      const item = sidebar.getByRole('button', { name: label, exact: true });
+      await expect(item).toBeVisible();
+      await expect(item).toBeEnabled();
+      if (collapsed) {
+        await expect(item).toHaveCSS('width', '32px');
+        await expect(item).toHaveCSS('height', '32px');
       }
-      for (const label of ['Home', 'Notetaker', 'Insights']) {
-        const item = sidebar.getByRole('button', { name: label, exact: true });
-        await expect(item).toBeVisible();
-        await expect(item).toBeEnabled();
-        if (collapsed) {
-          await expect(item).toHaveCSS('width', '32px');
-          await expect(item).toHaveCSS('height', '32px');
-        }
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(state === 'narrow' ? 720 : 1100);
-    });
-  }
-}
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(state === 'narrow' ? 720 : 1100);
+  };
+  await page.setViewportSize({ width: 1100, height: 780 });
+  await page.goto(fixture(appearance, 'idle'));
+  await assertSidebar('expanded');
+  await page.setViewportSize({ width: 720, height: 560 });
+  await assertSidebar('narrow');
+  await page.setViewportSize({ width: 1100, height: 780 });
+  await page.goto(fixture(appearance, 'home-sidebar-collapsed'));
+  await assertSidebar('collapsed');
+});
 
 test('T3 breakpoint collapses Home only and restores width and desktop preference', async ({ page }) => {
   await page.goto(fixture());
@@ -77,9 +83,9 @@ test('T3 breakpoint collapses Home only and restores width and desktop preferenc
   await expect(sidebar).toHaveCSS('width', '48px');
   await expect(insights).toHaveAttribute('aria-current', 'page');
   // Settings remains owned by #848, including its old compact breakpoint.
+  await page.goto('/visual-fixtures.html?state=settings');
   for (const width of [720, 767, 840]) {
     await page.setViewportSize({ width, height: 620 });
-    await page.goto('/visual-fixtures.html?state=settings');
     await expect(page.locator('.settings-sidebar')).toHaveCSS('width', width < 768 ? '56px' : '208px');
   }
 });
@@ -157,9 +163,11 @@ test('pointer resizing clamps, commits, and rolls back on cancellation, lost cap
 });
 
 test('default, minimum and small browser windows measure the real Home resize bounds', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 620 });
+  await page.goto(fixture());
   for (const width of [1100, 840, 768, 720]) {
     await page.setViewportSize({ width, height: width === 720 ? 560 : 620 });
-    await page.goto(fixture());
+    if (width === 720) await page.goto(fixture());
     const sidebar = page.locator('.home-sidebar');
     await expect(sidebar).toHaveCSS('width', width <= 767 ? '48px' : '208px');
     if (width <= 767) await page.getByRole('button', { name: 'Expand sidebar' }).click();

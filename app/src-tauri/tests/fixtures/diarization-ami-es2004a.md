@@ -3,9 +3,9 @@
 `diarization-ami-es2004a.json` contains only the 94 inferred turn boundaries,
 quality scores and four opaque speaker integers from the first measured
 FluidAudio 0.14.1 pass over `ES2004a.Mix-Headset.wav`. It contains no transcript,
-audio, embeddings or personal user data. See
-`docs/design/issue-540-spike.md` for the exact dependency pin, model revision,
-measurement method and corpus provenance. This is a clean headset mixture,
+audio, embeddings or personal user data. The issue #540 spike notes in Git
+history record the exact dependency pin, model revision, measurement method and
+corpus provenance. This is a clean headset mixture,
 not the AMI distant-microphone signal.
 
 The AMI corpus is distributed under CC BY 4.0 by the AMI Consortium:

@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import type { DaySummary } from '../../lib/stats';
 import { dayChartScale, hasSpeed, heatmapIntensity, speedPoints, speedSegments, type ChartScale } from '../../lib/dayChartScale';
 
 type DayMetric = 'words' | 'recordings' | 'wpm';
+
+const DAY_DIRECTIONS = new Map<string, readonly [number, number]>([
+  ['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]],
+]);
 
 interface DayChartBase {
   ariaLabel: string;
@@ -82,6 +86,8 @@ function useActiveDay() {
   });
   return { active: hovered ?? focused ?? selected, dismiss, markEvents };
 }
+
+type MarkEvents = ReturnType<typeof useActiveDay>['markEvents'];
 
 function ChartTooltip({ active, id, insights }: { active: ActiveDay | null; id: string; insights: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -190,7 +196,7 @@ function BarsChart({ days, metric, activeKey, tooltipId, highlightLast, markEven
   activeKey: string | null;
   tooltipId: string;
   highlightLast: boolean;
-  markEvents: ReturnType<typeof useActiveDay>['markEvents'];
+  markEvents: MarkEvents;
   insights: boolean;
 }) {
   const scale = dayChartScale(days, metric);
@@ -214,7 +220,7 @@ function LineChart({ days, activeKey, tooltipId, markEvents, insights }: {
   days: readonly DaySummary[];
   activeKey: string | null;
   tooltipId: string;
-  markEvents: ReturnType<typeof useActiveDay>['markEvents'];
+  markEvents: MarkEvents;
   insights: boolean;
 }) {
   const scale = insights ? dayChartScale(days, 'wpm') : { min: 0, max: Math.max(1, ...days.filter(hasSpeed).map(day => day.wpm)), ticks: [] };
@@ -244,10 +250,48 @@ function LineChart({ days, activeKey, tooltipId, markEvents, insights }: {
 
 export function DayChart(props: DayChartProps) {
   const tooltipId = useId();
+  const keyboardHelpId = useId();
   const insights = props.presentation === 'insights';
   const chartRef = useRef<HTMLElement>(null);
-  const { active, dismiss, markEvents } = useActiveDay();
+  const { active, dismiss, markEvents: pointerAndFocusEvents } = useActiveDay();
   const flatDays = props.kind === 'heatmap' ? props.weeks.flat() : props.days;
+  const [lastFocusedKey, setLastFocusedKey] = useState<string | null>(null);
+  const tabKey = flatDays.some(day => day.key === lastFocusedKey) ? lastFocusedKey : flatDays[0]?.key;
+  const markEvents = (day: DaySummary, metric: DayMetric) => {
+    const events = pointerAndFocusEvents(day, metric);
+    if (!insights) return events;
+    return {
+      ...events,
+      'data-chart-day': day.key,
+      tabIndex: day.key === tabKey ? 0 : -1,
+      onFocus: (event: FocusEvent<HTMLElement>) => {
+        setLastFocusedKey(day.key);
+        events.onFocus(event);
+      },
+    };
+  };
+  const navigateDays = (event: KeyboardEvent<HTMLElement>) => {
+    if (!insights || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!(event.target instanceof HTMLElement) || !event.target.hasAttribute('data-chart-day')) return;
+    const marks = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-chart-day]'));
+    const target = event.target as HTMLButtonElement;
+    const index = marks.indexOf(target);
+    if (index < 0) return;
+    let next: HTMLButtonElement | undefined;
+    if (event.key === 'Home') next = marks[0];
+    else if (event.key === 'End') next = marks[marks.length - 1];
+    else {
+      const direction = DAY_DIRECTIONS.get(event.key);
+      if (!direction) return;
+      const [x, y] = direction;
+      next = props.kind === 'heatmap'
+        ? marks.find(mark => Number(mark.style.gridColumn) === Number(target.style.gridColumn) + x
+            && Number(mark.style.gridRow) === Number(target.style.gridRow) + y)
+        : marks[index + x + y];
+    }
+    event.preventDefault();
+    next?.focus();
+  };
   const peak = Math.max(1, ...flatDays.map((day) => day.words));
   const scale = props.kind === 'line' && insights ? dayChartScale(props.days, 'wpm') : null;
   const accessibleLabel = scale
@@ -275,7 +319,11 @@ export function DayChart(props: DayChartProps) {
   }, [dismiss]);
 
   return (
-    <figure ref={chartRef} className="ui-day-chart" data-density={props.density ?? 'standard'} aria-label={accessibleLabel}>
+    <figure ref={chartRef} className="ui-day-chart" data-density={props.density ?? 'standard'} aria-label={accessibleLabel}
+      aria-describedby={insights ? keyboardHelpId : undefined} onKeyDown={navigateDays}>
+      {insights && <p id={keyboardHelpId} className="sr-only">
+        Use the arrow keys to explore days, Home or End to jump, and Tab to leave the chart.
+      </p>}
       <ChartTooltip active={active} id={tooltipId} insights={insights} />
       {props.kind === 'bars' ? (
         <BarsChart

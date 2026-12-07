@@ -1,0 +1,4 @@
+untrusted comment: signature from a throwaway test key
+RUSFPhZVpmTZ/ZkftrslkJ/jwRzyYOr7dkbTnuS/bkF6VkHMoFtzYag66eVdYk4W7lnYqhN7c5BKqe33iLAJ5ixVPbMDC2Ycag0=
+trusted comment: timestamp:0	file:payload.bin	prehashed
+z4G6o+TTqBwbLu5z4KxUp7HRy1T9jFY1/MaaNEBnU9aq1YgenKRplEHgWNhtvOXbtTijxCPTV/f8EwV2FQX1Bw==

@@ -28,6 +28,7 @@ use uuid::Uuid;
 const CAPTURE_WORKER_IDENTIFIER: &str = "com.localdictation.capture-worker";
 const HELPER_STOP_DEADLINE: Duration = Duration::from_secs(2);
 const MEETING_STOP_ACK_DEADLINE: Duration = Duration::from_secs(2);
+const EMPTY_MEETING_MIN_DURATION: Duration = Duration::from_secs(2);
 const START_PERMISSION_DEADLINE: Duration = Duration::from_secs(120);
 const SETUP_STEP_DEADLINE: Duration = Duration::from_secs(8);
 const PROCESSING_READY_DEADLINE: Duration = Duration::from_secs(10);
@@ -164,6 +165,8 @@ impl MeetingEchoCancellationRuntime {
 pub struct MeetingRuntimeStatus {
     pub generation: u64,
     pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discarded_session_id: Option<String>,
     pub phase: MeetingRuntimePhase,
     pub elapsed_ms: u64,
     pub microphone_active: bool,
@@ -177,6 +180,7 @@ impl Default for MeetingRuntimeStatus {
         Self {
             generation: 0,
             session_id: None,
+            discarded_session_id: None,
             phase: MeetingRuntimePhase::Idle,
             elapsed_ms: 0,
             microphone_active: false,
@@ -234,7 +238,12 @@ impl CompletionState {
 }
 
 enum MeetingCommand {
-    Stop,
+    Stop(Instant),
+}
+
+struct CaptureCompletion {
+    stopped_after: Option<Duration>,
+    remote_audio: Option<crate::diarization_audio::RemoteAudio>,
 }
 
 struct ActiveMeeting {
@@ -341,15 +350,29 @@ impl MeetingCoordinator {
                         config_for_thread.device_id.as_deref(),
                     );
                 }
-                let (session_status, error_code) = match &result {
-                    Ok(_) => (MeetingSessionStatus::Complete, None),
-                    Err(error) => (MeetingSessionStatus::Failed, Some(error.code)),
+                let session_id = &config_for_thread.session_id;
+                let (discarded, remote_audio, error) = match result {
+                    Ok(capture) => {
+                        match finish_capture_in_store(&repository_for_thread, session_id, capture) {
+                            Ok((discarded, audio)) => (discarded, audio, None),
+                            Err(_) => {
+                                tracing::warn!(
+                                    target: "meeting",
+                                    "could not finalize the meeting in the local store"
+                                );
+                                (false, None, None)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = repository_for_thread.finish_session(
+                            session_id,
+                            MeetingSessionStatus::Failed,
+                            Some(error.code),
+                        );
+                        (false, None, Some(error))
+                    }
                 };
-                let _ = repository_for_thread.finish_session(
-                    &config_for_thread.session_id,
-                    session_status,
-                    error_code,
-                );
                 {
                     let state = app_for_thread.state::<State>();
                     if state.app_state.meeting_generation.load(Ordering::SeqCst)
@@ -368,9 +391,10 @@ impl MeetingCoordinator {
                 coordinator.finish(
                     &app_for_thread,
                     config_for_thread.generation,
-                    result.as_ref().err(),
+                    error.as_ref(),
+                    discarded,
                 );
-                if let Ok(Some(audio)) = result {
+                if let Some(audio) = remote_audio {
                     crate::meeting_diarization::schedule(
                         app_for_thread.clone(),
                         repository_for_thread.clone(),
@@ -395,6 +419,7 @@ impl MeetingCoordinator {
                     "supervisor_unavailable",
                     "The meeting capture supervisor could not start.",
                 )),
+                false,
             );
             return Err("The meeting capture supervisor could not start.".to_string());
         }
@@ -402,6 +427,7 @@ impl MeetingCoordinator {
     }
 
     pub fn stop(&self, app: &tauri::AppHandle) -> Result<(), String> {
+        let requested_at = Instant::now();
         let (sender, status) = {
             let mut inner = self.inner.lock_or_recover();
             let active = inner
@@ -421,7 +447,7 @@ impl MeetingCoordinator {
         );
         publish_status(app, &status);
         sender
-            .send(MeetingCommand::Stop)
+            .send(MeetingCommand::Stop(requested_at))
             .map_err(|_| "The meeting capture supervisor is unavailable.".to_string())
     }
 
@@ -436,7 +462,7 @@ impl MeetingCoordinator {
             })
         };
         if let Some((sender, completion)) = active {
-            let _ = sender.send(MeetingCommand::Stop);
+            let _ = sender.send(MeetingCommand::Stop(Instant::now()));
             let _ = completion.wait(Duration::from_secs(5));
         }
         let state = app.state::<State>();
@@ -590,7 +616,13 @@ impl MeetingCoordinator {
         publish_status(app, &status);
     }
 
-    fn finish(&self, app: &tauri::AppHandle, generation: u64, error: Option<&MeetingError>) {
+    fn finish(
+        &self,
+        app: &tauri::AppHandle,
+        generation: u64,
+        error: Option<&MeetingError>,
+        discarded: bool,
+    ) {
         let status = {
             let mut inner = self.inner.lock_or_recover();
             if inner
@@ -615,7 +647,10 @@ impl MeetingCoordinator {
             inner.status.microphone_active = false;
             inner.status.system_audio_active = false;
             if error.is_none() {
-                inner.status.session_id = None;
+                let id = inner.status.session_id.take();
+                if discarded {
+                    inner.status.discarded_session_id = id;
+                }
                 inner.status.elapsed_ms = 0;
                 inner.status.echo_cancellation = MeetingEchoCancellationRuntime::Off;
             }
@@ -642,6 +677,27 @@ impl MeetingCoordinator {
         }
         publish_status(app, &status);
     }
+}
+
+fn finish_capture_in_store(
+    repository: &MeetingRepository,
+    session_id: &str,
+    capture: CaptureCompletion,
+) -> Result<(bool, Option<crate::diarization_audio::RemoteAudio>), String> {
+    if capture
+        .stopped_after
+        .is_some_and(|elapsed| elapsed < EMPTY_MEETING_MIN_DURATION)
+    {
+        match repository.discard_empty_active_session(session_id) {
+            // Drop whole-session diarization scratch audio before publishing
+            // the discard, and never schedule analysis for the deleted row.
+            Ok(true) => return Ok((true, None)),
+            Ok(false) => {}
+            Err(_) => tracing::warn!(target: "meeting", "could not discard an empty meeting"),
+        }
+    }
+    repository.finish_session(session_id, MeetingSessionStatus::Complete, None)?;
+    Ok((false, capture.remote_audio))
 }
 
 fn publish_status(app: &tauri::AppHandle, status: &MeetingRuntimeStatus) {
@@ -1158,9 +1214,19 @@ impl SetupWatchdog {
         }
     }
 
+    /// The System Audio steps that wait on the macOS permission prompt are
+    /// exempt; the callers' `START_PERMISSION_DEADLINE` bounds them instead.
+    /// The first tap a process opens blocks inside Core Audio until the user
+    /// answers the prompt, and the blocking call varies by macOS release: tap
+    /// creation on earlier releases, IO proc creation on current ones.
     fn expired(&self) -> bool {
-        self.pending.is_some_and(|(_, step, entered_at)| {
-            step != CaptureSetupStep::SystemTapCreate && entered_at.elapsed() >= SETUP_STEP_DEADLINE
+        self.pending.is_some_and(|(channel, step, entered_at)| {
+            let waits_on_permission_prompt = channel == CaptureChannel::System
+                && matches!(
+                    step,
+                    CaptureSetupStep::SystemTapCreate | CaptureSetupStep::IoProcCreate
+                );
+            !waits_on_permission_prompt && entered_at.elapsed() >= SETUP_STEP_DEADLINE
         })
     }
 }
@@ -1212,7 +1278,7 @@ fn run_capture_session(
     config: &MeetingCaptureConfig,
     command_receiver: Receiver<MeetingCommand>,
     coordinator: &MeetingCoordinator,
-) -> Result<Option<crate::diarization_audio::RemoteAudio>, MeetingError> {
+) -> Result<CaptureCompletion, MeetingError> {
     let (capture_id, nonce, nonce_hex) = capture_identity();
     let (mut child, mut input, output) = spawn_worker(capture_id, &nonce_hex)?;
     let receiver = spawn_reader(output, capture_id, nonce);
@@ -1296,11 +1362,15 @@ fn run_capture_session(
     let mut aec_protocol = AecProtocolTracker::new(config.echo_cancellation);
     let mut stopping = false;
     let mut stop_requested_at = None;
+    let mut stopped_after = None;
     let mut terminal_error = None;
 
     loop {
-        if !stopping && command_receiver.try_recv().is_ok() {
+        if let (false, Ok(MeetingCommand::Stop(requested_at))) =
+            (stopping, command_receiver.try_recv())
+        {
             stopping = true;
+            stopped_after = Some(requested_at.saturating_duration_since(started_at));
             coordinator.update_phase(
                 app,
                 config.generation,
@@ -1608,7 +1678,12 @@ fn run_capture_session(
     if let Some(error) = terminal_error {
         return Err(error);
     }
-    processing_result
+    // The segmenter has consumed all queued PCM, flushed trailing speech into
+    // the store, and joined inference before successful completion.
+    Ok(CaptureCompletion {
+        stopped_after,
+        remote_audio: processing_result?,
+    })
 }
 
 fn user_message_for_failure(code: FailureCode, channel: Option<CaptureChannel>) -> &'static str {
@@ -2137,9 +2212,12 @@ fn process_pending_segment(
                     text,
                     audio_available: pending.retain_audio,
                     error_code: None,
+                    echo_of_segment_id: None,
                 };
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.emit("meeting-segment-finalized", segment);
+                    for update in finalized_segment_updates(repository, segment) {
+                        let _ = main.emit("meeting-segment-finalized", update);
+                    }
                 }
             }
         }
@@ -2157,6 +2235,56 @@ fn process_pending_segment(
             }
         }
     }
+}
+
+/// The finalized segment with its speaker-echo mark, followed by any earlier
+/// Me segment that a newly finalized Them segment shows to be an echo. The
+/// frontend replaces segments by id, so a repeated Me segment updates in place.
+/// A store read failure keeps the plain segment so the transcript still grows.
+fn finalized_segment_updates(
+    repository: &MeetingRepository,
+    segment: MeetingSegment,
+) -> Vec<MeetingSegment> {
+    let Ok(context) =
+        repository.echo_context(&segment.session_id, segment.start_ms, segment.end_ms)
+    else {
+        return vec![segment];
+    };
+    echo_updates_from_context(segment, context)
+}
+
+fn echo_updates_from_context(
+    segment: MeetingSegment,
+    context: Vec<MeetingSegment>,
+) -> Vec<MeetingSegment> {
+    let finalized = context
+        .iter()
+        .find(|candidate| candidate.id == segment.id)
+        .map(|candidate| candidate.echo_of_segment_id);
+    let mut updates = vec![MeetingSegment {
+        echo_of_segment_id: finalized.flatten(),
+        ..segment
+    }];
+    if updates[0].speaker == MeetingSpeaker::Them {
+        let remote = &updates[0];
+        let window_start = remote
+            .start_ms
+            .saturating_sub(crate::meeting_echo::ECHO_TIME_TOLERANCE_MS);
+        let window_end = remote
+            .end_ms
+            .saturating_add(crate::meeting_echo::ECHO_TIME_TOLERANCE_MS);
+        let echoes: Vec<MeetingSegment> = context
+            .into_iter()
+            .filter(|candidate| {
+                candidate.speaker == MeetingSpeaker::Me
+                    && candidate.echo_of_segment_id.is_some()
+                    && candidate.start_ms <= window_end
+                    && candidate.end_ms >= window_start
+            })
+            .collect();
+        updates.extend(echoes);
+    }
+    updates
 }
 
 fn normalize_transcript(text: &str) -> String {
@@ -2188,6 +2316,114 @@ fn render_meeting_text(segments: &[MeetingSegment]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active_meeting_store() -> (tempfile::TempDir, MeetingRepository) {
+        let temp = tempfile::tempdir().unwrap();
+        let (repository, _) =
+            MeetingRepository::initialize(temp.path().canonicalize().unwrap()).unwrap();
+        repository
+            .create_session("meeting", "base.en", "en", false, true)
+            .unwrap();
+        (temp, repository)
+    }
+
+    fn stopped(milliseconds: u64) -> CaptureCompletion {
+        CaptureCompletion {
+            stopped_after: Some(Duration::from_millis(milliseconds)),
+            remote_audio: None,
+        }
+    }
+
+    #[test]
+    fn short_empty_stop_removes_session_and_owned_scratch_audio() {
+        let (_temp, repository) = active_meeting_store();
+        let spool_dir = repository.root().join("audio/meeting");
+        fs::create_dir(&spool_dir).unwrap();
+        let mut audio = crate::diarization_audio::RemoteAudio::create(repository.root()).unwrap();
+        assert!(audio.append(&[0.0; 320]));
+        let path = audio.path().to_owned();
+        let capture = CaptureCompletion {
+            remote_audio: audio.finish(0),
+            ..stopped(1_999)
+        };
+        let (discarded, audio) = finish_capture_in_store(&repository, "meeting", capture).unwrap();
+        assert!(discarded && audio.is_none());
+        assert_eq!(repository.list_sessions(None, 0, 10).unwrap().total, 0);
+        assert!(!spool_dir.exists());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn empty_stop_at_or_after_two_seconds_keeps_the_session() {
+        for duration in [2_000, 30_000] {
+            let (_temp, repository) = active_meeting_store();
+            let (discarded, _) =
+                finish_capture_in_store(&repository, "meeting", stopped(duration)).unwrap();
+            assert!(!discarded);
+            let session = repository.get_session("meeting").unwrap();
+            assert_eq!(session.status, MeetingSessionStatus::Complete);
+            assert_eq!(session.segment_count, 0);
+        }
+    }
+
+    #[test]
+    fn short_stop_with_a_final_segment_keeps_the_session() {
+        let (_temp, repository) = active_meeting_store();
+        let id = repository
+            .insert_pending_segment(
+                "meeting",
+                MeetingSpeaker::Me,
+                0,
+                0,
+                500,
+                "audio/meeting/me-00000000.wav",
+            )
+            .unwrap();
+        repository
+            .finalize_segment(id, "Synthetic speech", false)
+            .unwrap();
+        let (discarded, _) = finish_capture_in_store(&repository, "meeting", stopped(800)).unwrap();
+        assert!(!discarded);
+        let session = repository.get_session("meeting").unwrap();
+        assert_eq!(session.status, MeetingSessionStatus::Complete);
+        assert_eq!(session.segment_count, 1);
+    }
+
+    #[test]
+    fn a_segment_spooled_by_the_stop_flush_prevents_discard_even_if_pending() {
+        let (_temp, repository) = active_meeting_store();
+        let mut processor = ChannelProcessor::new(MeetingSpeaker::Me, 0).unwrap();
+        let config = MeetingCaptureConfig {
+            generation: 1,
+            session_id: "meeting".into(),
+            vad_sensitivity: 0,
+            device_id: None,
+            echo_cancellation: EchoCancellationMode::Disabled,
+            diarization: false,
+        };
+        assert!(processor
+            .chunker
+            .push(&vec![0.1; 8_000])
+            .unwrap()
+            .is_empty());
+        assert_eq!(repository.get_session("meeting").unwrap().segment_count, 0);
+        let chunks = processor.chunker.flush().unwrap();
+        assert_eq!(chunks.len(), 1);
+        for chunk in chunks {
+            persist_chunk(&repository, &config, &mut processor, chunk).unwrap();
+        }
+        let pending = repository.next_pending_segment().unwrap().unwrap();
+        let (discarded, _) = finish_capture_in_store(&repository, "meeting", stopped(800)).unwrap();
+        assert!(!discarded);
+        assert!(repository
+            .root()
+            .join(&pending.audio_relative_path)
+            .exists());
+        repository
+            .finalize_segment(pending.id, "Synthetic speech from the stop flush", true)
+            .unwrap();
+        assert_eq!(repository.get_session("meeting").unwrap().segment_count, 1);
+    }
 
     #[test]
     fn system_audio_permission_event_matches_frontend_contract() {
@@ -2384,6 +2620,22 @@ mod tests {
         };
         assert!(!watchdog.expired());
 
+        // Current macOS holds IO proc creation until the permission prompt is
+        // answered; a slow answer must not read as a Core Audio stall.
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::IoProcCreate,
+            stale,
+        ));
+        assert!(!watchdog.expired());
+
+        watchdog.pending = Some((
+            CaptureChannel::System,
+            CaptureSetupStep::AggregateDeviceCreate,
+            stale,
+        ));
+        assert!(watchdog.expired());
+
         watchdog.pending = Some((CaptureChannel::System, CaptureSetupStep::IoProcStart, stale));
         assert!(watchdog.expired());
         watchdog.observe(
@@ -2569,7 +2821,59 @@ mod tests {
             text: "hello".into(),
             audio_available: false,
             error_code: None,
+            echo_of_segment_id: None,
         }];
         assert_eq!(render_meeting_text(&segments), "[01:02] Them: hello\n");
+    }
+
+    #[test]
+    fn live_updates_mark_an_echo_whichever_channel_finalizes_first() {
+        let segment = |id: i64, speaker: MeetingSpeaker, text: &str| MeetingSegment {
+            id,
+            session_id: "s".into(),
+            speaker,
+            remote_speaker_id: None,
+            sequence: id as u64,
+            start_ms: 1_000,
+            end_ms: 3_000,
+            status: MeetingSegmentStatus::Final,
+            text: text.into(),
+            audio_available: false,
+            error_code: None,
+            echo_of_segment_id: None,
+        };
+        let marked = |mut context: Vec<MeetingSegment>| {
+            crate::meeting_echo::mark_speaker_echoes(&mut context);
+            context
+        };
+        let me = segment(1, MeetingSpeaker::Me, "next item is the launch checklist");
+        let them = segment(
+            2,
+            MeetingSpeaker::Them,
+            "Next item is the launch checklist.",
+        );
+        let genuine = segment(3, MeetingSpeaker::Me, "I can take the budget question");
+
+        // The Me copy finalizes before its source: nothing to hide yet.
+        let updates = echo_updates_from_context(me.clone(), marked(vec![me.clone()]));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].echo_of_segment_id, None);
+
+        // The Them source then re-sends the Me copy marked, and leaves genuine
+        // overlapping speech alone.
+        let updates = echo_updates_from_context(
+            them.clone(),
+            marked(vec![me.clone(), them.clone(), genuine.clone()]),
+        );
+        let summary: Vec<_> = updates
+            .iter()
+            .map(|update| (update.id, update.echo_of_segment_id))
+            .collect();
+        assert_eq!(summary, vec![(2, None), (1, Some(2))]);
+
+        // Finalizing the Me copy after its source marks it directly.
+        let updates = echo_updates_from_context(me.clone(), marked(vec![them, me]));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].echo_of_segment_id, Some(2));
     }
 }

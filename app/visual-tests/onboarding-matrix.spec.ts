@@ -1,16 +1,22 @@
 import { expect, test } from '@playwright/test';
-import { surfaceCases } from './surface-matrix';
+import { compact, desktop } from './surface-matrix';
 
 const titles = ['Microphone access', 'Accessibility access', 'System audio access', 'Calendar access'] as const;
 const permissions = ['unknown', 'granted', 'denied', 'loading', 'restricted', 'unsupported'] as const;
 
-for (const { appearance, width, height, label } of surfaceCases()) {
+// Onboarding step geometry and primary/Return rules are theme-independent.
+// Test every permission state at compact size plus granted at desktop size to cover both frame height branches.
+const cases = [
+  ...permissions.map((permission) => ({ permission, ...compact, label: `compact ${permission}` })),
+  { permission: 'granted' as const, ...desktop, label: 'desktop granted' },
+];
+
+for (const { permission, width, height, label } of cases) {
   test.describe(`Onboarding ${label}`, () => {
-    test.use({ viewport: { width, height }, colorScheme: appearance });
-    for (const permission of permissions) {
-      test(`${permission} permission steps have one primary and safe Return behavior`, async ({ page }) => {
-        await page.emulateMedia({ colorScheme: appearance, reducedMotion: 'reduce' });
-        await page.goto(`/visual-fixtures.html?state=copy-onboarding&permission=${permission}&appearance=${appearance}`);
+    test.use({ viewport: { width, height }, colorScheme: 'light' });
+    test(`${permission} permission steps have one primary and safe Return behavior`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await page.goto(`/visual-fixtures.html?state=copy-onboarding&permission=${permission}&appearance=light`);
         await page.getByRole('button', { name: 'Get started', exact: true }).click();
         let progressBounds: { x: number; y: number; width: number; height: number } | null = null;
         let navBounds: typeof progressBounds = null;
@@ -93,6 +99,5 @@ for (const { appearance, width, height, label } of surfaceCases()) {
           await expect(page.getByRole('heading', { name: titles[index + 1] ?? 'Speech model', exact: true })).toBeVisible();
         }
       });
-    }
   });
 }

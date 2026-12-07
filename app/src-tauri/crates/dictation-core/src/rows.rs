@@ -3,8 +3,9 @@
 //! and not a claim.
 //!
 //! The table below is the list of row ids in the C3 tables (`R<site>.<n>`,
-//! C3.1-C3.7), in appendix order, 141 rows over 24 sites (the 140 of the appendix tables and R301.6, the import's own
-//! Smart Destination section, added by Stage 2a-5). It names no behaviour:
+//! C3.1-C3.7), in appendix order, 142 rows over 24 sites (the 140 of the appendix tables, R301.6, the import's own
+//! Smart Destination section, added by Stage 2a-5, and R204a.7, the unwinding guard's terminal claim that fixes
+//! PD-13, #1191). It names no behaviour:
 //! it only pins that each row id exists once, belongs to exactly one site, and
 //! that every site is both reachable by an [`crate::inputs::Input`] and owns at
 //! least one row. A `Decision` carries its row as a [`crate::decision::RowId`];
@@ -98,6 +99,7 @@ pub const C3_ROWS: &[(&str, SiteId)] = &[
     ("R204a.5d", SiteId::GuardFinish),
     ("R204a.5e", SiteId::GuardFinish),
     ("R204a.6", SiteId::GuardFinish),
+    ("R204a.7", SiteId::GuardFinish),
     ("R204b.1", SiteId::PipelineIdleEmit),
     ("R204b.2", SiteId::PipelineIdleEmit),
     ("R204b.3", SiteId::PipelineIdleEmit),
@@ -193,7 +195,7 @@ mod tests {
         (SiteId::StopContext, 3),
         (SiteId::StopContextNoLock, 2),
         (SiteId::StopCaptureResult, 21),
-        (SiteId::GuardFinish, 10),
+        (SiteId::GuardFinish, 11),
         (SiteId::PipelineIdleEmit, 10),
         (SiteId::CancelRequest, 5),
         (SiteId::CancelCaptureResult, 2),
@@ -217,7 +219,7 @@ mod tests {
         for (id, _) in C3_ROWS {
             assert!(seen.insert(*id), "duplicate row id {id}");
         }
-        assert_eq!(C3_ROWS.len(), 141);
+        assert_eq!(C3_ROWS.len(), 142);
     }
 
     #[test]
@@ -230,7 +232,12 @@ mod tests {
                 .map(|(_, n)| *n)
                 .unwrap_or_else(|| panic!("{site:?} missing from the count table"));
             assert!(expected > 0, "{site:?} owns no C3 row");
-            assert_eq!(rows_of_site(site).count(), expected, "{site:?}");
+            let owned: Vec<_> = C3_ROWS
+                .iter()
+                .filter_map(|&(row, owner)| (owner == site).then_some(row))
+                .collect();
+            assert_eq!(owned.len(), expected, "{site:?}");
+            assert_eq!(rows_of_site(site).collect::<Vec<_>>(), owned, "{site:?}");
             total += expected;
         }
         assert_eq!(total, C3_ROWS.len());
@@ -293,15 +300,5 @@ mod tests {
             assert_eq!(site_of_row(id), Some(SiteId::StopContext), "{id}");
         }
         assert_eq!(site_of_row("R999.1"), None);
-    }
-
-    #[test]
-    fn every_site_with_rows_is_reachable_by_an_input() {
-        // The input side of the same proof is `inputs::tests::
-        // every_decision_site_has_an_input`; together: each of the 24 sites has
-        // an Input, an owner of rows, and each row an owner.
-        let sites_with_rows: HashSet<u16> = C3_ROWS.iter().map(|(_, s)| s.code()).collect();
-        let all: HashSet<u16> = SiteId::ALL.iter().map(|s| s.code()).collect();
-        assert_eq!(sites_with_rows, all);
     }
 }

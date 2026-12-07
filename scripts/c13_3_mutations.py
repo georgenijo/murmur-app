@@ -22,7 +22,7 @@ else SURVIVED.
 
 Run it in a scratch worktree: it edits tracked source in place and restores each
 file from its original bytes afterwards (also on Ctrl-C). It refuses to touch a file
-with uncommitted changes. See docs/testing/c13-3-mutations.md.
+with uncommitted changes. `--list` prints the rows.
 
 Exit status: 0 when every selected row was CAUGHT (or `--check`/`--list`/`--dry-run`
 succeeded), 1 when a row SURVIVED or was INVALID, 2 for a usage or spec error.

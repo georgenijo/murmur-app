@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { bezelCue } from './bezelCue';
 import type { OverlayIndicator } from './deriveVisual';
 import type { ModelUnavailableReason } from '../../lib/modelUnavailable';
+import type { OverlayDeliveryCue } from '../../lib/hooks/useOverlayRuntime';
+import type { DeliveryRetryResult } from '../../lib/deliveryRecovery';
 
 describe('bezelCue', () => {
   it('pairs every visible state with one shape and one word', () => {
@@ -39,16 +41,32 @@ describe('bezelCue', () => {
     }
   });
 
-  it('checks a finish and offers the delivery retry as the word', () => {
-    expect(bezelCue({ kind: 'idle', dimmed: false }, null, true)).toEqual({ glyph: 'check', word: 'Done' });
-    const delivery = (kind: 'auto_pasted' | 'retrying' | 'empty' | 'failed' | 'busy' | 'clipboard_only' | 'confirmed_clipboard') =>
-      bezelCue({ kind: 'clipboardOnly' }, { kind, message: 'Synthetic.' });
-    expect(delivery('auto_pasted')).toEqual({ glyph: 'check', word: 'Pasted' });
-    expect(delivery('retrying')).toEqual({ glyph: 'spinner', word: 'Trying…' });
-    expect(delivery('empty')).toEqual({ glyph: 'cross', word: 'Nothing' });
-    expect(delivery('failed')).toEqual({ glyph: 'warn', word: 'Try again', retry: true });
-    expect(delivery('busy')).toEqual({ glyph: 'warn', word: 'Try again', retry: true });
-    expect(delivery('clipboard_only')).toEqual({ glyph: 'check', word: 'Paste', retry: true });
-    expect(delivery('confirmed_clipboard')).toEqual({ glyph: 'check', word: 'Paste', retry: true });
+  it('names every way a dictation ends, and checks only a posted paste', () => {
+    const idle = { kind: 'idle', dimmed: false } as const;
+    expect(bezelCue(idle, null, 'done')).toEqual({ glyph: 'check', word: 'Done' });
+    // No speech, too short or a failed transcription: nothing was delivered.
+    expect(bezelCue(idle, null, 'nothing')).toEqual({ glyph: 'cross', word: 'Nothing' });
+    expect(bezelCue(idle, null, 'notPasted')).toEqual({ glyph: 'warn', word: 'Not pasted' });
+    expect(bezelCue(idle, null, 'unconfirmed')).toEqual({ glyph: 'warn', word: 'Unconfirmed' });
+    expect(bezelCue(idle, null, null)).toEqual({ glyph: 'mic', word: '' });
+  });
+
+  it('offers the delivery retry as the word only while a retry can paste', () => {
+    const delivery = (cue: OverlayDeliveryCue) => bezelCue({ kind: 'clipboardOnly' }, cue);
+    const result = (kind: DeliveryRetryResult['kind'], retryable?: boolean) =>
+      delivery({ kind, message: 'Synthetic.', ...(retryable === undefined ? {} : { retryable }) });
+    expect(result('auto_pasted')).toEqual({ glyph: 'check', word: 'Pasted' });
+    expect(delivery({ kind: 'retrying', message: 'Synthetic.' })).toEqual({ glyph: 'spinner', word: 'Trying…' });
+    expect(result('empty')).toEqual({ glyph: 'cross', word: 'Nothing' });
+    expect(result('failed')).toEqual({ glyph: 'warn', word: 'Try again', retry: true });
+    expect(result('busy')).toEqual({ glyph: 'warn', word: 'Try again', retry: true });
+    // A refused retry says so instead of offering the same "Paste" again.
+    expect(result('clipboard_only')).toEqual({ glyph: 'warn', word: 'Not pasted', retry: true });
+    expect(result('clipboard_only', false)).toEqual({ glyph: 'warn', word: 'Not pasted' });
+    expect(delivery({ kind: 'confirmed_clipboard', message: 'Synthetic.', retryable: true }))
+      .toEqual({ glyph: 'check', word: 'Paste', retry: true });
+    // The target app was never identified: a retry could never paste.
+    expect(delivery({ kind: 'confirmed_clipboard', message: 'Synthetic.', retryable: false }))
+      .toEqual({ glyph: 'check', word: 'Copied' });
   });
 });

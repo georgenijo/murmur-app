@@ -1,3 +1,4 @@
+import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,6 +133,7 @@ describe('CommunityThemeDialog', () => {
   it('discloses network behavior, searches on demand, and adds only after confirmation', async () => {
     expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-modal')).toBe('true');
     expect(container.textContent).toContain('Search sends your query');
+    expectNoTextAssist(container.querySelector<HTMLInputElement>('input[type="search"]'));
     expect(container.textContent).toContain('never runs extension code');
     mocks.search.mockResolvedValueOnce([extension]);
     await act(async () => button(container, 'Dracula').click());

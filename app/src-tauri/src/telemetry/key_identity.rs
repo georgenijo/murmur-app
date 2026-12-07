@@ -273,35 +273,69 @@ pub(super) fn bounded_summary(stream: &str, summary: String) -> String {
     }
 }
 
-/// Re-apply the key-identity boundary to one persisted `AppEvent` JSONL line,
-/// which an older build may have written. Unchanged and unparseable lines are
-/// returned as-is, so callers keep their own framing and offsets.
+/// Event codes no build emits any more. A record of one still on disk is dropped
+/// whole, never passed to the generic sanitizer as an anonymous event:
+/// `pipeline.dictation_shadow_mismatch` came from the dictation shadow, removed in
+/// #1154 together with its schema.
+const RETIRED_EVENT_CODES: [&str; 1] = ["pipeline.dictation_shadow_mismatch"];
+
+fn is_retired_event(event: &serde_json::Map<String, serde_json::Value>) -> bool {
+    event
+        .get("data")
+        .and_then(|data| data.get("event_code"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|code| RETIRED_EVENT_CODES.contains(&code))
+}
+
+/// Re-apply the privacy boundary to persisted JSONL before replay or upload.
+/// Unchanged and unparseable lines keep their original framing and offsets. A
+/// retired event becomes an empty line, which replay and upload both discard.
 pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
     let Ok(serde_json::Value::Object(mut event)) = serde_json::from_str(line) else {
         return Cow::Borrowed(line);
     };
+    if is_retired_event(&event) {
+        return Cow::Borrowed("");
+    }
     let stream = event
         .get("stream")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let mut changed = false;
-    if let Some(data) = event
-        .get_mut("data")
-        .and_then(serde_json::Value::as_object_mut)
-    {
+    let had_content = super::strip_content_object(&mut event);
+    let mut strict = had_content || super::content_stream(&stream);
+    let mut changed = event.remove("privacy_version").is_some() | had_content;
+    if let Some(data) = event.get_mut("data") {
         let before = data.clone();
-        sanitize_fields(&stream, data);
+        strict |= super::sanitize_content_and_fields(&stream, data, had_content);
         changed |= *data != before;
     }
-    if let Some(summary) = event.get_mut("summary") {
-        if let Some(text) = summary.as_str() {
-            let bounded = bounded_summary(&stream, text.to_string());
-            if bounded != text {
-                *summary = serde_json::Value::String(bounded);
-                changed = true;
-            }
-        }
+    if strict {
+        let len = event.len();
+        event.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "timestamp" | "stream" | "level" | "summary" | "data"
+            )
+        });
+        changed |= event.len() != len;
+    }
+    let summary = event.get("summary").and_then(serde_json::Value::as_str);
+    // Older versions emitted this content-free fallback for some known events.
+    // Keep it verbatim to avoid changing otherwise identical queued records.
+    let bounded = if strict && summary != Some("Structured event") {
+        Some(super::sanitized_summary(
+            &stream,
+            None,
+            event.get("data").unwrap_or(&serde_json::Value::Null),
+            false,
+        ))
+    } else {
+        summary.map(|text| bounded_summary(&stream, text.to_string()))
+    };
+    if let Some(bounded) = bounded.filter(|bounded| Some(bounded.as_str()) != summary) {
+        event.insert("summary".to_string(), serde_json::Value::String(bounded));
+        changed = true;
     }
     if changed {
         Cow::Owned(serde_json::Value::Object(event).to_string())
@@ -327,25 +361,14 @@ where
     ) -> std::fmt::Result {
         let meta = event.metadata();
         let stream = meta.target();
-        let mut visitor = super::JsonVisitor::new();
-        event.record(&mut visitor);
-        sanitize_fields(stream, &mut visitor.fields);
-        let message = bounded_summary(stream, visitor.message.unwrap_or_default());
-        write!(
-            writer,
-            "{} {:>5} {stream}: {message}",
-            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-            meta.level(),
-        )?;
-        for (key, value) in &visitor.fields {
-            match value {
-                // Quoted and escaped, like the default formatter, so a value
-                // cannot forge a log line or blur field boundaries.
-                serde_json::Value::String(value) => write!(writer, " {key}={value:?}")?,
-                value => write!(writer, " {key}={value}")?,
-            }
-        }
-        writeln!(writer)
+        let (summary, data) = super::local_log_payload(stream, event);
+        writer.write_str(&super::local_log_line(
+            &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            meta.level().as_str(),
+            stream,
+            &summary,
+            &data,
+        ))
     }
 }
 
@@ -418,6 +441,25 @@ mod tests {
     }
 
     #[test]
+    fn pretty_log_sink_uses_the_content_boundary_for_warnings() {
+        const MARKER: &str = "synthetic-pretty-selector-2a31ea";
+        let buf = SharedBuf::default();
+        let writer = buf.clone();
+        let layer = tracing_subscriber::fmt::layer()
+            .event_format(PrettyFormat)
+            .with_writer(move || writer.clone())
+            .with_ansi(false);
+        tracing::subscriber::with_default(Registry::default().with(layer), || {
+            tracing::warn!(target: "meeting", segment_count = 3, transcript = MARKER, "decoder said {MARKER}");
+            tracing::error!(target: "pipeline", recording_id = 7, error = MARKER, "failed: {MARKER}");
+        });
+        let output = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(!output.contains(MARKER));
+        assert!(output.contains("segment_count=3"));
+        assert!(output.contains("recording_id=7"));
+    }
+
+    #[test]
     fn pretty_log_sink_never_names_a_typed_key() {
         let buf = SharedBuf::default();
         let writer = buf.clone();
@@ -469,11 +511,7 @@ mod tests {
         impl<S: tracing::Subscriber> Layer<S> for Capture {
             fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
                 let stream = event.metadata().target();
-                let Some((summary, data)) =
-                    super::super::sanitized_event_payload(stream, event, self.1)
-                else {
-                    return;
-                };
+                let (summary, data) = super::super::sanitized_event_payload(stream, event, self.1);
                 self.0
                     .lock()
                     .unwrap()
@@ -722,5 +760,27 @@ mod tests {
             sanitize_persisted_line("not json"),
             Cow::Borrowed(_)
         ));
+    }
+
+    /// A shadow mismatch record written before #1154 removed the shadow is dropped
+    /// whole on replay and upload, whatever its fields, and not kept as an anonymous
+    /// event. A record of a live code with the same shape is kept.
+    #[test]
+    fn a_persisted_dictation_shadow_mismatch_is_dropped() {
+        let retired = [
+            // As a `dictation-shadow` build wrote it.
+            r#"{"timestamp":"t1","stream":"pipeline","level":"warn","summary":"Structured event","data":{"event_code":"pipeline.dictation_shadow_mismatch","site_id":101,"input_kind":3,"diff_kind":1}}"#,
+            // Out of the old schema: extra and string fields.
+            r#"{"timestamp":"t2","stream":"pipeline","level":"warn","summary":"Shadow mismatch","data":{"event_code":"pipeline.dictation_shadow_mismatch","site_id":"101","detail":"anything"}}"#,
+        ];
+        for line in retired {
+            assert_eq!(sanitize_persisted_line(line), "", "{line}");
+            assert!(
+                serde_json::from_str::<super::super::AppEvent>(&sanitize_persisted_line(line))
+                    .is_err()
+            );
+        }
+        let live = r#"{"timestamp":"t3","stream":"pipeline","level":"warn","summary":"Structured event","data":{"event_code":"pipeline.dictation_shadow_mismatches","site_id":101}}"#;
+        assert!(!sanitize_persisted_line(live).is_empty());
     }
 }

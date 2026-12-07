@@ -5,9 +5,10 @@
 //! What each test proves, and why the golden invariant alone is not enough (the council's
 //! point: `assert_persisted_core` passes while an entry still reads `project()`):
 //!
-//! * `no_lifecycle_entry_projects` - none of the six entries calls the `project()` entry
-//!   (`FieldAdapter::project_lifecycle_view`), by call site at run time and by source, and
-//!   each of them reads the persisted core exactly once.
+//! * `no_lifecycle_entry_projects` - by source, the bridge never calls
+//!   `DictationCore::project`, and each of the six entries reads the persisted core exactly
+//!   once, at run time. That no production code projects anywhere is the SP5 ratchet's
+//!   `no_production_code_projects`.
 //! * `every_entry_reads_the_persisted_fields_and_resyncs_a_divergence` - the evidence is
 //!   captured **at the entry**, from the actual persisted fields, before any adapter write
 //!   could repair them: a core that differs from live is read as planted, counted once
@@ -26,6 +27,7 @@ use super::lifecycle_tests::{run_with_core, CoreSeed};
 use super::*;
 use crate::dictation_executor::adapter::core_divergences;
 use crate::dictation_executor::probe;
+use crate::source_test_cases::recording::{bridge_span, recording_source};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
 
@@ -77,28 +79,6 @@ fn d_entries() -> Vec<(&'static str, EventMaker, DictationStatus)> {
     ]
 }
 
-/// The span of `handle_audio_lifecycle_events` in `recording.rs`, as `(first, last)` line.
-fn bridge_span(source: &str) -> (usize, usize) {
-    use syn::spanned::Spanned;
-    let file = syn::parse_file(source).expect("recording.rs parses");
-    let function = file
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "handle_audio_lifecycle_events" => {
-                Some(function)
-            }
-            _ => None,
-        })
-        .expect("the lifecycle bridge is in recording.rs");
-    (function.span().start().line, function.span().end().line)
-}
-
-fn recording_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/recording.rs");
-    std::fs::read_to_string(path).expect("recording.rs")
-}
-
 /// Tests share the process-global probes; one cutover test at a time. The entry reads are
 /// remembered only while the guard lives (remembering allocates, which the allocation pins
 /// under D must not see), and are cleared when it starts and ends.
@@ -107,9 +87,7 @@ struct Probes(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 impl Drop for Probes {
     fn drop(&mut self) {
         probe::record_lifecycle_entries(false);
-        probe::record_projections(false);
         probe::take_lifecycle_entries();
-        probe::take_projection_sites();
     }
 }
 
@@ -117,7 +95,6 @@ fn serialized() -> Probes {
     static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let gate = GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     probe::take_lifecycle_entries();
-    probe::take_projection_sites();
     probe::record_lifecycle_entries(true);
     Probes(gate)
 }
@@ -126,10 +103,9 @@ fn serialized() -> Probes {
 fn no_lifecycle_entry_projects() {
     let _gate = serialized();
     let source = recording_source();
-    let (first, last) = bridge_span(&source);
+    let (first, last) = bridge_span();
 
-    // By source: the bridge never names the `project()` entry, and names the persisted one
-    // once per D entry.
+    // By source: the bridge never projects, and names the persisted entry once per D entry.
     let body: String = source
         .lines()
         .skip(first - 1)
@@ -137,7 +113,7 @@ fn no_lifecycle_entry_projects() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        !body.contains("project_lifecycle_view") && !body.contains("DictationCore::project"),
+        !body.contains("DictationCore::project"),
         "a lifecycle entry still builds its view with `project()`"
     );
     assert_eq!(
@@ -147,12 +123,9 @@ fn no_lifecycle_entry_projects() {
     );
 
     // At run time: every entry, run through the production bridge, reads the persisted
-    // core once and `project()` is not reached from the bridge.
-    probe::take_projection_sites();
+    // core once.
     probe::take_lifecycle_entries();
-    probe::record_projections(true);
     for (name, event, status) in d_entries() {
-        let before = probe::projections();
         run_with_core(event(), status, RID, true, CoreSeed::Live);
         let reads = probe::take_lifecycle_entries();
         assert_eq!(
@@ -160,30 +133,7 @@ fn no_lifecycle_entry_projects() {
             1,
             "{name}: the entry read the persisted core exactly once"
         );
-        let from_the_bridge: Vec<_> = probe::take_projection_sites()
-            .into_iter()
-            .filter(|(file, line)| {
-                file.ends_with("commands/recording.rs")
-                    && (first..=last).contains(&(*line as usize))
-            })
-            .collect();
-        assert!(
-            from_the_bridge.is_empty(),
-            "{name}: `DictationCore::project` was called from the lifecycle bridge at {from_the_bridge:?}"
-        );
-        // The count, not only the bridge's line span: a plant that keeps the
-        // `lifecycle_view` call but decides on a view a helper outside the bridge builds
-        // with `project_lifecycle_view` is caught here. `run_with_core`'s spawn closure
-        // never calls `register`, so the other family's reads of `project()` (the ticker's
-        // registration query, which moves with the start cutover) do not run: the expected
-        // count is zero for every entry.
-        assert_eq!(
-            probe::projections(),
-            before,
-            "{name}: `DictationCore::project` was reached while the entry ran"
-        );
     }
-    probe::record_projections(false);
 }
 
 /// The persisted fields planted by [`CoreSeed::Diverged`]: the status other than the

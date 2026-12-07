@@ -1857,6 +1857,7 @@ mod tests {
             std::path::Path::new("/tmp/x"),
         );
         assert_eq!(prepare_failure_kind(&parakeet), "not_installed");
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         assert_eq!(
             prepare_failure_kind(crate::transcriber::coreml::NOT_DOWNLOADED_MESSAGE),
             "not_installed"

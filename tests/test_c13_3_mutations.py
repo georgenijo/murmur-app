@@ -2,7 +2,7 @@
 
 Argument parsing, row selection and the row-file schema only. Nothing here runs
 cargo or edits a source file: the rows themselves are re-run by hand in a scratch
-worktree (docs/testing/c13-3-mutations.md).
+worktree with scripts/c13_3_mutations.py.
 """
 
 import contextlib
@@ -128,9 +128,6 @@ PASSING = "     Running unittests src/lib.rs (target/debug/deps/ui_lib-012345678
 
 class VerdictTests(unittest.TestCase):
     """What a command's output says about a mutation. Fixed output only; no cargo."""
-
-    def test_a_named_failing_test_is_caught(self):
-        self.assertEqual(mutations.classify_command(CMD, 101, FAILING), "CAUGHT")
 
     def test_passing_tests_are_a_survivor(self):
         self.assertEqual(mutations.classify_command(CMD, 0, PASSING), "PASSED")

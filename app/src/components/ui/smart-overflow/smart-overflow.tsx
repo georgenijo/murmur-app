@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 
+import { activateDestructiveMenuKey } from "@/lib/keyboardShortcuts";
 import { cn } from "@/lib/sona-utils";
 
 export interface SmartOverflowActionProps {
@@ -39,6 +40,8 @@ export interface SmartOverflowActionProps {
   destructive?: boolean;
   /** Whether the action is unavailable. @default false */
   disabled?: boolean;
+  /** Keep the overflow menu open after activation, for an action whose label changes to ask for confirmation. @default false */
+  keepOpen?: boolean;
   /** Called when the action is activated. @default undefined */
   onSelect?: () => void;
 }
@@ -60,6 +63,8 @@ export interface SmartOverflowProps {
   moreButtonClassName?: string;
   /** Additional CSS classes for the overflow menu. @default undefined */
   menuClassName?: string;
+  /** Called when the overflow menu opens or closes. @default undefined */
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
 interface ResolvedAction extends SmartOverflowActionProps {}
@@ -107,6 +112,7 @@ export default function SmartOverflow({
   actionClassName,
   moreButtonClassName,
   menuClassName,
+  onMenuOpenChange,
 }: SmartOverflowProps) {
   const shouldReduceMotion = useReducedMotion();
   const rootRef = useRef<HTMLFieldSetElement>(null);
@@ -308,7 +314,7 @@ export default function SmartOverflow({
                   shouldReduceMotion ? undefined : { opacity: 0, scale: 0.96 }
                 }
               >
-                <Menu.Root>
+                <Menu.Root onOpenChange={onMenuOpenChange}>
                   <Menu.Trigger
                     aria-label={moreLabel}
                     data-slot="smart-overflow-trigger"
@@ -352,13 +358,11 @@ export default function SmartOverflow({
                               ) : null}
                               <Menu.Item
                                 disabled={disabled || action.disabled}
-                                onClick={action.onSelect}
-                                onKeyDownCapture={(event) => {
-                                  if (action.destructive && event.key === "Enter") {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                  }
+                                closeOnClick={!action.keepOpen}
+                                onClick={(event) => {
+                                  if (!action.destructive || event.detail <= 1) action.onSelect?.();
                                 }}
+                                onKeyDownCapture={action.destructive ? activateDestructiveMenuKey : undefined}
                                 data-slot="menu-item"
                                 data-variant={
                                   action.destructive ? "destructive" : undefined

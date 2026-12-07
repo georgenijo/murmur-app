@@ -1,7 +1,28 @@
+// The Linux test build checks the shared library and its native call sites,
+// while platform-gated macOS entry points leave some of those items unused.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 #[cfg(feature = "internal-benchmark")]
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+// The lib's test binary counts allocations under the dictation lock (the default-build
+// allocation pins): its global allocator is a counting wrapper over the app's.
+#[cfg(test)]
+mod alloc_probe;
+#[cfg(all(test, target_os = "macos"))]
+mod alloc_watch;
+
+/// `main` hands the process to the file importer's decode worker when it was
+/// started as one (`audio_decode/worker.rs`).
+#[cfg(target_os = "macos")]
+pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_audio_decode_worker_if_requested() -> Option<i32> {
+    None
+}
+
 mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;
@@ -38,35 +59,21 @@ mod dictation_context_equivalence_tests;
 mod dictation_diagnostics;
 #[cfg(test)]
 mod dictation_diagnostics_contract;
-// Shadow builds only: `dictation_executor/shadow.rs` has items (`Flight::none`, `observed`,
-// `is_submitted`) with no caller, and that file stays untouched until the shadow goes in #1154.
-// Default builds carry no allow here.
-#[cfg_attr(feature = "dictation-shadow", allow(dead_code))]
 mod dictation_executor;
-// Stage 2c shadow mode (appendix C8): only in builds with the `dictation-shadow`
-// feature, and active only with MURMUR_SHADOW=1. Removal: #1154.
-//
-// The shadow catches its own panics so they can never reach the live path, and
-// `catch_unwind` does nothing under `panic = "abort"` (the release profile): a bug
-// in the comparison would then abort the app. The feature therefore refuses to build
-// there. Native soak builds use `cargo build --profile shadow-soak --features
-// dictation-shadow` (inherits `release`, `panic = "unwind"`). Pinned by
-// `dictation_shadow_policy_tests`.
-#[cfg(all(feature = "dictation-shadow", panic = "abort"))]
-compile_error!(
-    "the `dictation-shadow` feature needs `panic = \"unwind\"`: build it with \
-     `--profile shadow-soak` (or a debug/test profile), not the release profile"
-);
-#[cfg(feature = "dictation-shadow")]
-mod dictation_shadow;
-#[cfg(all(test, not(feature = "dictation-shadow")))]
-mod dictation_shadow_default_tests;
-#[cfg(test)]
-mod dictation_shadow_policy_tests;
+// Dev-only scripted permission answers for native onboarding tests (#972). Only
+// `npm run tauri:dev:fake-permissions` enables the feature, it refuses to build
+// without debug assertions, and it is idle unless MURMUR_FAKE_PERMISSIONS is set.
+// `fake_permissions_default_tests` pins that a default build has none of it.
+#[cfg(all(feature = "fake-permissions", not(debug_assertions)))]
+compile_error!("the `fake-permissions` feature is dev-only: it must never be in a release build");
 mod dictation_telemetry;
 mod dock_watch;
 pub mod evaluation;
 mod events;
+#[cfg(feature = "fake-permissions")]
+mod fake_permissions;
+#[cfg(all(test, not(feature = "fake-permissions")))]
+mod fake_permissions_default_tests;
 mod file_output;
 mod frontmost;
 mod hang_diagnostics;
@@ -74,6 +81,7 @@ mod homophone_context;
 mod hotkey_release;
 mod ide_context;
 mod injector;
+mod insertion_spacing;
 mod keyboard;
 pub mod launch;
 mod legacy_query_cleanup;
@@ -86,6 +94,7 @@ mod meeting_audio;
 mod meeting_bundle;
 mod meeting_capture;
 pub mod meeting_diarization;
+mod meeting_echo;
 mod meeting_review;
 mod meeting_store;
 mod meeting_suggestions;
@@ -105,6 +114,8 @@ mod smart_auto_probe;
 mod smart_destination;
 mod smart_formatting;
 mod smart_turn;
+#[cfg(test)]
+mod source_test_cases;
 mod spoken_numbers;
 mod spoken_structure;
 mod sqlite_support;
@@ -123,13 +134,9 @@ mod vocab;
 mod vocabulary_alias;
 mod window_state;
 
-#[cfg(all(target_os = "macos", not(all(test, feature = "dictation-shadow"))))]
+#[cfg(all(target_os = "macos", not(test)))]
 #[global_allocator]
 static ALLOCATOR: alloc::RustZoneAllocator = alloc::RustZoneAllocator;
-
-// The lib's own test binary built with the shadow feature installs a counting
-// wrapper over this allocator instead (`dictation_shadow::alloc_probe`), for the
-// shadow's no-allocation test.
 
 /// Current Rust heap usage in megabytes (from macOS malloc zone stats).
 #[cfg(target_os = "macos")]
@@ -177,13 +184,11 @@ use state::AppState;
 use std::sync::{Mutex, MutexGuard};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
 
 /// Helper trait to recover from poisoned mutexes
 pub(crate) trait MutexExt<T> {
-    #[track_caller]
     fn lock_or_recover(&self) -> MutexGuard<'_, T>;
 
     /// Non-blocking sibling of [`MutexExt::lock_or_recover`]: recovers from
@@ -195,12 +200,7 @@ pub(crate) trait MutexExt<T> {
 }
 
 impl<T> MutexExt<T> for Mutex<T> {
-    #[track_caller]
     fn lock_or_recover(&self) -> MutexGuard<'_, T> {
-        // The shadow counts every acquisition of the dictation lock D here, in the guard
-        // function itself, so a site cannot take D without being counted (D-S2c-9 a).
-        #[cfg(feature = "dictation-shadow")]
-        crate::dictation_executor::shadow::dictation_lock_taken::<T>(std::panic::Location::caller());
         self.lock().unwrap_or_else(|poisoned| {
             tracing::warn!(target: "system", "Mutex was poisoned, recovering data");
             poisoned.into_inner()
@@ -276,6 +276,11 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if cfg!(target_os = "linux") {
+        panic!("Murmur app runs on macOS only");
+    }
+
+    telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -293,6 +298,17 @@ pub fn run() {
 
     #[cfg(feature = "internal-benchmark")]
     let builder = builder.plugin(commands::corpus::plugin());
+
+    // Dev fake permissions (#972): a visible marker in the main window.
+    #[cfg(feature = "fake-permissions")]
+    let builder = builder.on_page_load(|webview, payload| {
+        if webview.label() == "main"
+            && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+            && fake_permissions::is_active()
+        {
+            let _ = webview.eval(fake_permissions::MARKER_SCRIPT);
+        }
+    });
 
     let app = builder
         .manage(State {
@@ -318,25 +334,13 @@ pub fn run() {
         .invoke_handler(main_thread_watch::instrument_invoke_handler(tauri::generate_handler![
             commands::recording::init_dictation,
             delivery_recovery::retry_last_delivery,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::process_audio,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::process_audio_witnessed,
             commands::recording::get_status,
             commands::recording::configure_dictation,
             commands::recording::report_start_cue_finished,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::start_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::start_native_recording_witnessed,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::stop_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::stop_native_recording_witnessed,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::cancel_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::cancel_native_recording_witnessed,
             commands::recording::cancel_audio_initialization,
             commands::recording::preview_vocabulary_aliases,
             commands::recording::transcribe_file,
@@ -411,6 +415,10 @@ pub fn run() {
             meeting_bundle::get_meeting_bundle_preview,
             meeting_bundle::save_meeting_bundle_export,
             commands::meeting::delete_meeting,
+            commands::meeting::list_meeting_trash,
+            commands::meeting::restore_trashed_meeting,
+            commands::meeting::delete_trashed_meeting,
+            commands::meeting::empty_meeting_trash,
             commands::meeting::delete_all_meetings,
             commands::meeting::prune_meetings,
             commands::export::save_text_export,
@@ -419,6 +427,10 @@ pub fn run() {
             commands::settings_store::patch_overlay_setting,
             commands::settings_store::load_history_blob,
             commands::settings_store::save_history_blob,
+            commands::settings_store::load_history_trash_blob,
+            commands::settings_store::save_history_trash_blob,
+            commands::settings_store::clear_history_trash_blob,
+            commands::settings_store::commit_history,
             commands::settings_store::clear_history_blob,
             commands::settings_store::load_stats_blob,
             commands::settings_store::save_stats_blob,
@@ -514,8 +526,8 @@ pub fn run() {
         .setup(|app| {
             window_state::initialize(app.handle())?;
             telemetry::init(app.handle().clone());
-            #[cfg(feature = "dictation-shadow")]
-            dictation_shadow::start();
+            #[cfg(feature = "fake-permissions")]
+            fake_permissions::announce();
             // After telemetry and Tauri's event loop. Off unless the Diagnostics
             // setting or MURMUR_MAIN_THREAD_WATCH arms it; then it observes every
             // main-thread busy span and labels the app's own main-thread work.
@@ -680,7 +692,11 @@ pub fn run() {
             // ever a startup-flash guard, never the source of truth.
 
             // Restore tray icon (removed by PR #63 overlay work).
-            let idle_icon_data = commands::tray::make_tray_icon_data();
+            let idle_icon_data = if keyboard::is_app_disabled() {
+                commands::tray::make_disabled_tray_icon_data()
+            } else {
+                commands::tray::make_tray_icon_data()
+            };
             let show_item = MenuItemBuilder::with_id("show", "Show Murmur").build(app)?;
             let paste_last_item =
                 MenuItemBuilder::with_id("paste_last", "Paste Last / Retry Delivery").build(app)?;
@@ -798,8 +814,6 @@ pub fn run() {
                     state.meetings.shutdown(_app_handle);
                     state.meeting_suggestions.shutdown();
                 }
-                #[cfg(feature = "dictation-shadow")]
-                dictation_shadow::finish_on_exit();
                 // Last: write out the log tail.
                 telemetry::flush_on_exit();
             }

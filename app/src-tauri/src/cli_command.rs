@@ -862,13 +862,19 @@ fn format_words(words: &[String], lexicon: &CliLexicon) -> String {
                 continue;
             }
             let (flag, consumed) = resolve_atom(words, index + 2, lexicon);
+            let (flag, extra) = continue_long_flag(words, index + 2 + consumed, flag, lexicon);
             out.word(&format!("--{flag}"));
-            index += 2 + consumed;
+            index += 2 + consumed + extra;
             continue;
         }
         if starts_with_at(words, index, &["dash"]) && index + 1 < words.len() {
             let (flag, consumed) = resolve_atom(words, index + 1, lexicon);
-            let prefix = if flag.chars().count() == 1 { "-" } else { "--" };
+            let (prefix, flag, consumed) = if flag.chars().count() == 1 {
+                ("-", flag, consumed)
+            } else {
+                let (flag, extra) = continue_long_flag(words, index + 1 + consumed, flag, lexicon);
+                ("--", flag, consumed + extra)
+            };
             out.word(&format!("{prefix}{flag}"));
             index += 1 + consumed;
             continue;
@@ -887,6 +893,43 @@ fn format_words(words: &[String], lexicon: &CliLexicon) -> String {
         index += consumed;
     }
     out.finish()
+}
+
+/// Extend a long flag across spoken single dashes: `dash dash save dash dev`
+/// is `--save-dev`, and `dash dash force dash with dash lease` is
+/// `--force-with-lease`. A segment joins only when it is a word of three or
+/// more characters that starts with a letter. One- and two-letter segments
+/// are short-option clusters (`--amend -m`, `--rm -it`), and `dash dash`
+/// always starts a new flag. Returns the flag and the words consumed from
+/// `index`.
+fn continue_long_flag(
+    words: &[String],
+    mut index: usize,
+    mut flag: String,
+    lexicon: &CliLexicon,
+) -> (String, usize) {
+    const MIN_SEGMENT_CHARS: usize = 3;
+    let mut extra = 0;
+    while starts_with_at(words, index, &["dash"])
+        && words
+            .get(index + 1)
+            .is_some_and(|next| !next.eq_ignore_ascii_case("dash"))
+    {
+        let (segment, consumed) = resolve_atom(words, index + 1, lexicon);
+        if segment.chars().count() < MIN_SEGMENT_CHARS
+            || !segment.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            || !segment
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            break;
+        }
+        flag.push('-');
+        flag.push_str(&segment);
+        index += 1 + consumed;
+        extra += 1 + consumed;
+    }
+    (flag, extra)
 }
 
 fn resolve_atom(words: &[String], index: usize, lexicon: &CliLexicon) -> (String, usize) {
@@ -1016,6 +1059,58 @@ mod tests {
         ];
         for (spoken, expected) in fixtures {
             assert_eq!(auto(spoken), expected, "fixture: {spoken}");
+        }
+    }
+
+    #[test]
+    fn spoken_dashes_inside_a_long_flag_join_it() {
+        let fixtures = [
+            (
+                "npm install dash dash save dash dev typescript",
+                "npm install --save-dev typescript",
+            ),
+            (
+                "git push dash dash force dash with dash lease",
+                "git push --force-with-lease",
+            ),
+            (
+                "git commit dash dash no dash verify dash m",
+                "git commit --no-verify -m",
+            ),
+            (
+                "npm install dash save dash dev typescript",
+                "npm install --save-dev typescript",
+            ),
+            // Short options and new long flags still start a new word.
+            ("git commit dash dash amend dash m", "git commit --amend -m"),
+            ("git push dash dash force", "git push --force"),
+            (
+                "docker run dash dash rm dash dash name web image",
+                "docker run --rm --name web image",
+            ),
+            (
+                "kubectl get pods dash n murmur",
+                "kubectl get pods -n murmur",
+            ),
+            (
+                "cargo test dash dash dash test threads equals one",
+                "cargo test -- --test-threads=1",
+            ),
+            ("cargo run dash dash dash dash help", "cargo run -- --help"),
+        ];
+        for (spoken, expected) in fixtures {
+            assert_eq!(auto(spoken), expected, "fixture: {spoken}");
+        }
+        // A two-letter segment is a short-option cluster, never a suffix.
+        assert!(!auto("docker run dash dash rm dash it image").contains("--rm-"));
+        for command in [
+            "npm install --save-dev typescript",
+            "docker run --rm -it image",
+            "git commit --amend -m",
+            "ls -la",
+            "git push --force",
+        ] {
+            assert_eq!(auto(command), command, "fixture: {command}");
         }
     }
 

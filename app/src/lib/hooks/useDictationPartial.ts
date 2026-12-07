@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 interface DictationPartialPayload {
   recordingId: number;
   text: string;
+  /** The decode window no longer reaches the start of the recording. */
+  clipped?: boolean;
+}
+
+export interface DictationPartial {
+  text: string;
+  /** The text is the trailing window of a longer recording, not the whole
+   * transcript so far. */
+  clipped: boolean;
 }
 
 /** Defensive bound. The 20s decode window keeps real partials far below this;
@@ -18,7 +27,8 @@ function validPayload(value: unknown): value is DictationPartialPayload {
     && Number.isSafeInteger(payload.recordingId)
     && payload.recordingId > 0
     && typeof payload.text === 'string'
-    && payload.text.length <= MAX_PARTIAL_CHARS;
+    && payload.text.length <= MAX_PARTIAL_CHARS
+    && (payload.clipped === undefined || typeof payload.clipped === 'boolean');
 }
 
 function validRecordingId(value: unknown): value is number {
@@ -40,7 +50,16 @@ function validRecordingId(value: unknown): value is number {
  * immediately, so a stopped recording never leaves provisional words on screen
  * while the native hide catches up.
  */
-export function useDictationPartial(enabled = true, { presentNatively = true } = {}): string {
+export function useDictationPartial(enabled = true, options: { presentNatively?: boolean } = {}): string {
+  return useDictationPartialState(enabled, options).text;
+}
+
+/** `useDictationPartial` with whether the text is a clipped window (see
+ * `DictationPartial`), for the pill's word wheel. */
+export function useDictationPartialState(
+  enabled = true,
+  { presentNatively = true }: { presentNatively?: boolean } = {},
+): DictationPartial {
   const [partial, setPartial] = useState<DictationPartialPayload | null>(null);
   const recordingIdRef = useRef(0);
   const shownRecordingIdRef = useRef(0);
@@ -93,7 +112,7 @@ export function useDictationPartial(enabled = true, { presentNatively = true } =
       // (the card is only shown once words exist). Adopt the newer id rather
       // than dropping the very first line of the transcript.
       recordingIdRef.current = payload.recordingId;
-      setPartial({ recordingId: payload.recordingId, text: payload.text.trim() });
+      setPartial({ recordingId: payload.recordingId, text: payload.text.trim(), clipped: payload.clipped === true });
     }));
 
     track(listen<unknown>('recording-cancelled', ({ payload }) => {
@@ -127,5 +146,7 @@ export function useDictationPartial(enabled = true, { presentNatively = true } =
     });
   }, [partial, enabled, presentNatively]);
 
-  return enabled ? partial?.text ?? '' : '';
+  const text = enabled ? partial?.text ?? '' : '';
+  const clipped = enabled && partial?.clipped === true;
+  return useMemo(() => ({ text, clipped }), [text, clipped]);
 }

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -8,17 +11,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
 import { flog } from './log';
 
-// Raw text of the TypeScript union and of the Rust allowlist (Vite glob, no node:fs).
-const logSource = Object.values(
-  import.meta.glob('./log.ts', { query: '?raw', import: 'default', eager: true }),
-)[0] as string;
-const telemetrySource = Object.values(
-  import.meta.glob('../../src-tauri/src/telemetry.rs', {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }),
-)[0] as string;
+const here = dirname(fileURLToPath(import.meta.url));
+const logSource = readFileSync(join(here, 'log.ts'), 'utf8');
+const telemetrySource = readFileSync(join(here, '../../src-tauri/src/telemetry.rs'), 'utf8');
 
 function unionCodes(): string[] {
   const union = logSource.match(/export type FrontendEventCode =([^;]+);/)?.[1] ?? '';

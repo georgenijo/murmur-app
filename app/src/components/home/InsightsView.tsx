@@ -4,6 +4,11 @@ import { loadStats } from '../../lib/stats';
 import { ASSUMED_TYPING_WPM, getActivityInsights } from '../../lib/activityStats';
 import { getUsageOverview } from '../../lib/homeDashboard';
 import { UsageDashboard } from '../UsageDashboard';
+import { DailyGoalCard } from './DailyGoalCard';
+import { PersonalBestsCard } from './PersonalBestsCard';
+import { DictationHoursCard } from './DictationHoursCard';
+import { PaceTrendCard } from './PaceTrendCard';
+import type { HistoryEntry } from '../../lib/history';
 import { DashboardStatGroup, WorkspacePageHeader, type DashboardStatItem } from '../ui/DashboardPrimitives';
 import '../../styles/insights.css';
 
@@ -11,10 +16,25 @@ interface InsightsViewProps {
   statsVersion: number;
   initialMetric?: 'words' | 'wpm';
   defaultMoreOpen?: boolean;
+  /** Opt-in daily word goal (0 = off). The card renders only with a change handler. */
+  dailyWordGoal?: number;
+  onDailyWordGoalChange?: (goal: number) => void;
+  /** Opt-in personal bests (off by default). The card renders only with a change handler. */
+  showPersonalBests?: boolean;
+  onShowPersonalBestsChange?: (enabled: boolean) => void;
+  /** Opt-in time-of-day card (off by default), read from retained History. */
+  historyEntries?: readonly HistoryEntry[];
+  showDictationHours?: boolean;
+  onShowDictationHoursChange?: (enabled: boolean) => void;
+  /** Opt-in weekly pace trend (off by default). The card renders only with a change handler. */
+  showPaceTrend?: boolean;
+  onShowPaceTrendChange?: (enabled: boolean) => void;
   onBackToHome: () => void;
 }
 
-export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'words', defaultMoreOpen = false }: InsightsViewProps) {
+const NO_ENTRIES: readonly HistoryEntry[] = [];
+
+export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange }: InsightsViewProps) {
   const stats = useMemo(() => loadStats(), [statsVersion]);
   const usage = useMemo(() => getUsageOverview(stats), [stats]);
   const activity = useMemo(() => getActivityInsights(stats), [stats]);
@@ -43,7 +63,11 @@ export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'word
           { id: 'typing-time', label: 'Estimated typing time saved', value: usage.totalRecordings ? unit(Math.round(activity.typingMinutesSaved).toLocaleString(), 'min') : '–', detail: `All time · vs typing at ${ASSUMED_TYPING_WPM} wpm` },
         ]}
       />
+      {onDailyWordGoalChange && <DailyGoalCard stats={stats} goal={dailyWordGoal} onGoalChange={onDailyWordGoalChange} />}
       <UsageDashboard statsVersion={statsVersion} displayMode="page" initialMetric={initialMetric} />
+      {onShowPersonalBestsChange && <PersonalBestsCard stats={stats} enabled={showPersonalBests} onEnabledChange={onShowPersonalBestsChange} />}
+      {onShowDictationHoursChange && <DictationHoursCard entries={historyEntries} enabled={showDictationHours} onEnabledChange={onShowDictationHoursChange} />}
+      {onShowPaceTrendChange && <PaceTrendCard stats={stats} enabled={showPaceTrend} onEnabledChange={onShowPaceTrendChange} />}
       {details.length > 0 && (
         <details className="insights-more-statistics" open={defaultMoreOpen || undefined}>
           <summary><ChevronRight aria-hidden="true" />More statistics</summary>

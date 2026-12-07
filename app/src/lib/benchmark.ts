@@ -331,13 +331,90 @@ export function benchmarkReportFileName(report: BenchmarkReport): string {
   return `benchmark-${version}-${machine}-${stamp}.json`;
 }
 
+/** Keep local accuracy inspection intact, but never share private fixture text.
+ * Keep the existing report schema and measurements, with blank text fields.
+ */
+export function serializeBenchmarkReportForSharing(report: BenchmarkReport): string {
+  const bundled = report.corpus?.source === 'bundled';
+  const ids = new Map<string, string>();
+  const opaqueId = (id: string) => {
+    if (bundled) return id;
+    if (!ids.has(id)) ids.set(id, `fixture-${ids.size + 1}`);
+    return ids.get(id)!;
+  };
+  const corpus = report.corpus && {
+    source: report.corpus.source,
+    language: report.corpus.language,
+    fixtureIds: report.corpus.fixtureIds.map(opaqueId),
+    fixtureCount: report.corpus.fixtureCount,
+    referenceWords: report.corpus.referenceWords,
+    provenance: 'Local benchmark; fixture content withheld.',
+    limitation: 'Directional local comparison only.',
+  };
+  const results = report.results.map((model): BenchmarkModelResult => ({
+    modelName: model.modelName,
+    label: model.label,
+    backend: model.backend,
+    accelerator: model.accelerator,
+    downloadSize: model.downloadSize,
+    modelLoadMs: model.modelLoadMs,
+    firstInferenceMs: model.firstInferenceMs,
+    warmMedianMs: model.warmMedianMs,
+    warmP95Ms: model.warmP95Ms,
+    realtimeFactor: model.realtimeFactor,
+    wordErrorRate: model.wordErrorRate,
+    normalizedWordErrorRate: model.normalizedWordErrorRate,
+    deliveredWordErrorRate: model.deliveredWordErrorRate,
+    deliveredNormalizedWordErrorRate: model.deliveredNormalizedWordErrorRate,
+    memoryDeltaMb: model.memoryDeltaMb,
+    error: model.error === null ? null : 'Benchmark model run failed.',
+    fixtures: model.fixtures.map((fixture): BenchmarkFixtureResult => ({
+      fixtureId: opaqueId(fixture.fixtureId),
+      label: bundled ? fixture.label : opaqueId(fixture.fixtureId),
+      audioSeconds: fixture.audioSeconds,
+      warmMedianMs: fixture.warmMedianMs,
+      warmP95Ms: fixture.warmP95Ms,
+      realtimeFactor: fixture.realtimeFactor,
+      wordErrorRate: fixture.wordErrorRate,
+      wordErrors: fixture.wordErrors,
+      referenceWords: fixture.referenceWords,
+      normalizedWordErrorRate: fixture.normalizedWordErrorRate,
+      normalizedWordErrors: fixture.normalizedWordErrors,
+      normalizedReferenceWords: fixture.normalizedReferenceWords,
+      deliveredWordErrorRate: fixture.deliveredWordErrorRate,
+      deliveredWordErrors: fixture.deliveredWordErrors,
+      deliveredNormalizedWordErrorRate: fixture.deliveredNormalizedWordErrorRate,
+      deliveredNormalizedWordErrors: fixture.deliveredNormalizedWordErrors,
+      deliveredTransformFailed: fixture.deliveredTransformFailed,
+      reference: '',
+      transcript: '',
+      deliveredTranscript: '',
+    })),
+  }));
+  const shared: BenchmarkReport = {
+    reportVersion: report.reportVersion,
+    createdAt: report.createdAt,
+    appVersion: report.appVersion,
+    platform: report.platform,
+    preset: report.preset,
+    iterations: report.iterations,
+    sharedInitMs: report.sharedInitMs,
+    environment: report.environment,
+    corpus,
+    configuration: report.configuration,
+    results,
+    recommendations: report.recommendations,
+  };
+  return JSON.stringify(shared, null, 2);
+}
+
 /**
- * Write the full report JSON to `outputDir` (empty → `Documents/Murmur`) under
+ * Write shareable report JSON to `outputDir` (empty → `Documents/Murmur`) under
  * the {@link benchmarkReportFileName} name. Returns the absolute path written.
  */
 export function saveBenchmarkReport(report: BenchmarkReport, outputDir: string): Promise<string> {
   return invoke('save_benchmark_report', {
-    reportJson: JSON.stringify(report, null, 2),
+    reportJson: serializeBenchmarkReportForSharing(report),
     outputDir,
     fileName: benchmarkReportFileName(report),
   });

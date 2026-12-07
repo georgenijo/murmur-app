@@ -21,8 +21,8 @@
 //! * `status_events_are_emitted_only_by_the_allowlisted_functions`: every call that can
 //!   carry `recording-status-changed` is pinned per enclosing function, and an event
 //!   name that is not a literal, a `concat!` of literals or a full `crate::events::NAME`
-//!   path is allowed only inside a hash-pinned wrapper (D-S2b-14;
-//!   `README.md` in this directory states what the scan proves and its threat model).
+//!   path is allowed only inside a hash-pinned wrapper (D-S2b-14). A shape the scan
+//!   cannot prove is a failure, never a pass.
 //!
 //! The scan sees **production code only**, and fails closed (D-S2-17, D-S2b-10 d). It
 //! walks every `.rs` file under `src/` and skips a whole file only when it starts with
@@ -39,7 +39,10 @@
 #![cfg(test)]
 
 use regex::Regex;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Direct writes to the M fields outside the adapter, per field. Only goes down.
 const DIRECT_WRITE_BASELINE: [(&str, usize); 4] = [("M1", 0), ("M2", 0), ("M3", 0), ("M4", 0)];
@@ -304,6 +307,25 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Keep parsed trees on the test thread because `syn::File` is not Send.
+/// Keys are the full source bytes, so reading a changed file or planting an
+/// overlay always parses its new content. Different paths can share a parse,
+/// but the scanners still visit them separately and keep each path's findings.
+fn parsed_source(source: &str) -> Rc<Result<syn::File, syn::Error>> {
+    type Parse = Rc<Result<syn::File, syn::Error>>;
+    thread_local! {
+        static FILES: RefCell<HashMap<String, Parse>> = RefCell::new(HashMap::new());
+    }
+    FILES.with_borrow_mut(|files| {
+        if let Some(parsed) = files.get(source) {
+            return Rc::clone(parsed);
+        }
+        let parsed = Rc::new(syn::parse_file(source));
+        files.insert(source.to_owned(), Rc::clone(&parsed));
+        parsed
+    })
+}
+
 /// D-S2b-10 (d): test gating lives in the file. A file is skipped as test-only only
 /// when it declares `#![cfg(test)]` itself (an inner attribute whose predicate
 /// requires `test`); nothing outside the file can mark it. A file that is not
@@ -313,7 +335,10 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// a skipped file (the file would compile to nothing there, and the `path` attribute
 /// itself fails the SP5 ratchet).
 fn is_self_gated_test_file(source: &str) -> bool {
-    syn::parse_file(source).is_ok_and(|file| file.attrs.iter().any(is_cfg_test))
+    parsed_source(source)
+        .as_ref()
+        .as_ref()
+        .is_ok_and(|file| file.attrs.iter().any(is_cfg_test))
 }
 
 /// `(path relative to dir, raw source)` of every `.rs` file under `dir` that
@@ -357,8 +382,8 @@ fn real_sources() -> Vec<(String, String)> {
 use view::production_view;
 
 /// D-S2b-22: the one way a real-tree test obtains production sources and everything
-/// derived from them. The loader, the blanking, the self-gate parse cache and every
-/// cache of a derived result are private to this module, so no test can read the tree
+/// derived from them. The loader, the blanking, and the view’s derived results
+/// are private to this module, so no test can read the tree
 /// or a derived result except through [`production_view`]: a stale snapshot cannot sit
 /// between a test and the disk without the stale-source probe
 /// (`an_edited_file_is_never_answered_from_the_scan_cache`) seeing it in some field.
@@ -378,24 +403,8 @@ mod view {
     fn load(src: &Path) -> Vec<(String, String)> {
         scan_dir(src, &|_| false)
             .into_iter()
-            .filter(|(_, source)| !is_self_gated_cached(source))
+            .filter(|(_, source)| !is_self_gated_test_file(source))
             .collect()
-    }
-
-    /// [`is_self_gated_test_file`], remembered per exact source text (a parse per file
-    /// is the slow part of reading the tree).
-    fn is_self_gated_cached(source: &str) -> bool {
-        static GATED: OnceLock<Mutex<std::collections::HashMap<String, bool>>> = OnceLock::new();
-        let cache = GATED.get_or_init(Default::default);
-        if let Some(gated) = cache.lock().expect("gate cache").get(source) {
-            return *gated;
-        }
-        let gated = is_self_gated_test_file(source);
-        cache
-            .lock()
-            .expect("gate cache")
-            .insert(source.to_string(), gated);
-        gated
     }
 
     /// `(path relative to src, production code)`: comments and literals blanked and
@@ -581,10 +590,88 @@ fn call_sites(sources: &[(String, String)], pattern: &str) -> Vec<String> {
     found
 }
 
+/// `DictationCore::project`: the view built from the live fields. Every dictation family
+/// decides on the persisted core since its cutover (C9.7), so no production code names it
+/// (#1154, D-S2c-18 amendment 2 a).
+///
+/// The scan is on the parsed tree, not the text: any path or method whose last segment is
+/// `project`, called or used as a value, in an expression or a macro's tokens. A type
+/// alias (`type Core = DictationCore; Core::project(..)`), a renamed import, a qualified
+/// self type (`<DictationCore>::project`) and a parenthesised callee
+/// (`(DictationCore::project)(..)`) all end in that segment. No other production item is
+/// named `project`, so the rule has no exemptions.
+fn is_projection(segments: &[String]) -> bool {
+    segments.last().is_some_and(|name| name == "project")
+}
+
+/// `file: enclosing scope` of every projection in the production code of `sources`
+/// (`(file, raw Rust source)`; `#[cfg(test)]` items are skipped).
+fn projection_sites(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .flat_map(|(file, source)| {
+            call_scopes(source, false, &is_projection)
+                .into_iter()
+                .map(move |scope| format!("{file}: {scope}"))
+        })
+        .collect()
+}
+
 // -------------------------------------------------------------------- tests
 
-/// SP5, field half: no production code writes M1-M4 except through the adapter.
+/// #1154: no production file, anywhere under `src/`, projects a decision view from the live
+/// fields. Test code (`#![cfg(test)]` files, `#[cfg(test)]` items) may.
+fn no_production_code_projects() {
+    let found = projection_sites(production_view(&src_root()).raw());
+    assert!(
+        found.is_empty(),
+        "production code calls `DictationCore::project`: {found:?}"
+    );
+}
+
+/// The projection check sees a production projection however it is spelled (spacing, a
+/// qualified path, a type alias, a renamed import, a qualified self type, a parenthesised
+/// callee, a value, a macro argument), in any file, and not a comment, a string or a
+/// `#[cfg(test)]` item.
 #[test]
+fn a_production_projection_fails_the_projection_check() {
+    let sites = |code: &str| {
+        projection_sites(&[(
+            "commands/recording/stop_ports.rs".to_string(),
+            code.to_string(),
+        )])
+    };
+    for production in [
+        "fn f(a: S, b: R, o: O) -> DictationCore { DictationCore::project(a, b, o) }",
+        "fn f() { let _ = DictationCore :: project (s, r, o); }",
+        "impl X { fn f() { core::DictationCore::project(s, r, o); } }",
+        "type Core = DictationCore; fn f() { Core::project(s, r, o); }",
+        "use murmur_dictation_core::state::DictationCore as Core; fn f() { Core::project(s, r, o); }",
+        "fn f() { (DictationCore::project)(s, r, o); }",
+        "fn f() { <DictationCore>::project(s, r, o); }",
+        "fn f() { let make = DictationCore::project; make(s, r, o); }",
+        "fn f() { let _ = vec![DictationCore::project(s, r, o)]; }",
+        "fn f() { let _ = vec![DictationCore::project as fn(_, _, _) -> _]; }",
+    ] {
+        assert_eq!(sites(production).len(), 1, "{production}");
+    }
+    for not_production in [
+        "// DictationCore::project(s, r, o)\nfn f() {}",
+        r#"fn f() { let _ = "DictationCore::project(s, r, o)"; }"#,
+        "#[cfg(test)] mod tests { fn f() { DictationCore::project(s, r, o); } }",
+        "#[cfg(test)] fn f() { DictationCore::project(s, r, o); }",
+        "#[cfg(test)] fn f() { (DictationCore::project)(s, r, o); }",
+        "fn f() { DictationCore::persisted(s, r, o); }",
+    ] {
+        assert_eq!(
+            sites(not_production),
+            Vec::<String>::new(),
+            "{not_production}"
+        );
+    }
+}
+
+/// SP5, field half: no production code writes M1-M4 except through the adapter.
 fn no_direct_m_field_writes_outside_the_adapter() {
     let view = production_view(&src_root());
     for (field, found) in view.direct_writes() {
@@ -611,7 +698,6 @@ fn no_direct_m_field_writes_outside_the_adapter() {
 
 /// SP5, call-site half (`no_direct_status_write`): the status and terminal call
 /// sites only go down, family by family.
-#[test]
 fn status_write_and_terminal_call_sites_only_go_down() {
     let view = production_view(&src_root());
     let status = view.status_call_sites();
@@ -688,6 +774,7 @@ impl SiteFinder<'_> {
     fn scan_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::TokenTree;
         let mut chain: Vec<String> = Vec::new();
+        let mut colons: u8 = 0;
         let flush = |this: &mut Self, chain: &mut Vec<String>| {
             if !chain.is_empty() && (this.is_target)(chain) {
                 this.hit();
@@ -697,14 +784,28 @@ impl SiteFinder<'_> {
         for token in tokens {
             match token {
                 TokenTree::Ident(ident) => {
-                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string())
+                    if !chain.is_empty() && colons != 2 {
+                        flush(self, &mut chain);
+                    }
+                    colons = 0;
+                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string());
                 }
-                TokenTree::Punct(punct) if punct.as_char() == ':' => {}
+                TokenTree::Punct(punct) if punct.as_char() == ':' => {
+                    colons = colons.saturating_add(1);
+                    if colons > 2 {
+                        flush(self, &mut chain);
+                        colons = 0;
+                    }
+                }
                 TokenTree::Group(group) => {
                     flush(self, &mut chain);
+                    colons = 0;
                     self.scan_tokens(group.stream());
                 }
-                _ => flush(self, &mut chain),
+                _ => {
+                    flush(self, &mut chain);
+                    colons = 0;
+                }
             }
         }
         flush(self, &mut chain);
@@ -1121,7 +1222,11 @@ fn call_scopes(
     is_target: &dyn Fn(&[String]) -> bool,
 ) -> Vec<String> {
     use syn::visit::Visit;
-    let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse a source: {error}"));
+    let parsed = parsed_source(source);
+    let file = parsed
+        .as_ref()
+        .as_ref()
+        .unwrap_or_else(|error| panic!("parse a source: {error}"));
     let mut finder = SiteFinder {
         scope: Vec::new(),
         include_cfg_test,
@@ -1135,7 +1240,7 @@ fn call_scopes(
         escapes: Vec::new(),
         path_attrs: Vec::new(),
     };
-    finder.visit_file(&file);
+    finder.visit_file(file);
     finder.hits
 }
 
@@ -1192,7 +1297,6 @@ fn check_terminal_emit_callers(
 
 /// The terminal emits that remain are pinned per enclosing function: the count
 /// alone would let a `TERM` call be swapped for an inline emit elsewhere.
-#[test]
 fn terminal_emit_callers_are_exactly_the_allowlisted_functions() {
     let view = production_view(&src_root());
     let callers = view.terminal_callers();
@@ -1208,8 +1312,7 @@ fn terminal_emit_callers_are_exactly_the_allowlisted_functions() {
 
 // ------------------------------------------------ SP5: status events (D-S2b-14)
 //
-// The ratchet proves syntactically what it accepts and rejects everything else
-// (see `README.md` in this directory for the threat model).
+// The ratchet proves syntactically what it accepts and rejects everything else.
 //
 // (a) An emitter (`emit`, `emit_to`, `emit_filter`, `emit_json`, `emit_event`, ..)
 //     appears only as the callee of a direct call. Binding it to a value, passing it
@@ -1555,7 +1658,11 @@ fn parse_events_module(sources: &[(String, String)]) -> EventsModule {
             .push(format!("{EVENTS_FILE}: the events module file is missing"));
         return events;
     };
-    let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse events: {error}"));
+    let parsed = parsed_source(source);
+    let file = parsed
+        .as_ref()
+        .as_ref()
+        .unwrap_or_else(|error| panic!("parse events: {error}"));
     let doc_only = |attrs: &[syn::Attribute]| attrs.iter().all(|attr| attr.path().is_ident("doc"));
     if !doc_only(&file.attrs) {
         events.problems.push(format!(
@@ -1613,7 +1720,11 @@ fn check_events_declaration(sources: &[(String, String)]) -> Vec<String> {
     let Some((_, source)) = sources.iter().find(|(file, _)| file == "lib.rs") else {
         return vec!["lib.rs: the crate root is missing".to_string()];
     };
-    let root = syn::parse_file(source).unwrap_or_else(|error| panic!("parse lib.rs: {error}"));
+    let parsed = parsed_source(source);
+    let root = parsed
+        .as_ref()
+        .as_ref()
+        .unwrap_or_else(|error| panic!("parse lib.rs: {error}"));
     let declared: Vec<&syn::ItemMod> = root
         .items
         .iter()
@@ -1655,7 +1766,7 @@ const KNOWN_CRATE_ROOTS: [&str; 2] = ["lib.rs", "main.rs"];
 /// D-S2b-18 (a): `src/main.rs` is pinned whole by its normalized token hash (the wrapper
 /// pins' normalization). Any edit fails until it is re-reviewed (it may only call into
 /// `ui_lib::..`) and re-pinned. The token checks below stay as diagnostics.
-const MAIN_RS_HASH: u64 = 0xca0b8d635cac3929;
+const MAIN_RS_HASH: u64 = 0x4426a8516e2b7d61;
 
 /// Token diagnostics for a crate root other than `lib.rs`: no `mod` item, no
 /// `macro_rules!`, no `include`, no emitter identifier and no `crate::events` path,
@@ -1692,18 +1803,19 @@ fn scan_root_tokens(tokens: proc_macro2::TokenStream, file: &str, problems: &mut
 
 /// The token diagnostics and the whole-file pin (D-S2b-18 a) for one binary root.
 fn check_root_file(file: &str, source: &str, pin: Option<u64>) -> Vec<String> {
-    let parsed = match syn::parse_file(source) {
+    let parsed = parsed_source(source);
+    let parsed = match parsed.as_ref() {
         Ok(parsed) => parsed,
         Err(error) => return vec![format!("{file}: does not parse: {error}")],
     };
     let mut problems = Vec::new();
     scan_root_tokens(
-        quote::ToTokens::to_token_stream(&parsed),
+        quote::ToTokens::to_token_stream(parsed),
         file,
         &mut problems,
     );
     if let Some(pinned) = pin {
-        let hash = token_hash(&parsed);
+        let hash = token_hash(parsed);
         if hash != pinned {
             problems.push(format!(
                 "{file}: was edited: its token hash is {hash:#018x}, pinned {pinned:#018x}. \
@@ -2191,12 +2303,16 @@ struct FileScan {
 /// [`merge_file_scans`]).
 fn scan_file(path: &str, source: &str, events: &EventsModule) -> FileScan {
     use syn::visit::Visit;
-    let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse {path}: {error}"));
+    let parsed = parsed_source(source);
+    let file = parsed
+        .as_ref()
+        .as_ref()
+        .unwrap_or_else(|error| panic!("parse {path}: {error}"));
     let mut bans = BanFinder {
         file: path.to_string(),
         banned: Vec::new(),
     };
-    bans.visit_file(&file);
+    bans.visit_file(file);
     let never = |_: &[String]| false;
     let mut finder = SiteFinder {
         scope: Vec::new(),
@@ -2211,7 +2327,7 @@ fn scan_file(path: &str, source: &str, events: &EventsModule) -> FileScan {
         escapes: Vec::new(),
         path_attrs: Vec::new(),
     };
-    finder.visit_file(&file);
+    finder.visit_file(file);
     let mut sites = EventSites::default();
     for record in &finder.calls {
         classify_call(path, record, events, &mut sites);
@@ -2271,15 +2387,23 @@ fn merge_file_scans(found: &mut EventSites, scans: Vec<FileScan>) {
 /// `smart_auto_probe.rs` and `meeting_suggestions.rs`) loop over an array of event
 /// names, so their argument is unresolved: they are not listed, and an emit added in
 /// either is an unresolved emit outside the dynamic allowlist and fails.
-const STATUS_EVENT_ALLOWLIST: [(&str, &str, &str, usize); 9] = [
+const STATUS_EVENT_ALLOWLIST: [(&str, &str, &str, usize); 10] = [
     // The legacy idle emits (the pipeline-idle closure in `process_audio_inner`, the
-    // stop's 204b tail): decided by site 204/302.
+    // stop's 204b tail): decided by site 204/302. The stop's second emit and the
+    // pipeline's one are the unwinding guards' idle closures (#1231): each runs only as
+    // the R204a.7 decision's `EM(idle)`, through `GuardPorts`, under D.
     ("commands/recording.rs", "process_audio_inner", "emit", 1),
+    (
+        "commands/recording.rs",
+        "run_transcription_pipeline",
+        "emit",
+        1,
+    ),
     (
         "commands/recording.rs",
         "stop_native_recording_admitted",
         "emit",
-        1,
+        2,
     ),
     // The owned idle emitter's one fixed emit (a parse-failure finish).
     (
@@ -2626,7 +2750,6 @@ fn check_tree(found: &EventSites) -> Result<(), String> {
     )
 }
 
-#[test]
 fn status_events_are_emitted_only_by_the_allowlisted_functions() {
     let view = production_view(&src_root());
     if let Err(message) = check_tree(view.event_sites()) {
@@ -2669,7 +2792,6 @@ fn models_with(plant: &str) -> Vec<(String, String)> {
     )
 }
 
-#[test]
 fn a_planted_status_emit_in_models_rs_fails_the_status_ratchet() {
     // The #117 shape: a status emit on the VAD download path.
     let mut sources = real_sources();
@@ -2685,7 +2807,6 @@ fn a_planted_status_emit_in_models_rs_fails_the_status_ratchet() {
 /// Round-1 probe 1: an extra emit that reuses the listener's event variable inside
 /// `meeting_suggestions::initialize`. The variable is a loop variable: its emit is
 /// unresolved, outside the dynamic allowlist.
-#[test]
 fn an_emit_reusing_the_listener_variable_fails_the_status_ratchet() {
     let sources = sources_with(
         "meeting_suggestions.rs",
@@ -2701,7 +2822,6 @@ fn an_emit_reusing_the_listener_variable_fails_the_status_ratchet() {
 
 /// Round-1 probe 2: the event name built with `concat!` (it resolves, so it is a
 /// status site in a function that is not allowed one).
-#[test]
 fn a_concat_status_emit_fails_the_status_ratchet() {
     let sources = models_with(
         "let _ = app_handle.emit(concat!(\"recording-status-\", \"changed\"), \"processing\");",
@@ -2716,7 +2836,6 @@ fn a_concat_status_emit_fails_the_status_ratchet() {
 /// Round-2 probe 1: a `let mut event` initialized to another name and later set to
 /// the status event. No value-flow analysis: the emit's argument is a `let`, so it is
 /// unresolved.
-#[test]
 fn a_reassigned_event_name_fails_the_status_ratchet() {
     let sources = models_with(
         "let mut reassigned = \"model-runtime-status-changed\"; reassigned = \"recording-status-changed\"; let _ = app_handle.emit(reassigned, \"processing\");",
@@ -2726,7 +2845,6 @@ fn a_reassigned_event_name_fails_the_status_ratchet() {
 
 /// Round-2 probe 2: `TauriHost::emit_json` remaps `recording-cancelled` to the status
 /// event. The wrapper's pinned token hash changes.
-#[test]
 fn a_wrapper_that_remaps_an_event_fails_the_status_ratchet() {
     let sources = sources_with(
         "commands/recording_host.rs",
@@ -2743,7 +2861,6 @@ fn a_wrapper_that_remaps_an_event_fails_the_status_ratchet() {
 /// Round-3 probe 1: an emitter bound to a value (`tauri::Emitter::emit` as `publish`)
 /// and called after the VAD install; the replay failed on the late event while SP5
 /// passed. D-S2b-10 (a): an emitter outside a direct call fails.
-#[test]
 fn an_emitter_bound_to_a_value_fails_the_status_ratchet() {
     let sources = models_with(
         "let publish = tauri::Emitter::emit; let _ = publish(app_handle, \"recording-status-changed\", \"processing\");",
@@ -2763,7 +2880,6 @@ fn an_emitter_bound_to_a_value_fails_the_status_ratchet() {
 /// Round-3 probe 2: the same call hidden in a `tracing!` field, where the macro
 /// fallback lost the receiver offset. The body is parsed and checked like any call,
 /// and a body that does not parse but names an emitter fails.
-#[test]
 fn an_emit_inside_a_macro_field_fails_the_status_ratchet() {
     for plant in [
         // Parses as an assignment expression: a direct path call with the receiver offset.
@@ -2778,7 +2894,6 @@ fn an_emit_inside_a_macro_field_fails_the_status_ratchet() {
 
 /// Round-3 probe 3: a local, a parameter or a renamed import that shares its
 /// identifier with an unrelated safe constant is not that constant.
-#[test]
 fn a_binding_that_shadows_a_constant_is_unresolved() {
     // `VAD_MODEL_FILENAME` is a string constant declared in `vad.rs`.
     for plant in [
@@ -2799,7 +2914,6 @@ fn a_binding_that_shadows_a_constant_is_unresolved() {
 
 /// Round-3 probe 4: a local macro named `concat` can return the status event while the
 /// scanner evaluates its arguments as the built-in would.
-#[test]
 fn a_local_concat_macro_fails_the_status_ratchet() {
     let sources = sources_with(
         "commands/models.rs",
@@ -2817,7 +2931,6 @@ fn a_local_concat_macro_fails_the_status_ratchet() {
 /// emitted identifier makes the argument unresolved. Before, imports were indexed by
 /// module, so a later function's harmless `EVENT` import replaced the VAD
 /// completion's import of the status `EVENT` and the emit passed the scan.
-#[test]
 fn a_block_scoped_import_of_an_emitted_name_fails_the_status_ratchet() {
     let sources = sources_with(
         "commands/models.rs",
@@ -2841,7 +2954,6 @@ fn a_block_scoped_import_of_an_emitted_name_fails_the_status_ratchet() {
 /// and any `macro_rules! concat`, fails wherever it appears. `use install_event as
 /// concat` made `concat!("model-", "installed")` expand to the status event while the
 /// scanner read the built-in's value.
-#[test]
 fn a_concat_import_or_macro_fails_the_status_ratchet() {
     for plant in [
         "macro_rules! install_event { () => { \"recording-status-changed\" }; }\nuse install_event as concat;",
@@ -2874,7 +2986,6 @@ fn a_concat_import_or_macro_fails_the_status_ratchet() {
 /// Round-4 probe 3 (D-S2b-12 c): a `macro_rules!` body that carries a `#[path` or a
 /// `path =` token sequence fails: it can expand to a module declaration that loads a
 /// file outside the `src/` walk.
-#[test]
 fn a_path_attribute_in_a_macro_body_fails_the_status_ratchet() {
     for plant in [
         "macro_rules! bridge { () => { #[path = \"../model_bridge.rs\"] mod model_bridge; }; }",
@@ -2902,7 +3013,6 @@ fn a_path_attribute_in_a_macro_body_fails_the_status_ratchet() {
 /// one passed whichever order they were declared in, while the macOS build emitted
 /// the status event after the final idle. A name with more than one module-level
 /// `use` target (or a target and a declaration) is unresolved, under any `cfg`.
-#[test]
 fn cfg_gated_imports_of_one_emitted_name_fail_the_status_ratchet_in_both_orders() {
     for (first, second) in [
         ("recording-status-changed", "model-installed"),
@@ -2948,7 +3058,6 @@ fn models_with_items_and_emit(items: &str, emit: &str) -> Vec<(String, String)> 
 /// a fallback `const` supplies `"model-installed"`; the emit names it as
 /// `self::VAD_INSTALL_EVENT`. There is no import resolution: only a full
 /// `crate::events::NAME` path resolves, so `self::`, `super::` and bare names fail.
-#[test]
 fn a_qualified_path_to_a_cfg_gated_binding_fails_the_status_ratchet() {
     let items = "mod status_events { pub const VAD_INSTALL_EVENT: &str = \"recording-status-changed\"; }\n\
                  #[cfg(target_os = \"macos\")]\nuse status_events::VAD_INSTALL_EVENT;\n\
@@ -2972,7 +3081,6 @@ fn a_qualified_path_to_a_cfg_gated_binding_fails_the_status_ratchet() {
 /// Round-6 probe 2: a cfg-gated glob supplies the status event on macOS, an explicit
 /// fallback import supplies a harmless one elsewhere; Rust picks the glob's name on
 /// macOS. Globs are not followed: the bare name is unresolved.
-#[test]
 fn a_cfg_gated_glob_hiding_a_platform_binding_fails_the_status_ratchet() {
     let items =
         "mod status_events { pub const VAD_INSTALL_EVENT: &str = \"recording-status-changed\"; }\n\
@@ -2990,7 +3098,6 @@ fn a_cfg_gated_glob_hiding_a_platform_binding_fails_the_status_ratchet() {
 
 /// D-S2b-14 (b): a status name added to the events module is a status site wherever
 /// it is emitted (it resolves), so the ratchet pins it like a literal.
-#[test]
 fn a_status_event_in_the_events_module_is_a_status_site() {
     let mut sources = models_with("let _ = app_handle.emit(crate::events::RECORDING_STATUS, 1);");
     let (_, events) = sources
@@ -3233,7 +3340,6 @@ fn an_edited_file_is_never_answered_from_the_scan_cache() {
 
 /// An overlay that repeats a file lands on the same `(file, fn)` keys: the counts add
 /// up (a duplicated emitter file counts its emits twice) and the ratchet rejects it.
-#[test]
 fn a_duplicated_emitter_file_counts_its_emits_twice() {
     let sources = real_sources();
     let duplicate = |file: &str| {
@@ -3277,7 +3383,6 @@ fn a_duplicated_emitter_file_counts_its_emits_twice() {
 /// declare exactly that module, unconditionally and out of line. A platform split
 /// that keeps `mod events;` for one architecture and an inline `mod events { .. }`
 /// for another can map a constant to the status event where the scan never looked.
-#[test]
 fn a_replaced_or_duplicated_events_module_fails_the_status_ratchet() {
     let lib = |replacement: &str| {
         let sources = sources_with("lib.rs", "mod events;\n", replacement);
@@ -3320,7 +3425,6 @@ fn a_replaced_or_duplicated_events_module_fails_the_status_ratchet() {
 /// `crate::events` path. Sol's probe: a startup `desktop_entry` module declares
 /// `events` and `main.rs` re-exports it; its callback emits the status event through
 /// `crate::events::MAIN_THREAD_WATCH_STATUS_EVENT`.
-#[test]
 fn a_second_crate_root_with_its_own_events_module_fails_the_status_ratchet() {
     let main_call = "    ui_lib::run()\n";
     let reject = |sources: Vec<(String, String)>, what: &str| {
@@ -3462,7 +3566,6 @@ fn the_manifest_declares_no_unknown_production_target() {
 /// as a binary and resolves `src/Main.rs` as `src/main.rs`. The layout check reads
 /// `src/` from the filesystem, before any test-source filtering, and reads and hashes
 /// `src/main.rs` directly.
-#[test]
 fn the_src_layout_check_rejects_case_variants_a_second_bin_and_a_missing_main() {
     let real_main =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"))
@@ -3554,7 +3657,6 @@ fn the_src_layout_check_rejects_case_variants_a_second_bin_and_a_missing_main() 
 /// Round-3 probe 5: `OwnedJsonEmit::emit_json` remapped an event through an unpinned
 /// boxed closure. The idle emitter has no event parameter now, and its forwarding
 /// bodies are pinned.
-#[test]
 fn editing_the_owned_idle_emitter_fails_the_status_ratchet() {
     let sources = sources_with(
         "commands/recording/process_audio_ports.rs",
@@ -3573,7 +3675,6 @@ fn editing_the_owned_idle_emitter_fails_the_status_ratchet() {
 /// destination's declared events: the import wrapper does not declare
 /// `recording-cancelled`, the dictation host's `emit_json` does not declare an event
 /// no host caller passes.
-#[test]
 fn a_wrapper_caller_must_pass_a_declared_resolvable_name() {
     let call = |body: &str| {
         let sources = sources_with(
@@ -3597,7 +3698,6 @@ fn a_wrapper_caller_must_pass_a_declared_resolvable_name() {
 }
 
 /// D-S2b-10 (d): a file that skips itself through a `cfg_attr` path alias still fails.
-#[test]
 fn a_production_path_attribute_fails_the_status_ratchet() {
     for attr in [
         "#[path = \"barrier_hook.rs\"]",
@@ -3618,7 +3718,6 @@ fn a_production_path_attribute_fails_the_status_ratchet() {
 }
 
 /// A function named like a host wrapper that is not the reviewed entry fails.
-#[test]
 fn a_second_function_named_like_a_wrapper_fails_the_status_ratchet() {
     let sources = sources_with(
         "commands/models.rs",
@@ -3629,7 +3728,6 @@ fn a_second_function_named_like_a_wrapper_fails_the_status_ratchet() {
 }
 
 /// Editing a pinned wrapper fails; whitespace, comments and doc comments do not.
-#[test]
 fn editing_a_pinned_wrapper_fails_but_reformatting_does_not() {
     const OLD: &str = "    fn emit_json(&self, event: &str, payload: serde_json::Value) -> Result<(), HostEmitError> {\n        self.app\n            .emit(event, payload)";
     let reformatted = sources_with(
@@ -3857,7 +3955,6 @@ fn the_events_module_must_hold_only_public_string_literal_constants() {
     assert!(!event_sites(&sources).banned.is_empty());
 }
 
-#[test]
 fn the_real_events_module_is_valid_and_declares_the_emitted_constants() {
     let view = production_view(&src_root());
     let events = view.events_module();
@@ -3970,7 +4067,6 @@ fn check_single_seeder(callers: &[(String, String)]) -> Result<(), String> {
 /// outside it): `FieldAdapter::seed_core`. Any other adapter method that needs
 /// the persisted core re-synced calls `seed_core`; it never builds one. Test
 /// code is scanned too: a test that needs a core equal to live uses `seed_core`.
-#[test]
 fn persisted_core_new_has_one_caller() {
     let src = src_root();
     let mut paths = Vec::new();
@@ -4055,7 +4151,6 @@ fn scanner_flags_a_planted_direct_write() {
         .all(|(_, f)| f.is_empty()));
 }
 
-#[test]
 fn test_only_files_are_skipped_and_production_files_are_scanned() {
     let view = production_view(&src_root());
     let files = view.blanked();
@@ -4608,4 +4703,43 @@ fn scanner_skips_macros_in_cfg_test_enclosing_blocks() {
             "{production}"
         );
     }
+}
+
+#[test]
+fn real_source_ratchet_cases() {
+    crate::source_test_cases::run_cases!(
+        no_direct_m_field_writes_outside_the_adapter,
+        status_write_and_terminal_call_sites_only_go_down,
+        terminal_emit_callers_are_exactly_the_allowlisted_functions,
+        status_events_are_emitted_only_by_the_allowlisted_functions,
+        a_planted_status_emit_in_models_rs_fails_the_status_ratchet,
+        an_emit_reusing_the_listener_variable_fails_the_status_ratchet,
+        a_concat_status_emit_fails_the_status_ratchet,
+        a_reassigned_event_name_fails_the_status_ratchet,
+        a_wrapper_that_remaps_an_event_fails_the_status_ratchet,
+        an_emitter_bound_to_a_value_fails_the_status_ratchet,
+        an_emit_inside_a_macro_field_fails_the_status_ratchet,
+        a_binding_that_shadows_a_constant_is_unresolved,
+        a_local_concat_macro_fails_the_status_ratchet,
+        a_block_scoped_import_of_an_emitted_name_fails_the_status_ratchet,
+        a_concat_import_or_macro_fails_the_status_ratchet,
+        a_path_attribute_in_a_macro_body_fails_the_status_ratchet,
+        cfg_gated_imports_of_one_emitted_name_fail_the_status_ratchet_in_both_orders,
+        a_qualified_path_to_a_cfg_gated_binding_fails_the_status_ratchet,
+        a_cfg_gated_glob_hiding_a_platform_binding_fails_the_status_ratchet,
+        a_status_event_in_the_events_module_is_a_status_site,
+        a_duplicated_emitter_file_counts_its_emits_twice,
+        a_replaced_or_duplicated_events_module_fails_the_status_ratchet,
+        a_second_crate_root_with_its_own_events_module_fails_the_status_ratchet,
+        the_src_layout_check_rejects_case_variants_a_second_bin_and_a_missing_main,
+        editing_the_owned_idle_emitter_fails_the_status_ratchet,
+        a_wrapper_caller_must_pass_a_declared_resolvable_name,
+        a_production_path_attribute_fails_the_status_ratchet,
+        a_second_function_named_like_a_wrapper_fails_the_status_ratchet,
+        editing_a_pinned_wrapper_fails_but_reformatting_does_not,
+        the_real_events_module_is_valid_and_declares_the_emitted_constants,
+        persisted_core_new_has_one_caller,
+        no_production_code_projects,
+        test_only_files_are_skipped_and_production_files_are_scanned,
+    );
 }

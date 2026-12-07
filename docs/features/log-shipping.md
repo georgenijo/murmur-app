@@ -1,31 +1,29 @@
 # Diagnostic Log Shipping
 
 Zero-config telemetry upload for production builds. A production install tails
-its structured event log (`events.jsonl`, see [log-viewer.md](log-viewer.md))
+its structured event log (`events.jsonl`)
 and ships new lines to a central ingest endpoint. Normal development builds do
 not ship or persist server-side history; old `X-Dev: 1` batches are
 acknowledged and discarded. No user setup, UI, or permissions prompt is added.
 
 ## Privacy model
 
-- Only the **structured event stream** leaves the device — the same
-  privacy-stripped events shown in Settings → Performance. Transcription text
-  never enters that stream (`telemetry.rs` strips it at the source), and
-  neither does the identity of any key the user types: keyboard events record
-  only a bounded key class for keys other than the configured hotkey. Queued
-  lines are re-sanitized before upload, so a backlog written by an older build
-  cannot ship key identity either.
+- Ordinary log shipping sends a filtered subset of the **structured event
+  stream** shown in Settings → Diagnostics → Events, plus the install headers
+  and input aggregate below. It excludes the meeting stream, debug and trace
+  lines, and malformed JSONL. The structured sanitizer strips transcription
+  and other content fields; keyboard events record only a bounded key class
+  for keys other than the configured hotkey. Queued lines are re-sanitized
+  before upload. `app.log` is local and is not the shipping queue.
 - Installs are identified by a **random UUID** generated on first run and
   stored in `shipper_state.json`. Each batch also carries the **device name**
-  (`scutil --get ComputerName`), **macOS version**, and **hardware model** so
-  the fleet dashboard can label streams ("George's MacBook Pro · macOS 26.0").
-  Username and any content-bearing identifiers are never sent.
-- The separate `/state` snapshot reports only whether a default audio input is
-  available, a bounded input count, and whether enumeration succeeded. It is
-  refreshed from explicit device-list requests. A shipper poll during capture
-  keeps the cached aggregate and schedules one state-only refresh after the
-  lifecycle returns to idle; it never reads or sends microphone display labels
-  or backend UIDs.
+  (macOS Computer Name, falling back to the hostname), **macOS version**,
+  **hardware model**, **chip/RAM/core count**, and **app version**. There is no
+  separate username field; the machine name can itself include a person's name.
+- The separate `/state` snapshot reports default-input availability, a bounded
+  input count and whether it was capped, enumeration success, and app version.
+  It reads the shared backend inventory cache, not microphone display labels
+  or backend UIDs. It does not initiate device enumeration.
 - Kill switch: launch with `MURMUR_LOG_SHIPPER=off` in the environment.
 - App versions up to 0.52.2 shipped keyboard events whose fields named the
   typed key (`KeyPress(KeyI)`, `Some(Num4)`). The receiver replaces those rdev
@@ -76,8 +74,8 @@ during the hang and again after the kill, Murmur internal audio owners, 90s of
 coreaudiod unified log, audio/Bluetooth topology, process list, power
 assertions, installed HAL plug-ins — is uploaded to
 `POST /bundle`. This content names devices and installed software, so an
-install must only be armed with its owner's agreement; disarming is
-server-side and takes effect within one shipper tick. Arming is logged
+install must only be armed with its owner's agreement. Disarming is
+server-side; the client sees it in the next successful ingest reply. Arming is logged
 loudly in the armed install's own event stream.
 
 An armed install's ingest reply may also carry `collect_now: <epoch>`
@@ -187,14 +185,10 @@ The private one-shot path runs beside this diagram, never through it:
   the offset with the current file length (offset past the end means the file was
   rotated to `.1`) and adopts the identity on the next caught-up tick.
 - Batches are cut at line boundaries, max 1 MB per POST, max 8 POSTs per tick.
-- Audio `/state` delivery reads a privacy-safe cached aggregate. The cache is
-  updated when another app flow explicitly enumerates inputs (for example,
-  opening Settings). Polls during initialization, recording, stopping, or
-  recovery do not spawn another helper. They coalesce into one deferred
-  aggregate-only refresh after the audio supervisor joins its worker and
-  publishes Idle. A shared HAL boundary serializes that idle refresh against a
-  racing capture start; failure waits for a later normal state poll instead of
-  a tight retry loop.
+- Audio `/state` delivery reads the shared backend inventory aggregate and
+  sends it only when it differs from the last successful snapshot. The
+  inventory owns refresh at startup, on device changes, and through its
+  periodic fallback. It defers enumeration while capture owns the audio path.
 - Auth is a static bearer token baked into the binary — spam control for the
   public URL, not a security boundary.
 - Normal dev builds do not ship. The receiver acknowledges and discards
@@ -562,7 +556,7 @@ tailscale ssh george@opti \
 | Failure | Behavior |
 |---|---|
 | opti / tunnel down / offline | POSTs fail silently; offset holds; retry every 60s. Data older than the ~15 MB rotation window (current + `.jsonl.1` + `.jsonl.2`) is lost if the outage outlives it. |
-| Endpoint URL changes | Old binaries go dark until auto-update delivers the new constant. |
+| Endpoint URL changes | Old binaries keep using the old URL unless launched with an endpoint override or updated to a build with the new constant. |
 | Install's live file reaches 200 MiB on server | Receiver seals it into a compressed `sealed/` segment and appends to a fresh file; nothing is deleted. `507` remains only for the 10 GiB raw total, install count, or SQLite quota. |
 | SQLite busy, quota, disk full, corruption, archive fsync, or commit failure | Receiver returns non-2xx and never acknowledges a partial batch. JSONL is truncated back after a failed pre-commit append; the client retries from the same offset. |
 | Query-store reconciliation fails | Indexed dashboard reads stay disabled; ingest continues dual-writing and the protected dashboard stays on raw JSONL until the mismatch is investigated. |

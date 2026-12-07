@@ -121,6 +121,7 @@ export function OverlayDropdown({
   }, [recordingVisible]);
   const effectiveAutoPaste = autoPaste && !fileOutputEnabled;
   const autoPastePaused = autoPaste && fileOutputEnabled;
+  const autoPasteName = autoPastePaused ? 'Paused auto-paste while saving files' : 'Auto-paste';
   const autoPasteLabel = autoPastePaused
     ? 'Auto-paste paused while saving files'
     : effectiveAutoPaste
@@ -151,6 +152,7 @@ export function OverlayDropdown({
     transition: 'opacity 200ms ease',
     transitionDelay: expanded ? '100ms' : '0ms',
   } as const;
+  const collapsed = expanded ? {} : { inert: '' };
 
   if (geometry.floating) {
     // Bezel: one segmented strip growing up out of the capsule, in the
@@ -159,14 +161,15 @@ export function OverlayDropdown({
     // dot carries colour.
     return (
       <div className="overlay-dropdown bezel-strip justify-center" role="group" aria-label="Quick settings"
-        aria-hidden={!expanded} style={reveal}>
+        aria-hidden={!expanded} {...collapsed} style={reveal}>
         <div className="bezel-segments" data-testid="overlay-controls-row">
-          <button type="button" aria-label={disabled ? 'Enable Murmur' : 'Disable Murmur'} onClick={onToggleDisabled}
+          <button type="button" aria-label={disabled ? 'Power off — enable Murmur' : 'Power — disable Murmur'} onClick={onToggleDisabled}
             className="bezel-segment">
             <PowerIcon stroke="currentColor" />
             <span>{disabled ? 'Off' : 'Power'}</span>
           </button>
-          <button type="button" role="switch" aria-checked={effectiveAutoPaste} aria-label={autoPasteLabel}
+          <button type="button" role="switch" aria-checked={effectiveAutoPaste}
+            aria-label={autoPasteName}
             title={autoPasteLabel} onClick={onToggleAutoPaste} className="bezel-segment"
             style={{ opacity: disabled ? 0.35 : 1 }}>
             <ClipboardPasteIcon stroke="currentColor" />
@@ -202,6 +205,7 @@ export function OverlayDropdown({
       role="group"
       aria-label="Quick settings"
       aria-hidden={!expanded}
+      {...collapsed}
       style={{ ...reveal, padding: '4px 8px 6px' }}
     >
       <div className="flex w-full items-center justify-center gap-3" data-testid="overlay-controls-row">
@@ -221,7 +225,7 @@ export function OverlayDropdown({
         type="button"
         role="switch"
         aria-checked={effectiveAutoPaste}
-        aria-label={autoPasteLabel}
+        aria-label={autoPasteName}
         title={autoPasteLabel}
         onClick={onToggleAutoPaste}
         className="shrink-0 flex items-center justify-center cursor-pointer rounded-[9px] transition-colors"

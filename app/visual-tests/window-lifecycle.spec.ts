@@ -38,29 +38,33 @@ for (const appearance of ['light', 'dark']) {
     expect(measurement.background).toMatch(/^#[a-f0-9]{6}$/i);
   });
 
-  test(`all settings pages fit the 840×620 native minimum (${appearance})`, async ({ page }) => {
-    expect([mainWindow.minWidth, mainWindow.minHeight]).toEqual([840, 620]);
-    expect([mainWindow.width, mainWindow.height]).toEqual([1100, 780]);
-    expect(mainWindow.visible).toBe(false);
-    await page.goto(`/visual-fixtures.html?state=settings&appearance=${appearance}`);
-    await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
-    const nav = page.getByRole('navigation', { name: 'Settings pages' });
-    const labels = await nav.getByRole('button').allTextContents();
-    expect(labels.length).toBeGreaterThan(5);
-    for (const label of labels) {
-      await page.goto(`/visual-fixtures.html?state=${label === 'Appearance' ? 'settings-appearance' : 'settings'}&appearance=${appearance}`);
+  if (appearance === 'light') {
+    test('all settings pages fit the 840×620 native minimum', async ({ page }) => {
+      expect([mainWindow.minWidth, mainWindow.minHeight]).toEqual([840, 620]);
+      expect([mainWindow.width, mainWindow.height]).toEqual([1100, 780]);
+      expect(mainWindow.visible).toBe(false);
+      await page.goto('/visual-fixtures.html?state=settings&appearance=light');
       await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
-      await nav.getByRole('button', { name: label, exact: true }).click();
-      await expect(page.locator('#root'), label).toContainText(/\S/);
-      // Vertical content is intentionally scrollable; no pane may force a
-      // horizontal scroll or put its actionable right edge off screen.
-      await expectNoHorizontalClipping(page, label);
-    }
-    for (const detail of ['Speech-to-text']) {
-      await nav.getByRole('button', { name: 'AI & models', exact: true }).click();
-      await page.locator('main').getByRole('button', { name: new RegExp(`^${detail}`) }).click();
-      await expect(page.locator('.settings-card-body')).toBeVisible();
-      await expectNoHorizontalClipping(page, detail);
-    }
-  });
+      const nav = page.getByRole('navigation', { name: 'Settings pages' });
+      const labels = await nav.getByRole('button').allTextContents();
+      expect(labels.length).toBeGreaterThan(5);
+      for (const label of labels) {
+        if (label === 'Appearance') {
+          await page.goto('/visual-fixtures.html?state=settings-appearance&appearance=light');
+          await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
+        }
+        await nav.getByRole('button', { name: label, exact: true }).click();
+        await expect(page.locator('#root'), label).toContainText(/\S/);
+        await expectNoHorizontalClipping(page, label);
+      }
+      await page.goto('/visual-fixtures.html?state=settings&appearance=light');
+      await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
+      for (const detail of ['Speech-to-text']) {
+        await nav.getByRole('button', { name: 'AI & models', exact: true }).click();
+        await page.locator('main').getByRole('button', { name: new RegExp(`^${detail}`) }).click();
+        await expect(page.locator('.settings-card-body')).toBeVisible();
+        await expectNoHorizontalClipping(page, detail);
+      }
+    });
+  }
 }

@@ -6,7 +6,14 @@ import stat
 import tempfile
 import time
 import unittest
-from scripts.smoke_test_capture_first_pcm import SmokeError, run_backend, select_builtin_input
+from scripts.smoke_test_capture_first_pcm import (
+    CLEANUP_SECONDS, SmokeError, run_backend, select_builtin_input,
+)
+
+
+SESSION_TIMEOUT = 1.5
+# Process cleanup has its own deadline. Allow 0.5 s for fixture scheduling.
+SESSION_WALL_LIMIT = SESSION_TIMEOUT + CLEANUP_SECONDS + 0.5
 
 
 WORKER = r'''#!/usr/bin/env python3
@@ -94,8 +101,10 @@ class FirstPcmSmokeTests(unittest.TestCase):
         return self.worker
 
     def run_backend(self, scenario='ok', backend='auhal', **kwargs):
+        # Protocol assertions use the smoke tool's normal bounds. The timed
+        # cases below shorten only the deadline whose behavior they exercise.
         return run_backend(self.fixture(scenario), backend, 'private-built-in-uid',
-                           timeout=1.5, first_pcm_limit=.15, stop_limit=.15, **kwargs)
+                           **kwargs)
 
     def test_both_backends_require_real_framing_and_balanced_steps(self):
         for backend, count in [('auhal', 9), ('cpal', 5)]:
@@ -114,7 +123,8 @@ class FirstPcmSmokeTests(unittest.TestCase):
 
     def test_unstable_inventory_fails_closed(self):
         for scenario in ['ambiguous', 'continuity', 'closed']:
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(
+                    SmokeError, '^runner needs an open lid and an unambiguous connected built-in input$'):
                 select_builtin_input(self.fixture(scenario))
 
     def test_post_launch_initialization_failure_cleans_owned_process(self):
@@ -134,34 +144,63 @@ class FirstPcmSmokeTests(unittest.TestCase):
         self.assertIsNotNone(children[0].returncode)
 
     def test_setup_and_backend_errors_fail(self):
-        for scenario in ['order', 'unbalanced', 'fallback', 'missing_resolution']:
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
+        for scenario, error in [
+            ('order', 'native setup steps are unbalanced or out of order'),
+            ('unbalanced', 'native setup steps are unbalanced or out of order'),
+            ('fallback', 'worker changed backend or returned an unexpected message'),
+            ('missing_resolution', 'PCM arrived before complete setup and active phase'),
+        ]:
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(SmokeError, f'^{error}$'):
                 self.run_backend(scenario)
 
     def test_pcm_and_stop_mismatch_fail(self):
-        for scenario in ['sequence', 'system', 'retained', 'sample_rate', 'bad_exit']:
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
+        metadata_error = 'microphone PCM metadata is inconsistent'
+        for scenario, error in [
+            ('sequence', metadata_error),
+            ('system', metadata_error),
+            ('retained', 'stop acknowledgment has inconsistent sample count'),
+            ('sample_rate', 'capture worker returned malformed PCM'),
+            ('bad_exit', 'worker exited unsuccessfully after stopping'),
+        ]:
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(SmokeError, f'^{error}$'):
                 self.run_backend(scenario)
 
     def test_phases_must_match_native_setup_position(self):
         for backend in ['auhal', 'cpal']:
-            for scenario in ['early_awaiting', 'early_active', 'late_awaiting']:
-                with self.subTest(backend=backend, scenario=scenario), self.assertRaises(SmokeError):
+            early = 'capture phase arrived outside its native setup step'
+            for scenario, error in [
+                ('early_awaiting', early),
+                ('early_active', early),
+                ('late_awaiting', 'native setup step arrived outside its capture phase'),
+            ]:
+                with self.subTest(backend=backend, scenario=scenario), self.assertRaisesRegex(
+                        SmokeError, f'^{error}$'):
                     self.run_backend(scenario, backend=backend)
 
     def test_partial_and_oversized_headers_are_bounded(self):
-        for scenario in ['partial_header', 'oversize']:
-            started = time.monotonic()
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
-                self.run_backend(scenario)
-            self.assertLess(time.monotonic() - started, 3)
+        for scenario, error in [
+            ('partial_header', 'capture worker response timed out'),
+            ('oversize', 'capture worker returned an unsupported production frame'),
+        ]:
+            with self.subTest(scenario=scenario):
+                started = time.monotonic()
+                with self.assertRaisesRegex(SmokeError, f'^{error}$'):
+                    self.run_backend(scenario, timeout=SESSION_TIMEOUT)
+                self.assertLess(time.monotonic() - started, SESSION_WALL_LIMIT)
 
     def test_startup_stop_and_exit_deadlines(self):
-        for scenario in ['late_pcm', 'no_stop', 'no_exit']:
-            started = time.monotonic()
-            with self.subTest(scenario=scenario), self.assertRaises(SmokeError):
-                self.run_backend(scenario)
-            self.assertLess(time.monotonic() - started, 2)
+        response_timeout = 'capture worker response timed out'
+        for scenario, limits, error in [
+            ('late_pcm', {'first_pcm_limit': .15},
+             f'({response_timeout}|first PCM exceeded startup bound)'),
+            ('no_stop', {'stop_limit': .15}, response_timeout),
+            ('no_exit', {'stop_limit': .15}, 'worker did not exit after stop acknowledgment'),
+        ]:
+            with self.subTest(scenario=scenario):
+                started = time.monotonic()
+                with self.assertRaisesRegex(SmokeError, f'^{error}$'):
+                    self.run_backend(scenario, timeout=SESSION_TIMEOUT, **limits)
+                self.assertLess(time.monotonic() - started, SESSION_WALL_LIMIT)
 
     def test_process_observation_timeouts_use_fixed_errors(self):
         import subprocess
@@ -173,21 +212,51 @@ class FirstPcmSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(
                     SmokeError, '^worker did not exit after stop acknowledgment$'):
                 smoke.wait_for_exit(SimpleNamespace(pid=123), time.monotonic() + .1)
-            with self.assertRaisesRegex(
+            with patch.object(smoke.os, 'killpg'), self.assertRaisesRegex(
                     SmokeError, '^owned worker cleanup exceeded its deadline$'):
                 smoke.live_group_members(123, .1)
 
+    def test_cleanup_skips_the_process_scan_for_a_gone_group(self):
+        from unittest.mock import patch
+        from scripts import smoke_test_capture_first_pcm as smoke
+
+        with (
+            patch.object(smoke.os, 'killpg', side_effect=ProcessLookupError) as check_group,
+            patch.object(smoke.subprocess, 'run') as run,
+        ):
+            self.assertFalse(smoke.live_group_members(123, .1))
+
+        check_group.assert_called_once_with(123, 0)
+        run.assert_not_called()
+
+    def test_cleanup_waits_for_signaled_children_after_reaping_the_leader(self):
+        import signal
+        from unittest.mock import Mock, patch
+        from scripts import smoke_test_capture_first_pcm as smoke
+
+        process = Mock(pid=123)
+        with (
+            patch.object(smoke.os, 'killpg') as kill_group,
+            patch.object(smoke, 'live_group_members', side_effect=[True, False]) as observe,
+        ):
+            smoke.terminate_group(process)
+
+        kill_group.assert_called_once_with(process.pid, signal.SIGKILL)
+        process.wait.assert_called_once_with(timeout=CLEANUP_SECONDS)
+        self.assertEqual(observe.call_count, 2)
+
     def test_worker_error_strings_do_not_escape(self):
-        with self.assertRaises(SmokeError) as caught:
+        with self.assertRaisesRegex(
+                SmokeError, '^worker reported failure or an unexpected control message$') as caught:
             self.run_backend('failure')
         self.assertNotIn('private-device-secret', str(caught.exception))
 
     @unittest.skipUnless(hasattr(os, 'fork'), 'requires POSIX process groups')
     def test_hung_worker_and_pipe_holding_child_are_killed(self):
         started = time.monotonic()
-        with self.assertRaises(SmokeError):
-            self.run_backend('hang')
-        self.assertLess(time.monotonic() - started, 2)
+        with self.assertRaisesRegex(SmokeError, '^capture worker response timed out$'):
+            self.run_backend('hang', timeout=SESSION_TIMEOUT, first_pcm_limit=SESSION_TIMEOUT)
+        self.assertLess(time.monotonic() - started, SESSION_WALL_LIMIT)
         pid = int(self.pidfile.read_text())
         # A killed orphan may remain a zombie briefly; it must not be executing.
         import subprocess

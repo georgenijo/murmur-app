@@ -361,9 +361,17 @@ mod tests {
             resumed.main_process.rss_bytes,
             MeasurementV1::Measured { .. }
         ));
+        #[cfg(target_os = "macos")]
         assert!(matches!(
             resumed.main_process.rust_heap_bytes,
             MeasurementV1::Measured { .. }
+        ));
+        #[cfg(target_os = "linux")]
+        assert!(matches!(
+            resumed.main_process.rust_heap_bytes,
+            MeasurementV1::Unavailable {
+                reason: crate::performance_metrics::UnavailableReasonV1::UnsupportedPlatform
+            }
         ));
     }
 

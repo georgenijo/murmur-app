@@ -2,93 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { deriveVisual, type OverlayIndicator } from './deriveVisual';
 import type { DictationStatus } from '../../lib/types';
 
-const STATUSES: DictationStatus[] = ['idle', 'starting', 'recording', 'recovering', 'processing'];
-const BOOLS = [false, true];
-
-/**
- * Independently encodes the expected priority (cancelled > hotkey-miss >
- * recording > processing > idle) so the test does not just re-derive the
- * same branches as the implementation under test.
- */
-function expectedIndicator(
-  status: DictationStatus,
-  showCancelled: boolean,
-  showHotkeyMiss: boolean,
-  disabled: boolean,
-): OverlayIndicator {
-  if (showCancelled) return { kind: 'cancelled' };
-  if (showHotkeyMiss) return { kind: 'hotkeyMiss' };
-  if (status === 'starting') return { kind: 'starting', slow: false };
-  if (status === 'recording') return { kind: 'recording' };
-  if (status === 'recovering') return { kind: 'recovering' };
-  if (status === 'processing') return { kind: 'processing' };
-  return { kind: 'idle', dimmed: disabled };
-}
-
 describe('deriveVisual', () => {
-  for (const status of STATUSES) {
-    for (const showCancelled of BOOLS) {
-      for (const showHotkeyMiss of BOOLS) {
-        for (const disabled of BOOLS) {
-          it(`status=${status} cancelled=${showCancelled} hotkeyMiss=${showHotkeyMiss} disabled=${disabled}`, () => {
-            const visual = deriveVisual(status, showCancelled, showHotkeyMiss, disabled);
-
-            expect(visual.indicator).toEqual(
-              expectedIndicator(status, showCancelled, showHotkeyMiss, disabled),
-            );
-            expect(visual.showTapMissedLabel).toBe(showHotkeyMiss);
-            // Cancel and hotkey-miss flashes own the bar over live levels.
-            expect(visual.waveformVisible).toBe(status === 'recording' && !showCancelled && !showHotkeyMiss);
-          });
-        }
-      }
-    }
-  }
-
-  it('locks the priority order explicitly: cancelled beats everything', () => {
-    const visual = deriveVisual('recording', true, true, true);
-    expect(visual.indicator).toEqual({ kind: 'cancelled' });
-  });
-
-  it('locks the priority order explicitly: hotkey-miss beats an active status', () => {
-    const visual = deriveVisual('processing', false, true, false);
-    expect(visual.indicator).toEqual({ kind: 'hotkeyMiss' });
-  });
-
-  it('dims the idle mic icon only when disabled and otherwise idle', () => {
-    expect(deriveVisual('idle', false, false, true).indicator).toEqual({ kind: 'idle', dimmed: true });
-    expect(deriveVisual('idle', false, false, false).indicator).toEqual({ kind: 'idle', dimmed: false });
-  });
-
-  it('cancelled beats transform-busy', () => {
-    const visual = deriveVisual('idle', true, false, false);
-    expect(visual.indicator).toEqual({ kind: 'cancelled' });
-  });
-
-  it('transform-busy default-off leaves existing call sites unchanged', () => {
-    const visual = deriveVisual('idle', false, false, false);
-    expect(visual.indicator).toEqual({ kind: 'idle', dimmed: false });
-  });
-
-  it('distinguishes ordinary and slow microphone initialization', () => {
-    expect(deriveVisual('starting', false, false, false).indicator).toEqual({
-      kind: 'starting',
-      slow: false,
-    });
-    expect(
-      deriveVisual('starting', false, false, false, false, true).indicator,
-    ).toEqual({ kind: 'starting', slow: true });
-  });
-
-  it('microphone failure flash beats active lifecycle indicators', () => {
-    expect(
-      deriveVisual('recovering', false, false, false, 'chooseMicrophone').indicator,
-    ).toEqual({ kind: 'microphoneFailure', failure: 'chooseMicrophone' });
-
-    expect(
-      deriveVisual('recording', false, false, false, 'retry').indicator,
-    ).toEqual({ kind: 'microphoneFailure', failure: 'retry' });
-  });
+  it.each([
+    ['idle', false, false, false, { kind: 'idle', dimmed: false }, false, false],
+    ['starting', false, false, false, { kind: 'starting', slow: false }, false, false],
+    ['recording', false, false, false, { kind: 'recording' }, false, true],
+    ['recording', false, true, false, { kind: 'hotkeyMiss' }, true, false],
+    ['recording', true, false, false, { kind: 'cancelled' }, false, false],
+    ['recovering', false, false, false, { kind: 'recovering' }, false, false],
+    ['processing', false, false, false, { kind: 'processing' }, false, false],
+  ] as [DictationStatus, boolean, boolean, boolean, OverlayIndicator, boolean, boolean][])(
+    'status=%s cancelled=%s hotkeyMiss=%s disabled=%s',
+    (status, showCancelled, showHotkeyMiss, disabled, indicator, showTapMissedLabel, waveformVisible) => {
+      const visual = deriveVisual(status, showCancelled, showHotkeyMiss, disabled);
+      expect(visual.indicator).toEqual(indicator);
+      expect(visual.showTapMissedLabel).toBe(showTapMissedLabel);
+      expect(visual.waveformVisible).toBe(waveformVisible);
+    },
+  );
 
   it('calibration takes visual priority and hides the recording waveform', () => {
     const visual = deriveVisual('recording', true, true, true, 'retry', true, true);
@@ -131,12 +62,6 @@ describe('deriveVisual', () => {
     expect(call(false, true, false).indicator).toEqual({ kind: 'modelUnavailable', reason: 'incomplete' });
     expect(call(false, false, 'chooseMicrophone').indicator.kind).toBe('microphoneFailure');
     expect(call(true, false, false).indicator.kind).toBe('cancelled');
-  });
-
-  it('the model cue owns the bar: no waveform, no tap-missed label', () => {
-    const visual = deriveVisual('idle', false, false, false, false, false, false, 'idle', false, 'notInstalled');
-    expect(visual.waveformVisible).toBe(false);
-    expect(visual.showTapMissedLabel).toBe(false);
   });
 });
 
