@@ -373,21 +373,6 @@ layout, so release CI keeps the non-incremental `tauri build` and every shipped
 artifact is unchanged. Switching between the two commands in one checkout
 recompiles `ui` once.
 
-### Shadow soak build (temporary, issue #1154)
-
-The `dictation-shadow` feature catches its own panics, which needs
-`panic = "unwind"`, and the release profile aborts. `cargo build --release
---features dictation-shadow` therefore stops at a `compile_error!`. Build a soak
-binary with the `shadow-soak` profile instead (it inherits `release` and only
-sets `panic = "unwind"`):
-
-```bash
-(cd app/src-tauri && cargo build --profile shadow-soak --features dictation-shadow)
-```
-
-Run it with `MURMUR_SHADOW=1` for the files
-it writes.
-
 ## Logs
 
 Both build flavors write to `~/Library/Application Support/local-dictation/logs/`:

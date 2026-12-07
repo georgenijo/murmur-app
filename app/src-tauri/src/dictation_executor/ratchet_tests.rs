@@ -590,7 +590,57 @@ fn call_sites(sources: &[(String, String)], pattern: &str) -> Vec<String> {
     found
 }
 
+/// `DictationCore::project`: the view built from the live fields. Every dictation family
+/// decides on the persisted core since its cutover (C9.7), so no production code calls it
+/// (#1154, D-S2c-18 amendment 2 a).
+fn projection_sites(sources: &[(String, String)]) -> Vec<String> {
+    let pattern = Regex::new(r"\bDictationCore\s*::\s*project\s*\(").expect("regex");
+    hits(sources, &pattern, &[])
+}
+
 // -------------------------------------------------------------------- tests
+
+/// #1154: no production file, anywhere under `src/`, projects a decision view from the live
+/// fields. Test code (`#![cfg(test)]` files, `#[cfg(test)]` items) may.
+fn no_production_code_projects() {
+    let found = projection_sites(production_view(&src_root()).blanked());
+    assert!(
+        found.is_empty(),
+        "production code calls `DictationCore::project`: {found:?}"
+    );
+}
+
+/// The projection check sees a production call however it is spaced, in any file, and not a
+/// comment, a string or a `#[cfg(test)]` item.
+#[test]
+fn a_production_projection_fails_the_projection_check() {
+    let sites = |code: &str| {
+        projection_sites(&[(
+            "commands/recording/stop_ports.rs".to_string(),
+            production_code(code),
+        )])
+    };
+    for production in [
+        "fn f(a: S, b: R, o: O) -> DictationCore { DictationCore::project(a, b, o) }",
+        "fn f() { let _ = DictationCore :: project (s, r, o); }",
+        "impl X { fn f() { core::DictationCore::project(s, r, o); } }",
+    ] {
+        assert_eq!(sites(production).len(), 1, "{production}");
+    }
+    for not_production in [
+        "// DictationCore::project(s, r, o)",
+        r#"fn f() { let _ = "DictationCore::project(s, r, o)"; }"#,
+        "#[cfg(test)] mod tests { fn f() { DictationCore::project(s, r, o); } }",
+        "#[cfg(test)] fn f() { DictationCore::project(s, r, o); }",
+        "fn f() { DictationCore::persisted(s, r, o); }",
+    ] {
+        assert_eq!(
+            sites(not_production),
+            Vec::<String>::new(),
+            "{not_production}"
+        );
+    }
+}
 
 /// SP5, field half: no production code writes M1-M4 except through the adapter.
 fn no_direct_m_field_writes_outside_the_adapter() {
@@ -4645,6 +4695,7 @@ fn real_source_ratchet_cases() {
         editing_a_pinned_wrapper_fails_but_reformatting_does_not,
         the_real_events_module_is_valid_and_declares_the_emitted_constants,
         persisted_core_new_has_one_caller,
+        no_production_code_projects,
         test_only_files_are_skipped_and_production_files_are_scanned,
     );
 }

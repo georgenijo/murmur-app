@@ -3461,14 +3461,12 @@ pub(crate) fn is_audio_active() -> bool {
 }
 
 /// What the process-global supervisor's public state reports, for tests that
-/// compare admission predicates over the facts they read from it.
+/// set the facts admission reads from it.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PublicForTest {
     /// `phase == Idle`, no owner.
     Idle,
-    /// An owner-less capture in the `Recording` phase.
-    Active,
     /// A retiring capture of this dictation id (`Stopping`, owner `Dictation(id)`).
     CleanupPending(u64),
 }
@@ -3503,10 +3501,6 @@ fn apply_public_for_test(state: PublicForTest) {
     match state {
         PublicForTest::Idle => {
             public.set_phase(PublicPhase::Idle);
-            *owner = None;
-        }
-        PublicForTest::Active => {
-            public.set_phase(PublicPhase::Recording);
             *owner = None;
         }
         PublicForTest::CleanupPending(id) => {

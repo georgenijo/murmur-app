@@ -399,14 +399,11 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
                 self.assertIn(original, native)
                 validate_ci(prefix + "  rust-macos:\n" + native.replace(original, replacement, 1) + "  rust-linux:\n" + rest)
 
-    def test_ci_builds_lints_and_tests_the_dictation_shadow_feature(self) -> None:
+    def test_ci_builds_and_tests_the_feature_suite(self) -> None:
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         validate_ci(workflow)
         for old, new in (
-            ("      - name: Lint Rust with the dictation shadow", "      - name: Unrelated lint"),
-            ("--features dictation-shadow -- -D warnings", "-- -D warnings"),
-            ("      - name: Run dictation shadow tests", "      - name: Unrelated tests"),
             ('targets=(--lib --features "$SUITE")', "targets=(--lib)"),
             ("      - name: Build test binaries", "      - name: Unrelated build"),
             ("--binaries-metadata target/ci-test-binaries.json", "--binaries-metadata target/ci-other-binaries.json"),
@@ -417,12 +414,11 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             with self.subTest(rewrite=old), self.assertRaises(AssertionError):
                 validate_ci(workflow.replace(old, new, 1))
 
-    def test_the_dictation_shadow_steps_cannot_be_weakened_into_passing(self) -> None:
+    def test_the_macos_lint_and_goldens_cannot_be_weakened_into_passing(self) -> None:
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        lint = "        run: cd app/src-tauri && cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings\n"
+        lint = "        run: cd app/src-tauri && cargo clippy --locked --workspace --all-targets -- -D warnings\n"
         goldens = "          -E 'kind(lib) & test(/golden_tests::golden_/)'"
-        tests = "      - name: Run dictation shadow tests\n        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'\n"
         for old, new in (
             (lint, "        continue-on-error: true\n" + lint),
             (lint, "        # " + lint.strip() + "\n"),
@@ -431,7 +427,6 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             (goldens, goldens + " || true"),
             ("        timeout-minutes: 5\n        env:\n          MURMUR_GOLDEN_REPEAT", "        timeout-minutes: 5\n        shell: bash {0} || true\n        env:\n          MURMUR_GOLDEN_REPEAT"),
             ('          MURMUR_GOLDEN_REPEAT: "100"', '          MURMUR_GOLDEN_REPEAT: "1"'),
-            (tests, "      - name: Run dictation shadow tests\n        if: always()\n"),
             ("  rust-macos:\n    needs: changes", "  rust-macos:\n    continue-on-error: true\n    needs: changes"),
         ):
             self.assertIn(old, workflow)
@@ -444,29 +439,18 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         block = "      - name: x\n        # run: cargo clippy\n        timeout-minutes: 5\n"
         self.assertEqual(step_fields(block, 6), {"timeout-minutes": "5"})
 
-    def test_the_dictation_shadow_test_step_selects_every_required_group(self) -> None:
-        from scripts.validate_workflow_policy import SHADOW_TEST_SELECTIONS
+    def test_the_goldens_skip_on_a_verified_push(self) -> None:
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for selection in SHADOW_TEST_SELECTIONS:
-            with self.subTest(selection=selection):
-                mutated = workflow.replace(f" | test(/{selection}/)", "", 1).replace(
-                    f"-E 'test(/{selection}/) | ", "-E '", 1
-                )
-                self.assertNotEqual(workflow, mutated)
-                with self.assertRaises(AssertionError):
-                    validate_ci(mutated)
-
-    def test_the_dictation_shadow_steps_skip_on_a_verified_push(self) -> None:
-
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        for old in (
-            "needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'",
-            "needs.changes.outputs.cache_only != 'true' && (matrix.suite == 'default' || matrix.suite == 'dictation-shadow')",
-        ):
-            self.assertIn(old, workflow)
-            with self.subTest(guard=old), self.assertRaises(AssertionError):
-                validate_ci(workflow.replace(old, "always()", 1))
+        old = (
+            "      - name: Run golden dictation scenarios 100 times\n"
+            "        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'\n"
+        )
+        self.assertIn(old, workflow)
+        for guard in ("always()", "matrix.suite == 'default'"):
+            new = old.replace("needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'", guard)
+            with self.subTest(guard=guard), self.assertRaises(AssertionError):
+                validate_ci(workflow.replace(old, new, 1))
 
     def test_dependency_audits_are_present_and_advisory(self) -> None:
         workflow = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
@@ -667,9 +651,9 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
     def test_linux_lint_runs_on_prs_and_seeds_the_main_cache(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         for old, new in (
-            ('"dictation-shadow","lint"', '"dictation-shadow"'),
+            ('"internal-benchmark","lint"', '"internal-benchmark"'),
             ("        if: matrix.suite == 'lint'\n", "        if: matrix.suite == 'default'\n"),
-            ("          matrix.suite == 'lint' ||\n", "          matrix.suite == 'dictation-shadow' ||\n"),
+            ("          matrix.suite == 'lint' ||\n", "          matrix.suite == 'internal-benchmark' ||\n"),
             ("          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&\n", "          (false &&\n"),
             ("        id: rust-cache\n", "        id: renamed-cache\n"),
             ("-v2-${{ steps.native-deps.outputs.cache }}", "-v1-${{ steps.native-deps.outputs.cache }}"),
@@ -848,7 +832,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         )
         for old, new in (
             ("          cargo build --locked --example murmur-eval\n", ""),
-            (step, step.replace("internal-benchmark", "dictation-shadow")),
+            (step, step.replace("internal-benchmark", "default")),
             (" --test c13_3_bug_replays)", " --test c13_3_bug_replays --example murmur-eval)"),
         ):
             self.assertIn(old, workflow)

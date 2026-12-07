@@ -27,9 +27,8 @@
 //!   polls, an inverted VAD guard, and the rest.
 //!
 //! * **Pins (D-S2c-16 amendment 1).** The structural check cannot be complete against
-//!   ordinary edits, so the normalised-token digest of the two ticker spawners, the VAD
-//!   spawner and both ready callbacks is pinned, with `check_shadow_diff.py`'s own
-//!   normalisation. Any edit fails `the_ticker_and_vad_starting_code_is_the_pinned_code`;
+//!   ordinary edits, so the normalised-token digest of the ticker spawner, the VAD
+//!   spawner and both ready callbacks is pinned (`scripts/source_pin_digest.py`). Any edit fails `the_ticker_and_vad_starting_code_is_the_pinned_code`;
 //!   a re-pin needs a reviewed justification that the ticker and VAD still start for every
 //!   eligible recording. Every pinned target, and each callback's receiver, must be found
 //!   **exactly once**: zero or several (a `cfg` split, a second function) fail closed and
@@ -37,13 +36,18 @@
 //!   structural check stays as documentation and an extra guard.
 //!
 //! **Re-pin at the lifecycle cutover (D-S2c-16 amendment 1 c).** Making the three spawners
-//! generic over the runtime changed their signatures and nothing else: the ticker spawner (both
-//! `cfg` variants) and `spawn_vad_stream` gained `<R: tauri::Runtime>` and take
+//! generic over the runtime changed their signatures and nothing else: the ticker spawner
+//! and `spawn_vad_stream` gained `<R: tauri::Runtime>` and take
 //! `AppHandle<R>`; every statement of every body, the `register()` guard, the ticker task and
 //! the `vad_stream::start` call are token-for-token what they were, and the two ready callbacks
 //! (pinned unchanged) still call both spawners with `register` passed through. The ticker and
 //! the VAD therefore still start for every eligible recording, which the runtime half above now
 //! shows by running the real spawners at both entry points.
+//!
+//! **Re-pin at the shadow removal (#1154).** The ticker spawner lost its `cfg(not(feature))`
+//! attribute, and its feature-build twin was deleted with the shadow mode. No statement of the
+//! remaining spawner changed, so the ticker and the VAD still start for every eligible
+//! recording; the other three pins are unchanged.
 #![cfg(test)]
 
 use super::golden_harness::*;
@@ -311,36 +315,6 @@ fn a_genuine_skip_spawns_nothing_at_both_ready_entry_points() {
     }
 }
 
-/// The skip is the right one: with the real spawners, each skip reason is the spawner's own
-/// check on the recorded context, not the harness's.
-#[cfg(feature = "dictation-shadow")]
-#[test]
-fn the_skip_reason_is_the_production_checks() {
-    use crate::dictation_shadow::types::TickerSkipReason;
-    let app_state = AppState::default();
-    assert!(matches!(
-        ticker_start_check(&app_state, 1),
-        Err((TickerSkipReason::NoContext, None))
-    ));
-    for (model, supported) in [("base.en", true), ("small.en", false)] {
-        let destination = select_recording_destination(
-            &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
-            crate::smart_destination::Snapshot::Disabled,
-        );
-        let mut context = resolve_recording_context(&app_state, destination);
-        Arc::make_mut(&mut context).transcription.model_name = model.to_string();
-        app_state.set_active_context(1, context);
-        match ticker_start_check(&app_state, 1) {
-            Ok(_) => assert!(supported, "{model} is spawned"),
-            Err((reason, held)) => {
-                assert!(!supported, "{model} is skipped");
-                assert_eq!(reason, TickerSkipReason::NoLivePreview);
-                assert!(held.is_some(), "the skip holds the recorded context");
-            }
-        }
-    }
-}
-
 // ----------------------------------------------------------------- structural half
 
 /// The path of a call's callee, as `a::b::c`.
@@ -546,14 +520,14 @@ fn handoff_defects(source: &str) -> Vec<String> {
     let file = syn::parse_file(source).expect("recording.rs parses");
     let mut defects = Vec::new();
 
-    // The ticker spawner, in each of its `cfg` variants: it executes `register()`, and after
+    // The ticker spawner: it executes `register()`, and after
     // it executes the spawn, on the async runtime, of a task whose own body **awaits** the
     // ticker loop. A task that is built and dropped (a future nobody polls), or a loop
     // moved into a nested future, is not a handoff.
     let tickers = functions(&file, "spawn_dictation_partial_ticker");
-    if tickers.len() != 2 {
+    if tickers.len() != 1 {
         defects.push(format!(
-            "expected exactly the ticker spawner's two cfg variants, found {}",
+            "expected exactly one ticker spawner, found {}",
             tickers.len()
         ));
     }
@@ -714,17 +688,13 @@ fn handoff_defects(source: &str) -> Vec<String> {
 /// ordinary edits (an `if whisper` around the spawn, an inverted `register()` guard, an
 /// inverted model-file check, a start inside `if false` each passed it), so **any** edit to
 /// these fails here, and a re-pin needs a reviewed justification that the ticker and the
-/// VAD still start for every eligible recording. The digest is `check_shadow_diff.py`'s own
-/// (its tokenizer, its trailing-comma normalisation and its `pair_hash`, called from the
-/// test), so comments, whitespace and rustfmt's commas do not move it, and nothing else does.
-const PINS: [(&str, &str); 5] = [
+/// VAD still start for every eligible recording. The digest is `scripts/source_pin_digest.py`'s
+/// (its tokenizer and trailing-comma normalisation, called from the test), so comments,
+/// whitespace and rustfmt's commas do not move it, and nothing else does.
+const PINS: [(&str, &str); 4] = [
     (
-        "the ticker spawner, default build (`spawn_dictation_partial_ticker`, cfg(not(feature)))",
-        "68177ec303ffd7ab",
-    ),
-    (
-        "the ticker spawner, dictation-shadow build (`spawn_dictation_partial_ticker`, cfg(feature))",
-        "1cec9d24dd8c21fe",
+        "the ticker spawner (`spawn_dictation_partial_ticker`)",
+        "87634db0678714d8",
     ),
     ("the VAD spawner (`spawn_vad_stream`)", "8e8a87889467da65"),
     (
@@ -763,7 +733,7 @@ fn text_between(
 /// Starts the text of a pinned item that was not found exactly once.
 const MULTIPLICITY: &str = "MULTIPLICITY: ";
 
-/// The texts of the five pinned items of `source`, in [`PINS`] order. A target found zero or
+/// The texts of the four pinned items of `source`, in [`PINS`] order. A target found zero or
 /// several times is a `MULTIPLICITY` text, which fails its pin by name.
 fn pinned_texts(source: &str) -> Vec<String> {
     let file = syn::parse_file(source).expect("recording.rs parses");
@@ -774,18 +744,7 @@ fn pinned_texts(source: &str) -> Vec<String> {
         );
         text_between(source, start, function.span().end())
     };
-    let is_default_build = |function: &syn::ItemFn| {
-        function.attrs.iter().any(|attribute| {
-            attribute.path().is_ident("cfg")
-                && attribute
-                    .meta
-                    .require_list()
-                    .is_ok_and(|list| list.tokens.to_string().starts_with("not"))
-        })
-    };
     let tickers = functions(&file, "spawn_dictation_partial_ticker");
-    let default_build: Vec<_> = tickers.iter().filter(|f| is_default_build(f)).collect();
-    let feature_build: Vec<_> = tickers.iter().filter(|f| !is_default_build(f)).collect();
     let vads = functions(&file, "spawn_vad_stream");
     let callback = |entry: &str, receiver: &str| -> String {
         match ready_callback(&file, entry, receiver) {
@@ -805,12 +764,8 @@ fn pinned_texts(source: &str) -> Vec<String> {
     };
     vec![
         one(
-            default_build.iter().map(|f| function_text(f)).collect(),
-            "default-build ticker spawner",
-        ),
-        one(
-            feature_build.iter().map(|f| function_text(f)).collect(),
-            "feature-build ticker spawner",
+            tickers.iter().map(|f| function_text(f)).collect(),
+            "ticker spawner",
         ),
         one(
             vads.iter().map(|f| function_text(f)).collect(),
@@ -824,27 +779,19 @@ fn pinned_texts(source: &str) -> Vec<String> {
     ]
 }
 
-/// `check_shadow_diff.py`'s normalised-token digest of each text, computed by that script's
-/// own `tokenize`, `normalised` and `pair_hash` (the frozen-pair digest, with an empty twin).
-/// A Python 3 that cannot be run fails the test: the pins fail closed.
+/// `scripts/source_pin_digest.py`'s normalised-token digest of each text. A Python 3 that
+/// cannot be run fails the test: the pins fail closed.
 fn normalised_digests(texts: &[String]) -> Vec<String> {
     use std::io::Write;
-    const PROGRAM: &str = "import sys, json, importlib.util\n\
-        spec = importlib.util.spec_from_file_location('check_shadow_diff', sys.argv[1])\n\
-        module = importlib.util.module_from_spec(spec)\n\
-        spec.loader.exec_module(module)\n\
-        texts = json.load(sys.stdin)\n\
-        json.dump([module.pair_hash(module.normalised([t for t, _ in module.tokenize(x)]), []) \
-        for x in texts], sys.stdout)\n";
     let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check_shadow_diff.py");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/source_pin_digest.py");
     let mut child = std::process::Command::new("python3")
-        .args(["-I", "-c", PROGRAM])
+        .arg("-I")
         .arg(script)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .expect("python3 runs check_shadow_diff.py's normaliser");
+        .expect("python3 runs source_pin_digest.py");
     child
         .stdin
         .take()
@@ -852,10 +799,7 @@ fn normalised_digests(texts: &[String]) -> Vec<String> {
         .write_all(serde_json::to_string(texts).expect("texts").as_bytes())
         .expect("the texts reach the normaliser");
     let output = child.wait_with_output().expect("the normaliser finishes");
-    assert!(
-        output.status.success(),
-        "check_shadow_diff.py's normaliser failed"
-    );
+    assert!(output.status.success(), "source_pin_digest.py failed");
     serde_json::from_slice(&output.stdout).expect("the digests")
 }
 
@@ -900,13 +844,8 @@ fn the_ticker_and_vad_starting_code_is_the_pinned_code() {
         &[
             "fn spawn_dictation_partial_ticker",
             "run_partial_ticker_loop",
-            "not(feature",
+            "register()",
         ][..],
-        &[
-            "fn spawn_dictation_partial_ticker",
-            "run_partial_ticker_loop",
-            "ticker_start_check",
-        ],
         &["fn spawn_vad_stream", "vad_stream::start", "vad_model_path"],
         &[
             "spawn_vad_stream",
@@ -939,20 +878,20 @@ type Control = (
 );
 
 /// Sol's round-3 plant: R104.2 split into two `cfg` branches. The original callback stays
-/// first in source order under `dictation-shadow`, and VAD startup is dropped from the
+/// first in source order under a feature gate, and VAD startup is dropped from the
 /// default branch. Resolving a callback to the first match kept every digest and the
 /// structural check green; two calls to the receiver must fail closed.
 const SPLIT_R104_2: Control = (
     "R104.2 split into two cfg branches, VAD dropped from the default branch",
     &[(
         "    publish_recording_ready_with(\n        app_handle,\n        state,\n        recording_id,\n        context_ready_at,\n        ready_op,\n        audio_lifecycle::is_dictation_recording,\n        |app_handle, recording_id, register| {\n            spawn_vad_stream(app_handle.clone(), recording_id);\n            spawn_dictation_partial_ticker(app_handle.clone(), recording_id, register);\n        },\n    )\n}",
-        "    #[cfg(feature = \"dictation-shadow\")]\n    {\n        return publish_recording_ready_with(\n            app_handle,\n            state,\n            recording_id,\n            context_ready_at,\n            ready_op,\n            audio_lifecycle::is_dictation_recording,\n            |app_handle, recording_id, register| {\n                spawn_vad_stream(app_handle.clone(), recording_id);\n                spawn_dictation_partial_ticker(app_handle.clone(), recording_id, register);\n            },\n        );\n    }\n    #[cfg(not(feature = \"dictation-shadow\"))]\n    {\n        publish_recording_ready_with(\n            app_handle,\n            state,\n            recording_id,\n            context_ready_at,\n            ready_op,\n            audio_lifecycle::is_dictation_recording,\n            |app_handle, recording_id, register| {\n                spawn_dictation_partial_ticker(app_handle.clone(), recording_id, register);\n            },\n        )\n    }\n}",
+        "    #[cfg(feature = \"internal-benchmark\")]\n    {\n        return publish_recording_ready_with(\n            app_handle,\n            state,\n            recording_id,\n            context_ready_at,\n            ready_op,\n            audio_lifecycle::is_dictation_recording,\n            |app_handle, recording_id, register| {\n                spawn_vad_stream(app_handle.clone(), recording_id);\n                spawn_dictation_partial_ticker(app_handle.clone(), recording_id, register);\n            },\n        );\n    }\n    #[cfg(not(feature = \"internal-benchmark\"))]\n    {\n        publish_recording_ready_with(\n            app_handle,\n            state,\n            recording_id,\n            context_ready_at,\n            ready_op,\n            audio_lifecycle::is_dictation_recording,\n            |app_handle, recording_id, register| {\n                spawn_dictation_partial_ticker(app_handle.clone(), recording_id, register);\n            },\n        )\n    }\n}",
     )],
     &["R104.2 ready callback"],
 );
 
 /// Sol's round-4 plant, in two spellings of the default branch's receiver: the bridge's
-/// `Ready` call split by `cfg`, the original callback kept first under `dictation-shadow`, and
+/// `Ready` call split by `cfg`, the original callback kept first under a feature gate, and
 /// a path-qualified call in the default branch whose callback omits VAD startup. A lookup that
 /// counts only the bare receiver name saw one call and passed every digest.
 macro_rules! split_bridge {
@@ -962,12 +901,12 @@ macro_rules! split_bridge {
             &[
                 (
                     "    event: AudioLifecycleEvent,\n) {\n    handle_audio_lifecycle_events(",
-                    "    event: AudioLifecycleEvent,\n) {\n    #[cfg(feature = \"dictation-shadow\")]\n    {\n    handle_audio_lifecycle_events(",
+                    "    event: AudioLifecycleEvent,\n) {\n    #[cfg(feature = \"internal-benchmark\")]\n    {\n    handle_audio_lifecycle_events(",
                 ),
                 (
                     "            spawn_dictation_partial_ticker(app_handle, recording_id, register);\n        },\n    );\n}\n\n/// [`handle_audio_lifecycle`] with its spawns",
                     concat!(
-                        "            spawn_dictation_partial_ticker(app_handle, recording_id, register);\n        },\n    );\n    }\n    #[cfg(not(feature = \"dictation-shadow\"))]\n    {\n        ",
+                        "            spawn_dictation_partial_ticker(app_handle, recording_id, register);\n        },\n    );\n    }\n    #[cfg(not(feature = \"internal-benchmark\"))]\n    {\n        ",
                         $receiver,
                         "(\n            app_handle,\n            recording_id,\n            event,\n            auto_stop_dispatch(\n                |app_handle, state| TauriHost::new(app_handle.clone(), state.performance.clone()),\n                |recording_id, _owner, stop| {\n                    spawn_auto_stop(recording_id, stop);\n                },\n            ),\n            |app_handle, recording_id, register| {\n                spawn_dictation_partial_ticker(app_handle, recording_id, register);\n            },\n        );\n    }\n}\n\n/// [`handle_audio_lifecycle`] with its spawns"
                     ),
@@ -1012,7 +951,7 @@ const CONTROLS: &[Control] = &[
                 "        .await;\n    })); }\n}",
             ),
         ],
-        &["default build", "dictation-shadow build"],
+        &["the ticker spawner"],
     ),
     (
         "an unconditional return before the ticker spawn",
@@ -1020,12 +959,12 @@ const CONTROLS: &[Control] = &[
             "    let preview: WhisperPreview = Arc::new(Mutex::new(None));\n",
             "    let preview: WhisperPreview = Arc::new(Mutex::new(None));\n    return;\n",
         )],
-        &["default build", "dictation-shadow build"],
+        &["the ticker spawner"],
     ),
     (
         "an inverted `register()` guard",
         &[("    if !register() {", "    if register() {")],
-        &["default build", "dictation-shadow build"],
+        &["the ticker spawner"],
     ),
     (
         "an inverted VAD model-file check (VAD suppressed when the model is installed)",
@@ -1091,10 +1030,10 @@ fn every_control_mutation_fails_its_pin() {
     }
 }
 
-/// The digest is `check_shadow_diff.py`'s normalisation: comments, whitespace and a trailing
-/// comma do not move it, a changed token does.
+/// The pin digest: comments, whitespace and a trailing comma do not move it, a changed token
+/// does.
 #[test]
-fn the_pin_digest_is_the_shadow_diff_normalisation() {
+fn the_pin_digest_ignores_formatting_and_comments() {
     let base = "fn f(a: u8) { if a > 1 { g(a, 2) } }".to_string();
     let reflowed = "fn f(a: u8) {\n    // why\n    if a > 1 {\n        g(\n            a,\n            2,\n        )\n    }\n}"
         .to_string();
@@ -1124,8 +1063,7 @@ fn the_production_spawners_and_both_entries_hand_their_tasks_off() {
     assert!(defects.is_empty(), "{defects:#?}");
 }
 
-/// Replace every occurrence of `from` in `source` (the ticker spawner has two `cfg`
-/// variants, which share most of their text), and insist it is there.
+/// Replace every occurrence of `from` in `source`, and insist it is there.
 fn mutated(source: &str, from: &str, to: &str) -> String {
     assert!(
         source.contains(from),
@@ -1136,7 +1074,7 @@ fn mutated(source: &str, from: &str, to: &str) -> String {
 
 /// Every plant: a change to the production source that drops the handoff, with the defect
 /// the structural check must report. `(name, [(from, to)], expected defect)`; each `from` is
-/// replaced wherever it occurs (the ticker spawner has two `cfg` variants).
+/// replaced wherever it occurs.
 /// A plant: its name, its `(from, to)` replacements and the defect it must be reported as.
 type Plant = (
     &'static str,

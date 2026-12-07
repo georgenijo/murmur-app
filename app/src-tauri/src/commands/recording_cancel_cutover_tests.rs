@@ -12,10 +12,9 @@
 //!
 //! What each test proves, and why the golden invariant alone is not enough:
 //!
-//! * `no_cancel_entry_projects` - the entry does not call the `project()` entry
-//!   (`FieldAdapter::project_lifecycle_view`), by source and, for every fixture, by the
-//!   **count** (`probe::projections()` over the cancel command), so a helper that projects
-//!   for the entry is caught too, and each fixture reads exactly the entry by name.
+//! * `no_cancel_entry_projects` - the entry does not call `DictationCore::project`, by
+//!   source, and each fixture reads exactly the entry by name. That no production code
+//!   projects anywhere is the SP5 ratchet's `no_production_code_projects`.
 //! * `every_cancel_row_reads_the_persisted_fields_and_resyncs_a_divergence` - the evidence is
 //!   captured **at the entry**, from the actual persisted fields, before any adapter write
 //!   could repair them: a core planted off live is read as planted, counted once
@@ -39,7 +38,7 @@ use murmur_dictation_core::decision::{ContKind, ContinuationSpec};
 use murmur_dictation_core::ids::RecordingId;
 use murmur_dictation_core::status::Status;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::Mutex as StdMutex;
 
 const E205: &str = "cancel_native_recording_inner#0";
@@ -67,8 +66,6 @@ impl Drop for Probes {
     fn drop(&mut self) {
         probe::record_cancel_entries(false);
         probe::take_cancel_entries();
-        probe::record_projections(false);
-        probe::take_projection_sites();
         forgive_planted_divergences(0);
     }
 }
@@ -119,24 +116,6 @@ fn cancel_labelled(reads: Vec<probe::CancelEntryRead>) -> Vec<(String, Pair, Pai
         .collect()
 }
 
-/// The functions the `DictationCore::project` entries since the last
-/// `take_projection_sites` were made in, sorted.
-fn projecting_functions() -> Vec<String> {
-    let spans = fn_spans();
-    let mut functions: Vec<String> = probe::take_projection_sites()
-        .into_iter()
-        .map(|(file, line)| {
-            assert!(
-                file.ends_with("commands/recording.rs"),
-                "a projection outside recording.rs: {file}:{line}"
-            );
-            enclosing(spans, line as usize)
-        })
-        .collect();
-    functions.sort();
-    functions
-}
-
 // ------------------------------------------------------------------------ the plants
 
 thread_local! {
@@ -145,9 +124,6 @@ thread_local! {
 
 /// The `(planted, live)` pair the plant wrote.
 static PLANTED: StdMutex<Option<(Pair, Pair)>> = StdMutex::new(None);
-
-/// `DictationCore::project` entries made while the command under test ran.
-static COMMAND_PROJECTIONS: AtomicU64 = AtomicU64::new(0);
 
 /// A **planted** C8.6 divergence: put both persisted fields off live, as a write that
 /// bypassed the adapter would, and allow the run's golden invariant exactly one counted
@@ -189,17 +165,14 @@ fn arm(world: &Arc<World>) {
     }
 }
 
-/// The cancel command, announced by a marker line, with the `project()` entries it made
-/// counted.
+/// The cancel command, announced by a marker line.
 fn cancel_command(world: &Arc<World>, expected: Option<u64>) {
     // The marker first: a trace line samples the harness's persisted-core invariant, and the
     // plant must be followed by the entry that reads it with nothing sampled in between.
     world.note("cancel requested");
     arm(world);
-    let before = probe::projections();
     let mut cancel = world.cancel(expected);
     let reply = complete(&mut cancel);
-    COMMAND_PROJECTIONS.store(probe::projections() - before, AtomicOrdering::SeqCst);
     world.reply_unit("cancel", &reply);
 }
 
@@ -324,11 +297,9 @@ fn cases() -> Vec<Case> {
 }
 
 /// What a run read: each cancel entry as `(label, persisted, live)`, oldest first, the
-/// `DictationCore::project` entries the cancel command made, the divergences counted, and
-/// the trace.
+/// divergences counted, and the trace.
 struct Run {
     entries: Vec<(String, Pair, Pair)>,
-    projections: u64,
     divergences: u64,
     trace: Vec<String>,
 }
@@ -340,7 +311,6 @@ fn run_case(case: &Case, plant: bool) -> Run {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     probe::take_cancel_entries();
     crate::commands::settings_store::test_data_dir::take_returned();
-    COMMAND_PROJECTIONS.store(u64::MAX, AtomicOrdering::SeqCst);
     let divergences = core_divergences_counted();
     let trace = run_sub_run(&SubRun {
         title: case.name,
@@ -352,7 +322,6 @@ fn run_case(case: &Case, plant: bool) -> Run {
     assert_no_data_dir(case.name);
     Run {
         entries: cancel_labelled(probe::take_cancel_entries()),
-        projections: COMMAND_PROJECTIONS.load(AtomicOrdering::SeqCst),
         divergences: core_divergences_counted() - divergences,
         trace,
     }
@@ -385,16 +354,12 @@ fn no_cancel_entry_projects() {
     let spans = fn_spans();
 
     // By source: the cancel command names the persisted entry once (site 205 is its only D
-    // entry), and neither `project()` entry.
+    // entry), and never projects.
     let function = "cancel_native_recording_inner";
     assert_eq!(
         lines_with(source, spans, function, "FieldAdapter::cancel_view(").len(),
         1,
         "`{function}` reads the persisted core once, at its D entry"
-    );
-    assert!(
-        lines_with(source, spans, function, "project_lifecycle_view").is_empty(),
-        "`{function}` builds a view with `project()`"
     );
     assert!(
         lines_with(source, spans, function, "DictationCore::project").is_empty(),
@@ -410,20 +375,13 @@ fn no_cancel_entry_projects() {
         "`cancel_view` is the cancel entry's alone"
     );
 
-    // At run time: every fixture reads exactly the entry, by name, and the cancel command
-    // reaches `project()` not at all. A count, not a line span: a helper outside the
-    // function that projects for the entry is caught.
+    // At run time: every fixture reads exactly the entry, by name.
     for case in cases() {
         let run = run_case(&case, false);
         assert_eq!(
             names(&run),
             [E205],
             "{}: the entries it read (by name)",
-            case.name
-        );
-        assert_eq!(
-            run.projections, 0,
-            "{}: the cancel command reached `DictationCore::project`",
             case.name
         );
         assert_eq!(
@@ -482,7 +440,6 @@ fn every_cancel_row_reads_the_persisted_fields_and_resyncs_a_divergence() {
             "{}: the divergence was re-synced before the decision, not decided on",
             case.name
         );
-        assert_eq!(planted.projections, 0, "{}", case.name);
     }
 }
 
@@ -502,25 +459,15 @@ fn assert_read_processing_3(entries: &[(String, Pair, Pair)], what: &str) {
 /// #1170's tail-order test, in the PD-20 order (R205.5: `In:ST→Idle`; `PDT:CX-, MC, TERM+PC`
 /// (one pair, claimed together), `KB, EM, EV`; T held from `ST` through `EV`), run again through
 /// the switched entry. The entries that ran are exact: the cancel's one D entry, once, reading
-/// the persisted core, and the run reaches `project()` not at all (a processing cancel starts
-/// nothing).
+/// the persisted core.
 #[test]
 fn the_r205_5_tail_order_holds_through_the_switched_entry() {
     let _gate = serialized();
-    probe::record_projections(true);
-    probe::take_projection_sites();
-    let projections = probe::projections();
     let divergences = core_divergences_counted();
     super::cancel_tests::processing_cancel_tail_runs_in_r205_5_order();
     assert_read_processing_3(
         &cancel_labelled(probe::take_cancel_entries()),
         "the tail-order run",
-    );
-    assert_eq!(
-        probe::projections() - projections,
-        0,
-        "the tail-order run reached `DictationCore::project`: {:?}",
-        projecting_functions()
     );
     assert_eq!(
         core_divergences_counted(),
@@ -533,27 +480,15 @@ fn the_r205_5_tail_order_holds_through_the_switched_entry() {
 /// #1170's independent-start barrier (a processing cancel keeps T through its trailing
 /// `idle`, so a newer start cannot publish `starting` and then be overwritten by the old
 /// `idle`), run again through the switched entry. The cancel's entry is exact and reads the
-/// persisted core. The start that is polled from an independent task is the start family's
-/// and projects until the start cutover is applied: the functions that projected are the
-/// start's and only the start's (none once it is), and the cancel is not among them.
+/// persisted core.
 #[test]
 fn the_independent_start_barrier_holds_through_the_switched_entry() {
     let _gate = serialized();
-    probe::record_projections(true);
-    probe::take_projection_sites();
     let divergences = core_divergences_counted();
     super::cancel_tests::a_new_start_stays_blocked_until_the_trailing_idle();
     assert_read_processing_3(
         &cancel_labelled(probe::take_cancel_entries()),
         "the independent-start run",
-    );
-    let projecting = projecting_functions();
-    assert!(
-        projecting
-            .iter()
-            .all(|function| START_PROJECTING_FUNCTIONS.contains(&function.as_str())),
-        "the functions that reached `DictationCore::project`: only the start's (which stops \
-         projecting when its cutover is applied), never the cancel's: {projecting:?}"
     );
     assert_eq!(
         core_divergences_counted(),
@@ -562,20 +497,6 @@ fn the_independent_start_barrier_holds_through_the_switched_entry() {
     );
     assert_no_data_dir("the independent-start run");
 }
-
-/// The start family's own `project()` entries (it moves with the start cutover), as the
-/// independent start of the barrier test runs them, sorted.
-const START_PROJECTING_FUNCTIONS: &[&str] = &[
-    "publish_recording_ready_with",
-    // The ticker registration is the observed variant when the shadow is compiled in.
-    #[cfg(not(feature = "dictation-shadow"))]
-    "register_partial_ticker_locked",
-    #[cfg(feature = "dictation-shadow")]
-    "register_partial_ticker_locked_observed",
-    "start_after_capture",
-    "start_after_capture",
-    "start_native_recording_inner",
-];
 
 fn names_of(entries: Vec<(String, Pair, Pair)>) -> Vec<String> {
     entries.into_iter().map(|(name, _, _)| name).collect()
@@ -796,7 +717,6 @@ fn run_delegation(delegation: Delegation) -> (Vec<String>, Vec<String>) {
     stash(&OPS_IN_CC, None);
     probe::take_cancel_entries();
     crate::commands::settings_store::test_data_dir::take_returned();
-    COMMAND_PROJECTIONS.store(u64::MAX, AtomicOrdering::SeqCst);
     let trace = run_sub_run(&SubRun {
         title: delegation.name,
         setup: Setup::idle(),
@@ -840,90 +760,12 @@ fn r206_preserves_the_delegated_result_and_consumes_its_owner_for_both_callers()
             "{}: site 206's real effect result: {trace:#?}",
             delegation.name
         );
-        // The cancel entries that ran, exact. The cancel command crosses its own entry and
-        // reaches `project()` not at all. The stop caller crosses none: 206 is D-less, and
-        // the stop's own entry is the stop family's.
+        // The cancel entries that ran, exact. The cancel command crosses its own entry. The
+        // stop caller crosses none: 206 is D-less, and the stop's own entry is the stop
+        // family's.
         match delegation.caller {
-            Caller::Cancel => {
-                assert_eq!(cancel, [E205], "{}", delegation.name);
-                assert_eq!(
-                    COMMAND_PROJECTIONS.load(AtomicOrdering::SeqCst),
-                    0,
-                    "{}: the cancel command reached `DictationCore::project`",
-                    delegation.name
-                );
-            }
+            Caller::Cancel => assert_eq!(cancel, [E205], "{}", delegation.name),
             Caller::Stop => assert!(cancel.is_empty(), "{}: {cancel:?}", delegation.name),
         }
     }
-}
-
-// ------------------------------------------------------ the shadow's role for the family
-
-/// E3 and the verdict manifests for cancel stay consistent: R205.4 decides a reply another
-/// site returns, so it closes as the announced no-reply close and is credited
-/// `matched + delegated`; the receiving site's rows (206) carry the reply. Run through the
-/// switched entry with the comparator armed (the sub-run's E7 asserts no flight diverged).
-#[cfg(feature = "dictation-shadow")]
-#[test]
-fn the_shadow_credits_r205_4_as_delegated_through_the_switched_entry() {
-    use crate::dictation_shadow::replay;
-    let _gate = serialized();
-    assert_eq!(
-        replay::DELEGATED_ROWS,
-        &[(201, 4), (205, 4)],
-        "the delegated rows the E3 credit reads"
-    );
-    replay::reset_totals();
-    let accepted = Case {
-        name: "R205.4 recording, capture cancel accepted",
-        setup: idle,
-        body: |w| {
-            recording(w);
-            cancel_command(w, Some(1));
-            w.release_cancel_finish();
-        },
-    };
-    let failed = Case {
-        name: "R205.4 + R206.2 recording, capture cancel fails",
-        setup: idle,
-        body: |w| {
-            recording(w);
-            w.knobs().cancel_result = Err("boom");
-            cancel_command(w, None);
-        },
-    };
-    let processing = Case {
-        name: "R205.5 processing",
-        setup: processing_3,
-        body: |w| {
-            w.install_context(3);
-            cancel_command(w, None);
-        },
-    };
-    for case in [&accepted, &failed, &processing] {
-        run_case(case, false);
-    }
-    let totals = replay::totals();
-    let credit = totals.e3_credit();
-    // Two R205.4 flights ran: delegated, never `matched`, and credited as delegated.
-    assert_eq!(totals.row_delegated.get(&(205, 4)), Some(&2), "{totals:?}");
-    assert_eq!(
-        totals.row_matched.get(&(205, 4)).copied().unwrap_or(0),
-        0,
-        "{totals:?}"
-    );
-    assert_eq!(credit.get(&(205, 4)), Some(&2), "{credit:?}");
-    // The receiving site's rows carry the reply: 206.1 (accepted) and 206.2 (failed), and
-    // the processing cancel's own R205.5.
-    assert_eq!(totals.row_matched.get(&(206, 1)), Some(&1), "{totals:?}");
-    assert_eq!(totals.row_matched.get(&(206, 2)), Some(&1), "{totals:?}");
-    assert_eq!(totals.row_matched.get(&(205, 5)), Some(&1), "{totals:?}");
-    // No flight diverged. The two abandoned flights are the two R205.4 flights themselves:
-    // each closes as the announced no-reply close (its reply is site 206's), which the
-    // comparator counts as abandoned and credits as delegated above, identically before and
-    // after the switch.
-    assert_eq!(totals.abandoned, 2, "{totals:?}");
-    assert_eq!(totals.mismatched_root, 0, "{totals:?}");
-    assert_eq!(totals.unverifiable, 0, "{totals:?}");
 }

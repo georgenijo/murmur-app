@@ -88,7 +88,7 @@ CI_CHANGES_OUTPUTS = {
     'linux': "${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}",
     'native': '${{ steps.native.outputs.native }}',
     'site': "${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}",
-    'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","dictation-shadow","lint"]\' }}',
+    'rust_suites': '${{ steps.mode.outputs.cache_only == \'true\' && \'["default"]\' || \'["default","internal-benchmark","lint"]\' }}',
 }
 CI_FILTER_RESULT_STEP = """      - name: Require the change filter result
         env:
@@ -141,42 +141,12 @@ CI_REQUIRED_RESULTS = """          if [ "${{ needs.changes.result }}" != "succes
             echo "$job did not succeed: $result"
             exit 1
           }"""
-CI_RUST_SUITES = ("default", "internal-benchmark", "dictation-shadow", "lint")
+CI_RUST_SUITES = ("default", "internal-benchmark", "lint")
 
 
 def suite_condition(suite: str) -> str:
     return f"needs.changes.outputs.cache_only != 'true' && matrix.suite == '{suite}'"
 
-# What the dictation-shadow test step must select: the shadow's own tests, its build policy
-# tests, E8, the site-order check, and the read and allocation pins.
-SHADOW_TEST_SELECTIONS = (
-    "dictation_shadow::",
-    "dictation_shadow_policy_tests::",
-    "every_family_pd_is_witnessed",
-    "headers_leave_d",
-    "pd_witness_tests::under_d::",
-    "the_armed_shadow_adds_nothing_under_d_at_a_process_audio_refusal",
-    # The module E8 lives in: its controls (e8_rejects_a_fixture_the_compiled_harness_skips)
-    # and any added later run with it, not by name.
-    "pd_witness_tests::",
-    # The ready-handoff module, with the feature-only skip-reason test. A term that matches
-    # nothing is harmless in the union (nextest fails only on an empty selection).
-    "ready_handoff_tests::",
-    # The lifecycle cutover module (switched entries, the C8.6 re-sync, the not-called checks),
-    # which runs in both configs; the shadow step runs it with the comparator armed.
-    "lifecycle_cutover_tests::",
-    # The stop cutover module (switched entries, the C8.6 re-sync, the not-called checks, the
-    # PD-25 winners), which runs in both configs; the shadow step runs it with the comparator armed.
-    "stop_cutover_tests::",
-    # The cancel cutover module (the switched site-205 entry, the C8.6 re-sync, the not-called
-    # checks, R205.5's tail order, the R206 owner and ledger winner for both callers), which runs
-    # in both configs; the shadow step runs it with the comparator armed.
-    "cancel_cutover_tests::",
-    # The start cutover module (the switched site-101/102/103/104 entries and the queries 401-404,
-    # the C8.6 re-sync, the not-called checks, the late publish and the scoped cancel), which runs
-    # in both configs; the shadow step runs it with the comparator armed.
-    "start_cutover_tests::",
-)
 SEMVER = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
@@ -404,18 +374,16 @@ def validate_linux_ci(job: str) -> None:
         "cargo nextest run --cargo-metadata target/ci-cargo-metadata.json"
         " --binaries-metadata target/ci-test-binaries.json"
     )
-    shadow = " | ".join(f"test(/{name}/)" for name in SHADOW_TEST_SELECTIONS)
     for step, suite, selection in (
         ("Run tests", "default", "kind(lib) | binary(c13_3_bug_replays)"),
         ("Run admission tests with internal-benchmark", "internal-benchmark", "test(/dictation_admission::/) | test(/corpus::/)"),
-        ("Run dictation shadow tests", "dictation-shadow", shadow),
     ):
         validate_exact_step(job, step, {
             "if": suite_condition(suite),
             "run": f"{metadata} -E '{selection}'",
         })
     validate_exact_step(job, "Run golden dictation scenarios 100 times", {
-        "if": "needs.changes.outputs.cache_only != 'true' && (matrix.suite == 'default' || matrix.suite == 'dictation-shadow')",
+        "if": suite_condition("default"),
         "timeout-minutes": "5",
         "env": 'MURMUR_GOLDEN_REPEAT: "100"',
         "run": f"{metadata} -E 'kind(lib) & test(/golden_tests::golden_/)'",
@@ -432,11 +400,10 @@ def validate_linux_ci(job: str) -> None:
         f"{lint} || (github.ref == 'refs/heads/main' && matrix.suite == 'default' && "
         f"{needs_cache} && steps.rust-cache.outputs.cache-hit != 'true')"
     )
-    for step, command in (
-        ("Lint Rust", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
-        ("Lint Rust with the dictation shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
-    ):
-        validate_exact_step(job, step, {"if": lint_or_seed, "run": command})
+    validate_exact_step(job, "Lint Rust", {
+        "if": lint_or_seed,
+        "run": "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    })
     test_setup = f"{needs_cache} && matrix.suite != 'lint'"
     assert step_fields(named_step_block(job, "Install cargo-nextest", 6), 6)["if"] == test_setup
     build = step_fields(named_step_block(job, "Build test binaries", 6), 6)
@@ -445,7 +412,7 @@ def validate_linux_ci(job: str) -> None:
     assert build["env"] == "SUITE: ${{ matrix.suite }}"
     for command in (
         "default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;",
-        'internal-benchmark|dictation-shadow) targets=(--lib --features "$SUITE") ;;',
+        'internal-benchmark) targets=(--lib --features "$SUITE") ;;',
         'cargo nextest list --locked "${targets[@]}" --message-format json --list-type binaries-only > target/ci-test-binaries.json',
         "cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1 > target/ci-cargo-metadata.json",
     ):
@@ -538,10 +505,9 @@ def validate_native_ci(job: str) -> None:
         ("Run native Rust tests", nextest + " --profile ci-macos-native"),
         ("Run passive capture topology test", nextest + " --run-ignored only -E 'binary(=topology_watch)'"),
         ("Lint Rust", "cargo clippy --locked --workspace --all-targets -- -D warnings"),
-        ("Lint Rust with the dictation shadow", "cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings"),
     ):
         validate_exact_step(job, name, {"run": f"cd app/src-tauri && {command}"})
-    assert job.count("cargo clippy") == 2
+    assert job.count("cargo clippy") == 1
     assert "cargo fmt" not in job and "MURMUR_GOLDEN_REPEAT" not in job
 
 
@@ -770,7 +736,6 @@ def validate_ci(ci: str) -> None:
     nextest_install = named_step_block(rust_linux, "Install cargo-nextest", 6)
     assert "uses: taiki-e/install-action@v2" in nextest_install
     assert re.search(r"tool: cargo-nextest@[0-9]+\.[0-9]+\.[0-9]+\n", nextest_install)
-    assert "internal-benchmark,dictation-shadow" not in ci and "dictation-shadow,internal-benchmark" not in ci
     ci_commands = "\n".join(line for line in ci.splitlines() if not line.lstrip().startswith("#"))
     assert "--config-file" not in ci_commands, "a nextest --config-file replaces the per-test timeout"
 

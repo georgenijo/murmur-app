@@ -207,12 +207,7 @@ pub(super) fn allocate_by_import(world: &Arc<World>) {
         let world = Arc::clone(world);
         async move {
             let state = world.state();
-            commanded_reply(process_audio_inner(
-                &ImportHost::new(),
-                state.inner(),
-                &audio,
-            ))
-            .await
+            process_audio_inner(&ImportHost::new(), state.inner(), &audio).await
         }
     });
     let reply = complete(&mut import);
