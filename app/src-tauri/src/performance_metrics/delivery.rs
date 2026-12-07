@@ -329,6 +329,9 @@ const TIMER_RUNNING: u64 = u64::MAX;
 struct Accumulator {
     record: DeliveryTimingV1,
     started: Instant,
+    /// The instant of the last native paste key-down post, exactly as
+    /// `posted_at` saw it (#487).
+    posted_instant: Option<Instant>,
     closed: bool,
     next_timer: u64,
     timers: Vec<(u64, Instant, TimerField, Arc<AtomicU64>)>,
@@ -339,6 +342,7 @@ impl DeliveryTiming {
         Self(Arc::new(Mutex::new(Accumulator {
             record: DeliveryTimingV1::default(),
             started,
+            posted_instant: None,
             closed: false,
             next_timer: 0,
             timers: Vec::new(),
@@ -386,9 +390,20 @@ impl DeliveryTiming {
         }
         a.record.clone()
     }
+    /// The instant the native paste event was actually posted (the key-down
+    /// `CGEvent` post, normal paste or Smart Destination alike), or `None`
+    /// when no paste was posted. The press-to-paste endpoint (#487): later
+    /// settle, cleanup and idle work never moves it.
+    pub(crate) fn posted_instant(&self) -> Option<Instant> {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .posted_instant
+    }
     pub(crate) fn posted_at(&self, at: Instant) {
         let mut a = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if !a.closed {
+            a.posted_instant = Some(at);
             a.record.to_post_us = M::measured(
                 at.saturating_duration_since(a.started)
                     .as_micros()
@@ -896,6 +911,26 @@ mod tests {
             sealed.native_post.outcome,
             M::measured(PostOutcome::Refused)
         );
+    }
+    #[test]
+    fn posted_instant_is_the_post_not_a_later_seal() {
+        let started = Instant::now();
+        let timing = DeliveryTiming::new(started);
+        assert_eq!(timing.posted_instant(), None, "no post, no instant");
+        let post = started + std::time::Duration::from_millis(40);
+        {
+            let _scope = timing.bind();
+            posted_at(post);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        timing.close();
+        assert_eq!(timing.posted_instant(), Some(post));
+        // A callback after the seal cannot move the endpoint.
+        {
+            let _scope = timing.bind();
+            posted_at(post + std::time::Duration::from_secs(5));
+        }
+        assert_eq!(timing.posted_instant(), Some(post));
     }
     #[test]
     fn version_and_content_free_contract() {

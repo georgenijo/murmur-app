@@ -2431,6 +2431,11 @@ pub(crate) struct PipelineTimings {
     /// The native paste event was posted (not clipboard-only), so the
     /// press-to-paste cohort can exclude clipboard-only delivery (#487).
     pub auto_paste_posted: bool,
+    /// When the native paste key event was actually posted: the end of the
+    /// press-to-paste interval, read from the delivery timing before any
+    /// post-paste settle, cleanup or idle emit. `None` when no paste was
+    /// posted (clipboard-only, refused, failed, stopped) (#487).
+    pub paste_posted_at: Option<std::time::Instant>,
     /// Sub-millisecond marks between the named stages (A4).
     pub gaps: StageGaps,
 }
@@ -2606,16 +2611,53 @@ fn delivery_confirms_paste(outcome: DictationDeliveryOutcome) -> bool {
     )
 }
 
-/// `releaseToPaste` exists only for a hotkey-released, successful run whose
-/// delivery was confirmed (#826).
+/// The native paste post instant, only for a delivery that posted the paste.
+/// A recorded post that did not end as a posted paste (a stopped or refused
+/// attempt after the key event) is not a paste (#487).
+fn paste_posted_at(
+    outcome: DictationDeliveryOutcome,
+    posted: Option<std::time::Instant>,
+) -> Option<std::time::Instant> {
+    posted.filter(|_| outcome == DictationDeliveryOutcome::AutoPastePosted)
+}
+
+/// The native key release that drove the accepted stop, for `releaseToPaste`.
+///
+/// Only a keyboard stop owns one: a hold release (the tail anchor, taken from
+/// the trigger as requested) or a double-tap's stop-key release (the pending
+/// stamp, kept only for the resolved toggle by [`attributable_stop_stamp`]). An
+/// overlay click or silence auto-stop that won admission gets `None` even when
+/// a hold-release stamp for the same recording is still lying around (#1082
+/// attribution, #487).
+fn stop_release_anchor(
+    requested: audio_lifecycle::DictationStopTrigger,
+    hotkey_release: Option<crate::hotkey_release::HotkeyRelease>,
+    pending_stop_stamp: Option<crate::stop_gesture::StopStamp>,
+) -> Option<std::time::Instant> {
+    let stamp = attributable_stop_stamp(requested.resolve(hotkey_release), pending_stop_stamp);
+    requested
+        .tail_anchor(hotkey_release)
+        .or(stamp.map(|stamp| stamp.released_at))
+}
+
+/// `releaseToPaste` exists only for a keyboard-stopped, successful run whose
+/// delivery was confirmed (#826). It ends where the native paste was posted
+/// (`paste_posted_at`); a clipboard-only delivery has no post, so the local
+/// stage falls back to the end of delivery.
 fn release_to_paste_stage(
     outcome: &RunOutcomeV1,
     delivery_confirmed: bool,
-    release: Option<crate::hotkey_release::HotkeyRelease>,
+    released_at: Option<std::time::Instant>,
+    paste_posted_at: Option<std::time::Instant>,
     delivered_at: std::time::Instant,
 ) -> Option<StageTimingV1> {
-    let release = release.filter(|_| delivery_confirmed)?;
-    matches!(outcome, RunOutcomeV1::Success).then(|| release.release_to_paste(delivered_at))
+    let released_at = released_at.filter(|_| delivery_confirmed)?;
+    matches!(outcome, RunOutcomeV1::Success).then(|| {
+        crate::hotkey_release::release_to_paste(
+            released_at,
+            paste_posted_at.unwrap_or(delivered_at),
+        )
+    })
 }
 
 /// The pre-extraction delivery ownership check; the production check is query 403
@@ -3902,7 +3944,12 @@ struct NativeDictationMetrics<'a> {
 
 /// The `releaseToPaste` stage's measured value, for the content-free
 /// completion event. `None` when the stage is absent or not measured.
-fn release_to_paste_ms(stage: Option<&StageTimingV1>) -> Option<u64> {
+fn release_to_paste_ms(
+    stage: Option<&StageTimingV1>,
+    paste_posted_at: Option<std::time::Instant>,
+) -> Option<u64> {
+    // Only a posted paste is a press-to-paste sample; clipboard-only is not.
+    paste_posted_at?;
     match stage?.duration_ms {
         crate::performance_metrics::MeasurementV1::Measured { value } => Some(value),
         _ => None,
@@ -5021,6 +5068,8 @@ async fn run_transcription_pipeline(
         );
         timings.delivery_confirmed = delivery_confirms_paste(delivery_outcome);
         timings.auto_paste_posted = delivery_outcome == DictationDeliveryOutcome::AutoPastePosted;
+        timings.paste_posted_at =
+            paste_posted_at(delivery_outcome, delivery_timing.posted_instant());
         // Hold the recording-state lock across ownership validation and event
         // publication. A concurrent cancel changes Processing to Idle under
         // this same lock before marking the ID cancelled, and a new start also
@@ -8234,6 +8283,7 @@ async fn stop_native_recording_admitted(
     // Taken from the trigger as requested: `resolve` turns any stamped stop into
     // a hold release, so a stale stamp must be ruled out before it.
     let tail_anchor = stop_trigger.tail_anchor(hotkey_release);
+    let release_anchor = stop_release_anchor(stop_trigger, hotkey_release, stop_stamp);
     let stop_trigger = stop_trigger.resolve(hotkey_release);
     let stop_stamp = attributable_stop_stamp(stop_trigger, stop_stamp);
     let interruption_error = interrupted_capture
@@ -8643,10 +8693,12 @@ async fn stop_native_recording_admitted(
     let release_to_paste = release_to_paste_stage(
         &outcome,
         timings.delivery_confirmed,
-        hotkey_release,
+        release_anchor,
+        timings.paste_posted_at,
         delivered_at,
     );
-    let release_to_paste_ms = release_to_paste_ms(release_to_paste.as_ref());
+    let release_to_paste_ms =
+        release_to_paste_ms(release_to_paste.as_ref(), timings.paste_posted_at);
     stages.extend(release_to_paste);
     let recording_secs = samples.len() / 16_000;
     {
@@ -9539,22 +9591,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn release_to_paste_ms_reads_only_a_measured_stage() {
-        assert_eq!(release_to_paste_ms(None), None);
+    fn release_to_paste_ms_reads_only_a_measured_stage_of_a_posted_paste() {
+        let posted = Some(std::time::Instant::now());
+        assert_eq!(release_to_paste_ms(None, posted), None);
         // A legitimate measured zero stays a measurement.
+        let zero = StageTimingV1::measured(PerformanceStageV1::ReleaseToPaste, 0);
+        assert_eq!(release_to_paste_ms(Some(&zero), posted), Some(0));
         assert_eq!(
-            release_to_paste_ms(Some(&StageTimingV1::measured(
-                PerformanceStageV1::ReleaseToPaste,
-                0
-            ))),
-            Some(0)
-        );
-        assert_eq!(
-            release_to_paste_ms(Some(&StageTimingV1::not_applicable(
-                PerformanceStageV1::ReleaseToPaste
-            ))),
+            release_to_paste_ms(
+                Some(&StageTimingV1::not_applicable(
+                    PerformanceStageV1::ReleaseToPaste
+                )),
+                posted
+            ),
             None
         );
+        // Clipboard-only has a local stage but is no press-to-paste sample.
+        let clipboard_only = StageTimingV1::measured(PerformanceStageV1::ReleaseToPaste, 90);
+        assert_eq!(release_to_paste_ms(Some(&clipboard_only), None), None);
     }
 
     #[test]
@@ -11807,15 +11861,18 @@ pub(crate) mod tests {
 
     #[test]
     fn release_to_paste_requires_confirmed_delivery_of_a_successful_run() {
-        use crate::hotkey_release::HotkeyRelease;
         use std::time::{Duration, Instant};
 
         let released_at = Instant::now();
-        let release = HotkeyRelease::for_test(released_at, released_at + Duration::from_millis(12));
         let delivered_at = released_at + Duration::from_millis(180);
-        let stage =
-            release_to_paste_stage(&RunOutcomeV1::Success, true, Some(release), delivered_at)
-                .expect("confirmed delivery has a release-to-paste total");
+        let stage = release_to_paste_stage(
+            &RunOutcomeV1::Success,
+            true,
+            Some(released_at),
+            None,
+            delivered_at,
+        )
+        .expect("confirmed clipboard-only delivery has a local release-to-paste total");
         assert_eq!(stage.stage, PerformanceStageV1::ReleaseToPaste);
         assert_eq!(
             stage.duration_ms,
@@ -11839,21 +11896,207 @@ pub(crate) mod tests {
                 release_to_paste_stage(
                     &RunOutcomeV1::Success,
                     delivery_confirms_paste(outcome),
-                    Some(release),
+                    Some(released_at),
+                    None,
                     delivered_at,
                 ),
                 None
             );
         }
         assert_eq!(
-            release_to_paste_stage(&RunOutcomeV1::NoSpeech, true, Some(release), delivered_at),
+            release_to_paste_stage(
+                &RunOutcomeV1::NoSpeech,
+                true,
+                Some(released_at),
+                None,
+                delivered_at
+            ),
             None
         );
         assert_eq!(
-            release_to_paste_stage(&RunOutcomeV1::Success, true, None, delivered_at),
+            release_to_paste_stage(&RunOutcomeV1::Success, true, None, None, delivered_at),
             None
         );
         assert!(!PipelineTimings::default().delivery_confirmed);
+        assert!(PipelineTimings::default().paste_posted_at.is_none());
+    }
+
+    /// The stage and the telemetry field end at the native paste post, so the
+    /// idle emit, settle and cleanup that follow cannot inflate them (#487).
+    #[test]
+    fn release_to_paste_ends_at_the_paste_post_not_at_pipeline_cleanup() {
+        use std::time::{Duration, Instant};
+
+        let released_at = Instant::now();
+        let posted_at = released_at + Duration::from_millis(171);
+        // Post-paste settle, Smart Destination readback and the idle emit land
+        // much later than the post.
+        let delivered_at = posted_at + Duration::from_millis(2_400);
+        let stage = release_to_paste_stage(
+            &RunOutcomeV1::Success,
+            true,
+            Some(released_at),
+            Some(posted_at),
+            delivered_at,
+        )
+        .unwrap();
+        assert_eq!(
+            stage.duration_ms,
+            crate::performance_metrics::MeasurementV1::measured(171)
+        );
+        assert_eq!(
+            release_to_paste_ms(Some(&stage), Some(posted_at)),
+            Some(171)
+        );
+        // A stage that outlives the post by cleanup would read 2,571 ms.
+        let inflated = release_to_paste_stage(
+            &RunOutcomeV1::Success,
+            true,
+            Some(released_at),
+            None,
+            delivered_at,
+        )
+        .unwrap();
+        assert_eq!(
+            inflated.duration_ms,
+            crate::performance_metrics::MeasurementV1::measured(2_571)
+        );
+    }
+
+    #[test]
+    fn paste_post_instant_exists_only_for_a_posted_paste() {
+        let at = Some(std::time::Instant::now());
+        assert_eq!(
+            paste_posted_at(DictationDeliveryOutcome::AutoPastePosted, at),
+            at
+        );
+        // A refused paste, clipboard-only delivery, failed write or timeout
+        // has no press-to-paste endpoint, whatever the timing recorded.
+        for outcome in [
+            DictationDeliveryOutcome::ClipboardOnly,
+            DictationDeliveryOutcome::ClipboardWriteFailed,
+            DictationDeliveryOutcome::Unconfirmed,
+        ] {
+            assert_eq!(paste_posted_at(outcome, at), None, "{outcome:?}");
+        }
+        assert_eq!(
+            paste_posted_at(DictationDeliveryOutcome::AutoPastePosted, None),
+            None
+        );
+    }
+
+    #[test]
+    fn only_the_winning_keyboard_stop_anchors_release_to_paste() {
+        use crate::hotkey_release::HotkeyRelease;
+        use crate::stop_gesture::{StopPress, StopStamp};
+        use audio_lifecycle::DictationStopTrigger as T;
+        use std::time::{Duration, Instant};
+
+        let entered = Instant::now();
+        let hold_released = entered - Duration::from_millis(15);
+        let stop_key_released = entered - Duration::from_millis(40);
+        let hold = Some(HotkeyRelease::for_test(hold_released, entered));
+        let stamp = Some(StopStamp {
+            press: StopPress {
+                recording_id: 487,
+                pressed_at: stop_key_released - Duration::from_millis(80),
+            },
+            released_at: stop_key_released,
+        });
+
+        // Hold-to-talk: the rdev release drives the stop. The webview requests
+        // it as `Other` (default) or `HoldRelease`.
+        for requested in [T::HoldRelease, T::Other] {
+            assert_eq!(
+                stop_release_anchor(requested, hold, None),
+                Some(hold_released),
+                "{requested:?}"
+            );
+        }
+        // Double-tap: the stop-key release is the stop's own, and a pending
+        // stamp survives only for the resolved toggle.
+        assert_eq!(
+            stop_release_anchor(T::Toggle, None, stamp),
+            Some(stop_key_released)
+        );
+        // An overlay click or silence auto-stop that wins after a hold
+        // release (or a stop-key release) was stamped inherits neither.
+        for requested in [T::Overlay, T::AutoStop] {
+            for (release, pending) in [(hold, None), (None, stamp), (hold, stamp), (None, None)] {
+                assert_eq!(
+                    stop_release_anchor(requested, release, pending),
+                    None,
+                    "{requested:?}"
+                );
+            }
+        }
+        // A toggle stop with a stale hold stamp is not attributed to either.
+        assert_eq!(stop_release_anchor(T::Toggle, hold, stamp), None);
+        assert_eq!(stop_release_anchor(T::Toggle, None, None), None);
+        assert_eq!(stop_release_anchor(T::HoldRelease, None, stamp), None);
+    }
+
+    /// Composition of the winning-stop anchor, the post instant and the
+    /// outcome, exactly as the stop path feeds the completion event.
+    #[test]
+    fn press_to_paste_cohort_facts_follow_the_stop_and_the_delivery() {
+        use crate::hotkey_release::HotkeyRelease;
+        use audio_lifecycle::DictationStopTrigger as T;
+        use std::time::{Duration, Instant};
+
+        let released_at = Instant::now();
+        let hold = Some(HotkeyRelease::for_test(
+            released_at,
+            released_at + Duration::from_millis(9),
+        ));
+        let posted = released_at + Duration::from_millis(240);
+        let delivered_at = posted + Duration::from_millis(900);
+        let facts =
+            |requested: T, delivery: DictationDeliveryOutcome, recorded_post: Option<Instant>| {
+                let posted_at = paste_posted_at(delivery, recorded_post);
+                let stage = release_to_paste_stage(
+                    &RunOutcomeV1::Success,
+                    delivery_confirms_paste(delivery),
+                    stop_release_anchor(requested, hold, None),
+                    posted_at,
+                    delivered_at,
+                );
+                (
+                    release_to_paste_ms(stage.as_ref(), posted_at),
+                    delivery == DictationDeliveryOutcome::AutoPastePosted,
+                )
+            };
+
+        assert_eq!(
+            facts(
+                T::Other,
+                DictationDeliveryOutcome::AutoPastePosted,
+                Some(posted)
+            ),
+            (Some(240), true)
+        );
+        // The overlay won after a hold-release stamp: posted, but unattributed.
+        assert_eq!(
+            facts(
+                T::Overlay,
+                DictationDeliveryOutcome::AutoPastePosted,
+                Some(posted)
+            ),
+            (None, true)
+        );
+        // Clipboard-only and refused deliveries are never press-to-paste.
+        assert_eq!(
+            facts(T::Other, DictationDeliveryOutcome::ClipboardOnly, None),
+            (None, false)
+        );
+        assert_eq!(
+            facts(
+                T::Other,
+                DictationDeliveryOutcome::ClipboardOnly,
+                Some(posted)
+            ),
+            (None, false)
+        );
     }
 
     #[test]

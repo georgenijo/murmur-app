@@ -367,13 +367,18 @@ and configuration cohorts.
 #### Press-to-paste cohort (#487)
 
 `pipeline.dictation_completed` also carries three content-free cohort facts:
-`release_to_paste_ms` (native hotkey release to the end of delivery, the same
-value as the local `releaseToPaste` Diagnostics stage), `default_model` (the
+`release_to_paste_ms` (native key release of the accepted keyboard stop, a
+hold release or a double-tap's stop-key release, to the instant the native
+paste event was posted; the same value as the local `releaseToPaste`
+Diagnostics stage for a posted paste), `default_model` (the
 run used the new-install default model, `parakeet-tdt-0.6b-v3-coreml`), and
 `auto_paste_posted` (Murmur posted the native paste event, rather than a
 clipboard-only delivery). The model name itself is still stripped from release
 telemetry; only the boolean leaves the Mac. `release_to_paste_ms` is omitted,
-never zero, for toggle, overlay and auto-stop stops and for unconfirmed
+never zero, when an overlay click or silence auto-stop wins the stop (even
+after a hold release was stamped), when no key release was stamped for the
+stop (a main-window button), when no paste was posted
+(clipboard-only, refused, failed or stopped delivery), and for unconfirmed
 delivery.
 
 The watch keeps a press-to-paste subset of the target cohort: an eligible
@@ -384,9 +389,9 @@ fields never join it. The report adds `press_to_paste_sample_count`, `_total`,
 same 20-sample floor and strict p50 < 1,000 ms / p95 < 2,000 ms thresholds,
 bounded to 500 samples per cohort. The dashboard appends the subset to each
 stop-to-delivery row when present. It is measurement-only: no alert kind
-exists until a baseline from the new fields is read out. Like `total_ms`, it
-ends when Murmur posts the paste event and does not prove that the target app
-consumed it.
+exists until a baseline from the new fields is read out. It ends at the native
+paste post, before any post-paste settle, cleanup or idle emit, and does not
+prove that the target app consumed the paste.
 
 The `total_ms` timer starts after Murmur accepts the stop and enters processing,
 immediately before capture teardown and 16 kHz resampling. It ends after the
