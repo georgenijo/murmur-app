@@ -9,7 +9,9 @@ use super::{
     PrepareOutcome, Snapshot,
 };
 use crate::frontmost::{DeliveryTargetIdentity, DeliveryTargetSnapshot};
-use crate::performance_metrics::{delivery as dt, MeasurementV1 as M};
+use crate::performance_metrics::{delivery as dt, MeasurementV1 as M, UnavailableReasonV1};
+use crate::state::AppState;
+use crate::MutexExt;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSRunningApplication;
 use std::cell::{Cell, RefCell};
@@ -17,8 +19,8 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 type AXError = i32;
 type AXUIElementRef = *const c_void;
@@ -271,6 +273,42 @@ impl Frozen {
     }
 }
 
+struct PostPasteHandoff {
+    token: u64,
+    recording_id: u64,
+    deadline: Instant,
+    frozen: Frozen,
+    expected_range: (usize, usize),
+    inserted_length: usize,
+    character_count_before: Option<usize>,
+    pasteboard_change: i64,
+}
+
+struct PostPasteOwner<'a> {
+    app_state: &'a AppState,
+    recording_id: u64,
+}
+
+impl PostPasteOwner<'_> {
+    fn is_current(&self) -> bool {
+        self.app_state.recording_id.load(Ordering::SeqCst) == self.recording_id
+            && !self.app_state.is_cancelled(self.recording_id)
+    }
+
+    fn commit(&self, restore: impl FnOnce() -> bool) -> bool {
+        // Cancellation marks the generation after dropping dictation, while
+        // still holding recording_transition. Use the lifecycle lock order
+        // and skip a contended restore on main.
+        let Ok(_transition) = self.app_state.recording_transition.try_lock() else {
+            return false;
+        };
+        let Some(_dictation) = self.app_state.dictation.try_lock_or_recover() else {
+            return false;
+        };
+        self.is_current() && restore()
+    }
+}
+
 struct ManualOverride {
     identity: DeliveryTargetSnapshot,
     launch_token_bits: u64,
@@ -296,6 +334,8 @@ impl Drop for ManualOverride {
 
 #[derive(Default)]
 struct State {
+    app: Option<tauri::AppHandle>,
+    post_paste: Option<PostPasteHandoff>,
     generation: u64,
     next_token: u64,
     next_revision: u64,
@@ -313,9 +353,23 @@ impl State {
         }
         self.candidate = None;
         self.frozen.clear();
+        self.post_paste = None;
         self.manual_override = None;
         self.manual_attempted = None;
         self.generation = generation;
+    }
+
+    fn take_post_paste(&mut self, token: u64) -> Option<PostPasteHandoff> {
+        if self.post_paste.as_ref()?.token != token {
+            return None;
+        }
+        self.post_paste.take()
+    }
+
+    fn begin_insert(&mut self) {
+        // The new clipboard write supersedes any older handoff's lease.
+        self.post_paste = None;
+        self.reconcile_observer_epochs();
     }
 
     fn clear_candidate(&mut self) {
@@ -423,6 +477,10 @@ impl State {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static AX_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+pub(super) fn register_app(app: tauri::AppHandle) {
+    STATE.with(|state| state.borrow_mut().app = Some(app));
 }
 
 struct EditableSample {
@@ -744,7 +802,7 @@ pub(super) fn insert(
     with_ax_budget(DELIVERY_AX_BUDGET, || {
         STATE.with(|state| {
             let mut state = state.borrow_mut();
-            state.reconcile_observer_epochs();
+            state.begin_insert();
             let validation = dt::Timer::new(|r| &mut r.smart_insert_validation_us);
             let valid = state.frozen.get(token).is_some_and(|frozen| {
                 frozen.revision == *revision
@@ -804,57 +862,131 @@ pub(super) fn insert(
                 return InsertOutcome::Refused;
             }
 
-            // The read-back below only gates returning focus after a handoff.
-            // Delivery into the current app has nothing to decide, so it skips
-            // the settle.
-            if verifies_after_post(frozen.route, frozen.switched_away_from.is_some()) {
-                {
-                    let _settle = dt::Timer::new(|r| &mut r.smart_post_settle_us);
-                    let _ = sleep_within_budget(POST_SETTLE);
-                }
-                let readback = dt::Timer::new(|r| &mut r.smart_readback_us);
-                let range_after = copy_attribute(frozen.field.as_element(), "AXSelectedTextRange")
-                    .ok()
-                    .and_then(|value| decode_range(value.as_type()));
-                let character_count_after =
-                    copy_number_attribute(frozen.field.as_element(), "AXNumberOfCharacters");
-                let confirmed = delivery_is_confirmed(
-                    expected_range,
-                    inserted_length,
-                    range_after,
-                    character_count_before,
-                    character_count_after,
-                ) || complete_identity(&frozen.destination_identity)
-                    .is_some_and(|identity| known_t3_bundle_id(&identity.bundle_id))
-                    && t3_empty_composer_delivery_is_confirmed(
-                        expected_range,
-                        inserted_length,
-                        range_after,
-                        character_count_before,
-                        character_count_after,
-                    );
-                tracing::info!(target: "pipeline", event_code = "pipeline.paste_safety", phase_code = "confirmation",
-                    outcome_code = if confirmed { "structurally_confirmed" } else { "unconfirmed" }, "Paste safety decision");
-                drop(readback);
-                dt::record(|r| r.confirmation = M::measured(if confirmed { dt::SmartOutcome::StructurallyConfirmed } else { dt::SmartOutcome::Unconfirmed }));
-                if confirmed {
-                    maybe_restore_media_after_post(
-                        &frozen,
-                        range_after.expect("confirmed range is present"),
-                        character_count_after.expect("confirmed count is present"),
-                        pasteboard_change,
-                    );
-                }
-            }
+            state.invalidate_candidate();
             if !verifies_after_post(frozen.route, frozen.switched_away_from.is_some()) {
                 dt::record(|r| r.confirmation = M::measured(dt::SmartOutcome::NotObserved));
                 tracing::info!(target: "pipeline", event_code = "pipeline.paste_safety", phase_code = "confirmation",
                     outcome_code = "not_observed", "Paste safety decision");
+            } else if let Some(app) = state.app.clone() {
+                let recording_id = app.state::<crate::State>().app_state.recording_id.load(Ordering::SeqCst);
+                let deadline = AX_DEADLINE.with(Cell::get).expect("delivery budget is bound");
+                queue_post_paste(
+                    &mut state,
+                    Instant::now() + POST_SETTLE,
+                    PostPasteHandoff {
+                        token: *token,
+                        recording_id,
+                        deadline,
+                        frozen,
+                        expected_range,
+                        inserted_length,
+                        character_count_before,
+                        pasteboard_change,
+                    },
+                    |ready, token| dispatch_post_paste(app, ready, token),
+                );
             }
-            state.invalidate_candidate();
             InsertOutcome::Posted
         })
     })
+}
+
+fn queue_post_paste(
+    state: &mut State,
+    ready: Instant,
+    handoff: PostPasteHandoff,
+    schedule: impl FnOnce(Instant, u64),
+) {
+    if ready >= handoff.deadline {
+        dt::record(|r| r.expired = true);
+        return;
+    }
+    let token = handoff.token;
+    state.post_paste = Some(handoff);
+    // The completed paste record ends at posting. The separate native job
+    // reports confirmation and focus return when it has evidence.
+    dt::record(|r| {
+        let pending = M::Unavailable {
+            reason: UnavailableReasonV1::DependencyPending,
+        };
+        r.smart_post_settle_us = pending.clone();
+        r.smart_readback_us = pending.clone();
+        r.smart_restore_us = pending;
+        r.confirmation = M::Unavailable {
+            reason: UnavailableReasonV1::DependencyPending,
+        };
+        r.rollback = r.confirmation.clone();
+    });
+    schedule(ready, token);
+}
+
+fn dispatch_post_paste(app: tauri::AppHandle, ready: Instant, token: u64) {
+    tauri::async_runtime::spawn(after_post_settle(ready.into(), move || {
+        let worker = app.clone();
+        let _ = app.run_on_main_thread(crate::main_thread_watch::job(
+            "smart_destination.post_paste",
+            move || finish_post_paste(&worker, token),
+        ));
+    }));
+}
+
+async fn after_post_settle(ready: tokio::time::Instant, dispatch: impl FnOnce()) {
+    tokio::time::sleep_until(ready).await;
+    dispatch();
+}
+
+fn finish_post_paste(app: &tauri::AppHandle, token: u64) {
+    let handoff = STATE.with(|state| state.borrow_mut().take_post_paste(token));
+    let Some(handoff) = handoff else { return };
+    let app_state = app.state::<crate::State>();
+    let owner = PostPasteOwner {
+        app_state: &app_state.app_state,
+        recording_id: handoff.recording_id,
+    };
+    with_ax_deadline(handoff.deadline, || {
+        if ax_budget_open()
+            && generation_is_current(handoff.frozen.generation)
+            && owner.is_current()
+            && crate::injector::pasteboard_change_count() == Some(handoff.pasteboard_change)
+        {
+            confirm_post_paste(&handoff, &owner);
+        }
+    });
+}
+
+fn confirm_post_paste(handoff: &PostPasteHandoff, owner: &PostPasteOwner<'_>) {
+    let frozen = &handoff.frozen;
+    let range_after = copy_attribute(frozen.field.as_element(), "AXSelectedTextRange")
+        .ok()
+        .and_then(|value| decode_range(value.as_type()));
+    let character_count_after =
+        copy_number_attribute(frozen.field.as_element(), "AXNumberOfCharacters");
+    let confirmed = delivery_is_confirmed(
+        handoff.expected_range,
+        handoff.inserted_length,
+        range_after,
+        handoff.character_count_before,
+        character_count_after,
+    ) || complete_identity(&frozen.destination_identity)
+        .is_some_and(|identity| known_t3_bundle_id(&identity.bundle_id))
+        && t3_empty_composer_delivery_is_confirmed(
+            handoff.expected_range,
+            handoff.inserted_length,
+            range_after,
+            handoff.character_count_before,
+            character_count_after,
+        );
+    tracing::info!(target: "pipeline", event_code = "pipeline.paste_safety", phase_code = "confirmation",
+        outcome_code = if confirmed { "structurally_confirmed" } else { "unconfirmed" }, "Paste safety decision");
+    if confirmed && owner.is_current() {
+        maybe_restore_media(
+            frozen,
+            range_after.expect("confirmed range is present"),
+            character_count_after.expect("confirmed count is present"),
+            handoff.pasteboard_change,
+            Some(owner),
+        );
+    }
 }
 
 fn apply_observation(state: &mut State, observation: CurrentObservation) {
@@ -1095,16 +1227,7 @@ fn rollback_before_post(frozen: &Frozen, pasteboard_change: Option<i64>) {
     let Some(clipboard) = pasteboard_change.or(frozen.activation_clipboard_change) else {
         return;
     };
-    maybe_restore_media(frozen, expected_range, expected_count, clipboard);
-}
-
-fn maybe_restore_media_after_post(
-    frozen: &Frozen,
-    expected_range: (usize, usize),
-    expected_count: usize,
-    pasteboard_change: i64,
-) {
-    maybe_restore_media(frozen, expected_range, expected_count, pasteboard_change);
+    maybe_restore_media(frozen, expected_range, expected_count, clipboard, None);
 }
 
 fn maybe_restore_media(
@@ -1112,6 +1235,7 @@ fn maybe_restore_media(
     expected_range: (usize, usize),
     expected_count: usize,
     pasteboard_change: i64,
+    post_owner: Option<&PostPasteOwner<'_>>,
 ) {
     let _restore = dt::Timer::new(|r| &mut r.smart_restore_us);
     if !frozen.hands_off() || frozen.activation_before.is_none() {
@@ -1127,6 +1251,7 @@ fn maybe_restore_media(
         },
         || {
             let Some(app) = complete_identity(return_to)
+                .filter(|identity| identity.process_id != std::process::id() as i32)
                 .and_then(|identity| create_application(identity.process_id))
             else {
                 return false;
@@ -1150,7 +1275,16 @@ fn maybe_restore_media(
             }
             // There is no OS-wide atomic focus+paste/activation API. This is
             // the last in-process proof immediately before the native mutation.
-            set_attribute(app.as_element(), "AXFrontmost", unsafe { kCFBooleanTrue }) == AX_SUCCESS
+            let restore = || {
+                set_attribute(app.as_element(), "AXFrontmost", unsafe { kCFBooleanTrue })
+                    == AX_SUCCESS
+            };
+            match post_owner {
+                Some(owner) => {
+                    owner.commit(|| generation_is_current(frozen.generation) && restore())
+                }
+                None => restore(),
+            }
         },
     );
     dt::record(|r| {
@@ -1989,8 +2123,12 @@ fn benign_absence(status: AXError) -> bool {
 }
 
 fn with_ax_budget<T>(budget: Duration, operation: impl FnOnce() -> T) -> T {
+    with_ax_deadline(Instant::now() + budget, operation)
+}
+
+fn with_ax_deadline<T>(expires_at: Instant, operation: impl FnOnce() -> T) -> T {
     AX_DEADLINE.with(|deadline| {
-        let previous = deadline.replace(Some(Instant::now() + budget));
+        let previous = deadline.replace(Some(expires_at));
         let result = operation();
         deadline.set(previous);
         result
@@ -2009,20 +2147,6 @@ fn ax_budget_open() -> bool {
     open
 }
 
-fn sleep_within_budget(duration: Duration) -> bool {
-    let allowed = AX_DEADLINE.with(|deadline| {
-        deadline
-            .get()
-            .is_none_or(|deadline| Instant::now() + duration <= deadline)
-    });
-    if !allowed {
-        dt::record(|r| r.expired = true);
-        return false;
-    }
-    thread::sleep(duration);
-    ax_budget_open()
-}
-
 fn is_main_thread() -> bool {
     unsafe { libc::pthread_main_np() != 0 }
 }
@@ -2030,6 +2154,173 @@ fn is_main_thread() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn post_paste_handoff(token: u64, generation: u64, deadline: Instant) -> PostPasteHandoff {
+        // These tests exercise queue ownership without calling AX.
+        let placeholder = cfstring("post-paste fixture").unwrap();
+        PostPasteHandoff {
+            token,
+            recording_id: 1,
+            deadline,
+            frozen: Frozen {
+                generation,
+                revision: 1,
+                expected_foreground: DeliveryTargetSnapshot::Incomplete,
+                destination_identity: DeliveryTargetSnapshot::Incomplete,
+                destination_launch_token_bits: 0,
+                expected_foreground_launch_token_bits: 0,
+                app: placeholder.clone(),
+                window: placeholder.clone(),
+                field: placeholder.clone(),
+                document: None,
+                range: placeholder,
+                route: DeliveryRoute::RecentMedia,
+                stage: CapabilityStage::Prepared,
+                prepared_character_count: None,
+                switched_away_from: None,
+                activation_before: None,
+                activation_clipboard_change: None,
+            },
+            expected_range: (0, 0),
+            inserted_length: 1,
+            character_count_before: Some(0),
+            pasteboard_change: 1,
+        }
+    }
+
+    #[test]
+    fn queued_handoff_marks_deferred_measurements_pending() {
+        let timing = dt::DeliveryTiming::new(Instant::now());
+        let _scope = timing.bind();
+        let mut state = State::default();
+        let now = Instant::now();
+        let deadline = now + DELIVERY_AX_BUDGET;
+        queue_post_paste(
+            &mut state,
+            now + POST_SETTLE,
+            post_paste_handoff(1, 0, deadline),
+            |ready, token| {
+                assert_eq!(token, 1);
+                assert_eq!(ready, now + POST_SETTLE);
+            },
+        );
+
+        let record = timing.close();
+        let pending = M::Unavailable {
+            reason: UnavailableReasonV1::DependencyPending,
+        };
+        assert_eq!(record.smart_post_settle_us, pending);
+        assert_eq!(record.smart_readback_us, pending);
+        assert_eq!(record.smart_restore_us, pending);
+        assert!(matches!(
+            record.confirmation,
+            M::Unavailable {
+                reason: UnavailableReasonV1::DependencyPending
+            }
+        ));
+        assert_eq!(record.rollback, record.confirmation);
+        assert!(state.take_post_paste(1).is_some());
+    }
+
+    #[test]
+    fn insert_and_generation_reset_retire_pending_handoffs() {
+        let mut state = State::default();
+        state.sync_generation(1);
+
+        let now = Instant::now();
+        let deadline = now + DELIVERY_AX_BUDGET;
+        queue_post_paste(
+            &mut state,
+            now + POST_SETTLE,
+            post_paste_handoff(1, 1, deadline),
+            |_, _| {},
+        );
+        state.begin_insert();
+        assert!(state.take_post_paste(1).is_none());
+        queue_post_paste(
+            &mut state,
+            now + POST_SETTLE,
+            post_paste_handoff(2, 1, deadline),
+            |_, _| {},
+        );
+        assert!(state.take_post_paste(1).is_none());
+        assert_eq!(
+            state.post_paste.as_ref().map(|handoff| handoff.token),
+            Some(2)
+        );
+
+        state.sync_generation(2);
+        assert!(state.take_post_paste(2).is_none());
+        assert!(state.post_paste.is_none());
+    }
+
+    #[test]
+    fn handoff_without_time_to_settle_expires_without_dispatching() {
+        let timing = dt::DeliveryTiming::new(Instant::now());
+        let _scope = timing.bind();
+        let mut state = State::default();
+        let deadline = Instant::now() + POST_SETTLE;
+        queue_post_paste(
+            &mut state,
+            deadline,
+            post_paste_handoff(1, 0, deadline),
+            |_, _| panic!("expired handoff dispatched"),
+        );
+        let record = timing.close();
+        assert!(record.expired);
+        assert_eq!(record.smart_post_settle_us, M::NotApplicable);
+        assert!(state.post_paste.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn next_paste_can_run_before_the_handoff_readback_is_dispatched() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let order = RefCell::new(Vec::new());
+        let ready = tokio::time::Instant::now() + POST_SETTLE;
+        let wait = after_post_settle(ready, || order.borrow_mut().push("handoff readback"));
+        tokio::pin!(wait);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(wait.as_mut().poll(&mut cx), Poll::Pending);
+        order.borrow_mut().push("next paste");
+        tokio::time::advance(POST_SETTLE - Duration::from_millis(1)).await;
+        assert_eq!(wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(*order.borrow(), ["next paste"]);
+
+        tokio::time::advance(Duration::from_millis(1)).await;
+        wait.await;
+        assert_eq!(*order.borrow(), ["next paste", "handoff readback"]);
+    }
+
+    #[test]
+    fn handoff_commit_refuses_contention_cancellation_and_new_recordings() {
+        let app_state = AppState::default();
+        let owner = PostPasteOwner {
+            app_state: &app_state,
+            recording_id: app_state.next_recording_id(),
+        };
+        assert!(owner.is_current());
+        assert!(owner.commit(|| {
+            app_state.recording_transition.try_lock().is_err()
+                && app_state.dictation.try_lock_or_recover().is_none()
+        }));
+        {
+            let _transition = app_state.recording_transition.try_lock().unwrap();
+            assert!(!owner.commit(|| panic!("handoff moved focus during a transition")));
+        }
+        {
+            let _dictation = app_state.dictation.lock_or_recover();
+            assert!(!owner.commit(|| panic!("contended handoff moved focus")));
+        }
+        let next_owner = PostPasteOwner {
+            app_state: &app_state,
+            recording_id: app_state.next_recording_id(),
+        };
+        assert!(!owner.commit(|| panic!("stale handoff moved focus")));
+        app_state.cancel_recording(next_owner.recording_id);
+        assert!(!next_owner.commit(|| panic!("cancelled handoff moved focus")));
+    }
 
     #[test]
     fn secure_role_wins_even_when_the_subrole_query_fails() {

@@ -384,6 +384,10 @@ Global modifier hotkeys recover when macOS disables the underlying event tap, an
 
 Focused-field role checks use native AX with a per-element messaging timeout and a bounded osascript compatibility query. The content-free `deliveryTiming` performance companion separates queue, owner wait, work and native/Smart child timings. Normal delivery retains fresh process checks without diagnostic-only AX window IPC; Smart's exact-window checks remain mandatory.
 
+Smart handoffs schedule their post-paste settle off the main thread. After the wait, a separate native job can confirm insertion and return focus while the recording, destination and pasteboard still match. `deliveryTiming` marks those deferred measurements as `dependencyPending`. Confirmation and focus return appear in the paste safety events when observed.
+
+The deferred job checks the original delivery deadline and takes only its own pending token. A newer Smart insert or generation reset retires that token. Field read-back and focus validation run without the recording locks. Before returning focus, the job tries `recording_transition` then `dictation` and skips the write if either lock is contended. Processing cancellation marks its generation under `recording_transition` after releasing `dictation`. The job rechecks ownership under both guards and holds them through one `AXFrontmost` request to another process, with a 20 ms AX messaging timeout. A concurrent recording start can wait on that final IPC. Smart's AX observers update atomics only.
+
 ### `telemetry.rs` — Structured Events
 
 ```text
