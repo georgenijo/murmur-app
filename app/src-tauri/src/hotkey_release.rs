@@ -72,14 +72,16 @@ impl HotkeyRelease {
             ),
         )
     }
+}
 
-    /// Release → the end of delivery, measured where `totalProcessing` ends.
-    pub fn release_to_paste(&self, delivered_at: Instant) -> StageTimingV1 {
-        StageTimingV1::measured(
-            PerformanceStageV1::ReleaseToPaste,
-            millis(delivered_at.saturating_duration_since(self.released_at)),
-        )
-    }
+/// Stop-key release → the end of delivery: the native paste post for a posted
+/// paste, the end of the clipboard write otherwise. The release is the accepted
+/// stop gesture's own (a hold release or a double-tap stop-key release).
+pub fn release_to_paste(released_at: Instant, ended_at: Instant) -> StageTimingV1 {
+    StageTimingV1::measured(
+        PerformanceStageV1::ReleaseToPaste,
+        millis(ended_at.saturating_duration_since(released_at)),
+    )
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -245,7 +247,7 @@ mod tests {
         let stop = release.release_to_stop();
         assert_eq!(stop.stage, PerformanceStageV1::ReleaseToStop);
         assert_eq!(stop.duration_ms, MeasurementV1::measured(18));
-        let paste = release.release_to_paste(released_at + Duration::from_millis(171));
+        let paste = release_to_paste(released_at, released_at + Duration::from_millis(171));
         assert_eq!(paste.stage, PerformanceStageV1::ReleaseToPaste);
         assert_eq!(paste.duration_ms, MeasurementV1::measured(171));
     }

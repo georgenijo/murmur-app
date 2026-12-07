@@ -124,6 +124,23 @@ only an allowlisted `outcome`, an allowlisted `error_code`, numeric
 `char_count`, and the correlation ID. Release stripping preserves those exact
 vocabularies while dropping arbitrary string values.
 
+`pipeline.dictation_completed` also carries the content-free press-to-paste
+cohort facts, which survive release stripping because they are a number and
+booleans, never strings:
+
+- `release_to_paste_ms`: the native key release of the accepted *keyboard* stop
+  to the instant Murmur posted the native paste key event. The release is the
+  hold-to-talk key release (`hold_release`), or the double-tap's stop-key
+  release; a main-window button (`other`), overlay click, or silence auto-stop
+  that wins the stop gets none, even when a hold release was stamped first. The
+  end is the post itself (the normal and Smart Destination routes alike), not
+  the later settle, cleanup or idle emit. Omitted, never zero, when no keyboard
+  release owns the stop or no paste was posted.
+- `default_model`: `true` only when the run used the new-install default model
+  (`parakeet-tdt-0.6b-v3-coreml`). The model name itself is still stripped.
+- `auto_paste_posted`: `true` when Murmur posted the native paste event;
+  `false` for clipboard-only, refused, failed or stopped delivery.
+
 `pipeline.dictation_deferred_finish_panicked` (always on, `error`) reports that
 a queued idle-guard finish panicked while the outermost core entry drained the
 deferred finishes. It carries only the positive `recording_id` and an `origin`

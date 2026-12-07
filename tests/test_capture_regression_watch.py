@@ -1208,6 +1208,116 @@ class CaptureRegressionWatchTests(unittest.TestCase):
         self.assertEqual(report["policy"]["post_stop_target_p50_ms"], 1_000)
         self.assertEqual(report["policy"]["post_stop_target_p95_ms"], 2_000)
 
+    def test_press_to_paste_cohort_needs_release_default_model_and_auto_paste(
+        self,
+    ) -> None:
+        events = [
+            event(
+                "startup_baseline",
+                "2026-08-01T00:00:00Z",
+                version="1.2.3",
+                data={"event_code": "system.startup_baseline"},
+            ),
+        ]
+
+        def completion(recording_id, second, **extra):
+            data = {
+                "event_code": "pipeline.dictation_completed",
+                "recording_id": recording_id,
+                "char_count": 10,
+                "total_ms": 150,
+                "audio_secs": 5,
+            }
+            data.update(extra)
+            return event(
+                "dictation completed",
+                f"2026-08-01T00:{second // 60:02d}:{second % 60:02d}Z",
+                version="1.2.3",
+                data=data,
+            )
+
+        eligible = {"default_model": True, "auto_paste_posted": True}
+        values = [200] * 18 + [900, 1_900]
+        for index, value in enumerate(values):
+            events.append(
+                completion(index + 1, index + 1, release_to_paste_ms=value, **eligible)
+            )
+        excluded = [
+            {"release_to_paste_ms": 5_000, "default_model": False, "auto_paste_posted": True},
+            {"release_to_paste_ms": 5_000, "default_model": True, "auto_paste_posted": False},
+            {"release_to_paste_ms": 5_000, "auto_paste_posted": True},
+            {"release_to_paste_ms": 5_000, "default_model": "true", "auto_paste_posted": True},
+            dict(eligible),
+            {"release_to_paste_ms": True, **eligible},
+            {"release_to_paste_ms": -1, **eligible},
+            {"release_to_paste_ms": 300_001, **eligible},
+            {"release_to_paste_ms": float("nan"), **eligible},
+            {"release_to_paste_ms": 5_000, "audio_secs": 30, **eligible},
+        ]
+        for index, extra in enumerate(excluded):
+            events.append(completion(100 + index, 60 + index, **extra))
+        with tempfile.TemporaryDirectory() as root:
+            self.write_install(root, "12345678-abcd", events)
+            report = watch.build_report(root)
+
+        cohort = report["cohorts"][0]
+        self.assertEqual(cohort["press_to_paste_sample_count"], 20)
+        self.assertEqual(cohort["press_to_paste_sample_total"], 20)
+        self.assertFalse(cohort["press_to_paste_samples_truncated"])
+        self.assertEqual(cohort["press_to_paste_p50_ms"], 200)
+        self.assertEqual(cohort["press_to_paste_p95_ms"], 900)
+        self.assertEqual(cohort["press_to_paste_verdict"], "met")
+        # The broad stop-to-delivery cohort still counts every target sample.
+        self.assertEqual(cohort["post_stop_target_sample_count"], 29)
+        self.assertEqual(
+            report["policy"]["maximum_press_to_paste_samples_per_cohort"], 500
+        )
+        # Measurement only: no press-to-paste alert kind exists yet.
+        self.assertFalse(
+            any("press_to_paste" in item["kind"] for item in report["alerts"])
+        )
+
+    def test_press_to_paste_verdict_is_strict_and_preliminary_below_floor(
+        self,
+    ) -> None:
+        events = [
+            event(
+                "startup_baseline",
+                "2026-08-01T00:00:00Z",
+                version="1.2.3",
+                data={"event_code": "system.startup_baseline"},
+            ),
+        ]
+        for index in range(watch.MIN_POST_STOP_TARGET_SAMPLES):
+            events.append(
+                event(
+                    "dictation completed",
+                    f"2026-08-01T00:00:{index + 1:02d}Z",
+                    version="1.2.3",
+                    data={
+                        "event_code": "pipeline.dictation_completed",
+                        "recording_id": index + 1,
+                        "char_count": 10,
+                        "total_ms": 150,
+                        "audio_secs": 5,
+                        "release_to_paste_ms": 1_000,
+                        "default_model": True,
+                        "auto_paste_posted": True,
+                    },
+                )
+            )
+        with tempfile.TemporaryDirectory() as root:
+            self.write_install(root, "12345678-abcd", events[:-1])
+            preliminary = watch.build_report(root)["cohorts"][0]
+        with tempfile.TemporaryDirectory() as root:
+            self.write_install(root, "12345678-abcd", events)
+            missed = watch.build_report(root)["cohorts"][0]
+
+        self.assertEqual(preliminary["press_to_paste_verdict"], "insufficient_data")
+        # p50 must be strictly below 1,000 ms.
+        self.assertEqual(missed["press_to_paste_verdict"], "missed")
+        self.assertEqual(missed["post_stop_target_verdict"], "met")
+
     def test_post_stop_target_miss_alerts_only_after_minimum_sample(self) -> None:
         events = [
             event(
@@ -1559,6 +1669,80 @@ class CaptureRegressionWatchTests(unittest.TestCase):
             report = watch.build_report(root)
 
         self.assertEqual(report["cohorts"][0]["post_stop_latency_sample_count"], 0)
+
+    def press_to_paste_report(self, values: list[int]) -> dict:
+        """Cohort of eligible press-to-paste completions, oldest first."""
+        events = [
+            event(
+                "startup_baseline",
+                "2026-08-01T00:00:00Z",
+                version="1.2.3",
+                data={"event_code": "system.startup_baseline"},
+            ),
+        ]
+        for index, value in enumerate(values):
+            events.append(
+                event(
+                    "dictation completed",
+                    "2026-08-01T%02d:%02d:%02dZ"
+                    % (index // 3600, (index // 60) % 60, index % 60),
+                    version="1.2.3",
+                    data={
+                        "event_code": "pipeline.dictation_completed",
+                        "recording_id": index + 1,
+                        "char_count": 10,
+                        "total_ms": 150,
+                        "audio_secs": 5,
+                        "release_to_paste_ms": value,
+                        "default_model": True,
+                        "auto_paste_posted": True,
+                    },
+                )
+            )
+        with tempfile.TemporaryDirectory() as root:
+            self.write_install(root, "12345678-abcd", events)
+            return watch.build_report(root)["cohorts"][0]
+
+    def test_press_to_paste_p95_boundary_is_exactly_two_seconds(self) -> None:
+        # Nearest rank over 20 samples makes the 19th value the p95; the
+        # slowest sample alone can never decide it.
+        self.assertEqual(watch.MIN_POST_STOP_TARGET_SAMPLES, 20)
+        within = self.press_to_paste_report([200] * 18 + [1_999, 300_000])
+        self.assertEqual(within["press_to_paste_p50_ms"], 200)
+        self.assertEqual(within["press_to_paste_p95_ms"], 1_999)
+        self.assertEqual(within["press_to_paste_verdict"], "met")
+
+        at_limit = self.press_to_paste_report([200] * 18 + [2_000, 300_000])
+        self.assertEqual(at_limit["press_to_paste_p95_ms"], 2_000)
+        # p95 must be strictly below 2,000 ms.
+        self.assertEqual(at_limit["press_to_paste_verdict"], "missed")
+
+        # The p50 boundary is strict the same way (the 10th of 20 values).
+        p50_in = self.press_to_paste_report([999] * 10 + [1_000] * 10)
+        self.assertEqual(p50_in["press_to_paste_p50_ms"], 999)
+        self.assertEqual(p50_in["press_to_paste_verdict"], "met")
+        p50_out = self.press_to_paste_report([999] * 9 + [1_000] * 11)
+        self.assertEqual(p50_out["press_to_paste_p50_ms"], 1_000)
+        self.assertEqual(p50_out["press_to_paste_verdict"], "missed")
+
+    def test_press_to_paste_samples_keep_the_newest_and_report_truncation(
+        self,
+    ) -> None:
+        cap = watch.MAX_PRESS_TO_PASTE_SAMPLES
+        self.assertEqual(cap, 500)
+        # Thirty slow oldest samples are 5.7% of the 530 total: kept, they
+        # would put the p95 at 5,000 ms. The cap retains only the newest 500.
+        capped = self.press_to_paste_report([5_000] * 30 + [100] * cap)
+        self.assertEqual(capped["press_to_paste_sample_count"], cap)
+        self.assertEqual(capped["press_to_paste_sample_total"], cap + 30)
+        self.assertTrue(capped["press_to_paste_samples_truncated"])
+        self.assertEqual(capped["press_to_paste_p95_ms"], 100)
+        self.assertEqual(capped["press_to_paste_verdict"], "met")
+
+        exact = self.press_to_paste_report([100] * cap)
+        self.assertEqual(exact["press_to_paste_sample_count"], cap)
+        self.assertEqual(exact["press_to_paste_sample_total"], cap)
+        self.assertFalse(exact["press_to_paste_samples_truncated"])
 
     def test_post_stop_latency_samples_are_bounded_and_report_truncation(
         self,
