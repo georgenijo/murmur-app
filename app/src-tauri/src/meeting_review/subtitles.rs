@@ -42,13 +42,13 @@ pub(super) fn render(workspace: &MeetingWorkspace, format: Format) -> Result<Str
     if workspace.session.status == MeetingSessionStatus::Active {
         return Err("Stop this meeting before exporting captions.".into());
     }
-    if !workspace.segments.iter().any(|segment| {
+    if !super::transcript_segments(workspace).any(|segment| {
         segment.status == MeetingSegmentStatus::Final && !cue_text(&segment.text).is_empty()
     }) {
         return Err("No transcribed speech is available for captions.".into());
     }
 
-    let mut segments: Vec<_> = workspace.segments.iter().collect();
+    let mut segments: Vec<_> = super::transcript_segments(workspace).collect();
     segments.sort_by_key(|segment| (segment.start_ms, segment.id));
     let mut output = match format {
         Format::Srt => String::new(),
@@ -104,6 +104,7 @@ mod tests {
             text: text.into(),
             audio_available: false,
             error_code: None,
+            echo_of_segment_id: None,
         }
     }
 

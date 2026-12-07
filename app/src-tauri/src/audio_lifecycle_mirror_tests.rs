@@ -214,10 +214,32 @@ fn walk(items: &[syn::Item], prefix: &mut Vec<String>, test_only: bool, out: &mu
     }
 }
 
+// The real files are immutable inputs to these cases. Overlays have their
+// own parse so line numbers and tokens reflect the planted source.
+fn with_parsed_source<T>(source: &str, read: impl FnOnce(&syn::File) -> T) -> T {
+    use std::cell::LazyCell;
+    thread_local! {
+        static LIFECYCLE: LazyCell<syn::File> =
+            LazyCell::new(|| syn::parse_file(LIFECYCLE_SOURCE).expect("audio_lifecycle.rs parses"));
+        static AUDIO: LazyCell<syn::File> =
+            LazyCell::new(|| syn::parse_file(AUDIO_SOURCE).expect("audio.rs parses"));
+    }
+    if source == LIFECYCLE_SOURCE {
+        LIFECYCLE.with(|file| read(file))
+    } else if source == AUDIO_SOURCE {
+        AUDIO.with(|file| read(file))
+    } else {
+        read(&syn::parse_file(source).expect("the source parses"))
+    }
+}
+
 /// Every function, method, constant and static of `source`, keyed by its qualified name
 /// (a repeated key gets `#2`, `#3`): the production items and the `cfg(test)` ones.
 fn items_of(source: &str) -> Vec<Item> {
-    let file = syn::parse_file(source).expect("the source parses");
+    with_parsed_source(source, file_items)
+}
+
+fn file_items(file: &syn::File) -> Vec<Item> {
     let mut out = Vec::new();
     walk(&file.items, &mut Vec::new(), false, &mut out);
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -360,15 +382,16 @@ fn without_test_items(items: Vec<syn::Item>) -> Vec<syn::Item> {
 /// The hash of the whole production source: the normalized tokens of the file (inner
 /// attributes included) with the test-only items removed.
 fn production_file_hash(source: &str) -> u64 {
-    let mut file = syn::parse_file(source).expect("the source parses");
-    file.items = without_test_items(std::mem::take(&mut file.items));
-    token_hash(&file)
+    with_parsed_source(source, |file| {
+        let mut production = file.clone();
+        production.items = without_test_items(std::mem::take(&mut production.items));
+        token_hash(&production)
+    })
 }
 
 /// D-S2b-17 (a): the whole production file is pinned, so what no per-item pin sees (a serde
 /// attribute, a `macro_rules!` body, an impl with no methods, a module's cfg, a `use`)
 /// fails too.
-#[test]
 fn the_audio_lifecycle_production_source_is_pinned_as_a_whole() {
     let today = production_file_hash(LIFECYCLE_SOURCE);
     assert_eq!(
@@ -379,7 +402,6 @@ fn the_audio_lifecycle_production_source_is_pinned_as_a_whole() {
 }
 
 /// What the whole-file pin sees and what it ignores, on the real source and on probes.
-#[test]
 fn the_whole_file_pin_sees_every_production_edit_and_no_test_or_comment_edit() {
     let base = production_file_hash(LIFECYCLE_SOURCE);
     let edit = |from: &str, to: &str| {
@@ -530,11 +552,10 @@ const RE_PIN: &str = "re-check the model steps that cite the item (`property/mir
 
 /// Every non-test function, method, constant and static of `audio_lifecycle.rs` has its
 /// own pin. The pin table is [`LIFECYCLE_PINS`]; `print_current_pins` prints it.
-#[test]
 fn every_production_item_of_audio_lifecycle_is_pinned() {
     let problems = pin_problems(
         "audio_lifecycle.rs",
-        &production_items(LIFECYCLE_SOURCE),
+        items_for("audio_lifecycle.rs"),
         LIFECYCLE_PINS,
         false,
     );
@@ -542,21 +563,21 @@ fn every_production_item_of_audio_lifecycle_is_pinned() {
 }
 
 /// The functions of `audio.rs` the mirror cites (the worker thread's own end).
-#[test]
 fn the_cited_functions_of_audio_rs_are_pinned() {
-    let problems = pin_problems(
-        "audio.rs",
-        &production_items(AUDIO_SOURCE),
-        AUDIO_PINS,
-        true,
-    );
+    let problems = pin_problems("audio.rs", items_for("audio.rs"), AUDIO_PINS, true);
     assert!(problems.is_empty(), "{}\n\n{RE_PIN}", problems.join("\n"));
 }
 
 /// The production items of the real sources, parsed once per test process: a test that
 /// resolves every mirror row would otherwise parse and hash the whole file once per row.
-static REAL_LIFECYCLE_ITEMS: LazyLock<Vec<Item>> =
-    LazyLock::new(|| production_items(LIFECYCLE_SOURCE));
+static ALL_LIFECYCLE_ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| items_of(LIFECYCLE_SOURCE));
+static REAL_LIFECYCLE_ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
+    ALL_LIFECYCLE_ITEMS
+        .iter()
+        .filter(|item| !item.test_only)
+        .cloned()
+        .collect()
+});
 static REAL_AUDIO_ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| production_items(AUDIO_SOURCE));
 
 fn items_for(file: &str) -> &'static [Item] {
@@ -595,7 +616,6 @@ fn cited_item_in(row: &Mirror, items: &[Item]) -> Result<Item, String> {
 /// The mirror's citations are true, as tokens: the cited function exists and is
 /// hash-pinned, and the fragment and every guard of the row occur as a sequence of tokens
 /// within it. A row that cites a real-supervisor test names a test that exists.
-#[test]
 fn the_supervisor_mirror_cites_the_real_source() {
     let problems = citation_problems(LIFECYCLE_SOURCE, AUDIO_SOURCE);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -605,7 +625,6 @@ fn the_supervisor_mirror_cites_the_real_source() {
 /// Lines added anywhere (a comment block at the top of either file, or inside a cited
 /// function) break no citation by themselves; the edit inside the function fails the
 /// function's pin, and a token the function no longer has fails its citation.
-#[test]
 fn a_line_shift_breaks_no_citation() {
     let pad = "// padding\n// padding\n// padding\n";
     let lifecycle = format!("{pad}{LIFECYCLE_SOURCE}");
@@ -635,7 +654,7 @@ fn a_line_shift_breaks_no_citation() {
         "{problems:?}"
     );
     // The report names the lines every citation matched at.
-    let (_, matched) = citation_report(LIFECYCLE_SOURCE, AUDIO_SOURCE);
+    let (_, matched) = citation_report(&ALL_LIFECYCLE_ITEMS, &REAL_AUDIO_ITEMS);
     assert!(
         matched.iter().all(|line| line.contains(" lines ")) && !matched.is_empty(),
         "{matched:?}"
@@ -648,7 +667,6 @@ fn a_line_shift_breaks_no_citation() {
 /// identical `current.phase == AttemptPhase::Stopping` instead; the arm-anchored citation
 /// fails on the inverted tree even when the function's hash is re-pinned (the citation
 /// check does not read a hash). A duplicated cited fragment fails too, naming every match.
-#[test]
 fn a_citation_matches_exactly_once_inside_its_pinned_function() {
     let inverted = LIFECYCLE_SOURCE.replacen(
         "if current.phase == AttemptPhase::Stopping\n                && current.owner.dictation_id().is_some()",
@@ -684,7 +702,6 @@ fn a_citation_matches_exactly_once_inside_its_pinned_function() {
 /// (the cancel's own `Idle`, which PD-23 relies on). `SupStep::Idle` cites that arm, so
 /// the citation fails on the edited tree without any hash; the old citation of the
 /// preview/benchmark tail stayed green.
-#[test]
 fn removing_the_recovering_arms_idle_notification_fails_its_citation() {
     let old = "            } else if !idle_after_clear
                 && finished.standby_deadline.is_none()
@@ -715,7 +732,25 @@ fn removing_the_recovering_arms_idle_notification_fails_its_citation() {
 
 /// Every problem the mirror's citations have against the given sources.
 fn citation_problems(lifecycle_source: &str, audio_source: &str) -> Vec<String> {
-    let (mut problems, matched) = citation_report(lifecycle_source, audio_source);
+    let lifecycle_overlay;
+    let lifecycle_items = if lifecycle_source == LIFECYCLE_SOURCE {
+        &*ALL_LIFECYCLE_ITEMS
+    } else {
+        lifecycle_overlay = items_of(lifecycle_source);
+        &lifecycle_overlay
+    };
+    let audio_overlay;
+    let audio_items = if audio_source == AUDIO_SOURCE {
+        &*REAL_AUDIO_ITEMS
+    } else {
+        audio_overlay = production_items(audio_source);
+        &audio_overlay
+    };
+    citation_problems_for_items(lifecycle_items, audio_items)
+}
+
+fn citation_problems_for_items(lifecycle_items: &[Item], audio_items: &[Item]) -> Vec<String> {
+    let (mut problems, matched) = citation_report(lifecycle_items, audio_items);
     if !problems.is_empty() {
         problems.push(format!("matched citations:\n{}", matched.join("\n")));
     }
@@ -724,25 +759,26 @@ fn citation_problems(lifecycle_source: &str, audio_source: &str) -> Vec<String> 
 
 /// The problems of every citation and, for each fragment that matched, the lines of the
 /// pinned function it matched at.
-fn citation_report(lifecycle_source: &str, audio_source: &str) -> (Vec<String>, Vec<String>) {
+fn citation_report(
+    lifecycle_items: &[Item],
+    audio_production: &[Item],
+) -> (Vec<String>, Vec<String>) {
     let mut problems = Vec::new();
     let mut matched = Vec::new();
-    // Each source is parsed once for all the rows, not once per row.
-    let lifecycle_items = items_of(lifecycle_source);
     let tests: BTreeSet<String> = lifecycle_items
         .iter()
         .filter(|item| item.test_only)
         .map(|item| item.name.clone())
         .collect();
     let lifecycle_production: Vec<Item> = lifecycle_items
-        .into_iter()
+        .iter()
         .filter(|item| !item.test_only)
+        .cloned()
         .collect();
-    let audio_production = production_items(audio_source);
     for row in MIRROR {
         let items: &[Item] = match row.file {
             "audio_lifecycle.rs" => &lifecycle_production,
-            "audio.rs" => &audio_production,
+            "audio.rs" => audio_production,
             other => panic!("unknown source file {other}"),
         };
         let item = match cited_item_in(row, items) {
@@ -844,9 +880,8 @@ fn called_names(tokens: &[Flat]) -> BTreeSet<String> {
 /// row itself (so the model mirrors it and a reader sees its lines) or listed in
 /// [`NOT_MODELED`] with the reason the model does not mirror it. A pin alone does not
 /// say the model looked at it.
-#[test]
 fn every_callee_of_a_cited_function_is_mirrored_or_not_modeled() {
-    let lifecycle = production_items(LIFECYCLE_SOURCE);
+    let lifecycle = items_for("audio_lifecycle.rs");
     let defined: BTreeSet<&str> = lifecycle.iter().map(|item| item.name.as_str()).collect();
     let cited_names: BTreeSet<&str> = MIRROR
         .iter()
@@ -891,7 +926,6 @@ fn every_callee_of_a_cited_function_is_mirrored_or_not_modeled() {
 
 /// Every pin of [`AUDIO_PINS`] is cited by a mirror row, and every row's file has pins for
 /// its function: a pin nobody cites is stale.
-#[test]
 fn every_audio_rs_pin_is_cited_by_a_row() {
     for (key, _) in AUDIO_PINS {
         assert!(
@@ -924,7 +958,6 @@ fn mutated_lifecycle(edit: impl FnOnce(&str) -> String) -> Vec<Item> {
 
 /// A comment-only edit (`/* x */` right after a `;`, a line comment, a doc comment) passes
 /// the pins and the citations.
-#[test]
 fn a_comment_only_edit_passes_the_pins_and_the_citations() {
     let source = LIFECYCLE_SOURCE.replacen(
         "let cancelled = should_abandon;",
@@ -932,13 +965,15 @@ fn a_comment_only_edit_passes_the_pins_and_the_citations() {
         1,
     );
     assert_ne!(source, LIFECYCLE_SOURCE, "the probe's anchor exists");
-    let items = items_of(&source)
-        .into_iter()
+    let items = items_of(&source);
+    let handled = items
+        .iter()
         .filter(|item| !item.test_only)
+        .cloned()
         .collect::<Vec<_>>();
-    assert!(pin_problems("audio_lifecycle.rs", &items, LIFECYCLE_PINS, false).is_empty());
+    assert!(pin_problems("audio_lifecycle.rs", &handled, LIFECYCLE_PINS, false).is_empty());
     assert_eq!(
-        citation_problems(&source, AUDIO_SOURCE),
+        citation_problems_for_items(&items, &REAL_AUDIO_ITEMS),
         Vec::<String>::new(),
         "a comment-only edit keeps every citation"
     );
@@ -953,7 +988,7 @@ fn a_comment_only_edit_passes_the_pins_and_the_citations() {
         .collect::<Vec<_>>();
     assert!(pin_problems("audio_lifecycle.rs", &handled, LIFECYCLE_PINS, false).is_empty());
     assert_eq!(
-        citation_problems(&source, AUDIO_SOURCE),
+        citation_problems_for_items(&items, &REAL_AUDIO_ITEMS),
         Vec::<String>::new(),
         "a comment between a receiver and its call keeps every citation"
     );
@@ -961,7 +996,6 @@ fn a_comment_only_edit_passes_the_pins_and_the_citations() {
 
 /// A one-token edit of any production function fails the pins and names it: every guard
 /// turned around, a literal changed, a clause dropped.
-#[test]
 fn a_one_token_edit_of_a_pinned_function_fails() {
     let edits: [(&str, &str); 6] = [
         // Sol's round-5 mutant: the cleanup-pending phase `Stopping` becomes `Starting`.
@@ -1004,7 +1038,6 @@ fn a_one_token_edit_of_a_pinned_function_fails() {
 }
 
 /// Adding or removing a function fails the pins too.
-#[test]
 fn an_added_or_removed_function_fails() {
     let items =
         mutated_lifecycle(|source| format!("{source}\nfn a_new_helper(x: u8) -> u8 {{ x }}\n"));
@@ -1059,7 +1092,7 @@ const NOT_MODELED: &[(&str, &str)] = &[
 const AUDIO_PINS: &[(&str, u64)] = &[("spawn_capture_worker", 0x18d7e43cb5dc29ce)];
 
 /// The whole production source of `audio_lifecycle.rs` (D-S2b-17 (a)).
-const LIFECYCLE_FILE_PIN: u64 = 0x6f306b1fe4ba53ae;
+const LIFECYCLE_FILE_PIN: u64 = 0xc9495953f76a20b5;
 
 /// Every production function, method, constant and static of `audio_lifecycle.rs`.
 const LIFECYCLE_PINS: &[(&str, u64)] = &[
@@ -1125,7 +1158,7 @@ const LIFECYCLE_PINS: &[(&str, u64)] = &[
     ("hal_boundary", 0x240c020aba7a7079),
     ("supervisor", 0x786873c48abe172e),
     ("spawn_supervisor", 0x41f455dfa7e57327),
-    ("run_supervisor", 0x5d4b34895a9c5d33),
+    ("run_supervisor", 0x34e09b2855bb18ca),
     ("deadline_wait", 0xbd355e4aaeb8fe2b),
     ("handle_message", 0xfcb0d2e39a716eb5),
     ("handle_start", 0x32b7acb2718dbb75),
@@ -1234,4 +1267,23 @@ fn print_current_pins() {
         println!("    ({:?}, {:#018x}),", item.key, item.hash);
     }
     println!("];");
+}
+
+#[test]
+fn supervisor_mirror_cases() {
+    crate::source_test_cases::run_cases!(
+        the_audio_lifecycle_production_source_is_pinned_as_a_whole,
+        the_whole_file_pin_sees_every_production_edit_and_no_test_or_comment_edit,
+        every_production_item_of_audio_lifecycle_is_pinned,
+        the_cited_functions_of_audio_rs_are_pinned,
+        the_supervisor_mirror_cites_the_real_source,
+        a_line_shift_breaks_no_citation,
+        a_citation_matches_exactly_once_inside_its_pinned_function,
+        removing_the_recovering_arms_idle_notification_fails_its_citation,
+        every_callee_of_a_cited_function_is_mirrored_or_not_modeled,
+        every_audio_rs_pin_is_cited_by_a_row,
+        a_comment_only_edit_passes_the_pins_and_the_citations,
+        a_one_token_edit_of_a_pinned_function_fails,
+        an_added_or_removed_function_fails,
+    );
 }

@@ -127,6 +127,7 @@ pub fn set_app_disabled(app_handle: tauri::AppHandle, disabled: bool) -> Result<
     keyboard::set_app_disabled(disabled);
     tracing::info!(target: "keyboard", "set_app_disabled: {}", disabled);
     sync_tray_disabled_item(disabled);
+    crate::commands::tray::sync_tray_disabled_state(&app_handle, disabled);
     app_handle
         .emit("app-disabled-changed", disabled)
         .map_err(|e| e.to_string())

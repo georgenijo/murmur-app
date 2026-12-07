@@ -7,6 +7,13 @@ use std::time::Instant;
 
 pub use crate::transcriber::WHISPER_SAMPLE_RATE;
 
+#[cfg(test)]
+mod dictation_lock_tests;
+#[cfg(test)]
+pub(crate) use dictation_lock_tests::DictationLock;
+#[cfg(not(test))]
+pub(crate) type DictationLock = Mutex<DictationState>;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DictationStatus {
@@ -368,14 +375,14 @@ impl Default for ModelIdlePolicy {
 }
 
 pub struct AppState {
-    pub dictation: Mutex<DictationState>,
+    pub dictation: DictationLock,
     /// Serializes recorder start/stop/cancel command transitions. Microphone
     /// initialization itself is asynchronous and owned by `audio_lifecycle`,
     /// but a start does hold this lock across a blocking wait on the
     /// supervisor's start acknowledgement: up to 2 s, or up to 17 s through
     /// `spawn_blocking` when a kept microphone test must exit first. Stop and
-    /// cancel release it before their supervisor waits. See
-    /// `docs/architecture/dictation-lock-order.md`.
+    /// cancel release it before their supervisor waits. Lock order: this lock
+    /// before `dictation`, and `dictation` before any leaf lock.
     pub recording_transition: tokio::sync::Mutex<()>,
     pub model_runtime: ModelRuntimeManager,
     pub last_transcription_at: Mutex<Option<Instant>>,
@@ -649,7 +656,7 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            dictation: Mutex::new(DictationState::default()),
+            dictation: DictationLock::new(DictationState::default()),
             recording_transition: tokio::sync::Mutex::new(()),
             model_runtime: ModelRuntimeManager::default(),
             last_transcription_at: Mutex::new(None),

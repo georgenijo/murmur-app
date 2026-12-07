@@ -43,44 +43,44 @@ async function audit(page: Page) {
   });
 }
 
-for (const appearance of ['light', 'dark']) {
-  for (const size of [{ width: 880, height: 720 }, { width: 720, height: 560 }]) {
-    test(`${appearance} settings panes and menus fit ${size.width}x${size.height}`, async ({ page }, testInfo) => {
-      test.setTimeout(90_000);
-      await page.setViewportSize(size);
-      await page.emulateMedia({ colorScheme: appearance, reducedMotion: 'reduce' });
-      const report: unknown[] = [];
-      for (const path of destinations) {
-        await page.goto(`/visual-fixtures.html?state=settings-appearance&appearance=${appearance}`);
-        await page.locator('.settings-workspace aside').getByRole('button', { name: path[0], exact: true }).click();
-        if (path.length > 1) await page.locator('main').getByRole('button', { name: new RegExp(path[1]) }).first().click();
-        const result = await audit(page);
-        report.push({ pane: path.join(' / '), ...result });
-        expect.soft(result.tracking, path.join(' / ')).toEqual([]);
-        expect.soft(result.clipped, path.join(' / ')).toEqual([]);
-        expect.soft(result.horizontalOverflow, path.join(' / ')).toBe(0);
-        // Inspect every exposed select, without changing the selected value.
-        for (const trigger of await page.getByRole('combobox').all()) {
-          if (!await trigger.isVisible() || !await trigger.isEnabled()) continue;
-          await trigger.click();
-          const list = page.getByRole('listbox');
-          if (await list.count()) {
-            expect.soft(await list.evaluate(el => el.scrollWidth - el.clientWidth), `${path.join(' / ')} listbox`).toBe(0);
-            await page.keyboard.press('Escape');
-          }
+// Text clipping and tracking are theme-independent; navigate across panes inside
+// one loaded page per viewport instead of 52 cold page loads.
+for (const size of [{ width: 880, height: 720 }, { width: 720, height: 560 }]) {
+  test(`settings panes and menus fit ${size.width}x${size.height}`, async ({ page }, testInfo) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(size);
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    const report: unknown[] = [];
+    await page.goto('/visual-fixtures.html?state=settings-appearance&appearance=light');
+    for (const path of destinations) {
+      await page.locator('.settings-workspace aside').getByRole('button', { name: path[0], exact: true }).click();
+      if (path.length > 1) await page.locator('main').getByRole('button', { name: new RegExp(path[1]) }).first().click();
+      const result = await audit(page);
+      report.push({ pane: path.join(' / '), ...result });
+      expect.soft(result.tracking, path.join(' / ')).toEqual([]);
+      expect.soft(result.clipped, path.join(' / ')).toEqual([]);
+      expect.soft(result.horizontalOverflow, path.join(' / ')).toBe(0);
+      // Inspect every exposed select, without changing the selected value.
+      for (const trigger of await page.getByRole('combobox').all()) {
+        if (!await trigger.isVisible() || !await trigger.isEnabled()) continue;
+        await trigger.click();
+        const list = page.getByRole('listbox');
+        if (await list.count()) {
+          expect.soft(await list.evaluate(el => el.scrollWidth - el.clientWidth), `${path.join(' / ')} listbox`).toBe(0);
+          await page.keyboard.press('Escape');
         }
       }
-      await page.goto(`/visual-fixtures.html?state=idle&appearance=${appearance}`);
-      for (const name of [/^Filter transcripts/, 'More history actions', 'More transcript actions']) {
-        const trigger = page.getByRole('button', { name }).first();
-        if (name === 'More transcript actions') await page.locator('.transcript-card').first().hover();
-        await trigger.click();
-        const menu = page.getByRole('menu');
-        await expect(menu).toBeVisible();
-        expect.soft(await menu.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
-        await page.keyboard.press('Escape');
-      }
-      await testInfo.attach('settings-text-audit', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
-    });
-  }
+    }
+    await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+    for (const name of [/^Filter transcripts/, 'More history actions', 'More transcript actions']) {
+      const trigger = page.getByRole('button', { name }).first();
+      if (name === 'More transcript actions') await page.locator('.transcript-card').first().hover();
+      await trigger.click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      expect.soft(await menu.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.keyboard.press('Escape');
+    }
+    await testInfo.attach('settings-text-audit', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
+  });
 }

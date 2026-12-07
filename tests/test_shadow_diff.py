@@ -334,6 +334,26 @@ class ShadowDiffTests(unittest.TestCase):
             code, _, err = run(repo("a\nb\nc\n", f"a\n{gate}\nb\nc\n"))
             self.assertEqual(code, 1, f"{gate!r}: {err}")
 
+    def test_an_unchanged_base_twin_does_not_block_an_unrelated_edit(self):
+        # telemetry.rs had two negated gates before SHADOW_TWINS existed: an edit elsewhere in
+        # the file must not report them as new twins while they stay token for token the same.
+        gate = '#[cfg(not(feature = "dictation-shadow"))]'
+        twin = '#[cfg(feature = "dictation-shadow")]'
+        base = f"{gate}\nfn live() -> bool {{ true }}\n{twin}\nfn live() -> bool {{ false }}\nfn other() {{ a(); }}\n"
+        edited = base.replace("fn other() { a(); }", "fn other() { b(); }")
+        code, _, err = run(repo(base, edited))
+        self.assertEqual(code, 0, err)
+        # Changing the gated original is still a twin edit the table has to name.
+        changed = edited.replace("fn live() -> bool { true }", "fn live() -> bool { maybe() }")
+        code, _, err = run(repo(base, changed))
+        self.assertEqual(code, 1, err)
+        self.assertIn("is not in SHADOW_TWINS", err)
+        # And a second, new gate on another statement is still a new twin.
+        added = edited.replace("fn other()", f"{gate}\nfn other()")
+        code, _, err = run(repo(base, added))
+        self.assertEqual(code, 1, err)
+        self.assertIn("is not in SHADOW_TWINS", err)
+
     def test_the_auto_stop_pattern_of_dca44211_fails(self):
         # The original await and its diagnostic switched off in the feature build, a twin
         # beside it that runs the witnessed result instead.

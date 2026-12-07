@@ -37,6 +37,11 @@ fn apply_bounded_backtrack(input: &str) -> String {
         // keeps ordinary prose such as "I can actually make that change" from
         // being mistaken for a correction.
         ("actually make that", true),
+        // "no wait" is ordinary prose ("there was no wait, make that call"),
+        // so every spelling of this cue needs a separator before it.
+        ("no wait, make that", true),
+        ("no, wait, make that", true),
+        ("no wait make that", true),
         ("i mean", true),
         ("or rather", true),
         ("rather", true),
@@ -80,10 +85,35 @@ fn apply_bounded_backtrack(input: &str) -> String {
 
     let mut prefix = input[..marker_start].trim_end().to_string();
     trim_correction_separator(&mut prefix);
-    let Some((word_start, word_end)) = last_word_range(&prefix) else {
+    let Some((mut word_start, word_end)) = last_word_range(&prefix) else {
         return input.to_string();
     };
     let abandoned = &prefix[word_start..word_end];
+
+    // A restatement that repeats the final term ("four people, make that six
+    // people") abandons as many trailing words as it restates. Replacing
+    // only the final term would keep the abandoned modifier ("four six
+    // people"), so widen the abandoned span to the replacement's length.
+    // Fail closed if the prefix is too short or the span would cross
+    // punctuation such as a sentence boundary.
+    let replacement_last = replacement.split_whitespace().last().unwrap_or_default();
+    if replacement_words > 1 && abandoned.eq_ignore_ascii_case(replacement_last) {
+        for _ in 1..replacement_words {
+            let Some((previous_start, previous_end)) = last_word_range(&prefix[..word_start])
+            else {
+                return input.to_string();
+            };
+            if !prefix[previous_end..word_start].trim().is_empty() {
+                return input.to_string();
+            }
+            word_start = previous_start;
+        }
+        if prefix[word_start..word_end].eq_ignore_ascii_case(replacement) {
+            return input.to_string();
+        }
+        prefix.replace_range(word_start..word_end, replacement);
+        return finish_backtrack_sentence(prefix);
+    }
     if abandoned.eq_ignore_ascii_case(replacement) {
         return input.to_string();
     }
@@ -104,6 +134,10 @@ fn apply_bounded_backtrack(input: &str) -> String {
     }
 
     prefix.replace_range(word_start..word_end, replacement);
+    finish_backtrack_sentence(prefix)
+}
+
+fn finish_backtrack_sentence(mut prefix: String) -> String {
     while prefix.ends_with(|ch: char| ch.is_whitespace()) {
         prefix.pop();
     }
@@ -523,6 +557,36 @@ mod tests {
             format_smart_prose("Keep the intro. Send it Friday, or rather Monday"),
             "Keep the intro. Send it Monday."
         );
+    }
+
+    #[test]
+    fn no_wait_make_that_restates_the_abandoned_phrase() {
+        // The documented cue, exactly as the speech model transcribed it.
+        assert_eq!(
+            format_smart_prose("Book a table for four people, no wait, make that six people."),
+            "Book a table for six people."
+        );
+        assert_eq!(
+            format_smart_prose("Book a table for four people, no, wait, make that six people."),
+            "Book a table for six people."
+        );
+        assert_eq!(
+            format_smart_prose("Ship it Friday, no wait make that Monday"),
+            "Ship it Monday."
+        );
+        assert_eq!(
+            format_smart_prose("Book a table for four people, I mean six people"),
+            "Book a table for six people."
+        );
+        // The repeated final term widens only within one sentence.
+        for prose in [
+            "There was no wait, make that call now",
+            "Done. People, no wait, make that six people.",
+            "People, no wait, make that six people.",
+            "Book four people, no wait, make that four people.",
+        ] {
+            assert_eq!(format_smart_prose(prose), prose);
+        }
     }
 
     #[test]

@@ -316,7 +316,6 @@ murmur-app/
 │       └── tests/               # integration tests
 ├── bench/                       # benchmark audio fixtures
 ├── docs/                        # architecture, features, references, decisions
-├── prompts/                     # agent prompt files (chat / release)
 ├── scripts/                     # capture helper build, notarization, release artifacts
 ├── tests/                       # release-artifact and workflow-policy tests (Python)
 └── tools/murmur-diag/           # local MCP log-diagnostics tool
@@ -386,8 +385,7 @@ sets `panic = "unwind"`):
 (cd app/src-tauri && cargo build --profile shadow-soak --features dictation-shadow)
 ```
 
-Run it with `MURMUR_SHADOW=1`; see
-[log-viewer.md](features/log-viewer.md#dictation-shadow-mismatches) for the files
+Run it with `MURMUR_SHADOW=1` for the files
 it writes.
 
 ## Logs
@@ -396,11 +394,13 @@ Both build flavors write to `~/Library/Application Support/local-dictation/logs/
 
 | File | Build |
 |------|-------|
-| `app.log` / `events.jsonl` | release |
-| `app.dev.log` / `events.dev.jsonl` | dev |
+| `app.safe.log` / `events.jsonl` | release |
+| `app.dev.safe.log` / `events.dev.jsonl` | dev |
+
+Pre-upgrade `app.log` and `app.dev.log` files remain on disk until cleared;
+they are not used in Diagnostics and can contain unsanitized historical output.
 
 Structured JSONL rotates at 5 MB. In-app: **Settings → Performance**. See
-[features/log-viewer.md](features/log-viewer.md) and
 [`tools/murmur-diag/README.md`](../tools/murmur-diag/README.md).
 
 ## Common Issues

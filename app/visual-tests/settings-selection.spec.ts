@@ -1,11 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-const appearances = ['light', 'dark'] as const;
-const viewports = [
-  { width: 880, height: 720, label: 'desktop' },
-  { width: 720, height: 560, label: 'compact' },
-] as const;
-
 const navigationLabels = [
   'General',
   'Recording',
@@ -17,9 +11,14 @@ const navigationLabels = [
   'Appearance',
 ] as const;
 
-for (const appearance of appearances) {
-  for (const viewport of viewports) {
-    test(`${appearance} Settings selection remains clear at ${viewport.label} width`, async ({ page }) => {
+// Pair light+desktop and dark+compact so both appearances and both widths are covered.
+const cases = [
+  { appearance: 'light' as const, width: 880, height: 720, label: 'desktop' },
+  { appearance: 'dark' as const, width: 720, height: 560, label: 'compact' },
+] as const;
+
+for (const { appearance, ...viewport } of cases) {
+  test(`${appearance} Settings selection remains clear at ${viewport.label} width`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.goto(`/visual-fixtures.html?state=settings&appearance=${appearance}`);
 
@@ -48,5 +47,4 @@ for (const appearance of appearances) {
       await expect(delivery).toHaveAttribute('aria-current', 'page');
       await expect(customize).not.toHaveAttribute('aria-current', 'page');
     });
-  }
 }

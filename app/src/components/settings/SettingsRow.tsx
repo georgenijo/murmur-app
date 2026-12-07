@@ -4,14 +4,16 @@ import { Undo2, TriangleAlert } from 'lucide-react';
 import { Tooltip } from '@base-ui/react/tooltip';
 
 /** A title always reserves reset space so editing never moves its text. */
-export function SettingReset({ onReset, disabled }: { onReset?: () => void; disabled?: boolean }) {
+export function SettingReset({ onReset, disabled, titleId }: { onReset?: () => void; disabled?: boolean; titleId: string }) {
+  const resetId = useId();
   return (
     <span className="settings-reset-slot">
       {onReset && (
         <Tooltip.Provider>
           <Tooltip.Root>
             <Tooltip.Trigger render={
-              <button type="button" className="settings-reset" aria-label="Reset to default" disabled={disabled} onClick={onReset}>
+              <button id={resetId} type="button" className="settings-reset" aria-label="Reset to default"
+                aria-labelledby={`${resetId} ${titleId}`} disabled={disabled} onClick={onReset}>
                 <Undo2 aria-hidden="true" />
               </button>
             } />
@@ -46,7 +48,7 @@ export function SettingsRow({ title, description, control, children, onReset, di
         <div className="settings-title-description">
           <div className="settings-row-title">
             <span id={titleId}>{title}</span>
-            <SettingReset onReset={onReset} disabled={disabled} />
+            <SettingReset onReset={onReset} disabled={disabled} titleId={titleId} />
           </div>
           {description && <p className="settings-row-description">{description}</p>}
           {children}

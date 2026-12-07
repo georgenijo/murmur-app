@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { HistoryStageResult } from './history';
 import { microphoneDeviceNameArg, Settings, AppProfile, VocabularyEntry, type SmartAutoMicrophoneRequest } from './settings';
 
 export interface DictationResponse {
@@ -9,6 +10,12 @@ export interface DictationResponse {
   error?: string;
   /** Decoded audio length in seconds (file transcription only). */
   duration?: number;
+  /** Exact recognition before transforms (file transcription only). */
+  rawText?: string;
+  /** Per-stage results of the transform pipeline (file transcription only). */
+  stages?: HistoryStageResult[];
+  /** Run id of the file transcription; a separate counter from recording ids. */
+  fileRunId?: number;
   /** Generation this start created (`recording_starting` only). */
   recordingId?: number;
 }

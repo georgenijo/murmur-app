@@ -3,53 +3,48 @@
 Production audio capture is isolated in a signed, killable helper. Strict
 capture-scoped framing, bounded callback rings, and interrupted-prefix
 transcription keep the app responsive without discarding already-delivered
-speech. See [Transcription](features/transcription.md) and
-[Meeting Capture](features/meeting-capture.md) and its
-[Meeting Review Workspace](features/meeting-review-workspace.md). Optional
-[remote-speaker labels](features/meeting-diarization.md) refine clear system-audio
+speech. See [Meeting Capture](features/meeting-capture.md). Optional
+remote-speaker labels refine clear system-audio
 passages locally after the meeting.
 
-This inventory tracks the current main branch; each area links to its detailed
-feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
+This inventory tracks the current main branch. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
 ## 1. Core dictation
 
-**[docs/features/transcription.md](features/transcription.md)**
-
 - Hold a key, speak, release — text lands on the clipboard and (optionally) pastes into the focused app.
-- Murmur's dictation pipeline is fully offline: no cloud calls or API keys. Release builds send only privacy-stripped diagnostic metadata—never audio or text.
+- Speech recognition and text processing run offline, without an API key. Production builds ship [structured diagnostics](features/log-shipping.md), not dictation audio or text. The separate one-shot dictation diagnostic can send text only after you arm it, review the capture, and confirm upload.
 - Seven models across three local engines, all from one catalog (see [Models](#3-models-and-runtime)).
 - One final-after-stop transcription path for every backend. Delivery happens exactly once.
 - Recordings under 0.3s are discarded as phantom triggers.
-- Imported-file transcription (`transcribe_file`) runs the same pipeline with live-only stages skipped.
+- Imported-file transcription (`transcribe_file`) runs the same pipeline under your global settings (no per-app profile) with `TranscriptSource::File`. Content stages apply: Cleanup, Smart Correction (preferred spellings and aliases), and spoken numbers and times (text up to 16 KiB; longer files keep the digits the model wrote). Stages that read speech as commands or need a destination app are skipped: Smart Formatting, Spoken Structure, CLI formatting, project context, and the homophone tier. Each History entry for a file keeps the raw recognition and the stage results, like a dictation does.
 - Import WAV, MP3, M4A, MP4, or MOV files through the picker or drag and drop.
   Video containers use the first audio track supported by the bundled decoder;
   video-only files and unsupported audio codecs receive explicit errors.
 
-### Voice activity detection — [features/vad.md](features/vad.md)
+### Voice activity detection
 
-- Silero VAD v5.1.2 trims silence before inference, preventing whisper hallucination loops.
-- Sensitivity 0–100 (default 50) → threshold `1.0 - sensitivity/100`.
-- No speech detected → transcription is skipped entirely.
+- Silero VAD v5.1.2 trims silence before inference to reduce Whisper hallucinations.
+- Sensitivity 0–100 (default 50). Zero turns VAD off; otherwise the threshold is `1.0 - sensitivity/100`.
+- With VAD on, no detected speech means transcription is skipped.
 - Context is cached per blocking worker rather than rebuilt per utterance.
 
-### Recording modes — [features/recording-modes.md](features/recording-modes.md)
+### Recording modes
 
 | Mode | Behavior |
 |------|----------|
 | Hold Down | Hold the trigger key to record; release to stop and transcribe |
-| Double-Tap | Two taps (each <200ms, gap <400ms) start; single tap stops |
+| Double-Tap | Two taps (up to 200ms each, within 400ms of each other) start; single tap stops |
 | Both | Both at once, via 200ms deferred hold promotion |
 
 - Trigger keys: Left Shift, Left Option, Right Control, Fn / Globe, or F1–F20.
-- Fn / Globe opens the microphone at key-down so the first word is kept. Presses that never become a confirmed dictation are discarded, with no transcription, file, or log content, within a 1.5 s backstop. Other keys never capture before a confirmed start. Murmur does not suppress the system Globe action ([details](features/recording-modes.md#fn-and-globe-key-down-capture)).
-- Modifier+letter combos are rejected so normal typing never triggers recording.
+- Fn / Globe opens the microphone at key-down so the first word is kept. Presses that never become a confirmed dictation are discarded, with no transcription, file, or log content, within a 1.5 s backstop. Other keys never capture before a confirmed start. Murmur does not suppress the system Globe action (details).
+- Shortcut chords during the initial hold window cancel the pending or newly started modifier gesture, so using the trigger as a modifier does not normally produce a dictation.
 - Optional amber overlay flash when a double-tap's second-tap window expires (`hotkeyMissFeedback`, off by default).
-- Global disable from the tray ("Disable Murmur") or the overlay's power button.
+- Global disable from the tray ("Disable Murmur") or the Notch island's power button. If you use the Floating pill, use the tray to re-enable Murmur.
 
-### Mute speakers while dictating — [features/mute-speakers-while-dictating.md](features/mute-speakers-while-dictating.md)
+### Mute speakers while dictating
 
 - Opt-in (`muteSpeakersWhileDictating`, off by default): mutes the default output while a live dictation records so playback stays out of the transcript, then unmutes it. Calls on that output go quiet too.
 - Changes only the output's mute, never the volume level or media playback, and opens no audio unit.
@@ -57,7 +52,7 @@ feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 - Mutes once the start cue has played out (500 ms cap) and unmutes when the stop is accepted.
 - Restores only the device it muted and leaves it alone if the user unmuted it. A local record (device UID, elements, mute time) restores the speakers at the next launch after a crash, only within 10 minutes; an older record is dropped and the Mac stays muted. Unfinished restores retry on a short backoff until then.
 
-### Stop on silence — [features/silence-auto-stop.md](features/silence-auto-stop.md)
+### Stop on silence
 
 - Opt-in hands-free finish for toggle-started recordings: 1.5s / 2.5s / 4s of trailing quiet ends the recording.
 - Applies to any recording **not started by holding the trigger key** — double-tap, the main-window button, the overlay click, and locked mode, in every recording mode. While the key is physically held, the release owns the stop.
@@ -67,22 +62,26 @@ feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 ### Meeting Capture — [features/meeting-capture.md](features/meeting-capture.md)
 
 - Explicit long-form sessions capture microphone as **Me** and Mac playback as
-  **Them** on separate native channels; no diarization or cloud processing.
+  **Them** on separate native channels. Optional remote-speaker labeling runs
+  locally after capture; there is no cloud transcription.
 - VAD-sized chunks transcribe incrementally through the selected shared model,
   with a distinct meeting overlay and mutual exclusion from dictation,
   imported files, corpus capture, and benchmarks.
+- On laptop speakers, a Me line that repeats overlapping Them speech is
+  hidden as a speaker echo behind a Show toggle. Readable exports leave it out;
+  the stored segment, its audio, and the JSON export keep it.
 - Searchable sessions and segments are durable in SQLite. Chunk WAVs are
   fsynced before pending rows and deleted only after transcript commit unless
   audio retention is enabled.
 - Requires macOS 14.2+ and optional System Audio permission. The tap exists only
   during an explicit permission check or active meeting.
-- [Name from calendar](features/meeting-calendar.md) finds events overlapping a
+- Name from calendar finds events overlapping a
   finished meeting after an explicit click. The user selects and confirms the
   title and attendees. Calendar access is optional; manual naming remains available.
-- Optional [meeting suggestions](features/meeting-suggestions.md) offer Start
+- Optional meeting suggestions offer Start
   Notetaker when a video-call event is in progress and a supported meeting app
   or browser is frontmost. The setting defaults off and recording requires Accept.
-- [Retained audio playback](features/meeting-audio-playback.md) plays the full
+- Retained audio playback plays the full
   Me/Them timeline or seeks from a selected segment on its canonical channel.
   Playback pauses for recording and voice work; unretained sessions explain
   why audio is unavailable.
@@ -94,10 +93,9 @@ feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 2. Text delivery
 
-**[docs/features/text-injection.md](features/text-injection.md)**
-
 - **Clipboard-first, always.** Auto-paste is layered on top and never the only path.
 - Native `CGEvent` Cmd+V with a configurable 0–500ms delay and bounded target checks.
+- **Insertion spacing** — when auto-paste (or Paste Last) inserts right after a word or sentence-ending punctuation in a plain text field, one leading space is added so back-to-back dictations don't run together. After a word, `,` or `;` the insertion continues a sentence, so a common clause-starting first word is lowercased (`remember the dentist…`, `tomorrow, we will…`); names, acronyms, "I", words outside that common-word list, and the user's vocabulary keep their capital, as does anything after `.`, `!`, `?`, `:`, a newline, or the start of a field. The same focus query reads only the single character before the caret; secure fields, unreadable fields, the start of a field, whitespace, opening brackets/quotes, transcripts that start with attaching punctuation, unspaced scripts (CJK, Thai), terminals, code editors, and Technical/Terminal/IDE-context dictation insert exactly as before. The adjusted text is on the clipboard only for the paste it precedes; refused or clipboard-only deliveries and history keep the bare transcript. Smart destination inserts unchanged.
 - **Smart destination** — opt-in on macOS: retain a recent verified text field across supported media controls, show the destination app, and keep uncertain deliveries on the clipboard. Delivery may briefly activate the destination; it never submits text.
 - Auto-paste failure emits a hint with an inline **Try again** action in the
   non-activating overlay and main window. Every retry reports whether text was
@@ -109,19 +107,17 @@ feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 3. Models and runtime
 
-**[docs/features/models.md](features/models.md)**
-
 | Model | Engine | Accelerator | Size |
 |-------|--------|-------------|------|
 | Parakeet v3 | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
 | Parakeet v2 | sherpa-onnx | CPU | ~1.2 GB |
 | Whisper Tiny / Base / Small / Medium (`.en`) | whisper.cpp | Metal GPU | 75 MB – 1.5 GB |
-| Whisper Large v3 Turbo | whisper.cpp | Metal GPU | ~3 GB |
+| Whisper Large v3 Turbo | whisper.cpp | Metal GPU | ~1.6 GB |
 
 - One catalog declares backend, accelerator, capabilities, install kind, and platform requirement per model. Unknown identifiers fail closed — no silent cross-model fallback.
 - Serialized load / warm / readiness / unload lifecycle with generation-ordered status events.
 - **Warm-on-record**: the model begins loading the moment recording starts, overlapping load with speech.
-- Configurable idle release (5 min / 15 min / never).
+- Configurable idle release (5 min / 15 min / never on power adapter / never).
 - Streaming downloads with progress, atomic temp-then-rename publication, resumable Core ML extraction, and automatic Silero VAD co-download.
 
 ---
@@ -131,31 +127,39 @@ feature doc. For system structure see [ARCHITECTURE.md](ARCHITECTURE.md).
 All stages are deterministic and local. They run in one ordered pipeline: **cleanup → smart correction → smart formatting → spoken structure → spoken numbers → IDE context → CLI formatting**.
 
 ### Cleanup
+
 Filler removal ("um", "uh") and sentence capitalization, each independently toggleable.
 
-### Smart formatting — [features/smart-formatting.md](features/smart-formatting.md)
+### Smart formatting
+
 Turns clear spoken enumerations into lists; applies explicitly cued email/URL grammar; handles bounded same-utterance restatements ("no wait, make that…"). Bypassed in CLI/code/verbatim contexts and for imported files.
 
-### Spoken structure — [features/spoken-structure.md](features/spoken-structure.md)
+### Spoken structure
+
 Single owner for spoken punctuation, lines, paragraphs, quotes, parentheses, slashes, symbols, ASR-punctuation arbitration, and sentence-boundary-aware `scratch that`. Basic/Extended/Union policy preserves the Spoken formatting and Smart Formatting switches without double-processing.
 
-### Spoken numbers — [features/spoken-number-formatting.md](features/spoken-number-formatting.md)
-Renders English cardinals as digits under a register-aware policy. Prose registers keep small counts such as "two of them" as words. Technical and Terminal convert eagerly and join digit runs (`8080`) and dotted versions. Every policy renders times (`4:30 PM`), dates and years (`September 17, 2026`), labels (`step 3`), and versions (`2.17.2`), and leaves hyphenated compounds (`two-factor`) alone. Invalid scale order fails closed at the last unambiguous group. Verbatim and imported audio remain literal.
+### Spoken numbers
 
-### CLI command formatting — [features/cli-command-formatting.md](features/cli-command-formatting.md)
+Renders English cardinals as digits under a register-aware policy. Prose registers keep small counts such as "two of them" as words. Technical and Terminal convert eagerly and join digit runs (`8080`) and dotted versions. Non-verbatim policies render times (`4:30 PM`, including a model's digit form `4 30 PM`), dates and years (`September 17, 2026`), labels (`step 3`), and versions (`2.17.2`), and leave hyphenated compounds (`two-factor`) alone. Invalid scale order fails closed at the last unambiguous group. Verbatim stays literal; imported audio uses the global, non-profile policy.
+
+### CLI command formatting
+
 Deterministic formatting for spoken npm/npx, Git, Cargo, Docker, kubectl and similar commands — versions, flags, paths, operators, quotes, canonical aliases. Detection is prefix/trigger/profile bounded; project `package.json` names extend the local lexicon; ordinary prose is untouched.
 
 ### Vocabulary and correction
+
 - **Code-vocabulary scan** — breadth-first walk of a chosen project folder (caps: 1000 files / 32 MB / 512 KB per file), extracting identifiers with live progress, a searchable view-all pop-out, and a cap warning. Top 96 terms feed Whisper's token-bound prompt; top 500 feed Smart Correction.
 - **Smart Correction** — post-model correction applied to *every* backend's output. Tier 1 exact map, Tier 2 phonetic "sounds-like" restricted to structured identifiers (camelCase / snake_case / digit) so ordinary English isn't rewritten.
-- **Explicit spoken aliases** — [features/vocabulary-aliases.md](features/vocabulary-aliases.md). Map exact recognized variants ("Tori", "Tory") to a canonical written term ("Tauri"). Ambiguity, cycles, and conflicts with built-in spoken phrases are rejected atomically.
+- **Explicit spoken aliases**: Map exact recognized variants ("Tori", "Tory") to a canonical written term ("Tauri"). Ambiguity, cycles, and conflicts with built-in spoken phrases are rejected atomically.
 - **Suggestions from history** — opt-in (`vocabularySuggestions`, off by default). Lists recurring names and identifiers from saved transcripts that are not yet saved spellings, for an explicit Add or Dismiss. Computed in memory on this Mac; delivered text is unchanged unless the user adds a term.
 - **Context-cued variants** — built-in fixes such as `Tori` → `Tauri`, `Postgres SQL` → `PostgreSQL`, and `Maine` → `main` apply only in a Technical/Terminal register, with project context, or near a cue word. Counter-cues fail closed, so a person named Tori is untouched.
 
-### Per-app dictation context — [features/per-app-profiles.md](features/per-app-profiles.md)
+### Per-app dictation context
+
 Per-bundle-ID profiles override auto-paste, cleanup, smart formatting, and CLI formatting, and select an explicit **Writing Style** (Inherit / Conversational / Polished prose / Code-technical / Verbatim / Notes). Resolved once into an immutable recording-start snapshot; app type is never inferred and app content is never captured. A bounded memory-only running-app picker with manual bundle-ID fallback fills the profile list.
 
-### IDE context — [features/ide-context.md](features/ide-context.md)
+### IDE context
+
 Opt-in, per-profile, memory-only index of user-selected local roots. Corrects unique project symbols and canonicalizes explicitly triggered `@file` mentions to root-relative text. Never reads screen, selection, or clipboard. Ambiguous or stale references stay unchanged. Index contents are never persisted — only the chosen root strings are.
 
 ---
@@ -163,6 +167,7 @@ Opt-in, per-profile, memory-only index of user-selected local roots. Corrects un
 ## 7. Interface
 
 ### Main window
+
 The native title row keeps app status, updates, and Settings aligned with the
 macOS traffic lights. Below it, a compact sidebar routes Home, Notetaker, and
 Insights. A single gear/keyboard entry opens General and
@@ -179,8 +184,9 @@ History day groups use 28px above and 8px below their labels, with hairlines
 only between rows in the same day. Time uses right-aligned tabular sans;
 Copy and More occupy a reserved column and appear on hover or keyboard focus.
 The Home month summary and full Insights destination use only
-durable local statistics. [Insights](features/insights.md) shows four summary
-figures, an opt-in daily word goal, opt-in personal bests and an opt-in
+durable local statistics. Insights shows four summary
+figures, an opt-in daily word goal, opt-in personal bests, an opt-in
+"When you dictate" hour-of-day card, an opt-in 12-week pace trend and an opt-in
 typing-speed check (all off by default), a Words/Speed daily chart
 and an eight-week activity calendar. Nonzero
 dictation time, corrections taught and this month's completed meetings live
@@ -203,12 +209,19 @@ widths and stacks them in its scrolling content column at compact widths. File
 drag-and-drop, the command palette, history actions, and cancelable
 file-transcription toasts remain available.
 
-### History workspace — [features/history-workspace.md](features/history-workspace.md)
-The Transcripts tab provides match highlighting and Mic/File filters over a
-rolling 200-entry history. The Meetings tab lists and searches durable Me/Them
-sessions, supports copy/text export, and deletes one or all sessions locally.
+### History workspace
+
+Home provides match highlighting and Mic/File filters over a rolling 200-entry
+history. Notetaker lists and searches durable Me/Them sessions and supports
+copy and export. Individual removals move items to a shared Trash, accessible
+from either list's More menu. Dictations only go to Trash while **Save
+transcription history** is on. The list-wide delete actions permanently clear
+their respective history and Trash. Trash keeps items for 30 days and supports **Restore**,
+**Delete now**, and **Empty Trash…**. Retained meeting audio moves with the
+meeting. Individual moves offer Undo.
 Opt-in **Delete transcripts automatically** (Never by default; 1/7/30/90 days)
-removes unpinned transcripts past that age, after confirming any immediate deletion.
+removes unpinned transcripts past that age after confirming any immediate
+removal. The same Trash rule applies.
 Opt-in **Show what Murmur changed** (off by default) adds a per-transcript
 comparison of the raw recognition with the delivered text: a word diff, the
 stages that changed it, and Copy what was heard. Display-only.
@@ -217,35 +230,46 @@ with the app profile they resolved at recording start and adds an App section
 to the Filter menu. Display-only.
 Select transcripts to combine (overflow menu) copies several takes as one
 plain-text block, oldest first, without changing stored history.
-### Command palette — [features/command-palette.md](features/command-palette.md)
-`⌘K` opens a keyboard-first launcher for every settings page and the common main-window actions, with deterministic tiered ranking. `⌘F` focuses transcript search, `⌘,` opens Settings → General, and `⌘L` opens Settings → Performance.
+### Command palette
+
+`⌘K` opens a keyboard-first launcher for every settings page and the common main-window actions, with deterministic tiered ranking. `⌘F` focuses transcript search, `⌘,` opens Settings → General, and `⌘L` opens Settings → Performance Lab.
 Opt-in **Find transcripts in the command palette** (off by default) also lists
 up to five matching saved transcripts under the commands; Enter copies one.
 Display-only.
 
-### Overlay — [features/overlay.md](features/overlay.md)
-Notch-anchored Dynamic Island. Idle sits flush with the notch showing a small mic tab; recording expands with a red dot and a 7-bar waveform driven by real audio levels at 60fps via direct DOM writes; processing shows a spinner. Hover for 150ms opens a compact quick-settings card (intent-gated, so a graze doesn't pop it). Single click stops; double-click toggles locked mode. Non-activating — clicks never steal focus. Geometry comes entirely from Rust and re-derives on display changes. Settings provides a native live calibration preview with one-point controls, explicit Save/Cancel, Reset, and a bounded ±12pt durable offset.
+### Overlay
+
+Choose Notch island or Floating pill in Settings → General. The notch island
+shows a small mic tab while idle, expands with a red dot and waveform during
+recording, and shows a spinner while processing. Hovering over the island for
+150ms opens quick settings. The floating pill stays hidden when idle. On
+supported models, Live words appear in the floating pill or in a separate
+preview with the notch island. The overlay does not activate the
+app when clicked. Settings provides a native live calibration preview with
+one-point controls, explicit Save/Cancel, Reset, and a bounded ±12pt durable offset.
 
 ### Settings — [reference/settings.md](reference/settings.md)
+
 Settings opens on **General**. The **Customize** page is a compact hub of
 independent destinations: **Text & vocabulary** and **App overrides**. Every hub destination has
 a visible route back. Returning restores keyboard focus to the destination that
 opened it. The persistent Settings navigation also exposes
-General, Recording, Delivery, Meetings, Text & Vocabulary, AI & Models,
+General, Recording, Delivery, Meetings, Text & vocabulary, AI & models,
 Appearance, Performance Lab, and Diagnostics directly. Search spans those
 pages. Power-user controls live in Advanced disclosures.
 
-Dictation Settings also includes a local-only
-[live microphone input test](features/microphone-input-test.md) with RMS/peak
+Recording Settings also includes a local-only
+live microphone input test with RMS/peak
 metering, quiet/clipping guidance, automatic pause/resume around dictation,
 exact device switching, and no retained PCM.
-Opt-in [Smart Auto routing](features/transcription.md#smart-auto-microphone-selection)
+Opt-in Smart Auto routing
 uses recent verified signal from approved inputs. Separate background-check
 consent enables bounded idle-only candidate checks with confirmed teardown,
 cooldown, and finite retries. The Settings row and overlay distinguish a check
 in progress from an available input and a verified next-capture choice.
 
-### Appearance — [features/appearance.md](features/appearance.md)
+### Appearance
+
 System/Light/Dark appearance with accessible custom controls, a durable local
 theme library, independent light/dark selection, VS Code JSON/JSONC import, and
 an explicit Open VSX community browser. Community search/download is
@@ -253,12 +277,13 @@ user-initiated, license- and integrity-checked, and never executes extension
 code. The main window owns the active cache and native title-bar appearance;
 transparent utility windows remain unsynchronized always-dark glass.
 
-### UI design system — [features/ui-design-system.md](features/ui-design-system.md)
+### UI design system
+
 Shared native chrome, semantic appearance colors, constrained geometry/type
 tokens, dashboard/sidebar primitives, and transcript-card invariants keep the
 redesigned surfaces visually consistent as features evolve.
 
-### Onboarding — [features/onboarding-flow.md](features/onboarding-flow.md)
+### Onboarding
 
 The eight-step first-launch assistant leads directly to Home. One content-free,
 once-only hint reacts to an expired double-tap window.
@@ -270,37 +295,45 @@ the native macOS prompt in-app; permission steps update when the user returns
 from System Settings; denied/stale-TCC states get inline reset-and-retry.
 Already-downloaded models are detected and badged. The chosen recording mode and trigger key are saved at
 completion. Existing installs with permissions and a model are grandfathered.
-Re-runnable from Settings → App.
+Re-runnable from Settings → General → Setup assistant.
 
 ### System tray
+
 Static white waveform icon. Menu: Show Murmur, Disable Murmur (check item), Quit. Left-click shows the main window.
 
 ---
 
 ## 8. Diagnostics and evaluation
 
-### Performance workspace — [features/log-viewer.md](features/log-viewer.md)
-Embedded under Settings → Model → Advanced with **Events**, **Runs**,
-**Performance**, **Compare** tabs. Stream chips (`pipeline`,
+### Performance workspace
+
+Embedded under Settings → Diagnostics with **Events**, **Runs**,
+**Performance**, **Latency**, **Compare**, and **Dictation** tabs. Stream chips (`pipeline`,
 `audio`, `keyboard`, `transform`, `system`) and level filters, expandable JSON
 rows, auto-scroll that disengages on manual scroll, copy-all and clear.
 
-### Performance diagnostics — [features/performance-diagnostics.md](features/performance-diagnostics.md)
+### Performance diagnostics
+
 Bounded local run history (200 runs, 600 resource samples) in SQLite: per-stage timings, CPU/memory timelines, transform-stage correlation, warm-vs-cold state, and RSS deltas. Incomplete runs claiming success are rejected. No dictated text is ever recorded.
 
-### Main-thread diagnostics — [features/main-thread-diagnostics.md](features/main-thread-diagnostics.md)
+### Main-thread diagnostics
+
 Content-free spans for every queued main-thread job, main-thread command, and run-loop busy span, joined to each paste's main-thread wait by recording id. Off by default; armed at launch by the Diagnostics → Performance setting (takes effect after a restart) or by `MURMUR_MAIN_THREAD_WATCH=1`.
 
-### Report comparison — [features/diagnostic-report-comparison.md](features/diagnostic-report-comparison.md)
+### Report comparison
+
 Portable reports import into a session-only Reports workspace for schema-validated side-by-side comparison. Imported data is never silently adopted into local run history; invalid or oversized reports fail closed.
 
-### Performance Lab — [features/performance-lab.md](features/performance-lab.md)
+### Performance Lab
+
 Benchmark installed models against bundled fixtures on your own machine. Three accuracy tiers per model/fixture — raw decoder WER, normalized WER (formatting differences don't count as errors), and delivered WER after the production transform pipeline. Stress fixtures (jargon, numbers, disfluent, 64s extra-long, fast speech) desaturate ranking. Shared Metal/ANE init is measured separately rather than charged to the first model loaded. A separate five-cycle microphone startup diagnostic exercises the signed production capture path, reports whole-cycle and per-backend first-PCM distributions, fallback and exact failed setup steps, and preserves single-owner teardown and the existing backend memo. Reports export as privacy-safe JSON with optional auto-save for complete runs.
 
-### Evaluation harness — [features/evaluation-harness.md](features/evaluation-harness.md)
+### Evaluation harness
+
 Strict versioned fixtures, a deterministic no-hardware CI tier, an opt-in installed-model/audio tier, and machine-readable recognition/transformation/delivery reports via `murmur-eval`.
 
-### Internal performance harness — [features/internal-performance-harness.md](features/internal-performance-harness.md)
+### Internal performance harness
+
 Developer-only `Murmur Bench` build and Fleet Mac runner for replaying a private,
 SHA-256-verified 20-clip voice corpus against baseline and candidate commits.
 The compile-time feature, recorder IPC, separate bundle/data/log namespace,
@@ -311,9 +344,9 @@ headless runner, and regression gate are excluded from normal distribution.
 - macOS 14+ on Apple Silicon. App builds fail explicitly for non-macOS targets.
 - Developer ID signed and notarized; hardened runtime; capture helpers ship with dedicated entitlements; release finalization fails closed on any unexpected bundle executable.
 - Release builds use `opt-level = "s"`, LTO off, 16 parallel codegen units, and panic abort; stripping remains disabled so Tauri can patch the updater bundle-type marker.
-- **Auto-updater** — [features/auto-updater.md](features/auto-updater.md). Due-gated checks on launch, every six hours, foreground activation, and macOS wake against `latest-v2.json`; passive homepage/menu-bar availability indicators; ed25519 signatures; required-version enforcement; progress and auto-relaunch.
-- **Privacy boundaries**: release `pipeline` events drop all strings; `transform` and `meeting` events are restricted to explicit stable vocabularies in *all* builds; the remote log shipper excludes the entire meeting stream; selected paths are excluded from logs; instructions never enter history or stats. Meeting transcripts always persist locally in SQLite; meeting audio persists only when explicitly retained, apart from disclosed bounded temporary system audio for opted-in speaker refinement.
-- All local data is inspectable and deletable from within the app.
+- **Auto-updater**: Due-gated checks on launch, every six hours, foreground activation, and macOS wake against `latest-v2.json`; passive homepage/menu-bar availability indicators; ed25519 signatures; required-version enforcement; progress and auto-relaunch.
+- **Privacy boundaries**: structured pipeline, transform and meeting events strip content and retain only allowed diagnostic fields. The remote log shipper excludes the entire meeting stream. Meeting transcripts persist locally in SQLite; pending chunks use temporary WAVs, and completed audio is kept only for sessions with retention enabled, apart from bounded temporary system audio for opted-in speaker refinement.
+- The app provides controls to delete saved transcripts and meetings, empty Trash, clear logs, and reset usage statistics.
 
 ---
 
@@ -321,7 +354,7 @@ headless runner, and regression gate are excluded from normal distribution.
 
 | Area | Location |
 |------|----------|
-| Rust backend | `app/src-tauri/src/` — 161 registered commands |
+| Rust backend | `app/src-tauri/src/` — 169 registered commands |
 | Frontend | `app/src/` — React 18 + TypeScript + Tailwind 4 |
 | Capture worker | `app/src-tauri/sidecars/capture/`, protocol in `crates/capture-helper-protocol` |
 | Diagnostics MCP tool | `tools/murmur-diag/` |
@@ -329,4 +362,4 @@ headless runner, and regression gate are excluded from normal distribution.
 | Release/packaging scripts | `scripts/` |
 | Workflow/artifact policy tests | `tests/` |
 
-Tests: Rust unit and integration (`cargo test -- --test-threads=1`), frontend vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs all of these plus Omen code-quality analysis and automated PR review.
+Tests: Rust unit and integration (`cargo test -- --test-threads=1`), frontend Vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs the Rust workspace library tests with nextest and runs frontend and policy checks.

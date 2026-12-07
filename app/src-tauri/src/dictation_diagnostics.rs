@@ -22,11 +22,43 @@ const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 const PRIVATE_CAPTURE_ENDPOINT: &str = "https://georgenijo.com/murmur/private-capture";
 static CAPTURE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BoundedPrivateTextV1 {
     pub(crate) text: String,
     pub(crate) truncated: bool,
+}
+
+#[cfg(test)]
+#[test]
+fn private_capture_debug_does_not_print_transcripts() {
+    const MARKER: &str = "synthetic-capture-text-ce8b09";
+    let capture = DictationCaptureContentV1 {
+        raw_text: BoundedPrivateTextV1 {
+            text: MARKER.to_string(),
+            truncated: false,
+        },
+        final_text: BoundedPrivateTextV1 {
+            text: MARKER.to_uppercase(),
+            truncated: true,
+        },
+        model_id: "test-model".to_string(),
+        total_ms: 4,
+    };
+    let diagnostic = format!("{capture:?}");
+    assert!(!diagnostic.to_lowercase().contains(MARKER));
+    assert!(diagnostic.contains(&format!("bytes: {}", MARKER.len())));
+    // Explicit, reviewed private-capture serialization is unchanged.
+    assert!(serde_json::to_string(&capture).unwrap().contains(MARKER));
+}
+
+impl std::fmt::Debug for BoundedPrivateTextV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundedPrivateTextV1")
+            .field("bytes", &self.text.len())
+            .field("truncated", &self.truncated)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

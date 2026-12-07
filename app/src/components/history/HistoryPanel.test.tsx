@@ -1,8 +1,11 @@
+import { expectNoTextAssist } from '../../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HistoryPanel } from './HistoryPanel';
-import { type HistoryEntry } from '../../lib/history';
+import * as transcriptActions from '@/components/ui/smart-overflow/smart-overflow';
+import * as history from '../../lib/history';
+import type { HistoryEntry } from '../../lib/history';
 
 const invoke = vi.fn().mockResolvedValue(0);
 const save = vi.fn().mockResolvedValue('/Users/me/Documents/murmur-history.md');
@@ -104,6 +107,7 @@ describe('HistoryPanel', () => {
     await render({ entries: [] });
     expect(container.textContent).toContain('No dictations yet');
     expect(searchInput().disabled).toBe(true);
+    expectNoTextAssist(searchInput());
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Filter transcripts"]')?.disabled).toBe(true);
     expect(container.querySelector<HTMLButtonElement>('[aria-label="More history actions"]')?.disabled).toBe(true);
     expect(container.textContent).not.toMatch(/\d+ entr/);
@@ -118,28 +122,37 @@ describe('HistoryPanel', () => {
   });
 
   it('renders long history in bounded batches without hiding older entries', async () => {
-    const entries = Array.from({ length: 35 }, (_, index) => entry({
+    // Keep the transcript rows and export menu real. Per-row menus and locale
+    // formatting are exercised by the smaller interaction tests.
+    vi.spyOn(transcriptActions, 'default').mockReturnValue(null);
+    vi.spyOn(history, 'formatTimestamp').mockReturnValue('12:00 PM');
+    const entries = Array.from({ length: 31 }, (_, index) => entry({
       id: `entry-${index}`,
       text: `transcript ${index}`,
       timestamp: Date.UTC(2026, 6, 18, 12, index),
     }));
     await render({ entries });
 
-    expect(cardText()).toHaveLength(30);
-    expect(byText('Show 5 older')).toBeTruthy();
+    const initialCards = cardText();
+    expect(initialCards).toHaveLength(30);
+    expect(initialCards[29]).toMatch(/transcript 1\b/);
+    expect(byText('Show 1 older')).toBeTruthy();
 
     await act(async () => moreActions().click());
     const copyJson = document.querySelector(
-      '[aria-label="Copy 35 shown as JSON"]',
+      '[aria-label="Copy 31 shown as JSON"]',
     ) as HTMLElement;
     await act(async () => copyJson.click());
     const lastCall = writeText.mock.calls[writeText.mock.calls.length - 1];
-    const exported = JSON.parse(lastCall[0] as string) as { count: number };
-    expect(exported.count).toBe(35);
+    const exported = JSON.parse(lastCall[0] as string) as { count: number; entries: { id: string }[] };
+    expect(exported.count).toBe(31);
+    expect(exported.entries).toContainEqual(expect.objectContaining({ id: 'entry-0' }));
 
-    await act(async () => byText('Show 5 older')!.click());
-    expect(cardText()).toHaveLength(35);
-    expect(byText('Show 5 older')).toBeUndefined();
+    await act(async () => byText('Show 1 older')!.click());
+    const expandedCards = cardText();
+    expect(expandedCards).toHaveLength(31);
+    expect(expandedCards[30]).toContain('transcript 0');
+    expect(byText('Show 1 older')).toBeUndefined();
   });
 
   it('expands and collapses only overflowing transcripts', async () => {
@@ -303,7 +316,7 @@ describe('HistoryPanel', () => {
     expect(deleteShown()?.textContent).toContain('Hold to delete 1 shown');
   });
 
-  it('confirms and deletes only the selected transcript from its card', async () => {
+  it('moves only the selected transcript to Trash with one press', async () => {
     const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
     const other = entry({ id: 'other', text: 'keep this transcript', pinned: true });
     const onDeleteEntries = vi.fn();
@@ -314,18 +327,47 @@ describe('HistoryPanel', () => {
     const targetActions = targetCard.querySelector('[aria-label="More transcript actions"]') as HTMLButtonElement;
     await act(async () => targetActions.click());
 
-    const deleteAction = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-      .find((item) => item.textContent === 'Delete…')!;
+    const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((item) => item.textContent === label);
+    const deleteAction = menuItem('Delete')!;
     await act(async () => deleteAction.click());
-    expect(onDeleteEntries).not.toHaveBeenCalled();
-
-    await act(async () => targetActions.click());
-    const confirmAction = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-      .find((item) => item.textContent === 'Confirm delete…')!;
-    await act(async () => confirmAction.click());
 
     expect(onDeleteEntries).toHaveBeenCalledOnce();
     expect(onDeleteEntries).toHaveBeenCalledWith([target]);
+  });
+
+  it('ignores the second press of a double-click on Delete', async () => {
+    const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
+    const onDeleteEntries = vi.fn();
+    await render({ entries: [target], onDeleteEntries });
+    await act(async () => (container.querySelector('[aria-label="More transcript actions"]') as HTMLButtonElement).click());
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent === 'Delete')!;
+    await act(async () => {
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+    expect(onDeleteEntries).toHaveBeenCalledExactlyOnceWith([target]);
+  });
+
+  it('closing or leaving the delete menu alone never trashes an entry', async () => {
+    vi.useFakeTimers();
+    try {
+      const target = entry({ id: 'target', text: 'delete this transcript', pinned: true });
+      const onDeleteEntries = vi.fn();
+      await render({ entries: [target], onDeleteEntries });
+      const trigger = () => container.querySelector('[aria-label="More transcript actions"]') as HTMLButtonElement;
+      const item = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        .find((el) => el.textContent === 'Delete');
+      await act(async () => trigger().click());
+      expect(item()).toBeDefined();
+      await act(async () => vi.advanceTimersByTime(4_000));
+      expect(item()).toBeDefined();
+      await act(async () => trigger().click());
+      await act(async () => vi.advanceTimersByTime(500));
+      expect(onDeleteEntries).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('Show what Murmur changed', () => {
@@ -627,7 +669,7 @@ describe('HistoryPanel', () => {
     expect(middleCard.querySelector('[data-action-id="copy"]')?.textContent).toBe('Copied');
   });
 
-  it.each([' '])('copies the focused row with %j', async (key) => {
+  it.each([' ', 'Enter'])('copies the focused row with %j', async (key) => {
     await render({ entries: [entry({ id: 'keyboard', text: 'keyboard copy' })] });
     const card = container.querySelector('[data-testid="transcript-card"]') as HTMLElement;
     await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));

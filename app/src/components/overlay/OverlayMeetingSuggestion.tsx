@@ -27,6 +27,7 @@ export function OverlayMeetingSuggestion({
   return (
     <section
       aria-hidden={!expanded}
+      {...(!expanded ? { inert: '' } : {})}
       aria-label="Meeting suggestion"
       className={`overlay-dropdown flex flex-col justify-center gap-3 px-4 pb-3 pt-2 ${bezel ? '' : 'text-white'}`}
       onMouseDown={stopPointerEvent}

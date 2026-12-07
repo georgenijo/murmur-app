@@ -112,6 +112,8 @@ export function UpdateModal({
     status.phase === 'downloading' ||
     status.phase === 'restarting';
   const hasReleaseNotes = status.phase === 'available' && status.notes.trim().length > 0;
+  const groupedNotes = status.phase === 'available' && /^# v\d+\.\d+\.\d+\s*$/m.test(status.notes);
+  const NoteSection = groupedNotes ? 'h4' : 'h3';
   const requiresReinstall = status.phase === 'error' && status.recovery === 'reinstall';
   const hasActions =
     status.phase === 'available' || status.phase === 'ready' || status.phase === 'error';
@@ -192,8 +194,15 @@ export function UpdateModal({
           )}
 
           {hasReleaseNotes && status.phase === 'available' && (
-            <div className="leading-6 text-on-surface-variant [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-surface-container-high [&_code]:px-1 [&_h1]:mb-1 [&_h1]:mt-2 [&_h1]:font-semibold [&_h1]:text-on-surface [&_h1:first-child]:mt-0 [&_h2]:mb-1 [&_h2]:mt-2 [&_h2]:font-semibold [&_h2]:text-on-surface [&_h2:first-child]:mt-0 [&_h3]:mb-1 [&_h3]:mt-1 [&_h3]:font-semibold [&_h3]:text-on-surface [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_strong]:font-semibold [&_strong]:text-on-surface [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown rehypePlugins={[rehypeSanitize]}>{status.notes.replace(/^#{1,6}[ \t]+What's (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
+            <div className="leading-6 text-on-surface-variant [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-surface-container-high [&_code]:px-1 [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_strong]:font-semibold [&_strong]:text-on-surface [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
+              <Markdown rehypePlugins={[rehypeSanitize]} components={{
+                h1: ({ children }) => <h3 className="mt-2 mb-1 font-semibold text-on-surface first:mt-0">{children}</h3>,
+                h2: ({ children }) => <NoteSection className="mt-2 mb-1 font-semibold text-on-surface first:mt-0">{children}</NoteSection>,
+                h3: ({ children }) => <NoteSection className="my-1 font-semibold text-on-surface">{children}</NoteSection>,
+                h4: ({ children }) => <NoteSection>{children}</NoteSection>,
+                h5: ({ children }) => <NoteSection>{children}</NoteSection>,
+                h6: ({ children }) => <NoteSection>{children}</NoteSection>,
+              }}>{status.notes.replace(/^#{1,6}[ \t]+What['’]s (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
             </div>
           )}
 

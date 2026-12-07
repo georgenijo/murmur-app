@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { useSettingsAdvanced } from '../../lib/hooks/useSettingsAdvanced';
 import { SettingsDisclosureContext } from './SettingsLayout';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
@@ -66,7 +67,7 @@ function ScannedVocabulary({ settings }: { settings: Settings }) {
         <label className="relative min-w-[260px] flex-1">
           <span className="sr-only">Filter terms</span>
           <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">⌕</span>
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter terms…" aria-label="Filter terms" className="pl-9" />
+          <Input {...NO_TEXT_ASSIST} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter terms…" aria-label="Filter terms" className="pl-9" />
         </label>
         <Select aria-label="Sort scanned vocabulary" value={sort} onChange={(value) => setSort(value as 'frequency' | 'alpha')} items={[{ value: 'frequency', label: 'Sort: frequency' }, { value: 'alpha', label: 'Sort: A–Z' }]} />
         <span className="text-xs text-on-surface-variant">

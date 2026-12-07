@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Transaction};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -94,15 +95,24 @@ pub(crate) enum InitializationOutcome {
 pub(crate) struct PerformanceRepository {
     root: PathBuf,
     db_path: PathBuf,
+    // The 1 Hz resource stream alone reuses a connection. Closing SQLite's
+    // last WAL connection on every sample forces a checkpoint and filesystem
+    // sync even when the app is otherwise idle.
+    resource_writer: Arc<Mutex<Option<Connection>>>,
 }
 
 impl PerformanceRepository {
-    pub(crate) fn initialize(root: PathBuf) -> StoreResult<(Self, InitializationOutcome)> {
-        fs::create_dir_all(&root).map_err(storage_error)?;
-        let repository = Self {
+    fn new(root: PathBuf) -> Self {
+        Self {
             db_path: root.join(DB_FILE),
             root,
-        };
+            resource_writer: Arc::default(),
+        }
+    }
+
+    pub(crate) fn initialize(root: PathBuf) -> StoreResult<(Self, InitializationOutcome)> {
+        fs::create_dir_all(&root).map_err(storage_error)?;
+        let repository = Self::new(root);
         let existed = repository.db_path.exists();
         match repository.initialize_database() {
             Ok(()) => Ok((repository, InitializationOutcome::Ready)),
@@ -124,10 +134,7 @@ impl PerformanceRepository {
     /// This is the safe first step of user-requested recovery.
     pub(crate) fn reopen(root: PathBuf) -> StoreResult<(Self, InitializationOutcome)> {
         fs::create_dir_all(&root).map_err(storage_error)?;
-        let repository = Self {
-            db_path: root.join(DB_FILE),
-            root,
-        };
+        let repository = Self::new(root);
         repository.initialize_database()?;
         Ok((repository, InitializationOutcome::Ready))
     }
@@ -152,10 +159,7 @@ impl PerformanceRepository {
     }
 
     pub(crate) fn reinitialize(root: PathBuf) -> StoreResult<(Self, InitializationOutcome)> {
-        let repository = Self {
-            db_path: root.join(DB_FILE),
-            root,
-        };
+        let repository = Self::new(root);
         if !repository.db_path.exists() {
             repository.initialize_database()?;
             return Ok((repository, InitializationOutcome::Ready));
@@ -502,7 +506,26 @@ impl PerformanceRepository {
     }
 
     pub(crate) fn insert_resource_sample(&self, sample: &ResourceSampleV1) -> StoreResult<()> {
-        let mut connection = self.open()?;
+        let mut writer = self
+            .resource_writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let connection = match &mut *writer {
+            Some(connection) => connection,
+            empty => empty.insert(self.open()?),
+        };
+        let result = Self::write_resource_sample(connection, sample);
+        if result.is_err() {
+            // Drop this connection before a retry or a store recovery.
+            *writer = None;
+        }
+        result
+    }
+
+    fn write_resource_sample(
+        connection: &mut Connection,
+        sample: &ResourceSampleV1,
+    ) -> StoreResult<()> {
         let transaction = connection.transaction().map_err(db_error)?;
         let payload = serde_json::to_string(sample).map_err(|_| invalid_record())?;
         transaction
@@ -879,11 +902,13 @@ fn prune_completed_tx(transaction: &Transaction<'_>) -> StoreResult<()> {
 }
 
 fn prune_resource_samples_tx(transaction: &Transaction<'_>) -> StoreResult<()> {
+    // IDs are monotonically increasing but can have gaps. Find the first
+    // expired row by position, then use an indexed range delete.
     transaction
         .execute(
             "DELETE FROM resource_samples
-             WHERE id NOT IN (
-                 SELECT id FROM resource_samples ORDER BY id DESC LIMIT ?
+             WHERE id <= (
+                 SELECT id FROM resource_samples ORDER BY id DESC LIMIT 1 OFFSET ?
              )",
             [MAX_RESOURCE_SAMPLES as u32],
         )
@@ -1394,6 +1419,45 @@ mod tests {
             run.resources.sidecar_process.rss_bytes.start,
             MeasurementV1::NotApplicable
         ));
+    }
+
+    #[test]
+    fn resource_writes_reuse_the_connection_and_prune_by_insertion_order_with_id_gaps() {
+        let (_temp, repository) = repository();
+        let initial = sample(9999, MeasurementV1::measured(0.0));
+        repository.insert_resource_sample(&initial).unwrap();
+        {
+            let writer = repository.resource_writer.lock().unwrap();
+            writer
+                .as_ref()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TABLE connection_marker (marker);
+                     UPDATE sqlite_sequence SET seq = 1000 WHERE name = 'resource_samples';",
+                )
+                .unwrap();
+        }
+        let writer_clone = repository.clone();
+        for observed_at in 1..=MAX_RESOURCE_SAMPLES {
+            writer_clone
+                .insert_resource_sample(&sample(observed_at as i64, MeasurementV1::measured(0.0)))
+                .unwrap();
+        }
+        let samples = repository.resource_window().unwrap();
+        assert_eq!(samples.len(), MAX_RESOURCE_SAMPLES);
+        assert_eq!(samples[0].observed_at_ms, 1);
+        assert_eq!(
+            samples.last().unwrap().observed_at_ms,
+            MAX_RESOURCE_SAMPLES as i64
+        );
+        repository
+            .resource_writer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .execute("INSERT INTO connection_marker VALUES (1)", [])
+            .unwrap();
     }
 
     #[test]
@@ -2055,10 +2119,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("diagnostics");
         fs::create_dir_all(&root).unwrap();
-        let repository = PerformanceRepository {
-            db_path: root.join(DB_FILE),
-            root: root.clone(),
-        };
+        let repository = PerformanceRepository::new(root.clone());
         fs::write(&repository.db_path, b"database evidence").unwrap();
         fs::write(
             sqlite_sidecar_path(&repository.db_path, "-wal"),

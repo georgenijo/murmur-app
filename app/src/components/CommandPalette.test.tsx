@@ -1,8 +1,10 @@
+import { expectNoTextAssist } from '../test-utils/textAssist';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteCommand } from '../lib/commandPalette';
+import { settingsPaletteCommands } from '../lib/paletteSettings';
 
 describe('CommandPalette', () => {
   let container: HTMLDivElement;
@@ -61,9 +63,42 @@ describe('CommandPalette', () => {
     vi.restoreAllMocks();
   });
 
+  it('selects a setting whose label the query starts over a command matched only by scattered letters', async () => {
+    const transcribe = vi.fn();
+    const openSetting = vi.fn();
+    commands.push({ id: 'transcribe-file', title: 'Transcribe audio or video file…', section: 'Recording', run: transcribe });
+    await render(true, (query) => settingsPaletteCommands(query, true, openSetting));
+    await type('save audio to file');
+    expect(rows()[0].id).toBe('command-setting-delivery-save-audio');
+    expect(rows().map((row) => row.id)).toContain('command-transcribe-file');
+    await press('Enter');
+    expect(openSetting).toHaveBeenCalledWith({ page: 'delivery', target: 'save-audio' });
+    expect(transcribe).not.toHaveBeenCalled();
+
+    // A command the query names directly still comes first.
+    await render(true, (query) => settingsPaletteCommands(query, true, openSetting));
+    await type('transcribe audio');
+    expect(rows()[0].id).toBe('command-transcribe-file');
+  });
+
   it('renders nothing while closed', async () => {
     await render(false);
     expect(container.innerHTML).toBe('');
+  });
+
+  it('only mentions transcripts when transcript rows can appear', async () => {
+    await act(async () => {
+      root.render(<CommandPalette isOpen onClose={onClose} commands={commands} extraResults={() => []} searchesTranscripts={false} />);
+    });
+    expect(input().placeholder).toBe('Type a command…');
+    await type('zzzz');
+    expect(container.textContent).toContain('No matching command');
+    expect(container.textContent).not.toContain('transcript');
+  });
+
+  it('turns macOS autocorrect and capitalization off in the search field', async () => {
+    await render();
+    expectNoTextAssist(input());
   });
 
   it('lists every command and selects the first row', async () => {

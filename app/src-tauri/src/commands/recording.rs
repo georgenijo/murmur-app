@@ -351,6 +351,15 @@ impl<R: tauri::Runtime> Drop for DictationPartialLease<R> {
     }
 }
 
+/// Whether a partial decoded from `sample_count` trailing samples no longer
+/// starts at the beginning of the recording: the peek returned a full window,
+/// so earlier speech has slid out of it. The pill's word wheel stitches such a
+/// partial onto the words it already has instead of reading it as the whole
+/// transcript.
+fn dictation_partial_clipped(sample_count: usize, window_limit: usize) -> bool {
+    sample_count >= window_limit
+}
+
 fn dictation_partial_window(samples: &[f32]) -> &[f32] {
     if samples.len() > PARTIAL_WINDOW_SAMPLES {
         &samples[samples.len() - PARTIAL_WINDOW_SAMPLES..]
@@ -933,7 +942,11 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
             let outcome = match app.emit_to(
                 "dictation-preview",
                 "dictation-partial",
-                serde_json::json!({ "recordingId": recording_id, "text": text }),
+                serde_json::json!({
+                    "recordingId": recording_id,
+                    "text": text,
+                    "clipped": dictation_partial_clipped(sample_count, window_limit),
+                }),
             ) {
                 Ok(()) => "emitted",
                 Err(_) => "emit_failed",
@@ -2877,6 +2890,20 @@ impl DictationDeliveryOutcome {
     }
 }
 
+/// The content-free `dictation-delivery-outcome` payload. `retryable` is true
+/// only when an explicit retry could paste into the delivery's target app.
+fn delivery_outcome_payload(
+    recording_id: u64,
+    outcome: DictationDeliveryOutcome,
+    retry_reachable: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "recordingId": recording_id,
+        "outcome": outcome.as_event_value(),
+        "retryable": retry_reachable,
+    })
+}
+
 fn confirmed_delivery_outcome(outcome: injector::InjectionOutcome) -> DictationDeliveryOutcome {
     match outcome {
         injector::InjectionOutcome::NoText | injector::InjectionOutcome::Stopped(_) => {
@@ -3479,6 +3506,19 @@ mod clipboard_delivery_tests {
         assert_eq!(
             DictationDeliveryOutcome::Unconfirmed.as_event_value(),
             "unconfirmed"
+        );
+    }
+
+    #[test]
+    fn delivery_outcome_tells_the_overlay_whether_a_retry_can_paste() {
+        let payload = delivery_outcome_payload(7, DictationDeliveryOutcome::ClipboardOnly, false);
+        assert_eq!(
+            payload,
+            serde_json::json!({"recordingId": 7, "outcome": "clipboardOnly", "retryable": false})
+        );
+        assert_eq!(
+            delivery_outcome_payload(8, DictationDeliveryOutcome::ClipboardOnly, true)["retryable"],
+            true
         );
     }
 }
@@ -4249,13 +4289,38 @@ fn transcribe_with_coreml_vad_retry_report(
         prompt,
         smart_punctuation,
     )?;
+    finish_coreml_vad_retry_report(
+        backend,
+        model_name,
+        text,
+        samples_for_transcription.len(),
+        original_samples,
+        vad_trimmed,
+        language,
+        prompt,
+        smart_punctuation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_coreml_vad_retry_report(
+    backend: &mut dyn transcriber::TranscriptionBackend,
+    model_name: &str,
+    text: String,
+    filtered_sample_count: usize,
+    original_samples: &[f32],
+    vad_trimmed: bool,
+    language: &str,
+    prompt: Option<&str>,
+    smart_punctuation: bool,
+) -> Result<BackendTranscriptionAttempt, String> {
     if model_runtime::model_definition(model_name)?.retry_unfiltered_on_empty
         && vad_trimmed
         && text.trim().is_empty()
     {
         tracing::warn!(
             target: "pipeline",
-            filtered_sample_count = samples_for_transcription.len(),
+            filtered_sample_count,
             original_sample_count = original_samples.len(),
             "coreml_empty_after_vad_retry_original"
         );
@@ -4314,23 +4379,27 @@ fn decode_final_transcript(
             transcription.smart_punctuation,
         )
     };
-    let fallback = |backend: &mut dyn transcriber::TranscriptionBackend,
-                    reason: Reason,
-                    pieces: u32,
-                    overlap_words: u64,
-                    tail_samples: usize| {
-        whole_clip(backend).map(|attempt| FinalDecode {
-            attempt,
-            reuse: Some(Outcome {
-                code: reason.as_str(),
-                pieces,
-                // Time spent at stop: a tail decode that was then discarded,
-                // plus the whole-clip decode that replaced it.
-                decoded_ms: samples_to_ms(tail_samples + filtered.len()),
-                overlap_words,
-            }),
-        })
-    };
+    let fallback =
+        |backend: &mut dyn transcriber::TranscriptionBackend,
+         reason: Reason,
+         pieces: u32,
+         overlap_words: u64,
+         tail_samples: usize,
+         #[allow(unused_variables)] mismatch_kind: Option<&'static str>| {
+            whole_clip(backend).map(|attempt| FinalDecode {
+                attempt,
+                reuse: Some(Outcome {
+                    code: reason.as_str(),
+                    pieces,
+                    // Time spent at stop: a tail decode that was then discarded,
+                    // plus the whole-clip decode that replaced it.
+                    decoded_ms: samples_to_ms(tail_samples + filtered.len()),
+                    overlap_words,
+                    #[cfg(test)]
+                    mismatch_kind,
+                }),
+            })
+        };
     let plan = match reuse {
         Ok(None) => {
             return whole_clip(backend).map(|attempt| FinalDecode {
@@ -4338,7 +4407,7 @@ fn decode_final_transcript(
                 reuse: None,
             })
         }
-        Err(reason) => return fallback(backend, reason, 0, 0, 0),
+        Err(reason) => return fallback(backend, reason, 0, 0, 0, None),
         Ok(Some(plan)) => plan,
     };
     let reused = |text: String, decoded_samples: usize| FinalDecode {
@@ -4351,11 +4420,57 @@ fn decode_final_transcript(
             pieces: plan.pieces,
             decoded_ms: samples_to_ms(decoded_samples),
             overlap_words: plan.overlap_words as u64,
+            #[cfg(test)]
+            mismatch_kind: None,
         }),
     };
     if let Some(text) = plan.complete_text() {
         // The committed pieces already cover every kept sample.
         return Ok(reused(text, 0));
+    }
+    if plan.start == 0 {
+        // With 1 committed piece (`plan.start == 0`) and remaining audio,
+        // `filtered[plan.start..]` IS the entire clip. Decode it once directly
+        // to eliminate duplicate full-clip decodes on stitch mismatch; retry
+        // only when that first filtered decode itself returns an error, never
+        // restarting after a failed unfiltered VAD retry.
+        return match backend.transcribe(
+            filtered,
+            &transcription.language,
+            transcription.prompt.as_deref(),
+            transcription.smart_punctuation,
+        ) {
+            Ok(text) => finish_coreml_vad_retry_report(
+                backend,
+                &transcription.model_name,
+                text,
+                filtered.len(),
+                original,
+                vad_trimmed,
+                &transcription.language,
+                transcription.prompt.as_deref(),
+                transcription.smart_punctuation,
+            )
+            .map(|attempt| FinalDecode {
+                attempt,
+                reuse: Some(Outcome {
+                    code: Reason::NoCommit.as_str(),
+                    pieces: plan.pieces,
+                    decoded_ms: samples_to_ms(filtered.len()),
+                    overlap_words: plan.overlap_words as u64,
+                    #[cfg(test)]
+                    mismatch_kind: None,
+                }),
+            }),
+            Err(_) => fallback(
+                backend,
+                Reason::TailDecodeError,
+                plan.pieces,
+                plan.overlap_words as u64,
+                filtered.len(),
+                None,
+            ),
+        };
     }
     let tail = &filtered[plan.start..];
     let stitched = match backend.transcribe(
@@ -4364,20 +4479,24 @@ fn decode_final_transcript(
         transcription.prompt.as_deref(),
         transcription.smart_punctuation,
     ) {
-        Ok(decoded) => plan
-            .stitch(&decoded)
-            .ok_or(Reason::StitchMismatch)
-            .map(|text| reused(text, tail.len())),
-        Err(_) => Err(Reason::TailDecodeError),
+        Ok(decoded) => match plan.stitch(&decoded) {
+            Some(text) => Ok(reused(text, tail.len())),
+            None => Err((
+                Reason::StitchMismatch,
+                Some(plan.classify_mismatch(&decoded)),
+            )),
+        },
+        Err(_) => Err((Reason::TailDecodeError, None)),
     };
     match stitched {
         Ok(decode) => Ok(decode),
-        Err(reason) => fallback(
+        Err((reason, mismatch_kind)) => fallback(
             backend,
             reason,
             plan.pieces,
             plan.overlap_words as u64,
             tail.len(),
+            mismatch_kind,
         ),
     }
 }
@@ -4562,7 +4681,7 @@ async fn run_transcription_pipeline(
                             result
                         })
                     }
-                    Err(e) => Err(format!("VAD task panicked: {}", e)),
+                    Err(e) => Err(crate::telemetry::task_failure_kind(&e).into()),
                 };
 
                 match vad_result {
@@ -4719,19 +4838,7 @@ async fn run_transcription_pipeline(
         source: crate::transcript_transform::TranscriptSource::Live,
         context_handle: Some(format!("recording:{recording_id}")),
         cli_formatting_mode: transformations.cli_formatting_mode,
-        stages: crate::transcript_transform::TranscriptStageConfig {
-            cleanup_enabled: transformations.cleanup_enabled,
-            cleanup_remove_filler: transformations.cleanup_remove_filler,
-            cleanup_capitalize: transformations.cleanup_capitalize,
-            smart_correction_enabled: transformations.correction_enabled,
-            homophone_context_enabled: transformations.homophone_context_enabled,
-            smart_formatting_enabled: transformations.smart_formatting_enabled,
-            spoken_structure_policy: transformations.spoken_structure_policy,
-            spoken_numbers_enabled: transformations.spoken_numbers_enabled,
-            ide_context_enabled: transformations.ide_context_enabled,
-            cli_command_enabled: transformations.cli_formatting_enabled,
-            text_register: transformations.text_register,
-        },
+        stages: transformations.stage_config(),
     };
     let cli_lexicon =
         crate::cli_command::CliLexicon::from_context(transcription.prompt.as_deref(), &[]);
@@ -4831,6 +4938,14 @@ async fn run_transcription_pipeline(
     if !text.is_empty() {
         let text_to_inject = text.clone();
         let paste_delay_ms = delivery.paste_delay_ms;
+        let insertion = crate::insertion_spacing::InsertionPolicy::new(
+            crate::insertion_spacing::SpacingPolicy::for_context(
+                transformations.text_register,
+                transformations.ide_context_enabled,
+                transformations.cli_formatting_mode,
+            ),
+            transcription.prompt.as_deref(),
+        );
         let (anchored_target, delivery_anchor) = crate::frontmost::select_delivery_anchor(
             &context.app.delivery_target,
             stop_delivery_target.as_ref(),
@@ -4988,6 +5103,7 @@ async fn run_transcription_pipeline(
         ));
         let _cancel_injection = injector::authority::CancelOnDrop(&injection_authority);
         let worker_authority = injection_authority.clone();
+        let injection_insertion = insertion.clone();
         let inject_timing = delivery_timing.clone();
         let inject_queue = delivery_timing.timer(|r| &mut r.inject_queue_us);
         // Joins this paste's main-thread wait to what occupied the thread;
@@ -5018,6 +5134,7 @@ async fn run_transcription_pipeline(
                                         paste_delay_ms,
                                         &delivery_target,
                                         &smart_destination,
+                                        &injection_insertion,
                                         Some(&worker_authority),
                                     )
                                 },
@@ -5065,6 +5182,8 @@ async fn run_transcription_pipeline(
             "Text is in your clipboard -- press Ctrl+V to paste manually."
         };
         let mut injection_outcome_code = "unconfirmed";
+        // Whether the overlay may offer a retry for this delivery.
+        let mut retry_reachable = false;
         let received = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
         let receiver_started = match &received {
             Ok(Ok((_, sent_at))) => *sent_at,
@@ -5075,6 +5194,8 @@ async fn run_transcription_pipeline(
                 delivery_timing
                     .update(|r| dt::set_outcome(r, dt::injection_outcome(result.outcome)));
                 injection_outcome_code = result.outcome.code();
+                retry_reachable =
+                    crate::delivery_recovery::retry_can_reach_target(&recovery_target);
                 if !matches!(
                     result.outcome,
                     injector::InjectionOutcome::NoText | injector::InjectionOutcome::Stopped(_)
@@ -5085,6 +5206,7 @@ async fn run_transcription_pipeline(
                         recovery_target,
                         recovery_smart_destination,
                         paste_delay_ms,
+                        insertion,
                     );
                 }
                 if let injector::InjectionOutcome::ClipboardOnly(reason) = result.outcome {
@@ -5208,10 +5330,7 @@ async fn run_transcription_pipeline(
             if owns_delivery(app_state, &mut dictation, recording_id) {
                 let _ = app_handle.emit(
                     "dictation-delivery-outcome",
-                    serde_json::json!({
-                        "recordingId": recording_id,
-                        "outcome": delivery_outcome.as_event_value(),
-                    }),
+                    delivery_outcome_payload(recording_id, delivery_outcome, retry_reachable),
                 );
             }
         }
@@ -6483,7 +6602,12 @@ pub async fn scan_code_vocab(
         (prompt, summary)
     })
     .await
-    .map_err(|e| format!("Vocab scan task panicked: {}", e))?;
+    .map_err(|e| {
+        format!(
+            "Vocabulary scan: {}",
+            crate::telemetry::task_failure_kind(&e)
+        )
+    })?;
 
     let mut summary = summary;
     summary.adopted = complete_code_vocab_scan(&state.app_state, &scan_id, &folder_trimmed, prompt);
@@ -10336,6 +10460,19 @@ pub async fn preview_vocabulary_aliases(
     }
 }
 
+async fn run_file_vad(
+    original: &Arc<Vec<f32>>,
+    filter: impl FnOnce(&[f32]) -> Result<vad::VadResult, String> + Send + 'static,
+) -> Result<vad::VadResult, String> {
+    // Keep the original in the caller for fallback (even if the worker
+    // panics), without allocating a file-sized PCM copy for the worker.
+    let original = Arc::clone(original);
+    // A panic payload can carry sample-derived values, so report only its kind.
+    tokio::task::spawn_blocking(move || filter(&original))
+        .await
+        .unwrap_or_else(|error| Err(crate::telemetry::task_failure_kind(&error).into()))
+}
+
 /// Transcribe an existing audio file (WAV/MP3/M4A) through the same Whisper
 /// backend and settings as live dictation.
 ///
@@ -10393,30 +10530,28 @@ pub async fn transcribe_file(
     );
     let total_started = std::time::Instant::now();
 
-    // Log only the extension as a structured field — never the raw path, which
-    // would carry the user's home dir/username into telemetry (release builds
-    // strip string fields from pipeline events, but not the message text).
-    let ext = std::path::Path::new(&file_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    tracing::info!(target: "pipeline", file_run_id, ext = ext, "transcribe_file: start");
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_started", file_run_id, "File transcription started");
 
-    // Phase: decode + downmix + resample to 16kHz mono (off the async runtime).
+    // Phase: decode + downmix + resample to 16kHz mono. On macOS, a sandboxed
+    // worker keeps damaged files from crashing, hanging or exhausting the app.
     let t_decode = std::time::Instant::now();
     let path_for_decode = file_path.clone();
     let samples =
-        tokio::task::spawn_blocking(move || audio_decode::decode_to_mono_16k(&path_for_decode))
+        tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
             .await
-            .map_err(|e| format!("Decode task panicked: {}", e))??;
+            .map_err(|e| {
+                format!(
+                    "File audio decoding: {}",
+                    crate::telemetry::task_failure_kind(&e)
+                )
+            })??;
     if samples.is_empty() {
         return Err("No audio samples decoded from file".to_string());
     }
     // Precise seconds (f64): integer division floors sub-second clips to 0.
     let duration_secs = samples.len() as f64 / 16_000.0;
-    tracing::info!(target: "pipeline", "transcribe_file: decoded {} samples (~{:.1}s) in {:?}",
-        samples.len(), duration_secs, t_decode.elapsed());
     let file_decode_ms = t_decode.elapsed().as_millis() as u64;
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_decoded", file_run_id, sample_count = samples.len(), file_decode_ms, "File audio decoded");
     performance_guard.record(StageTimingV1::measured(
         PerformanceStageV1::FileDecode,
         file_decode_ms,
@@ -10443,20 +10578,19 @@ pub async fn transcribe_file(
     // Phase: VAD — skip silence, best-effort with fallback to full audio (mirrors live).
     performance_guard.enter(PerformanceStageV1::Vad);
     let vad_started = std::time::Instant::now();
-    let (samples_for_transcription, vad_trimmed) = if !vad::is_enabled(vad_sensitivity) {
+    let samples = Arc::new(samples);
+    let filtered_samples = if !vad::is_enabled(vad_sensitivity) {
         tracing::info!(target: "pipeline", "transcribe_file: VAD disabled for lowest-latency transcription");
-        (samples.clone(), false)
+        None
     } else {
         let vad_threshold = vad::threshold_for_sensitivity(vad_sensitivity);
         match vad::vad_model_path() {
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
-                let samples_owned = samples.clone();
-                let vad_result = tokio::task::spawn_blocking(move || {
-                    vad::filter_speech(&vad_path_str, &samples_owned, vad_threshold)
+                let vad_result = run_file_vad(&samples, move |original| {
+                    vad::filter_speech(&vad_path_str, original, vad_threshold)
                 })
-                .await
-                .unwrap_or_else(|e| Err(format!("VAD task panicked: {}", e)));
+                .await;
 
                 match vad_result {
                     Ok(vad::VadResult::NoSpeech) => {
@@ -10482,13 +10616,10 @@ pub async fn transcribe_file(
                             "type": "file_transcription", "text": "", "duration": duration_secs
                         }));
                     }
-                    Ok(vad::VadResult::Speech(trimmed)) => {
-                        let vad_trimmed = trimmed.len() != samples.len();
-                        (trimmed, vad_trimmed)
-                    }
+                    Ok(vad::VadResult::Speech(trimmed)) => Some(trimmed),
                     Err(e) => {
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD failed ({}), proceeding without filtering", e);
-                        (samples.clone(), false)
+                        None
                     }
                 }
             }
@@ -10500,11 +10631,13 @@ pub async fn transcribe_file(
                         tracing::warn!(target: "pipeline", "transcribe_file: VAD model download failed ({})", e);
                     }
                 });
-                (samples.clone(), false)
+                None
             }
         }
     };
     let vad_ms = vad_started.elapsed().as_millis() as u64;
+    let samples_for_transcription = filtered_samples.as_deref().unwrap_or(&samples);
+    let vad_trimmed = samples_for_transcription.len() != samples.len();
 
     // Phase: transcription (lazy model load), mirroring run_transcription_pipeline.
     performance_guard.enter(PerformanceStageV1::InferenceDecode);
@@ -10524,7 +10657,7 @@ pub async fn transcribe_file(
             let result = transcribe_with_coreml_vad_retry(
                 backend,
                 &model_name,
-                &samples_for_transcription,
+                samples_for_transcription,
                 &samples,
                 vad_trimmed,
                 &language,
@@ -10536,22 +10669,39 @@ pub async fn transcribe_file(
         },
     )?;
     let model_load_ms = load_report.load_ms;
-    // Imported files retain their existing raw-ASR output. They still pass through
-    // the same authoritative transformation entry point with every stage disabled,
-    // leaving delivery/UI behavior byte-for-byte unchanged.
+    drop(filtered_samples);
+    drop(samples);
+    // An imported file has no destination app, so it takes the global settings
+    // (no per-app profile, no project context). Which stages then run is the
+    // pipeline's `TranscriptSource::File` rule: cleanup, preferred spellings
+    // and spoken numbers apply; dictation-command and live-context stages do
+    // not (see `docs/FEATURES.md`).
+    let file_context = resolve_live_context(
+        &state.app_state,
+        &crate::frontmost::FrontmostAppIdentity {
+            bundle_id: None,
+            process_id: None,
+        },
+        &crate::frontmost::DeliveryTargetSnapshot::Incomplete,
+    );
+    let transformations = &file_context.transformations;
     let transform_context = crate::transcript_transform::TranscriptContext {
         session_id: state.app_state.next_transcript_session_id(),
         source: crate::transcript_transform::TranscriptSource::File,
         context_handle: None,
-        cli_formatting_mode: crate::cli_command::CliFormattingMode::Auto,
-        stages: crate::transcript_transform::TranscriptStageConfig::verbatim(),
+        cli_formatting_mode: transformations.cli_formatting_mode,
+        stages: transformations.stage_config(),
+    };
+    let transform_resources = crate::transcript_transform::TranscriptTransformResources {
+        correction_matcher: transformations.correction_matcher.clone(),
+        ..crate::transcript_transform::TranscriptTransformResources::empty()
     };
     performance_guard.enter(PerformanceStageV1::TranscriptTransform);
     let transform_started = std::time::Instant::now();
     let transformed = crate::transcript_transform::transform_transcript(
         text,
         &transform_context,
-        crate::transcript_transform::TranscriptTransformResources::empty(),
+        transform_resources,
     )
     .map_err(|error| error.to_string())?;
     let transform_ms = transform_started.elapsed().as_millis() as u64;
@@ -10559,6 +10709,16 @@ pub async fn transcribe_file(
         .stages
         .iter()
         .filter_map(transcript_stage_timing)
+        .collect::<Vec<_>>();
+    let raw_text = transformed.original_text.clone();
+    let history_stages = transformed
+        .stages
+        .iter()
+        .map(|stage| HistoryStageResult {
+            stage: stage.stage,
+            outcome: stage.outcome.as_str(),
+            changed: stage.changed,
+        })
         .collect::<Vec<_>>();
     let text = transformed.text;
 
@@ -10571,14 +10731,14 @@ pub async fn transcribe_file(
     };
     tracing::info!(
         target: "pipeline",
+        event_code = "pipeline.file_transcription_completed",
         file_run_id,
         model_load_ms,
         decode_ms,
         inference_ms = t_transcribe.elapsed().as_millis() as u64,
         audio_secs = duration_secs,
-        word_count = word_count,
-        model = model_name.as_str(),
-        "file transcription complete"
+        word_count,
+        "File transcription complete"
     );
 
     let warm_state = if load_report.cache_hit {
@@ -10614,6 +10774,9 @@ pub async fn transcribe_file(
         "type": "file_transcription",
         "fileRunId": file_run_id,
         "text": text,
+        "rawText": raw_text,
+        "model": model_name,
+        "stages": history_stages,
         "duration": duration_secs
     }))
 }
@@ -10622,6 +10785,26 @@ pub async fn transcribe_file(
 pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn file_vad_shares_pcm_and_leaves_the_original_available_on_failure() {
+        tauri::async_runtime::block_on(async {
+            let samples = Arc::new(vec![0.25, -0.5]);
+            let original_address = samples.as_ptr() as usize;
+            let filtered = run_file_vad(&samples, move |pcm| {
+                assert_eq!(pcm.as_ptr() as usize, original_address);
+                Ok(vad::VadResult::Speech(pcm[1..].to_vec()))
+            })
+            .await
+            .unwrap();
+            assert!(matches!(filtered, vad::VadResult::Speech(pcm) if pcm == [-0.5]));
+
+            let error = run_file_vad(&samples, |_| panic!("synthetic VAD failure")).await;
+            assert!(matches!(error, Err(message) if message == "worker panicked"));
+            assert_eq!(Arc::strong_count(&samples), 1);
+            assert_eq!(samples.as_slice(), [0.25, -0.5]);
+        });
+    }
 
     #[test]
     fn fn_key_down_takes_over_an_open_mic_test_instead_of_skipping() {
@@ -10787,6 +10970,15 @@ pub(crate) mod tests {
         assert_eq!(window[0], 37.0);
         let short = vec![0.0; PARTIAL_MIN_SAMPLES];
         assert_eq!(dictation_partial_window(&short).len(), short.len());
+    }
+
+    #[test]
+    fn dictation_partial_is_clipped_once_the_window_is_full() {
+        for limit in [PARTIAL_WINDOW_SAMPLES, WHISPER_PARTIAL_WINDOW_SAMPLES] {
+            assert!(!dictation_partial_clipped(PARTIAL_MIN_SAMPLES, limit));
+            assert!(!dictation_partial_clipped(limit - 1, limit));
+            assert!(dictation_partial_clipped(limit, limit));
+        }
     }
 
     #[test]

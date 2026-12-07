@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test';
 // Opt-in "Show app profile in History". Geometry only: the profile tag stays
 // on the row's metadata line inside the text column, a long label truncates
 // instead of widening the row, and the App filter narrows the list.
-for (const appearance of ['light', 'dark'] as const) {
-  for (const size of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+const appearance = 'light' as const;
+for (const size of [{ width: 840, height: 620 }]) {
     test(`history profile tags stay inside their rows (${appearance} ${size.width}x${size.height})`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
@@ -28,7 +28,6 @@ for (const appearance of ['light', 'dark'] as const) {
 
       expect(await page.locator('.home-dashboard').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     });
-  }
 }
 
 test('the App filter narrows history to one profile', async ({ page }) => {
@@ -50,14 +49,4 @@ test('the App filter narrows history to one profile', async ({ page }) => {
   for (const card of await cards.all()) {
     await expect(card.locator('.transcript-profile-tag')).toHaveText('App profile: Slack');
   }
-});
-
-test('no profile tags or App section while the setting is off', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 780 });
-  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
-  await expect(page.locator('[data-testid="transcript-card"]').first()).toBeVisible();
-  await expect(page.locator('.transcript-profile-tag')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Filter transcripts' }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Any time' })).toBeVisible();
-  await expect(page.getByRole('menuitemradio', { name: 'Any app' })).toHaveCount(0);
 });

@@ -1,7 +1,24 @@
+// The Linux test build checks the shared library and its native call sites,
+// while platform-gated macOS entry points leave some of those items unused.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 #[cfg(feature = "internal-benchmark")]
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+#[cfg(all(test, target_os = "macos"))]
+mod alloc_watch;
+
+/// `main` hands the process to the file importer's decode worker when it was
+/// started as one (`audio_decode/worker.rs`).
+#[cfg(target_os = "macos")]
+pub use audio_decode::worker::run_cli_if_requested as run_audio_decode_worker_if_requested;
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_audio_decode_worker_if_requested() -> Option<i32> {
+    None
+}
+
 mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;
@@ -84,6 +101,7 @@ mod homophone_context;
 mod hotkey_release;
 mod ide_context;
 mod injector;
+mod insertion_spacing;
 mod keyboard;
 pub mod launch;
 mod legacy_query_cleanup;
@@ -96,6 +114,7 @@ mod meeting_audio;
 mod meeting_bundle;
 mod meeting_capture;
 pub mod meeting_diarization;
+mod meeting_echo;
 mod meeting_review;
 mod meeting_store;
 mod meeting_suggestions;
@@ -115,6 +134,8 @@ mod smart_auto_probe;
 mod smart_destination;
 mod smart_formatting;
 mod smart_turn;
+#[cfg(test)]
+mod source_test_cases;
 mod spoken_numbers;
 mod spoken_structure;
 mod sqlite_support;
@@ -187,24 +208,32 @@ use state::AppState;
 use std::sync::{Mutex, MutexGuard};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
 
 /// Helper trait to recover from poisoned mutexes
 pub(crate) trait MutexExt<T> {
+    type Guard<'a>: std::ops::DerefMut<Target = T>
+    where
+        Self: 'a;
+
     #[track_caller]
-    fn lock_or_recover(&self) -> MutexGuard<'_, T>;
+    fn lock_or_recover(&self) -> Self::Guard<'_>;
 
     /// Non-blocking sibling of [`MutexExt::lock_or_recover`]: recovers from
     /// poisoning exactly the same way, but returns `None` instead of waiting
     /// when the lock is held. Diagnostics use this so a probe investigating a
     /// stall can never join the queue behind it — contention is reported as a
     /// fact rather than waited out.
-    fn try_lock_or_recover(&self) -> Option<MutexGuard<'_, T>>;
+    fn try_lock_or_recover(&self) -> Option<Self::Guard<'_>>;
 }
 
 impl<T> MutexExt<T> for Mutex<T> {
+    type Guard<'a>
+        = MutexGuard<'a, T>
+    where
+        Self: 'a;
+
     #[track_caller]
     fn lock_or_recover(&self) -> MutexGuard<'_, T> {
         // The shadow counts every acquisition of the dictation lock D here, in the guard
@@ -286,6 +315,11 @@ impl State {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if cfg!(target_os = "linux") {
+        panic!("Murmur app runs on macOS only");
+    }
+
+    telemetry::install_panic_flush();
     launch::process_start();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -432,6 +466,10 @@ pub fn run() {
             meeting_bundle::get_meeting_bundle_preview,
             meeting_bundle::save_meeting_bundle_export,
             commands::meeting::delete_meeting,
+            commands::meeting::list_meeting_trash,
+            commands::meeting::restore_trashed_meeting,
+            commands::meeting::delete_trashed_meeting,
+            commands::meeting::empty_meeting_trash,
             commands::meeting::delete_all_meetings,
             commands::meeting::prune_meetings,
             commands::export::save_text_export,
@@ -440,6 +478,10 @@ pub fn run() {
             commands::settings_store::patch_overlay_setting,
             commands::settings_store::load_history_blob,
             commands::settings_store::save_history_blob,
+            commands::settings_store::load_history_trash_blob,
+            commands::settings_store::save_history_trash_blob,
+            commands::settings_store::clear_history_trash_blob,
+            commands::settings_store::commit_history,
             commands::settings_store::clear_history_blob,
             commands::settings_store::load_stats_blob,
             commands::settings_store::save_stats_blob,
@@ -703,7 +745,11 @@ pub fn run() {
             // ever a startup-flash guard, never the source of truth.
 
             // Restore tray icon (removed by PR #63 overlay work).
-            let idle_icon_data = commands::tray::make_tray_icon_data();
+            let idle_icon_data = if keyboard::is_app_disabled() {
+                commands::tray::make_disabled_tray_icon_data()
+            } else {
+                commands::tray::make_tray_icon_data()
+            };
             let show_item = MenuItemBuilder::with_id("show", "Show Murmur").build(app)?;
             let paste_last_item =
                 MenuItemBuilder::with_id("paste_last", "Paste Last / Retry Delivery").build(app)?;

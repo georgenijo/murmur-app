@@ -222,11 +222,14 @@ fn unconfirmed_capture_clears_samples_and_holds_ownership_until_confirmed_exit()
 #[test]
 fn backstop_discards_a_capture_no_start_adopted() {
     let t = key_down(None, None);
-    assert!(open(&t.supervisor, 15, None));
+    let pressed_at = Instant::now();
+    let deadline = pressed_at + speculative::SPECULATIVE_CAPTURE_TTL;
+    assert!(open_pressed(&t.supervisor, 15, None, pressed_at));
     wait_flowing(&t.supervisor, 15);
-    check_deadlines(&t.supervisor, speculative::SPECULATIVE_CAPTURE_TTL - Duration::from_millis(1));
+    check_deadlines_at(&t.supervisor, deadline - Duration::from_millis(1));
     assert_eq!(t.supervisor.public.phase(), PublicPhase::Speculative);
-    check_deadlines(&t.supervisor, speculative::SPECULATIVE_CAPTURE_TTL);
+    check_deadlines_at(&t.supervisor, deadline);
+    assert_ne!(t.supervisor.public.phase(), PublicPhase::Speculative);
     wait_until("expired capture joined", || t.supervisor.public.phase() == PublicPhase::Idle);
     assert!(t.buffers.lock().unwrap()[0].lock().unwrap().is_empty());
     assert!(dictation_events(&t.sink).is_empty());
@@ -236,15 +239,16 @@ fn backstop_discards_a_capture_no_start_adopted() {
 #[test]
 fn backstop_runs_from_physical_key_down_not_supervisor_acceptance() {
     let t = key_down(None, None);
-    // Admission was delayed: Fn went down 1.3 s before the supervisor saw it.
-    let lag = speculative::SPECULATIVE_CAPTURE_TTL - Duration::from_millis(200);
-    assert!(open_pressed(&t.supervisor, 34, None, Instant::now() - lag));
+    // Simulate a press that predates admission, with the worker still able to
+    // start well before the real backstop.
+    let pressed_at = Instant::now() - Duration::from_millis(200);
+    let deadline = pressed_at + speculative::SPECULATIVE_CAPTURE_TTL;
+    assert!(open_pressed(&t.supervisor, 34, None, pressed_at));
     wait_flowing(&t.supervisor, 34);
-    // `check_deadlines` measures from acceptance, which is at least `lag`
-    // after key-down, so the capture expires about 200 ms after acceptance.
-    check_deadlines(&t.supervisor, Duration::from_millis(100));
+    check_deadlines_at(&t.supervisor, deadline - Duration::from_millis(1));
     assert_eq!(t.supervisor.public.phase(), PublicPhase::Speculative);
-    check_deadlines(&t.supervisor, Duration::from_millis(200));
+    check_deadlines_at(&t.supervisor, deadline);
+    assert_ne!(t.supervisor.public.phase(), PublicPhase::Speculative);
     wait_until("key-down backstop joined", || t.supervisor.public.phase() == PublicPhase::Idle);
     assert!(t.buffers.lock().unwrap()[0].lock().unwrap().is_empty());
 

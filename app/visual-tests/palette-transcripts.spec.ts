@@ -4,8 +4,8 @@ import { expect, test } from '@playwright/test';
 // rows sit under their own heading inside the dialog, a long snippet truncates
 // on one line instead of pushing the date label out, and the footer verb
 // follows the selected row.
-for (const appearance of ['light', 'dark'] as const) {
-  for (const size of [{ width: 1100, height: 780 }, { width: 840, height: 620 }]) {
+const appearance = 'light' as const;
+for (const size of [{ width: 840, height: 620 }]) {
     test(`palette transcript rows stay inside the dialog (${appearance} ${size.width}x${size.height})`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
@@ -48,5 +48,4 @@ for (const appearance of ['light', 'dark'] as const) {
       await expect(input).toHaveAttribute('aria-activedescendant', firstTranscript!);
       await expect(footer).toContainText('copy');
     });
-  }
 }

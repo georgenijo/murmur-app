@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { transcribeFile } from '../dictation';
+import type { HistoryRecordingContext } from '../history';
 import {
   QueueItem,
   UNSUPPORTED_MESSAGE,
@@ -15,7 +16,14 @@ export type { QueueItem } from '../fileQueue';
 
 interface UseFileTranscriptionProps {
   /** Persist completed transcriptions to shared history (no WPM stats). */
-  addEntry: (text: string, duration: number, source?: 'recording' | 'file', sourceName?: string) => void;
+  addEntry: (
+    text: string,
+    duration: number,
+    source?: 'recording' | 'file',
+    sourceName?: string,
+    interruption?: undefined,
+    details?: { rawText: string; recording: HistoryRecordingContext },
+  ) => void;
 }
 
 /**
@@ -81,7 +89,15 @@ export function useFileTranscription({ addEntry }: UseFileTranscriptionProps) {
         const text = res.text || '';
         publishQueue(updateItem(queueRef.current, item.id, { status: 'done', text }));
         if (text.trim()) {
-          addEntryRef.current(text, res.duration ?? 0, 'file', item.name);
+          // Keep what the model heard and which stages ran, as dictation does,
+          // so History can show what Murmur changed.
+          const details = typeof res.rawText === 'string' && Array.isArray(res.stages)
+            ? {
+                rawText: res.rawText,
+                recording: { recordingId: res.fileRunId ?? 0, modelId: res.model ?? '', profileId: null, stages: res.stages },
+              }
+            : undefined;
+          addEntryRef.current(text, res.duration ?? 0, 'file', item.name, undefined, details);
         }
       }
     } finally {

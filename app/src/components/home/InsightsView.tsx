@@ -8,6 +8,9 @@ import { DailyGoalCard } from './DailyGoalCard';
 import { PersonalBestsCard } from './PersonalBestsCard';
 import { TypingSpeedCard } from './TypingSpeedCard';
 import { effectiveTypingWpm, sanitizeTypingSpeedWpm, TYPING_SPEED_OFF } from '../../lib/typingSpeed';
+import { DictationHoursCard } from './DictationHoursCard';
+import { PaceTrendCard } from './PaceTrendCard';
+import type { HistoryEntry } from '../../lib/history';
 import { DashboardStatGroup, WorkspacePageHeader, type DashboardStatItem } from '../ui/DashboardPrimitives';
 import '../../styles/insights.css';
 
@@ -21,13 +24,22 @@ interface InsightsViewProps {
   /** Opt-in personal bests (off by default). The card renders only with a change handler. */
   showPersonalBests?: boolean;
   onShowPersonalBestsChange?: (enabled: boolean) => void;
+  /** Opt-in time-of-day card (off by default), read from retained History. */
+  historyEntries?: readonly HistoryEntry[];
+  showDictationHours?: boolean;
+  onShowDictationHoursChange?: (enabled: boolean) => void;
+  /** Opt-in weekly pace trend (off by default). The card renders only with a change handler. */
+  showPaceTrend?: boolean;
+  onShowPaceTrendChange?: (enabled: boolean) => void;
   /** Opt-in measured typing speed (0 = not measured). The card renders only with a change handler. */
   typingSpeedWpm?: number;
   onTypingSpeedWpmChange?: (wpm: number) => void;
   onBackToHome: () => void;
 }
 
-export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, typingSpeedWpm = 0, onTypingSpeedWpmChange }: InsightsViewProps) {
+const NO_ENTRIES: readonly HistoryEntry[] = [];
+
+export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange, typingSpeedWpm = 0, onTypingSpeedWpmChange }: InsightsViewProps) {
   const stats = useMemo(() => loadStats(), [statsVersion]);
   const usage = useMemo(() => getUsageOverview(stats), [stats]);
   const measuredTypingWpm = sanitizeTypingSpeedWpm(typingSpeedWpm);
@@ -61,6 +73,8 @@ export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'word
       {onDailyWordGoalChange && <DailyGoalCard stats={stats} goal={dailyWordGoal} onGoalChange={onDailyWordGoalChange} />}
       <UsageDashboard statsVersion={statsVersion} displayMode="page" initialMetric={initialMetric} />
       {onShowPersonalBestsChange && <PersonalBestsCard stats={stats} enabled={showPersonalBests} onEnabledChange={onShowPersonalBestsChange} />}
+      {onShowDictationHoursChange && <DictationHoursCard entries={historyEntries} enabled={showDictationHours} onEnabledChange={onShowDictationHoursChange} />}
+      {onShowPaceTrendChange && <PaceTrendCard stats={stats} enabled={showPaceTrend} onEnabledChange={onShowPaceTrendChange} />}
       {onTypingSpeedWpmChange && <TypingSpeedCard typingWpm={measuredTypingWpm} dictationWpm={samples ? usage.averageWpm : 0} onTypingWpmChange={onTypingSpeedWpmChange} />}
       {details.length > 0 && (
         <details className="insights-more-statistics" open={defaultMoreOpen || undefined}>

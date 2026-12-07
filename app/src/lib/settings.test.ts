@@ -64,6 +64,17 @@ describe('WRITING_STYLE_VALUES', () => {
   });
 });
 
+it('logs malformed settings without quoting private cached input', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  localStorage.setItem(STORAGE_KEY, 'synthetic-private-vocabulary-16d935');
+  try {
+    expect(loadSettings()).toBe(DEFAULT_SETTINGS);
+    expect(log.mock.calls).toEqual([['Failed to load settings']]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 describe('dictation keys', () => {
   it('keeps the three existing modifiers and F1 through F20 in one catalog', () => {
     expect(DICTATION_KEY_OPTIONS.map((option) => option.value)).toEqual([
@@ -639,6 +650,28 @@ describe('loadSettings', () => {
     const { typingSpeedWpm: _omitted, ...legacy } = DEFAULT_SETTINGS;
     localStorage.setItem('dictation-settings', JSON.stringify(legacy));
     expect(loadSettings().typingSpeedWpm).toBe(0);
+  });
+
+  it('keeps the time-of-day card off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showDictationHours).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showDictationHours: stored }));
+      expect(loadSettings().showDictationHours).toBe(expected);
+    }
+    const { showDictationHours: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showDictationHours).toBe(false);
+  });
+
+  it('keeps the pace trend card off unless explicitly enabled', () => {
+    expect(DEFAULT_SETTINGS.showPaceTrend).toBe(false);
+    for (const [stored, expected] of [[true, true], [false, false], ['true', false], [1, false], [null, false]] as const) {
+      localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, showPaceTrend: stored }));
+      expect(loadSettings().showPaceTrend).toBe(expected);
+    }
+    const { showPaceTrend: _omitted, ...legacy } = DEFAULT_SETTINGS;
+    localStorage.setItem('dictation-settings', JSON.stringify(legacy));
+    expect(loadSettings().showPaceTrend).toBe(false);
   });
 
   it('validates the opt-in hotkey timing feedback setting', () => {
@@ -1492,5 +1525,19 @@ describe('Modes retirement migration', () => {
       expect(loadSettings().appProfiles).toEqual(DEFAULT_SETTINGS.appProfiles);
       expect(writes).not.toHaveBeenCalled();
     } finally { writes.mockRestore(); }
+  });
+});
+
+describe('meeting session limit loading', () => {
+  it.each([
+    [0, 100],
+    [-5, 100],
+    [0.5, 100],
+    [1, 1],
+    [50.9, 50],
+    [20_000, 10_000],
+  ])('loads a saved limit of %s as %s', (saved, expected) => {
+    const parsed = parseSettingsBlob(JSON.stringify({ ...DEFAULT_SETTINGS, meetingMaxSessions: saved }));
+    expect(parsed.meetingMaxSessions).toBe(expected);
   });
 });

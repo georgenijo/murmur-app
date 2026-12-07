@@ -69,8 +69,13 @@ fn clamp_retention_days(retention_days: Option<u32>) -> Option<u32> {
 }
 
 /// Clamp a caller-supplied session cap to `[MIN_KEPT_SESSIONS,
-/// MAX_KEPT_SESSIONS]`.
+/// MAX_KEPT_SESSIONS]`. Zero is not a cap anyone chose (the settings field
+/// never commits it), so it falls back to the default instead of the most
+/// destructive cap, which would prune every meeting but the newest.
 fn clamp_max_sessions(max_sessions: u32) -> u32 {
+    if max_sessions == 0 {
+        return default_max_sessions();
+    }
     max_sessions.clamp(MIN_KEPT_SESSIONS, MAX_KEPT_SESSIONS)
 }
 
@@ -163,7 +168,7 @@ pub async fn start_meeting(
         &state.app_state,
         suggestion.as_ref(),
         || state.meeting_store.repository(),
-        |id| crate::meeting_audio::invalidate_playback(&app, Some(id)),
+        |id| invalidate_trashed_meeting(&app, id),
     )?;
     if let Err(error) = state.meetings.start(app, repository.clone(), config) {
         state
@@ -219,7 +224,8 @@ fn prepare_meeting_session(
     let repository = repository()?;
     let _ = repository.prune(
         clamp_retention_days(request.retention_days),
-        clamp_max_sessions(request.max_sessions),
+        // Leave space for the session this start is about to insert.
+        clamp_max_sessions(request.max_sessions).saturating_sub(1),
         invalidate_audio,
     );
     let generation = app_state.next_meeting_generation();
@@ -560,8 +566,81 @@ pub fn delete_meeting(
         return Err("Stop this meeting before deleting it.".to_string());
     }
     crate::meeting_diarization::cancel_session(id)?;
+    state
+        .meeting_store
+        .repository()?
+        .trash_session(id, meeting_clock())?;
     crate::meeting_audio::invalidate_playback(&app, Some(id));
-    state.meeting_store.repository()?.delete_session(id)
+    Ok(())
+}
+
+fn meeting_clock() -> u64 {
+    crate::sqlite_support::now_ms().try_into().unwrap_or(0)
+}
+
+fn invalidate_trashed_meeting(app: &tauri::AppHandle, id: &str) {
+    let _ = crate::meeting_diarization::cancel_session(id);
+    crate::meeting_audio::invalidate_playback(app, Some(id));
+}
+
+#[tauri::command]
+pub async fn list_meeting_trash(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, State>,
+    purge_expired: bool,
+) -> Result<Vec<crate::meeting_store::TrashedMeeting>, String> {
+    require_main_window(window.label())?;
+    let repository = state.meeting_store.repository()?;
+    run_trash_io(move || {
+        let now = meeting_clock();
+        if purge_expired {
+            repository.purge_trash(Some(now))?;
+        }
+        repository.list_trash(now)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn restore_trashed_meeting(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<(), String> {
+    require_main_window(window.label())?;
+    state
+        .meeting_store
+        .repository()?
+        .restore_session(&id, meeting_clock())
+}
+
+#[tauri::command]
+pub async fn delete_trashed_meeting(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<(), String> {
+    require_main_window(window.label())?;
+    let repository = state.meeting_store.repository()?;
+    run_trash_io(move || repository.delete_trashed_session(&id)).await
+}
+
+#[tauri::command]
+pub async fn empty_meeting_trash(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, State>,
+) -> Result<(), String> {
+    require_main_window(window.label())?;
+    let repository = state.meeting_store.repository()?;
+    run_trash_io(move || repository.purge_trash(None)).await
+}
+
+async fn run_trash_io<T: Send + 'static>(
+    action: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|_| "Murmur could not access meeting Trash.".to_string())?
 }
 
 #[tauri::command]
@@ -592,7 +671,7 @@ pub fn prune_meetings(
     state.meeting_store.repository()?.prune(
         clamp_retention_days(retention_days),
         clamp_max_sessions(max_sessions),
-        |id| crate::meeting_audio::invalidate_playback(&app, Some(id)),
+        |id| invalidate_trashed_meeting(&app, id),
     )
 }
 
@@ -643,8 +722,8 @@ mod tests {
     #[test]
     fn clamp_max_sessions_table() {
         let cases: &[(u32, u32)] = &[
-            (0, MIN_KEPT_SESSIONS),
-            (1, 1),
+            (0, default_max_sessions()),
+            (1, MIN_KEPT_SESSIONS),
             (100, 100),
             (10_000, 10_000),
             (10_001, MAX_KEPT_SESSIONS),

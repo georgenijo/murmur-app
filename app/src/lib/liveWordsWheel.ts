@@ -59,6 +59,9 @@ export function wheelTokens(text: string, measure: (s: string) => number, maxWid
 
 /** What the wheel has committed for one dictation. Kept across partials. */
 export interface WheelCommitState {
+  /** Every word of the dictation so far, stitched from the partials (see
+   * `stitchWheelTokens`). Line ends and ages index into it. */
+  words: string[];
   /** End token index (exclusive) of each finished line. Only ever grows. */
   done: number[];
   /** When each token index first appeared (ms). A word revised in place keeps
@@ -69,7 +72,75 @@ export interface WheelCommitState {
 }
 
 export function newWheelCommitState(): WheelCommitState {
-  return { done: [], born: [], frontCount: 0 };
+  return { words: [], done: [], born: [], frontCount: 0 };
+}
+
+/** Most trailing words a clipped partial may take back when it is laid over
+ * the words already there. On silence the model adds words that are not there
+ * (a whole made-up phrase) and drops them again a partial later. */
+const STITCH_MAX_DROP = 48;
+/** A clipped partial joins the words already there where at least this share
+ * of its overlap matches them word for word; below it, it is new speech. Well
+ * under half: a re-decode that splits or joins one word ("20-second", "20
+ * second") moves every later word to the next offset, halving the matches. */
+const STITCH_MIN_MATCH = 0.3;
+
+/** A word compared without case or punctuation: the model re-punctuates and
+ * re-capitalises the words at the edges of its window. */
+function stitchKey(word: string): string {
+  return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || word;
+}
+
+/** The dictation's words after one more partial, kept in `state.words`.
+ *
+ * A partial decodes only the trailing window of the recording (20s for Core
+ * ML, 6s for Whisper). Until the recording outgrows it the partial is the
+ * whole transcript, so it replaces the words. Once it is `clipped` its first
+ * words have slid out of view: read as the whole transcript, it would shift
+ * every word, and a pause, which lets the window drain without new words,
+ * would leave the front line past its end and blank the wheel. A clipped
+ * partial is therefore laid over the words already there, at the offset where
+ * it matches them best, keeping the earlier words (including any the cut at
+ * the window's start garbled). A partial that matches nowhere is new speech
+ * after a long pause, and is appended. */
+export function stitchWheelTokens(state: WheelCommitState, tokens: string[], clipped: boolean): string[] {
+  if (!clipped || !state.words.length) {
+    state.words = tokens.slice();
+    return state.words;
+  }
+  if (!tokens.length) return state.words;
+  const words = state.words;
+  const keys = tokens.map(stitchKey);
+  // The partial ends with the newest audio, so it ends no earlier than the
+  // words do, except for words the model takes back: only offsets that drop
+  // at most STITCH_MAX_DROP trailing words are tried.
+  const from = Math.max(0, words.length - tokens.length - STITCH_MAX_DROP);
+  let best: { matched: number; at: number; skip: number } | null = null;
+  // Each offset lays the partial's first word on words[offset]; the best one
+  // matches the most words, and the latest wins a tie (the window only moves
+  // forward).
+  for (let offset = from; offset < words.length; offset++) {
+    const overlap = Math.min(tokens.length, words.length - offset);
+    let matched = 0;
+    let first = -1;
+    for (let j = 0; j < overlap; j++) {
+      if (stitchKey(words[offset + j]) !== keys[j]) continue;
+      matched++;
+      if (first < 0) first = j;
+    }
+    // Laid short of the end, the partial takes back the words after it: that
+    // takes two matching words plus one per two words taken back, so a short
+    // partial of new speech never latches onto a common word nearby and cuts
+    // the line, while a re-decode can drop a made-up tail.
+    const dropped = Math.max(0, words.length - offset - tokens.length);
+    const need = dropped ? 2 + Math.ceil(dropped / 2) : Math.min(2, overlap);
+    if (!matched || matched < need || matched < overlap * STITCH_MIN_MATCH) continue;
+    if (!best || matched >= best.matched) best = { matched, at: offset + first, skip: first };
+  }
+  state.words = best
+    ? words.slice(0, best.at).concat(tokens.slice(best.skip))
+    : words.concat(tokens);
+  return state.words;
 }
 
 export interface WheelView {
@@ -83,9 +154,11 @@ export interface WheelView {
 }
 
 /** Lay the tokens out on the wheel. Finished lines are committed and never
- * roll back. A word that does not fit on the front line is held back, and
- * only starts a new line once it has existed for WHEEL_COMMIT_MS, so a pause
- * spent re-guessing the last word never moves the wheel backwards. */
+ * roll back while their words last. A word that does not fit on the front line
+ * is held back, and only starts a new line once it has existed for
+ * WHEEL_COMMIT_MS, so a pause spent re-guessing the last word never moves the
+ * wheel backwards. Only words the model takes back for good past a line end
+ * roll it back, to the last line that still has words. */
 export function advanceWheel(
   state: WheelCommitState,
   tokens: string[],
@@ -95,6 +168,12 @@ export function advanceWheel(
 ): WheelView {
   state.born.length = Math.min(state.born.length, tokens.length);
   for (let i = state.born.length; i < tokens.length; i++) state.born[i] = now;
+  // On silence the model can add a phrase that is not there, long enough for
+  // it to start a line, then take it back. A line end at or past the end of
+  // the words would leave the front line empty and the pill bare, so the
+  // wheel rolls back to the last line that still has words. A word taken back
+  // is new again when it returns, so it waits WHEEL_COMMIT_MS to roll again.
+  while (state.done.length && state.done[state.done.length - 1] >= tokens.length) state.done.pop();
   const max = Math.max(1, maxWidth - LINE_SLACK);
   const space = measure(' ');
   for (;;) {

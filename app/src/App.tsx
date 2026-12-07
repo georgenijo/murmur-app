@@ -10,11 +10,14 @@ import { deferredModule, useDeferredModule } from './lib/deferredModule';
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_TOOLS,
+  isMacOSSettingsPlatform,
   settingsLatencyView,
   type SettingsPageRequest,
 } from './components/settings/settingsPages';
 import { CommandPalette } from './components/CommandPalette';
 import { transcriptPaletteCommands } from './lib/paletteTranscripts';
+import { settingsPaletteCommands } from './lib/paletteSettings';
+import { useNotchPillInstalled } from './lib/hooks/useNotchPillInstalled';
 import type { PaletteCommand } from './lib/commandPalette';
 import { isEditableTarget, mainWindowShortcut } from './lib/keyboardShortcuts';
 import { saveHistoryExport } from './lib/historyExport';
@@ -30,6 +33,8 @@ import { FileTranscriptionToasts } from './components/FileTranscriptionToasts';
 import { MainErrorBanner } from './components/MainErrorBanner';
 import { useInitialization } from './lib/hooks/useInitialization';
 import { useSettings } from './lib/hooks/useSettings';
+import { TrashView } from './components/history/TrashView';
+import { useTrashManagement } from './lib/hooks/useTrashManagement';
 import { useHistoryManagement } from './lib/hooks/useHistoryManagement';
 import { useLocalStats } from './lib/hooks/useLocalStats';
 import { useMeetings } from './lib/hooks/useMeetings';
@@ -43,6 +48,7 @@ import { useShowAboutListener } from './lib/hooks/useShowAboutListener';
 import { useOverlaySettingsSync } from './lib/hooks/useOverlaySettingsSync';
 import { useOpenSettingsListener } from './lib/hooks/useOpenSettingsListener';
 import { useEscapeCancel } from './lib/hooks/useEscapeCancel';
+import { useSettingsEscape } from './lib/hooks/useSettingsEscape';
 import { useSilenceAutoStop } from './lib/hooks/useSilenceAutoStop';
 import { useSoundCues } from './lib/hooks/useSoundCues';
 import { useAutoUpdater } from './lib/hooks/useAutoUpdater';
@@ -253,7 +259,14 @@ function App() {
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   }, []);
-  const { historyEntries, addEntry, togglePinned, deleteEntries, clearHistory, countExpired: countExpiredTranscripts } = useHistoryManagement(settings.retainHistory, settings.historyRetentionDays);
+  const notifyTrashError = useCallback((message: string) => {
+    presentDeliveryRecoveryNotice({ message, retryable: false });
+  }, [presentDeliveryRecoveryNotice]);
+  const notifyHistoryPersistenceError = useCallback(() => {
+    notifyTrashError('Could not save dictation history and Trash to disk.');
+  }, [notifyTrashError]);
+  const history = useHistoryManagement(settings.retainHistory, settings.historyRetentionDays, notifyHistoryPersistenceError);
+  const { historyEntries, addEntry, togglePinned, countExpired: countExpiredTranscripts } = history;
   const {
     status, isCaptureBusy, recordingDuration, error: recordingError,
     canRetryDelivery: recordingCanRetryDelivery,
@@ -265,11 +278,13 @@ function App() {
     microphone: settings.microphone,
     smartAuto: smartAutoMicrophoneRequest(settings),
     canStart: canStartRecording,
+    meetingBusy: !['idle', 'failed'].includes(meetings.status.phase),
   });
   const microphonePermission = useMicrophonePermission();
   const combinedStatsVersion = useLocalStats();
   const discovery = useDiscovery({
     enabled: onboardingState === 'done' && modelReady === true,
+    hotkeyMissFeedbackEnabled: settings.hotkeyMissFeedback,
   });
   const handleResetStats = useCallback(() => {
     resetStats();
@@ -343,6 +358,8 @@ function App() {
 
   const [settingsPageRequest, setSettingsPageRequest] = useState<SettingsPageRequest | null>(null);
   const settingsViewRef = useRef('settings.general');
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreSettingsButtonFocus = useRef(false);
   const settingsActiveRef = useRef(isSettingsOpen);
   settingsActiveRef.current = isSettingsOpen;
   useEffect(() => {
@@ -364,8 +381,15 @@ function App() {
   const closeSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!isSettingsOpen) return;
     beginCurrentUiTransition(`main.${mainDestination}`, trigger);
+    restoreSettingsButtonFocus.current = trigger !== 'programmatic';
     setIsSettingsOpen(false);
   }, [isSettingsOpen, mainDestination]);
+
+  useLayoutEffect(() => {
+    if (isSettingsOpen || !restoreSettingsButtonFocus.current) return;
+    restoreSettingsButtonFocus.current = false;
+    settingsButtonRef.current?.focus({ preventScroll: true });
+  }, [isSettingsOpen]);
 
   const openSettings = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     if (!mainAppReady || isSettingsOpen) return;
@@ -449,6 +473,8 @@ function App() {
 
   // ---- Command palette (⌘K) ----------------------------------------------
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const closeSettingsFromKeyboard = useCallback(() => closeSettings('keyboard'), [closeSettings]);
+  useSettingsEscape(isSettingsOpen && !isPaletteOpen, closeSettingsFromKeyboard);
   const openSettingsTarget = useCallback((target: Omit<SettingsPageRequest, 'token'>) => {
     if (!mainAppReady) return;
     beginCurrentUiTransition(settingsLatencyView(target.page), 'programmatic');
@@ -652,15 +678,19 @@ function App() {
     meetings, presentDeliveryRecoveryNotice, rerunSetup,
   ]);
 
-  // Opt-in: the palette also lists matching saved transcripts. Off leaves the
-  // palette's rows exactly as they were.
-  const paletteTranscripts = useMemo(() => (
-    settings.paletteTranscriptSearch
-      ? (query: string) => transcriptPaletteCommands(historyEntries, query, async (text) => {
+  // Matching settings always follow the commands. Saved transcripts are opt-in
+  // and come last, so with the setting off those rows are exactly as before.
+  const paletteNotchPillInstalled = useNotchPillInstalled(isPaletteOpen);
+  const paletteExtraResults = useMemo(() => (query: string) => [
+    ...settingsPaletteCommands(query, isMacOSSettingsPlatform(), openSettingsTarget, paletteNotchPillInstalled),
+    ...(settings.paletteTranscriptSearch
+      ? transcriptPaletteCommands(historyEntries, query, async (text) => {
         await navigator.clipboard.writeText(text).catch(() => {});
       })
-      : undefined
-  ), [settings.paletteTranscriptSearch, historyEntries]);
+      : []),
+  ], [settings.paletteTranscriptSearch, historyEntries, openSettingsTarget, paletteNotchPillInstalled]);
+
+  const trash = useTrashManagement(history, meetings, !isSettingsOpen && !isPaletteOpen, notifyTrashError);
 
   const [dismissedExternalErrorKey, setDismissedExternalErrorKey] = useState('');
   const errorPresentation = [
@@ -725,34 +755,29 @@ function App() {
   }
   if (onboardingState === 'needed') {
     return (
-      <div className="main-first-run main-first-run-onboarding">
+      <main className="main-first-run main-first-run-onboarding">
         <OnboardingFlow
           initialModel={settings.model}
           recordingMode={settings.recordingMode}
           triggerKey={settings.doubleTapKey}
           onComplete={completeOnboarding}
         />
-      </div>
+      </main>
     );
   }
   if (modelReady === false) {
     return (
-      <div className="main-first-run main-first-run-model">
+      <main className="main-first-run main-first-run-model">
         <ModelDownloader
           initialModel={settings.model}
           onComplete={markModelReady}
         />
-      </div>
+      </main>
     );
   }
 
   return (
     <AppSurface data-home-sidebar-collapsed={homeSidebar.collapsed} onKeyDown={defaultButtonKeyDown} surface="main" style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as CSSProperties} className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
-      {import.meta.env.DEV && (
-        <div className="absolute left-1/2 top-0 z-50 -translate-x-1/2 rounded-b-md bg-warning/15 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-warning select-none">
-          Dev
-        </div>
-      )}
       <MainHeader
         sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
         status={status}
@@ -767,6 +792,7 @@ function App() {
           if (isSettingsOpen) closeSettings('pointer');
           else openSettings('pointer');
         }}
+        settingsButtonRef={settingsButtonRef}
         settingsOpen={isSettingsOpen}
         mode={isSettingsOpen ? 'settings' : 'main'}
         buildBadge={PERFORMANCE_BUILD_BADGE}
@@ -793,7 +819,7 @@ function App() {
           {...(isSettingsOpen ? { inert: '' } : {})}
           className={`ui-persistent-surface absolute inset-0 flex min-h-0 flex-col overflow-hidden ${isSettingsOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
         >
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 flex-1 overflow-hidden" {...(trash.returnFocus ? { inert: '' } : {})}>
             <HomeSidebar
               sidebar={homeSidebar}
               navId={homeNavId}
@@ -803,12 +829,16 @@ function App() {
               homeButtonRef={homeNavigationRef}
               onNavigate={(destination) => navigateMain(destination, 'pointer')}
             />
-            <div className="main-dashboard-workspace">
+            <div className="main-dashboard-workspace flex flex-col">
+              <div className="min-h-0 flex-1">
               {mainDestination === 'home' ? (
                 <HomeDashboard
                   historyEntries={historyEntries}
-                  onClearHistory={clearHistory}
-                  onDeleteHistoryEntries={deleteEntries}
+                  onClearHistory={trash.clearDictations}
+                  onDeleteHistoryEntries={trash.moveDictations}
+                  trashCount={trash.items.length}
+                  dictationTrashCount={trash.dictationCount}
+                  onOpenTrash={trash.openFromHistory}
                   onToggleHistoryPinned={togglePinned}
                   focusSearchToken={historySearchToken}
                   onTranscribeFile={pickMediaFiles}
@@ -828,7 +858,10 @@ function App() {
                 />
               ) : mainDestination === 'meetings' ? (
                 <section className="main-secondary-view" aria-labelledby="meetings-view-title">
-                  <MeetingsPanel meetings={meetings} playbackBusy={status !== 'idle'} />
+                  <MeetingsPanel meetings={meetings} playbackBusy={status !== 'idle'}
+                    trashCount={trash.items.length} meetingTrashCount={trash.meetingCount}
+                    onOpenTrash={trash.openFromMeetings}
+                    onTrashMeeting={trash.moveMeeting} onClearMeetings={trash.clearMeetings} />
                 </section>
               ) : (
                 <InsightsView
@@ -839,8 +872,27 @@ function App() {
                   onShowPersonalBestsChange={(showPersonalBests) => updateSettings({ showPersonalBests })}
                   typingSpeedWpm={settings.typingSpeedWpm}
                   onTypingSpeedWpmChange={(typingSpeedWpm) => updateSettings({ typingSpeedWpm })}
+                  historyEntries={historyEntries}
+                  showDictationHours={settings.showDictationHours}
+                  onShowDictationHoursChange={(showDictationHours) => updateSettings({ showDictationHours })}
+                  showPaceTrend={settings.showPaceTrend}
+                  onShowPaceTrendChange={(showPaceTrend) => updateSettings({ showPaceTrend })}
                   onBackToHome={backToHome}
                 />
+              )}
+              </div>
+              {trash.undo.action && (
+                <MainErrorBanner tone="notice"
+                  message={trash.undo.action.kind === 'dictation' ? 'Dictation moved to Trash' : 'Meeting moved to Trash'}
+                  actionLabel="Undo" onAction={trash.undo.undo}
+                  interaction={{
+                    onPointerEnter: () => trash.undo.setPaused('pointer', true),
+                    onPointerLeave: () => trash.undo.setPaused('pointer', false),
+                    onFocus: () => trash.undo.setPaused('focus', true),
+                    onBlur: (event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) trash.undo.setPaused('focus', false);
+                    },
+                  }} />
               )}
             </div>
           </div>
@@ -853,6 +905,12 @@ function App() {
               actionBusy={deliveryRetryBusy}
               onAction={errorPresentation.retryable ? retryDeliveryFromBanner : undefined}
             />
+          )}
+
+          {trash.returnFocus && (
+            <TrashView items={trash.items} loading={trash.loading} error={trash.error}
+              onRestore={trash.restore} onDelete={trash.deleteNow} onEmpty={trash.empty}
+              onClose={trash.close} returnFocus={trash.returnFocus} />
           )}
 
           {fileTranscription.isDragging && (
@@ -911,12 +969,17 @@ function App() {
         isOpen={isPaletteOpen}
         onClose={() => setIsPaletteOpen(false)}
         commands={commands}
-        extraResults={paletteTranscripts}
+        extraResults={paletteExtraResults}
+        searchesTranscripts={settings.paletteTranscriptSearch}
       />
 
-      {discovery.state?.pendingHints[0] && (
+      {discovery.activeHint
+        && !errorPresentation
+        && !trash.undo.action
+        && fileTranscription.queue.length === 0
+        && !fileTranscription.error && (
         <DiscoveryHintToast
-          hint={discovery.state.pendingHints[0]}
+          hint={discovery.activeHint}
           onAction={runDiscoveryHintAction}
           onDismiss={discovery.dismissHint}
         />

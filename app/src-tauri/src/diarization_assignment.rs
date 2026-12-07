@@ -104,6 +104,7 @@ mod tests {
             audio_available: false,
             error_code: None,
             remote_speaker_id: None,
+            echo_of_segment_id: None,
         }
     }
     fn turn(speaker: u32, start_ms: u64, end_ms: u64) -> SpeakerTurn {

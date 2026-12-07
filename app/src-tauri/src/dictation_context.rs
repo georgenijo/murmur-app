@@ -101,6 +101,26 @@ pub struct TransformationSettings {
     pub text_register: crate::state::TextRegister,
 }
 
+impl TransformationSettings {
+    /// The stage switches this snapshot selects, shared by live dictation and
+    /// imported files so the two cannot drift apart.
+    pub(crate) fn stage_config(&self) -> crate::transcript_transform::TranscriptStageConfig {
+        crate::transcript_transform::TranscriptStageConfig {
+            cleanup_enabled: self.cleanup_enabled,
+            cleanup_remove_filler: self.cleanup_remove_filler,
+            cleanup_capitalize: self.cleanup_capitalize,
+            smart_correction_enabled: self.correction_enabled,
+            homophone_context_enabled: self.homophone_context_enabled,
+            smart_formatting_enabled: self.smart_formatting_enabled,
+            spoken_structure_policy: self.spoken_structure_policy,
+            spoken_numbers_enabled: self.spoken_numbers_enabled,
+            ide_context_enabled: self.ide_context_enabled,
+            cli_command_enabled: self.cli_formatting_enabled,
+            text_register: self.text_register,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DeliverySettings {
     pub auto_paste: bool,
@@ -417,19 +437,7 @@ mod tests {
             source: crate::transcript_transform::TranscriptSource::Live,
             context_handle: Some("test-context".to_string()),
             cli_formatting_mode: snapshot.transformations.cli_formatting_mode,
-            stages: crate::transcript_transform::TranscriptStageConfig {
-                cleanup_enabled: snapshot.transformations.cleanup_enabled,
-                cleanup_remove_filler: snapshot.transformations.cleanup_remove_filler,
-                cleanup_capitalize: snapshot.transformations.cleanup_capitalize,
-                smart_correction_enabled: snapshot.transformations.correction_enabled,
-                homophone_context_enabled: snapshot.transformations.homophone_context_enabled,
-                smart_formatting_enabled: snapshot.transformations.smart_formatting_enabled,
-                spoken_structure_policy: snapshot.transformations.spoken_structure_policy,
-                spoken_numbers_enabled: snapshot.transformations.spoken_numbers_enabled,
-                ide_context_enabled: snapshot.transformations.ide_context_enabled,
-                cli_command_enabled: snapshot.transformations.cli_formatting_enabled,
-                text_register: snapshot.transformations.text_register,
-            },
+            stages: snapshot.transformations.stage_config(),
         };
         crate::transcript_transform::transform_transcript(
             raw.to_string(),

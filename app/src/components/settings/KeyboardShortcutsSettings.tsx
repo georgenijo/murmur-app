@@ -1,7 +1,8 @@
 import { MAIN_WINDOW_SHORTCUTS } from '../../lib/keyboardShortcuts';
 import {
+  dictationKeyLabel,
   pasteLastShortcutLabel,
-  recordingShortcutHint,
+  recordingShortcutGesture,
   type Settings,
 } from '../../lib/settings';
 import { SettingsSection } from './SettingsSection';
@@ -24,6 +25,8 @@ interface KeyboardShortcutsSettingsProps {
 interface GlobalShortcutRow {
   destination: ShortcutOwnerDestination;
   label: string;
+  /** Gesture words drawn beside the keycap, e.g. "Hold or double-tap". */
+  gesture?: string;
   binding:
     | { kind: 'on'; label: string }
     | { kind: 'paused'; label: string }
@@ -42,10 +45,8 @@ function globalShortcutRows(settings: Settings): readonly GlobalShortcutRow[] {
     {
       destination: { shortcutId: 'recording', page: 'recording', target: 'trigger-key' },
       label: 'Recording trigger',
-      binding: configuredBinding(
-        recordingShortcutHint(settings.recordingMode, settings.doubleTapKey),
-        settings.disabled,
-      ),
+      gesture: recordingShortcutGesture(settings.recordingMode),
+      binding: configuredBinding(dictationKeyLabel(settings.doubleTapKey), settings.disabled),
       ownerLabel: 'Recording',
     },
     {
@@ -59,12 +60,11 @@ function globalShortcutRows(settings: Settings): readonly GlobalShortcutRow[] {
   ];
 }
 
-function ShortcutBinding({ label, state = 'on' }: { label: string | null; state?: GlobalShortcutRow['binding']['kind'] }) {
-  const hold = label?.startsWith('Hold ');
+function ShortcutBinding({ label, gesture, state = 'on' }: { label: string | null; gesture?: string; state?: GlobalShortcutRow['binding']['kind'] }) {
   return <span className="settings-shortcut-binding">
     {state !== 'on' && <span className="settings-shortcut-state">{state === 'paused' ? 'Paused' : 'Off'}</span>}
-    {hold && <span className="settings-shortcut-hold">Hold</span>}
-    {label && <kbd className="settings-shortcut-key">{hold ? label.slice(5) : label}</kbd>}
+    {label && gesture && <span className="settings-shortcut-gesture">{gesture}</span>}
+    {label && <kbd className="settings-shortcut-key">{label}</kbd>}
   </span>;
 }
 
@@ -99,7 +99,7 @@ export function KeyboardShortcutsSettings({
                 className="settings-shortcut-row"
               >
                 <span className="settings-shortcut-label">{row.label}</span>
-                <ShortcutBinding label={row.binding.label} state={row.binding.kind} />
+                <ShortcutBinding label={row.binding.label} gesture={row.gesture} state={row.binding.kind} />
                 <button
                   type="button"
                   aria-label={`Configure in ${row.ownerLabel}`}

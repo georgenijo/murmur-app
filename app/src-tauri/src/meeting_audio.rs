@@ -2,7 +2,7 @@ use crate::meeting_store::MeetingRepository;
 use crate::{MutexExt, State};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -421,11 +421,8 @@ fn revalidate_audio_read(
 }
 
 fn open_audio_file(path: &Path) -> Result<File, String> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)
+    use std::os::unix::fs::MetadataExt;
+    let file = crate::platform::open_no_symlinks(path, libc::O_CLOEXEC | libc::O_NONBLOCK)
         .map_err(|_| AUDIO_UNAVAILABLE)?;
     let metadata = file.metadata().map_err(|_| AUDIO_UNAVAILABLE)?;
     if !metadata.is_file()
@@ -500,7 +497,6 @@ pub(crate) fn remove_owned_audio(
     relative: &str,
 ) -> Result<(), String> {
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     validate_session_id(session_id)?;
     let expected_parent = Path::new("audio").join(session_id);
     let relative = Path::new(relative);
@@ -513,7 +509,7 @@ pub(crate) fn remove_owned_audio(
         .filter(|name| name.ends_with(".wav"))
         .ok_or(AUDIO_UNAVAILABLE)?;
     let name = std::ffi::CString::new(filename).map_err(|_| AUDIO_UNAVAILABLE)?;
-    let directory = match OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC).open(root.join(expected_parent)) {
+    let directory = match crate::platform::open_no_symlinks(root.join(expected_parent), libc::O_DIRECTORY | libc::O_CLOEXEC) {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(_) => return Err("Some retained audio could not be removed. The meeting remains available so you can retry deletion.".into()),
@@ -530,13 +526,11 @@ pub(crate) fn remove_owned_audio(
 
 pub(crate) fn remove_empty_session_audio(root: &Path, session_id: &str) -> Result<(), String> {
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     validate_session_id(session_id)?;
-    let parent = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC)
-        .open(root.join("audio"))
-    {
+    let parent = match crate::platform::open_no_symlinks(
+        root.join("audio"),
+        libc::O_DIRECTORY | libc::O_CLOEXEC,
+    ) {
         Ok(parent) => parent,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(_) => return Err("The meeting audio folder could not be removed safely.".into()),
@@ -1023,7 +1017,7 @@ mod tests {
         );
         assert_eq!(invalidated.len(), 1);
         assert!(repository.get_session(&invalidated[0]).is_err());
-        assert!(!repository
+        assert!(repository
             .root()
             .join("audio")
             .join(&invalidated[0])

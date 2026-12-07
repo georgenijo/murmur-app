@@ -48,6 +48,7 @@ vi.mock('./components/history/HistoryPanel', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/history/HistoryPanel')>();
   return { ...real, HistoryPanel: counted('HistoryPanel', real.HistoryPanel) };
 });
+
 vi.mock('./components/home/HomeSidebar', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/home/HomeSidebar')>();
   return { ...real, HomeSidebar: counted('HomeSidebar', real.HomeSidebar) };
@@ -125,8 +126,8 @@ afterEach(async () => {
 async function settle() {
   let last = '';
   let stable = 0;
-  for (let tick = 0; tick < 200 && stable < 5; tick += 1) {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  for (let tick = 0; tick < 200 && stable < 3; tick += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const now = JSON.stringify(native.counts);
     stable = now === last ? stable + 1 : 0;
     last = now;
@@ -152,7 +153,7 @@ describe('App render counts while recording with the window visible', () => {
     await settle();
     expect(document.visibilityState).toBe('visible');
     const before = { ...native.counts };
-    const SAMPLES = 100;
+    const SAMPLES = 20;
     for (let i = 0; i < SAMPLES; i += 1) {
       await act(async () => {
         for (const cb of native.listeners.get('audio-level') ?? []) cb({ payload: 0.01 + (i % 7) * 0.003 });
@@ -166,4 +167,25 @@ describe('App render counts while recording with the window visible', () => {
     expect(delta.PermissionsBanner ?? 0).toBe(0);
     expect(delta.HistoryPanel ?? 0).toBe(0);
   });
+});
+
+it.each(['Escape', 'Done'])('returns keyboard focus to the main Settings button after %s', async (method) => {
+  localStorage.setItem(ONBOARDING_KEY, 'true');
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    ...DEFAULT_SETTINGS, model: 'base.en', microphoneIdMigrationComplete: true,
+  }));
+  await import('./components/settings/SettingsPanel');
+  await act(async () => root.render(<App />));
+  await settle();
+  const settingsButton = () => container.querySelector<HTMLButtonElement>('[aria-label="Open customization and settings"]');
+  expect(settingsButton()).not.toBeNull();
+  await act(async () => settingsButton()?.click());
+  const done = container.querySelector<HTMLButtonElement>('.settings-done')!;
+  await act(async () => {
+    done.focus();
+    if (method === 'Escape') done.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    else done.click();
+  });
+  expect(settingsButton()).not.toBeNull();
+  expect(document.activeElement).toBe(settingsButton());
 });

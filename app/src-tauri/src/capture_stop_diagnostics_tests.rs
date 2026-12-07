@@ -204,7 +204,10 @@ fn standby_disable_expiry_and_recovery_exit_leave_completed_run_unchanged() {
                 .sender
                 .send(SupervisorMessage::ConfigureStandby(StandbyPolicy::default()))
                 .unwrap(),
-            "expiry" => check_deadlines(&fixture.supervisor, Duration::from_secs(301)),
+            "expiry" => check_deadlines_at(
+                &fixture.supervisor,
+                Instant::now() + Duration::from_secs(300),
+            ),
             _ => {
                 assert_eq!(
                     cancel_any_phase(&fixture.supervisor, AudioOwner::Dictation(18))

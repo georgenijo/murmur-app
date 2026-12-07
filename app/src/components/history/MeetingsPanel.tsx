@@ -1,5 +1,6 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { MEETING_SEARCH_FIELD_LABELS } from '../../lib/meetings';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { echoCancellationNotice, formatMeetingDuration, meetingErrorMessage, formatMeetingTimestamp } from '../../lib/meetings';
 import { historyDayKey, historyDayLabel } from '../../lib/history';
@@ -10,6 +11,8 @@ import { useMeetingAudio } from '../../lib/hooks/useMeetingAudio';
 import {
   AnimatedDropdown,
   AnimatedDropdownContent,
+  AnimatedDropdownItem,
+  AnimatedDropdownSeparator,
   AnimatedDropdownTrigger,
 } from '@/components/ui/animated-dropdown/animated-dropdown';
 import { Button } from '../ui/FormControls';
@@ -18,12 +21,21 @@ import HoldToDeleteButton from '@/components/ui/hold-to-delete-button/hold-to-de
 interface MeetingsPanelProps {
   meetings: ReturnType<typeof useMeetings>;
   playbackBusy: boolean;
+  trashCount?: number;
+  meetingTrashCount?: number;
+  onOpenTrash?: () => void;
+  onTrashMeeting?: (id: string) => Promise<unknown>;
+  onClearMeetings?: () => Promise<boolean>;
 }
 
 const CHANNEL_EXPLAINER = 'Me comes from your microphone; Them comes from Mac playback. If your own voice is played through speakers, it can also appear as Them.';
 const SEARCH_DEBOUNCE_MS = 250;
 
-function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase']): string {
+/** A start this slow is almost always waiting on the macOS System Audio prompt. */
+const SLOW_START_HINT_MS = 3_000;
+
+function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase'], elapsedMs: number): string {
+  if (phase === 'starting' && elapsedMs >= SLOW_START_HINT_MS) return 'Waiting for macOS. If it asks to record system audio, choose Allow.';
   if (phase === 'starting') return 'Connecting both channels…';
   if (phase === 'recording') return 'Recording';
   if (phase === 'stopping') return 'Stopping capture…';
@@ -34,7 +46,7 @@ function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase']): s
 
 const meetingTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
+export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingTrashCount = 0, onOpenTrash, onTrashMeeting, onClearMeetings }: MeetingsPanelProps) {
   const [query, setQuery] = useState(meetings.appliedQuery);
   const statusRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<HTMLDivElement>(null);
@@ -42,12 +54,8 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
   const [statusWrapped, setStatusWrapped] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [deleteArmedAt, setDeleteArmedAt] = useState<number | null>(null);
-  const armedDeleteSessionRef = useRef<string | null>(null);
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = ['starting', 'recording', 'stopping'].includes(meetings.status.phase);
   const processing = meetings.status.phase === 'processing';
@@ -67,7 +75,6 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
   const { refresh, appliedQuery } = meetings;
 
   useEffect(() => () => {
-    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     if (timerRef.current) clearTimeout(timerRef.current);
   }, []);
 
@@ -96,44 +103,17 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
     }
   };
 
-  // Cancellation and activation can arrive in one React batch. The ref is
-  // authoritative immediately; state only renders the confirmation label.
-  const setDeleteConfirmation = useCallback((sessionId: string | null) => {
-    armedDeleteSessionRef.current = sessionId;
-    setConfirmDelete(sessionId);
-    setDeleteArmedAt(sessionId ? performance.now() : null);
-  }, []);
-
-  const disarmDelete = useCallback(() => {
-    setDeleteConfirmation(null);
-    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
-    deleteTimerRef.current = null;
-  }, [setDeleteConfirmation]);
-
-  useEffect(() => {
-    disarmDelete();
-  }, [meetings.detail?.session.id, captureBusy, disarmDelete]);
-
   const deleteSelected = async () => {
     const id = meetings.detail?.session.id;
-    if (!id) return;
-    if (armedDeleteSessionRef.current !== id) {
-      setDeleteConfirmation(id);
-      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
-      deleteTimerRef.current = setTimeout(disarmDelete, 4000);
-      return;
-    }
-    disarmDelete();
+    if (!id || captureBusy) return;
     meetingAudio.invalidate();
-    if (await meetings.remove(id)) {
-      showNotice('Meeting deleted from this Mac.');
-    }
+    await (onTrashMeeting ?? meetings.remove)(id);
   };
 
   const clearAll = async () => {
     setListMenuOpen(false);
     meetingAudio.invalidate();
-    if (await meetings.clear()) {
+    if (await (onClearMeetings ?? meetings.clear)()) {
       showNotice('All meeting transcripts deleted from this Mac.');
     }
   };
@@ -169,17 +149,40 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
     </button>
   );
 
+  const listMenu = (onOpenTrash || (sessions.length > 0 && !active && !processing)) && (
+    <AnimatedDropdown open={listMenuOpen} onOpenChange={setListMenuOpen}>
+      <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More meeting history actions">
+        <span aria-hidden="true" className="leading-none">···</span>
+      </AnimatedDropdownTrigger>
+      <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
+        {onOpenTrash && <>
+          <AnimatedDropdownItem onClick={() => { setListMenuOpen(false); onOpenTrash(); }}>Trash ({trashCount})</AnimatedDropdownItem>
+          <AnimatedDropdownSeparator />
+        </>}
+        <HoldToDeleteButton
+          label="Hold to delete all meetings"
+          confirmLabel="Click again to delete all meetings"
+          holdDuration={1200}
+          onDelete={() => void clearAll()}
+          disabled={active || processing || (sessions.length === 0 && meetingTrashCount === 0)}
+          className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
+        />
+      </AnimatedDropdownContent>
+    </AnimatedDropdown>
+  );
+
   return (
     <div className="meetings-panel flex min-h-0 flex-1 flex-col overflow-hidden">
       <header className="meetings-page-header">
         <h1 id="meetings-view-title">Notetaker</h1>
         {!empty && startAction}
+        {listMenu}
         {denied && <button type="button" className="ui-dashboard-action" data-action="primary" onClick={() => void meetings.openSystemAudioPreferences()}>Open System Settings…</button>}
       </header>
       <div ref={statusRef} className="meetings-statusbar" data-denied={denied} data-wrapped={statusWrapped}>
         <div ref={phaseRef} className="meetings-phase">
           <span aria-hidden="true" className="meetings-phase-dot" data-phase={denied ? 'denied' : meetings.status.phase} />
-          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase)}</p>
+          <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase, meetings.status.elapsedMs)}</p>
           {!denied && meetings.status.elapsedMs > 0 && <span className="meetings-elapsed">{formatMeetingTimestamp(meetings.status.elapsedMs)}</span>}
         </div>
         {!denied && <div ref={sourcesRef} className="meetings-statusbar-detail" title={CHANNEL_EXPLAINER}>
@@ -192,7 +195,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           </span>}
         </div>}
       </div>
-      {(failure || meetings.error || echoCancellationStatus || notice) && (
+      {(failure || meetings.error || echoCancellationStatus) && (
         <div className="meetings-alerts">
           {(failure || meetings.error) && (
             <div role="alert" className="dialog-toast flex items-center gap-2 border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
@@ -204,10 +207,8 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               {echoCancellationStatus}
             </p>
           )}
-          {notice && <p role="status" className="text-xs text-success">{notice}</p>}
         </div>
       )}
-
       {empty ? <section className="meetings-first-meeting"><div>
         <h2>Record your first meeting</h2>
         <p>Capture your microphone and Mac audio in a transcript saved on this Mac.</p>
@@ -219,6 +220,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
               <input
                 type="search"
+                {...NO_TEXT_ASSIST}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -235,22 +237,6 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
                 aria-label="Search meetings"
               />
             </label>
-            {sessions.length > 0 && !active && !processing && (
-              <AnimatedDropdown open={listMenuOpen} onOpenChange={setListMenuOpen}>
-                <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More meeting actions">
-                  <span aria-hidden="true" className="text-base leading-none">···</span>
-                </AnimatedDropdownTrigger>
-                <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
-                  <HoldToDeleteButton
-                    label="Hold to delete all meetings"
-                    confirmLabel="Click again to delete all meetings"
-                    holdDuration={1200}
-                    onDelete={() => void clearAll()}
-                    className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 text-sm shadow-none"
-                  />
-                </AnimatedDropdownContent>
-              </AnimatedDropdown>
-            )}
           </div>
           <div className="meetings-list">
             {meetings.loading && sessions.length === 0 && <p className="p-3 text-xs text-on-surface-variant">Loading meetings…</p>}
@@ -272,7 +258,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
                   <button
                     type="button"
                     onClick={() => void meetings.select(session.id)}
-                    aria-pressed={selected}
+                    aria-current={selected || undefined}
                     className="meetings-row" data-live={capture !== null}
                   >
                     <span className="meetings-row-title" data-untitled={!session.title}>
@@ -307,7 +293,9 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               </button>
             )}
             <p role="status" className="ui-visually-hidden">
-              {meetings.loadingMore ? 'Loading more meetings…' : `${sessions.length} meetings shown`}
+              {meetings.loadingMore
+                ? 'Loading more meetings…'
+                : `${sessions.length} ${sessions.length === 1 ? 'meeting' : 'meetings'} shown`}
             </p>
           </div>
         </aside>
@@ -323,11 +311,13 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
               headerMeta={detailCapture
                 ? detailCapture.summary
                 : [detail.session.title ? new Date(detail.session.startedAtMs).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null,
-                  formatMeetingDuration(detail.session.durationMs), detail.session.retainAudio ? 'Audio kept' : 'Transcript only'].filter(Boolean).join(' · ')}
+                  formatMeetingDuration(detail.session.durationMs),
+                  !detail.session.retainAudio
+                    ? 'Transcript only'
+                    : meetingAudio.status === 'unavailable' && meetingAudio.unavailableReason !== 'notFinished'
+                      ? 'No retained audio'
+                      : 'Audio kept'].filter(Boolean).join(' · ')}
               onDelete={() => void deleteSelected()}
-              onDisarmDelete={disarmDelete}
-              confirmingDelete={confirmDelete === detail.session.id}
-              deleteArmedAt={confirmDelete === detail.session.id ? deleteArmedAt : null}
             />
           ) : (
             <div className="grid h-full place-items-center p-8 text-center">
@@ -341,6 +331,7 @@ export function MeetingsPanel({ meetings, playbackBusy }: MeetingsPanelProps) {
           )}
         </section>
       </div>}
+      {notice && <p role="status" className="meetings-notice">{notice}</p>}
     </div>
   );
 }

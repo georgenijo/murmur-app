@@ -51,7 +51,7 @@ export const EventRow = memo(function EventRow({ event }: EventRowProps) {
           {event.stream}
         </span>
         <span className="flex min-w-0 items-start gap-1 text-xs text-on-surface">
-          <span className="min-w-0 flex-1 break-all">{event.summary}</span>
+          <span className="min-w-0 flex-1 break-words">{event.summary}</span>
           {hasData && (
             <span className={`shrink-0 text-on-surface-variant transition-transform ${expanded ? 'rotate-90' : ''}`}>
               &#9656;

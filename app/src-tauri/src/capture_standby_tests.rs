@@ -63,7 +63,7 @@ fn standby_expiry_device_change_sleep_and_disable_confirm_worker_exit() {
         supervisor.sender.send(SupervisorMessage::Stop { released_at: None, trigger: DictationStopTrigger::Other, owner: Some(AudioOwner::Dictation(1)), response: tx }).unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap(), vec![0.25]);
         match teardown {
-            "expiry" => check_deadlines(&supervisor, Duration::from_secs(301)),
+            "expiry" => check_deadlines_at(&supervisor, Instant::now() + Duration::from_secs(300)),
             "device" | "sleep" => {
                 let (tx, rx) = mpsc::channel();
                 supervisor.sender.send(SupervisorMessage::Cancel { owner: None, reason: if teardown == "device" { AudioCancelReason::DeviceChanged } else { AudioCancelReason::SystemSleep }, starting_only: true, response: tx }).unwrap();
@@ -251,7 +251,7 @@ fn topology_change_after_warm_stop_begins_rejects_invalidated_pcm() {
     // invalidated pre-roll successfully, even though begin_recovery is a no-op.
     crate::audio_inventory::topology_changed();
     supervisor.sender.send(SupervisorMessage::InputTopologyChanged).unwrap();
-    check_deadlines(&supervisor, Duration::from_millis(100));
+    check_deadlines_at(&supervisor, Instant::now());
     assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
     gate.open();
     assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap().is_err());

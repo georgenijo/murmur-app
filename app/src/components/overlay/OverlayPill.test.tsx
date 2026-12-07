@@ -104,7 +104,7 @@ describe('OverlayPill transient cues', () => {
     await act(async () => root.render(
       <CuePill
         indicator={{ kind: 'clipboardOnly' }}
-        deliveryCue={{ kind: 'confirmed_clipboard', message: 'Text copied. Try again.' }}
+        deliveryCue={{ kind: 'confirmed_clipboard', message: 'Text copied. Try again.', retryable: true }}
         onRetryDelivery={onRetryDelivery}
         onPauseDeliveryTimer={onPauseDeliveryTimer}
         onResumeDeliveryTimer={onResumeDeliveryTimer}
@@ -161,9 +161,12 @@ describe('OverlayPill transient cues', () => {
     expect(row.querySelector('.bezel-spinner')).not.toBeNull();
     expect(row.textContent).toBe('Transcribing…');
     expect(row.querySelector('.overlay-waveform')).toBeNull();
-    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} done
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} finish="done"
       visual={{ indicator: { kind: 'idle', dimmed: false }, showTapMissedLabel: false, waveformVisible: false }} status="idle" />));
     expect(container.querySelector('.overlay-pill-row')?.textContent).toBe('Done');
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs} finish="nothing"
+      visual={{ indicator: { kind: 'idle', dimmed: false }, showTapMissedLabel: false, waveformVisible: false }} status="idle" />));
+    expect(container.querySelector('.overlay-pill-row')?.textContent).toBe('Nothing');
   });
 
   it('pairs the red dot with the waveform while the floating pill records', async () => {
@@ -177,9 +180,31 @@ describe('OverlayPill transient cues', () => {
   it('offers a copied result as a paste retry in the floating pill', async () => {
     await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs}
       visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
-      deliveryCue={{ kind: 'clipboard_only', message: 'Copied.' }} />));
+      deliveryCue={{ kind: 'confirmed_clipboard', message: 'Copied.', retryable: true }} />));
     expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Copied.');
     expect(container.querySelector('[aria-label="Try delivery again"]')?.textContent).toBe('Paste');
+  });
+
+  it('says a refused retry was not pasted instead of showing Paste again', async () => {
+    await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs}
+      visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
+      deliveryCue={{ kind: 'clipboard_only', message: 'The original app is no longer focused.' }} />));
+    expect(container.querySelector('[role="status"]')?.getAttribute('aria-label'))
+      .toBe('The original app is no longer focused.');
+    expect(container.querySelector('[aria-label="Try delivery again"]')?.textContent).toBe('Not pasted');
+  });
+
+  it.each([
+    ['floating', geometryFixture.pillProcessing, 'Copied'],
+    ['notch', geometry, 'Copied'],
+  ] as const)('offers no retry in the %s overlay when the target app was never identified', async (_name, shape, word) => {
+    const onRetryDelivery = vi.fn();
+    await act(async () => root.render(<OverlayPill geometry={shape} barRefs={barRefs} onRetryDelivery={onRetryDelivery}
+      visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
+      deliveryCue={{ kind: 'confirmed_clipboard', message: 'Press Cmd+V.', retryable: false }} />));
+    expect(container.querySelector('[aria-label="Try delivery again"]')).toBeNull();
+    expect(container.textContent).toContain(word);
+    expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Press Cmd+V.');
   });
 
   it('spells out the retry inside the wider floating pill', async () => {
@@ -333,13 +358,15 @@ describe('OverlayPill transient cues', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  const recordingPill = (liveWords: string | null, fitW?: number, onFrontWidth?: (w: number | null) => void) => (
+  const recordingPill = (liveWords: string | null, fitW?: number, onFrontWidth?: (w: number | null) => void,
+    liveWordsClipped?: boolean) => (
     <OverlayPill
       geometry={geometryFixture.pillWords as OverlayGeometry}
       barRefs={barRefs}
       visual={{ indicator: { kind: 'recording' }, showTapMissedLabel: false, waveformVisible: true }}
       status="recording"
       liveWords={liveWords}
+      liveWordsClipped={liveWordsClipped}
       fitW={fitW}
       onFrontWidth={onFrontWidth}
     />
@@ -414,6 +441,39 @@ describe('OverlayPill transient cues', () => {
     const announced = container.querySelector('.bezel-wheel [role="status"]')!.textContent!;
     expect(announced.length).toBeLessThanOrEqual(160);
     expect(announced).not.toMatch(/\s{2}/);
+  });
+
+  it('keeps the front line through a pause once the decode window has slid past the start', async () => {
+    // Past 20s each partial is only the trailing window. When the speaker
+    // pauses, the window drains: the partials lose their first words while no
+    // new ones arrive. The wheel must not read that as a shorter transcript.
+    vi.useFakeTimers();
+    try {
+      const said = Array.from({ length: 48 }, (_, i) => `w${i}`);
+      const widths: (number | null)[] = [];
+      const report = (w: number | null) => widths.push(w);
+      for (let n = 1; n <= 40; n++) {
+        await act(async () => root.render(recordingPill(said.slice(0, n).join(' '), 200, report)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+      }
+      // The window slides on as the speaker keeps going...
+      for (let n = 41; n <= said.length; n++) {
+        await act(async () => root.render(recordingPill(said.slice(n - 40, n).join(' '), 200, report, true)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+      }
+      const front = () => container.querySelector('.bezel-wheel-line:last-child')?.textContent ?? '';
+      const before = front();
+      expect(before).toMatch(/w47$/);
+      // ...then drains while they pause.
+      for (let drop = 1; drop <= 36; drop++) {
+        await act(async () => root.render(recordingPill(said.slice(8 + drop).join(' '), 200, report, true)));
+        await act(async () => { vi.advanceTimersByTime(800); });
+        expect(front()).toBe(before);
+        expect(widths[widths.length - 1]).not.toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('mirrors the model problem in the notch left wing without a waveform', async () => {

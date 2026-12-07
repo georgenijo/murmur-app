@@ -5,6 +5,7 @@ import { smartAutoMicrophoneRequest, type Settings } from '../settings';
 import {
   IDLE_MEETING_STATUS,
   copyMeeting,
+  copyMeetingTranscript,
   deleteAllMeetings,
   deleteMeeting,
   getMeeting,
@@ -36,6 +37,7 @@ import {
 const EMPTY_PAGE: MeetingPage = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
 const MAX_LIVE_SEGMENTS = 200;
 const MAX_MEETING_PAGE_SIZE = 100; // Rust's per-request clamp; loaded windows can span requests.
+const DICTATION_BUSY_MEETING_ERROR = 'Wait for dictation to finish before starting a meeting.';
 
 export function useMeetings(settings: Settings) {
   const [status, setStatus] = useState<MeetingRuntimeStatus>(IDLE_MEETING_STATUS);
@@ -170,6 +172,7 @@ export function useMeetings(settings: Settings) {
   }, [hasMore]);
 
   const select = useCallback(async (id: string | null) => {
+    if (id && runtimeStatusRef.current.discardedSessionId === id) return;
     const ticket = ++selectionTicketRef.current;
     const requestTicket = ++detailRequestTicketRef.current;
     selectedIdRef.current = id;
@@ -253,6 +256,14 @@ export function useMeetings(settings: Settings) {
         if (event.payload.errorCode === 'unsupported_os') setPermission('unsupported');
         if (event.payload.phase === 'idle' || event.payload.phase === 'failed') {
           void refresh();
+          const discarded = event.payload.discardedSessionId;
+          if (discarded) {
+            // Invalidate any outstanding selection read for the removed
+            // session, without disturbing a request for a different meeting.
+            if (selectedIdRef.current === discarded) void select(null);
+            else setDetail((current) => current?.session.id === discarded ? null : current);
+            return;
+          }
           // Successful idle drops sessionId; only the same generation's last
           // runtime status identifies the session that actually just finished.
           const id = event.payload.sessionId
@@ -285,6 +296,11 @@ export function useMeetings(settings: Settings) {
       listen<{ sessionId: string }>('meeting-speakers-updated', (event) => {
         if (selectedIdRef.current === event.payload.sessionId) {
           void select(event.payload.sessionId);
+        }
+      }),
+      listen<string>('recording-status-changed', (event) => {
+        if (event.payload === 'idle') {
+          setError((current) => (current?.includes(DICTATION_BUSY_MEETING_ERROR) ? null : current));
         }
       }),
     ]).then((values) => {
@@ -328,6 +344,9 @@ export function useMeetings(settings: Settings) {
       // Capture can insert/prune rows and move every offset. Rebase the list
       // using its current search instead of prepending into a paginated prefix.
       await refresh();
+      const current = runtimeStatusRef.current;
+      if (current.discardedSessionId === session.id
+        || (current.sessionId !== null && current.sessionId !== session.id)) return;
       await select(session.id);
     } catch (cause) {
       if (suggestionToken) {
@@ -409,6 +428,17 @@ export function useMeetings(settings: Settings) {
     setError(null);
     try {
       await copyMeeting(id, format);
+      return true;
+    } catch (cause) {
+      setError(String(cause));
+      return false;
+    }
+  }, []);
+
+  const copyTranscript = useCallback(async (text: string) => {
+    setError(null);
+    try {
+      await copyMeetingTranscript(text);
       return true;
     } catch (cause) {
       setError(String(cause));
@@ -551,6 +581,7 @@ export function useMeetings(settings: Settings) {
     requestPermission,
     openSystemAudioPreferences: openPreferences,
     copy,
+    copyTranscript,
     exportReview,
     previewBundle,
     exportBundle,

@@ -175,20 +175,25 @@ describe('useOverlayGeometry', () => {
       return null;
     }
 
-    await act(async () => {
-      root.render(<Harness />);
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(<Harness />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(geometryCallCount()).toBe(1);
+      firstFetch.reject(new Error('backend not ready'));
       await Promise.resolve();
       await Promise.resolve();
-    });
-    expect(geometryCallCount()).toBe(1);
-    firstFetch.reject(new Error('backend not ready'));
-    await Promise.resolve();
-    await Promise.resolve();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    expect(geometryCallCount()).toBe(2);
-    expect(current!).toEqual(notched);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(geometryCallCount()).toBe(2);
+      expect(current!).toEqual(notched);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('cancels a pending retry when a newer display geometry event arrives', async () => {
@@ -200,21 +205,26 @@ describe('useOverlayGeometry', () => {
       return null;
     }
 
-    await act(async () => {
-      root.render(<Harness />);
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(<Harness />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      firstFetch.reject(new Error('backend not ready'));
       await Promise.resolve();
       await Promise.resolve();
-    });
-    firstFetch.reject(new Error('backend not ready'));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(geometryCallCount()).toBe(1);
-    await act(async () => { mocks.listener?.({ payload: fallback }); });
-    expect(current!).toEqual(fallback);
+      expect(geometryCallCount()).toBe(1);
+      await act(async () => { mocks.listener?.({ payload: fallback }); });
+      expect(current!).toEqual(fallback);
 
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
-    expect(geometryCallCount()).toBe(1);
-    expect(current!).toEqual(fallback);
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(geometryCallCount()).toBe(1);
+      expect(current!).toEqual(fallback);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('re-fetches the suggestion profile on mode and display changes', async () => {

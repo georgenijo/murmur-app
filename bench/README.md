@@ -6,6 +6,8 @@ CLI remains useful for developer automation and raw backend investigations.
 This corpus compares Murmur backends with identical 16 kHz mono WAV input.
 The runner reports model loading separately from first and warm inference and
 uses ordered word-error rate (WER) against the adjacent reference transcript.
+Console and `BENCH_JSON` output contain measurements and numbered fixture
+identifiers, not transcript text or filenames, including with `--audio-dir`.
 
 ```bash
 # First install the selected Core ML or Parakeet model through Murmur's

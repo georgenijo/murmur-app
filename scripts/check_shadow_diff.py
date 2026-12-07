@@ -175,7 +175,7 @@ SHADOW_ATTR_ALLOW: dict[str, list[dict]] = {
     f"{TAURI}/src/lib.rs": [
         {
             "attr": "#[track_caller]",
-            "first": "fn lock_or_recover(&self) -> MutexGuard<'_, T>;",
+            "first": "fn lock_or_recover(&self) -> Self::Guard<'_>;",
             "why": "the dictation-lock guard function reports its caller's location to the "
             "shadow's lock counter; `track_caller` changes no behaviour",
         },
@@ -1245,6 +1245,15 @@ def function_tokens(
     return None
 
 
+def _same_base_region(statement: str, region: dict, base_regions: list[tuple[str, dict]]) -> bool:
+    """Whether the base had this negated-gate region, token for token, at the same statement."""
+    keys = ("original", "twin", "twin_stack", "original_stack")
+    for base_statement, base_region in base_regions:
+        if base_statement == statement and all(base_region[k] == region[k] for k in keys):
+            return True
+    return False
+
+
 def twin_problems(
     root: Path,
     base: str,
@@ -1254,7 +1263,8 @@ def twin_problems(
     """Twin consistency and no new twins, on every PR (C2 ii, iii; C3).
 
     * Every `#[cfg(not(feature = "dictation-shadow"))]` of the file names a statement in
-      `SHADOW_TWINS` (no new twins), and the feature twin beside it must be its original plus
+      `SHADOW_TWINS` (no new twins) or is a region the base already had, token for token
+      unchanged, and the feature twin beside a named statement must be its original plus
       nothing or one permitted insertion (`closed`), the pair a reviewer pinned (`frozen`), or
       a `generate_handler!` entry's wrapper (`handler`). An original that changes needs its
       twin to change with it, and a frozen pair needs a new reviewed digest.
@@ -1276,6 +1286,13 @@ def twin_problems(
     regions = twin_regions(tokens)
     old_regions = twin_regions(base_tokens)
     old_list = [old_regions[start] for start in sorted(old_regions)]
+    # A gate the base already had, around the same statement with the same original and twin
+    # tokens, is not a new twin. Without this, a file whose pre-registry twins predate
+    # SHADOW_TWINS fails every later PR that edits anything else in it.
+    unchanged_base = [
+        (first_line_of(base_lines, base_tokens[start][1]), old_regions[start])
+        for start in sorted(old_regions)
+    ]
     found: list[str] = []
     for position, start in enumerate(sorted(regions)):
         region = regions[start]
@@ -1283,6 +1300,8 @@ def twin_problems(
         target = tokens[start][1]
         statement = first_line_of(lines, target)
         entry = next((e for e in pending if e["first"] == statement and not e.get("used")), None)
+        if entry is None and _same_base_region(statement, region, unchanged_base):
+            continue
         if entry is None:
             found.append(
                 f"{path}:{line}: `{NEGATED_GATE}` disables the existing statement at line "

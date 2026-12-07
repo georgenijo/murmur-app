@@ -1,3 +1,4 @@
+import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Copy, GitCompareArrows, Star, Trash2 } from 'lucide-react';
 import {
@@ -43,6 +44,9 @@ interface HistoryPanelProps {
   onClear: () => void;
   /** Delete a narrowed set of history entries. */
   onDeleteEntries: (entries: readonly HistoryEntry[]) => void;
+  trashCount?: number;
+  dictationTrashCount?: number;
+  onOpenTrash?: () => void;
   onTogglePinned?: (entry: HistoryEntry) => void;
   pinnedCount?: number;
   /** Bumped by the command palette to move focus into the search box. */
@@ -162,6 +166,9 @@ function HistoryPanelComponent({
   entries,
   onClear,
   onDeleteEntries,
+  trashCount = 0,
+  dictationTrashCount = 0,
+  onOpenTrash,
   onTogglePinned = () => {},
   pinnedCount = 0,
   focusSearchToken,
@@ -170,7 +177,6 @@ function HistoryPanelComponent({
   showProfile = false,
 }: HistoryPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<HistoryEntry | null>(null);
   // Keyed by object identity: legacy history permits duplicate ids.
   const [comparedEntry, setComparedEntry] = useState<HistoryEntry | null>(null);
   const [query, setQuery] = useState('');
@@ -427,7 +433,7 @@ function HistoryPanelComponent({
         <div className="history-toolbar">
           <div className="history-heading">
           {title && <h2 id={titleId} className="history-title">{title}</h2>}
-          <AnimatedDropdown disabled={entries.length === 0} open={exportOpen} onOpenChange={setExportOpen}>
+          <AnimatedDropdown disabled={entries.length === 0 && !onOpenTrash} open={exportOpen} onOpenChange={setExportOpen}>
             <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More history actions">
               <span aria-hidden="true" className="leading-none">···</span>
             </AnimatedDropdownTrigger>
@@ -450,6 +456,10 @@ function HistoryPanelComponent({
                 {selecting ? 'Done selecting' : 'Select transcripts to combine…'}
               </AnimatedDropdownItem>
               <AnimatedDropdownSeparator />
+              {onOpenTrash && <>
+                <AnimatedDropdownItem onClick={() => { setExportOpen(false); onOpenTrash(); }}>Trash ({trashCount})</AnimatedDropdownItem>
+                <AnimatedDropdownSeparator />
+              </>}
               <p className="ui-menu-label">
                 Copy {visible.length} shown
               </p>
@@ -485,7 +495,7 @@ function HistoryPanelComponent({
                       const count = visible.length;
                       onDeleteEntries(visible);
                       setExportOpen(false);
-                      showNotice(`Deleted ${count} ${count === 1 ? 'entry' : 'entries'}.`);
+                      showNotice(`Removed ${count} ${count === 1 ? 'entry' : 'entries'}.`);
                     }}
                     disabled={visible.length === 0}
                     className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
@@ -501,7 +511,7 @@ function HistoryPanelComponent({
                   onClear();
                   setExportOpen(false);
                 }}
-                disabled={entries.length === 0}
+                disabled={entries.length === 0 && dictationTrashCount === 0}
                 className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
               />
             </AnimatedDropdownContent>
@@ -522,6 +532,7 @@ function HistoryPanelComponent({
               id={searchInputId}
               ref={searchRef}
               type="search"
+              {...NO_TEXT_ASSIST}
               disabled={entries.length === 0}
               aria-disabled={entries.length === 0}
               value={query}
@@ -606,7 +617,6 @@ function HistoryPanelComponent({
                 data-newest={isNewest}
                 data-selecting={selecting || undefined}
                 data-selected={selecting ? selected.has(entry) : undefined}
-                role="group"
                 tabIndex={0}
                 aria-label={selecting
                   ? `Transcription from ${formatTimestamp(entry.timestamp)}, ${selected.has(entry) ? 'selected' : 'not selected'}. Press Space to ${selected.has(entry) ? 'deselect' : 'select'}.`
@@ -619,7 +629,7 @@ function HistoryPanelComponent({
                     exitSelection();
                     return;
                   }
-                  if (event.key !== ' ' && !(selecting && event.key === 'Enter')) return;
+                  if (event.key !== ' ' && event.key !== 'Enter') return;
                   event.preventDefault();
                   if (selecting) toggleSelected(entry);
                   else void handleCopy(entry);
@@ -726,17 +736,9 @@ function HistoryPanelComponent({
                     priority="overflow"
                     destructive
                     icon={<Trash2 />}
-                    onSelect={() => {
-                      if (confirmDeleteEntry !== entry) {
-                        setConfirmDeleteEntry(entry);
-                        return;
-                      }
-                      onDeleteEntries([entry]);
-                      setConfirmDeleteEntry(null);
-                      showNotice('Deleted transcript.');
-                    }}
+                    onSelect={() => onDeleteEntries([entry])}
                   >
-                    {confirmDeleteEntry === entry ? 'Confirm delete…' : 'Delete…'}
+                    Delete
                   </SmartOverflowAction>
                 </SmartOverflow>
               </div>
