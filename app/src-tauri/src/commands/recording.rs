@@ -1461,8 +1461,7 @@ impl<'a> IdleGuard<'a> {
             origin,
             closure_emit: on_idle.is_some(),
         };
-        // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-        // header is submitted after D is released, on a return and on an unwind.
+        // The recorder exists before `run(Pre)` (C4.1 step 2).
         let ports = stop_ports::GuardPorts::new(app_state, recording_id, on_idle);
         let pre = stop_ports::try_run_phase(
             &mut stop_ports::executor(
@@ -2141,7 +2140,6 @@ fn run_pipeline_idle_emit(
     );
     // Declared before D: it runs after D is released, on a return and on an unwind.
     let _drain = DrainDeferredFinishes::new(app_state);
-    // The header is submitted after D is released (and before the drain above).
     let ports = stop_ports::IdleEmitPorts::new(app_state, set_processing, emit_idle);
     let mut dictation = app_state.dictation.lock_or_recover();
     let view = FieldAdapter::stop_view(app_state, &mut dictation);
@@ -5138,8 +5136,6 @@ async fn process_audio_inner(
     let (rid, delivery_target, smart_enabled, pipeline_owner) = {
         let _drain = DrainDeferredFinishes::new(app_state);
         let transition = held_transition;
-        // The header of the D section is submitted when D is released (`after_d` is
-        // declared before D, so it drops after it, on every return).
         let now = core_now();
         let mut start_input = ProcessAudioStartInput {
             occupancy: Occupancy {
@@ -5185,9 +5181,7 @@ async fn process_audio_inner(
                     ),
                     ProcessAudioRefusal::MeetingActive | ProcessAudioRefusal::LiveDictation => {}
                 }
-                // A refusal has no effect: its header is the decision, sealed under D
-                // and submitted when D is released, at the return (as the default
-                // build releases it).
+                // A refusal has no effect: D is released at the return.
                 return refusal_reply(&decision);
             }
             Verdict::Refused(other) => {
@@ -6555,7 +6549,6 @@ fn handle_audio_lifecycle_events<R: tauri::Runtime>(
         // D; the side tasks (`SD`) after D is released, whatever the arm decided.
         AudioLifecycleEvent::Ready => {
             let ready_received_at = std::time::Instant::now();
-            // The header is submitted when D is released (`after_d` drops after it).
             let mut dictation = state.app_state.dictation.lock_or_recover();
             let view = FieldAdapter::lifecycle_view(&state.app_state, &mut dictation);
             let mut input = core_lifecycle::SupReadyInput {
@@ -7183,7 +7176,6 @@ async fn start_native_recording_inner(
         // design), so nothing drains here: the flight drains after releasing T, and
         // the work travels with the future, never on a thread-local across an await.
         let _stretch = flight.stretch();
-        // Declared before D, so a return submits the header after D is released.
         // Test builds: D is free here, the point right before site 101's own section, where a
         // test may put the persisted core off live with no trace line before the entry that
         // reads it.
@@ -7246,8 +7238,7 @@ async fn start_native_recording_inner(
                 if let Some(CoreReply::Typed { ty, .. }) = &decision.reply {
                     tracing::warn!(target: "pipeline", reason = ty.as_str(), "start_native_recording: blocked");
                 }
-                // The refusal has no `In` effect: its header is the decision itself,
-                // sealed under D and submitted once D is released, before T is.
+                // The refusal has no `In` effect: D is released, then T.
                 drop(dictation);
                 drop(_transition);
                 // R101.14 replies with the Smart Auto resolve's own text.
@@ -7475,8 +7466,7 @@ async fn start_native_recording_inner(
             // drains it after T and D are released (D-S2-13).
             let _stretch = flight.stretch();
             let ports = StartPorts::new(host, state, &slots, Some(rid));
-            // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so a
-            // return submits the header after D is released.
+            // The recorder exists before `run(Pre)` (C4.1 step 2).
             run_phase(
                 &mut executor(
                     &ports,
@@ -8094,7 +8084,6 @@ async fn stop_native_recording_admitted(
     let rid = current_recording_id;
     let (slots, interrupted_capture, mut op_guard) = {
         let mut interrupted_capture = None;
-        // Declared before D, so a return submits the header after D is released.
         // Atomic check-and-set + generation capture in a single lock: site 201
         // (R201.2-.8) decides under D, the effects `PH`, `ST`, `AX` run under it.
         let mut dictation = state.app_state.dictation.lock_or_recover();
@@ -8116,9 +8105,7 @@ async fn stop_native_recording_admitted(
                 if decision.row.0 == "R201.3" {
                     tracing::warn!(target: "pipeline", "stop_native_recording: not recording");
                 }
-                // A refusal has no effect: its header is the decision. The reply is
-                // rendered under D, as the default build does; the header follows D's
-                // release (`after_d` drops after `dictation`).
+                // A refusal has no effect. The reply is rendered under D.
                 // #1183: the auto-stop of an interrupted capture is refused. At `Idle`
                 // (R201.3) the recording ended without it (a cancel, or a stop that
                 // failed) and its context is gone. At `Processing` (R201.2) a user stop
@@ -8129,8 +8116,8 @@ async fn stop_native_recording_admitted(
                 // else would take it: purge it and tell the user the recording was lost.
                 // A `Recovering` stop that already took it leaves nothing to purge.
                 let purge = is_auto_stop && matches!(decision.row.0, "R201.2" | "R201.3");
-                // The reply is rendered under D, as the default build does; the purge
-                // allocates, so it runs after D is released.
+                // The reply is rendered under D; the purge allocates, so it runs after
+                // D is released.
                 let reply = reply_of(&decision, None, "");
                 drop(dictation);
                 if purge {
@@ -8237,8 +8224,7 @@ async fn stop_native_recording_admitted(
         // R202.3-.5: `Pre:TERM(MissingContext)` before D; then, under D, `ST→Idle`
         // for the current id, `KB(false)`, `EM(idle)`, T released, `PC`.
         let ports = StopPorts::new(host, state, rid, stop_entered_at);
-        // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-        // header is submitted after D is released, after the reply was rendered under it.
+        // The recorder exists before `run(Pre)` (C4.1 step 2).
         run_phase(
             &mut executor(
                 &ports,
@@ -8272,8 +8258,7 @@ async fn stop_native_recording_admitted(
             Some(&mut dictation),
             rid,
         );
-        // The reply is rendered under D, as the default build does; the header follows
-        // D's release.
+        // The reply is rendered under D.
         return reply_of(&decision, None, "");
     };
     let facts = FieldAdapter::lock_free_facts(&state.app_state);
@@ -8764,8 +8749,7 @@ fn run_stop_capture_rows<'a>(
     let ports = StopPorts::new(host, state, rid, stop_entered_at);
     ports.use_guard_keyboard();
     ports.set_hooks(hooks);
-    // The recorder exists before `run(Pre)` (C4.1 step 2); declared before D, so the
-    // header is submitted after D is released.
+    // The recorder exists before `run(Pre)` (C4.1 step 2).
     run_phase(
         &mut executor(
             &ports,
@@ -8873,7 +8857,6 @@ async fn cancel_native_recording_inner(
     // Site 205 (T held, D section): `decide_cancel_request`, inline at today's
     // line. The view is built from the persisted core (M1/M2, C8.6: counted and
     // re-synced against live) under the D hold the section already takes.
-    // Declared before D, so a return submits the header after D is released.
     let mut dictation = state.app_state.dictation.lock_or_recover();
     let view = FieldAdapter::cancel_view(&state.app_state, &mut dictation);
     let rid = view.current_id.0;

@@ -1263,3 +1263,75 @@ fn a_pipeline_error_runs_the_idle_gate_and_returns_its_text_as_a_shell_tail() {
         assert!(!keyboard::is_processing());
     });
 }
+
+/// Through the `process_audio` entry, each refusal allocates under D exactly its
+/// pinned default-build count (#1154).
+#[test]
+fn each_process_audio_refusal_allocates_its_pinned_count_under_d() {
+    use super::pd_witness_tests::under_d::count_under_d;
+    fn measured(setup: fn(&Run)) -> u64 {
+        let allocations = std::cell::Cell::new(0);
+        run(|run| {
+            setup(run);
+            let (result, count) = count_under_d(&run.state.app_state.dictation, || {
+                run.process(&wav_base64(8_000))
+            });
+            assert!(result.is_err(), "the scenario refuses");
+            allocations.set(count);
+        });
+        allocations.get()
+    }
+    type Scenario = (&'static str, fn(&Run));
+    let scenarios: [Scenario; 4] = [
+        ("a meeting is active (before D)", |run| {
+            run.state
+                .app_state
+                .meeting_active
+                .store(true, Ordering::SeqCst);
+        }),
+        ("a file transcription (under D)", |run| {
+            run.state
+                .app_state
+                .file_transcribing
+                .store(true, Ordering::SeqCst);
+        }),
+        ("a benchmark (under D)", |run| {
+            assert!(run.state.benchmark.try_start());
+        }),
+        ("a live dictation (under D)", |run| {
+            // Seeds the persisted core with the live write.
+            run.set_status(DictationStatus::Recording, 0);
+        }),
+    ];
+    const DEFAULT_BUILD_ALLOCATIONS: [(&str, u64); 4] = [
+        ("a meeting is active (before D)", 0),
+        ("a file transcription (under D)", 1),
+        ("a benchmark (under D)", 1),
+        #[cfg(target_os = "macos")]
+        ("a live dictation (under D)", 2),
+        #[cfg(target_os = "linux")]
+        ("a live dictation (under D)", 1),
+    ];
+    let mut counted = 0;
+    let mut moved = Vec::new();
+    for (title, setup) in scenarios {
+        let actual = measured(setup);
+        let (_, pinned) = DEFAULT_BUILD_ALLOCATIONS
+            .iter()
+            .find(|(name, _)| *name == title)
+            .expect("every scenario has a pinned default-build count");
+        if actual != *pinned {
+            moved.push(format!("{title}: measured {actual}, pinned {pinned}"));
+        }
+        counted += actual;
+    }
+    assert!(
+        counted > 0,
+        "the probe counted no allocation under D at all: it is not measuring"
+    );
+    assert!(
+        moved.is_empty(),
+        "process_audio refusals moved:\n{}",
+        moved.join("\n")
+    );
+}

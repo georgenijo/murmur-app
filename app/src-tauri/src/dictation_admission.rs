@@ -1252,6 +1252,54 @@ mod tests {
         state.app_state.microphone_preview.clear_if(id);
     }
 
+    /// An active corpus recording blocks the live dictation start and the prepare,
+    /// key-down and relaunch gates: each reads `facts::corpus` from the real corpus
+    /// recorder, and the same state with the recorder inactive admits every one.
+    #[cfg(feature = "internal-benchmark")]
+    #[test]
+    fn an_active_corpus_recording_blocks_the_start_and_every_dictation_gate() {
+        let state = State::for_test();
+        let start = |state: &State| {
+            let occupancy = dictation_start_occupancy(state, DictationStatus::Idle);
+            (
+                occupancy.corpus_active,
+                admit(Request::DictationStart, &occupancy),
+            )
+        };
+        let (corpus_read, admission) = start(&state);
+        assert!(!corpus_read);
+        assert!(matches!(admission, Admission::Admit(_)), "{admission:?}");
+        assert_eq!(dictation_prepare_refusal(&state), None);
+        assert_eq!(key_down_capture_admission(&state), Ok(None));
+        assert_eq!(dictation_relaunch_busy(&state), None);
+
+        state.corpus.set_active_for_test(true);
+        assert!(state.corpus.is_active());
+        let (corpus_read, admission) = start(&state);
+        assert!(
+            corpus_read,
+            "the start's occupancy reads the corpus recorder"
+        );
+        let Admission::RefuseWith(code) = admission else {
+            panic!("an active corpus recording refuses the start: {admission:?}");
+        };
+        assert_eq!(code, RefusalCode::BusyRecordingCorpus);
+        assert_eq!(
+            code.reply()
+                .map(|(kind, state)| (kind.as_str(), state.as_str())),
+            Some(("busy_recording_corpus", "idle"))
+        );
+        assert_eq!(dictation_prepare_refusal(&state), Some("dictation_busy"));
+        assert_eq!(key_down_capture_admission(&state), Err("dictation_busy"));
+        assert_eq!(dictation_relaunch_busy(&state), Some("dictation_busy"));
+
+        state.corpus.set_active_for_test(false);
+        assert!(matches!(start(&state).1, Admission::Admit(_)));
+        assert_eq!(dictation_prepare_refusal(&state), None);
+        assert_eq!(key_down_capture_admission(&state), Ok(None));
+        assert_eq!(dictation_relaunch_busy(&state), None);
+    }
+
     #[test]
     fn fn_key_down_shell_pre_checks_keep_their_tags_and_order() {
         assert_eq!(

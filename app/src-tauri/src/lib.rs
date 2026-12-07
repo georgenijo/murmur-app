@@ -6,6 +6,10 @@
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+// The lib's test binary counts allocations under the dictation lock (the default-build
+// allocation pins): its global allocator is a counting wrapper over the app's.
+#[cfg(test)]
+mod alloc_probe;
 #[cfg(all(test, target_os = "macos"))]
 mod alloc_watch;
 
@@ -130,7 +134,7 @@ mod vocab;
 mod vocabulary_alias;
 mod window_state;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 #[global_allocator]
 static ALLOCATOR: alloc::RustZoneAllocator = alloc::RustZoneAllocator;
 

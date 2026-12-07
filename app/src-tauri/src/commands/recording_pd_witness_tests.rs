@@ -1230,3 +1230,358 @@ fn c4_9_every_contract_test_is_implemented_or_owned() {
         }
     }
 }
+
+// ------------------------------------------ default-build allocation pins under D (#1154)
+
+/// What the shell allocates while the dictation lock (D) is held, pinned per refusal
+/// branch and per lifecycle-bridge arm. An allocation added under D moves a pin; an
+/// intended change to a section re-pins its line. Counts that differ by test host are
+/// pinned per target.
+pub(super) mod under_d {
+    use super::*;
+    use crate::alloc_probe::count_allocations_when;
+    use std::cell::Cell;
+
+    thread_local! {
+        static D: Cell<*const std::sync::Mutex<crate::state::DictationState>> =
+            const { Cell::new(std::ptr::null()) };
+        static ALLOCATIONS_UNDER_D: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// The dictation lock is held right now (by this thread: the shell is synchronous).
+    /// Performs no allocation, which the allocator calls it from requires.
+    fn d_is_held() -> bool {
+        D.try_with(|pointer| {
+            let pointer = pointer.get();
+            // SAFETY: the pointer is set by `count_under_d` from the world's own state,
+            // which outlives the measured call, and is cleared right after it.
+            !pointer.is_null()
+                && matches!(
+                    unsafe { &*pointer }.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                )
+        })
+        .unwrap_or(false)
+    }
+
+    /// Run `f` and count the allocations this thread made while `dictation` was held.
+    pub(in crate::commands) fn count_under_d<R>(
+        dictation: &std::sync::Mutex<crate::state::DictationState>,
+        f: impl FnOnce() -> R,
+    ) -> (R, u64) {
+        D.with(|pointer| pointer.set(dictation));
+        let (result, allocations) = count_allocations_when(d_is_held, f);
+        D.with(|pointer| pointer.set(std::ptr::null()));
+        (result, allocations)
+    }
+
+    /// Drive an entry to completion and count the allocations made while D was held.
+    fn measure<T>(world: &Arc<World>, mut entry: Fut<T>) {
+        let state = world.state();
+        let (_, allocations) = count_under_d(&state.app_state.dictation, || complete(&mut entry));
+        ALLOCATIONS_UNDER_D.with(|total| total.set(total.get() + allocations));
+    }
+
+    /// What each refusal allocates while D is held. With `internal-benchmark` the start
+    /// also reads the corpus recorder under D; on macOS a std `Mutex` allocates its
+    /// pthread mutex on first lock, and each sub-run's recorder is fresh, so that read
+    /// adds one allocation there (Linux mutexes are futexes and allocate nothing).
+    const DEFAULT_BUILD_ALLOCATIONS_UNDER_D: [(&str, u64); 10] = [
+        ("start refused before D (Smart Auto with a fixed device)", 0),
+        ("start refused under D (a meeting is active)", 6),
+        #[cfg(all(target_os = "macos", not(feature = "internal-benchmark")))]
+        ("start refused under D (already recording)", 21),
+        #[cfg(all(target_os = "macos", feature = "internal-benchmark"))]
+        ("start refused under D (already recording)", 22),
+        #[cfg(target_os = "linux")]
+        ("start refused under D (already recording)", 20),
+        ("stop refused (stale, R201.1)", 0),
+        ("stop refused (processing, R201.2)", 5),
+        ("stop refused (idle, R201.3)", 5),
+        #[cfg(target_os = "macos")]
+        ("stop refused (recovering, nothing preserved, R201.6)", 11),
+        #[cfg(target_os = "linux")]
+        ("stop refused (recovering, nothing preserved, R201.6)", 8),
+        ("cancel refused (stale, R205.1)", 0),
+        ("cancel no-op (idle, R205.2)", 0),
+        ("cancel no-op (recovering, R205.3)", 0),
+    ];
+
+    struct Scenario {
+        title: &'static str,
+        setup: Setup,
+        body: fn(&Arc<World>),
+    }
+
+    fn at(status: DictationStatus, recording_id: u64) -> Setup {
+        Setup {
+            status,
+            recording_id,
+        }
+    }
+
+    /// One refusal branch per entry of every family that refuses under D or before it:
+    /// start (pre-D Smart Auto + fixed device, meeting, already recording), stop
+    /// (R201.1 stale, .2 processing, .3 idle, .6 nothing preserved), cancel (R205.1
+    /// stale, R205.2 idle, R205.3 recovering).
+    fn scenarios() -> Vec<Scenario> {
+        vec![
+            Scenario {
+                title: "start refused before D (Smart Auto with a fixed device)",
+                setup: Setup::idle(),
+                body: |w| measure(w, w.start_smart_auto(Some("fixed".to_string()))),
+            },
+            Scenario {
+                title: "start refused under D (a meeting is active)",
+                setup: Setup::idle(),
+                body: |w| {
+                    w.state()
+                        .app_state
+                        .meeting_active
+                        .store(true, Ordering::SeqCst);
+                    measure(w, w.start());
+                },
+            },
+            Scenario {
+                title: "start refused under D (already recording)",
+                setup: at(DictationStatus::Recording, 1),
+                body: |w| measure(w, w.start()),
+            },
+            Scenario {
+                title: "stop refused (stale, R201.1)",
+                setup: at(DictationStatus::Recording, 2),
+                body: |w| measure(w, w.stop(Some(1))),
+            },
+            Scenario {
+                title: "stop refused (processing, R201.2)",
+                setup: at(DictationStatus::Processing, 1),
+                body: |w| measure(w, w.stop(None)),
+            },
+            Scenario {
+                title: "stop refused (idle, R201.3)",
+                setup: Setup::idle(),
+                body: |w| measure(w, w.stop(None)),
+            },
+            Scenario {
+                title: "stop refused (recovering, nothing preserved, R201.6)",
+                setup: at(DictationStatus::Recovering, 1),
+                body: |w| measure(w, w.stop(None)),
+            },
+            Scenario {
+                title: "cancel refused (stale, R205.1)",
+                setup: at(DictationStatus::Recording, 2),
+                body: |w| measure(w, w.cancel(Some(1))),
+            },
+            Scenario {
+                title: "cancel no-op (idle, R205.2)",
+                setup: Setup::idle(),
+                body: |w| measure(w, w.cancel(None)),
+            },
+            Scenario {
+                title: "cancel no-op (recovering, R205.3)",
+                setup: at(DictationStatus::Recovering, 1),
+                body: |w| measure(w, w.cancel(None)),
+            },
+        ]
+    }
+
+    fn run_measured(scenario: &Scenario) -> u64 {
+        ALLOCATIONS_UNDER_D.with(|total| total.set(0));
+        run_sub_run(&SubRun {
+            title: scenario.title,
+            setup: Setup {
+                status: scenario.setup.status,
+                recording_id: scenario.setup.recording_id,
+            },
+            body: scenario.body,
+        });
+        ALLOCATIONS_UNDER_D.with(Cell::get)
+    }
+
+    /// Every differing pin, reported together so one run re-pins them all.
+    fn assert_pins<T: PartialEq + std::fmt::Debug>(measured: &[(&str, T, T)]) {
+        let moved: Vec<String> = measured
+            .iter()
+            .filter(|(_, actual, pinned)| actual != pinned)
+            .map(|(title, actual, pinned)| {
+                format!("{title}: measured {actual:?}, pinned {pinned:?}")
+            })
+            .collect();
+        assert!(
+            moved.is_empty(),
+            "allocations under D moved:\n{}",
+            moved.join("\n")
+        );
+    }
+
+    /// Through the shell entry point, each refusal branch allocates under D exactly its
+    /// pinned count.
+    #[test]
+    fn each_refusal_allocates_its_pinned_count_under_d() {
+        let mut measured = Vec::new();
+        for scenario in scenarios() {
+            let actual = run_measured(&scenario);
+            let (_, pinned) = DEFAULT_BUILD_ALLOCATIONS_UNDER_D
+                .iter()
+                .find(|(title, _)| *title == scenario.title)
+                .unwrap_or_else(|| panic!("{}: no pinned count", scenario.title));
+            measured.push((scenario.title, actual, *pinned));
+        }
+        assert!(
+            measured.iter().any(|(_, actual, _)| *actual > 0),
+            "the probe counted no allocation under D at all: it is not measuring"
+        );
+        assert_pins(&measured);
+    }
+
+    /// What the lifecycle bridge allocates while D is held, per notification, as
+    /// `(title, first delivery on a thread, a later one)`. The bridge is the one live
+    /// path the entry scenarios above do not reach, and a cost that only the first
+    /// delivery pays must not hide behind a later one.
+    const DEFAULT_BUILD_BRIDGE_ALLOCATIONS_UNDER_D: [(&str, u64, u64); 6] = [
+        ("bridge Ready while starting (R207)", 2, 2),
+        #[cfg(target_os = "macos")]
+        ("bridge StillConnecting while starting (R208)", 20, 19),
+        #[cfg(target_os = "linux")]
+        ("bridge StillConnecting while starting (R208)", 16, 15),
+        ("bridge Recovering while recording (R209)", 9, 9),
+        #[cfg(target_os = "macos")]
+        ("bridge CleanupFinished while recovering (R210)", 30, 30),
+        #[cfg(target_os = "linux")]
+        ("bridge CleanupFinished while recovering (R210)", 26, 26),
+        #[cfg(target_os = "macos")]
+        ("bridge Idle while recording (R211)", 26, 26),
+        #[cfg(target_os = "linux")]
+        ("bridge Idle while recording (R211)", 21, 21),
+        #[cfg(target_os = "macos")]
+        ("bridge Idle while idle (short idle, R215.3/R216)", 6, 5),
+        #[cfg(target_os = "linux")]
+        ("bridge Idle while idle (short idle, R215.3/R216)", 4, 3),
+    ];
+
+    /// The blocking threads the pool is warmed to hold idle before a measured delivery.
+    const WARM_BLOCKING_THREADS: usize = 8;
+
+    /// Make the app runtime's blocking pool hold [`WARM_BLOCKING_THREADS`] idle threads, so a
+    /// measured delivery never makes the pool create one under D. The R211 arm persists
+    /// the recording's performance completion with `spawn_blocking`
+    /// (`spawn_dictation_performance_completion`, called while D is held), and Tokio
+    /// creates a worker thread there whenever none is idle: allocations that land in the
+    /// calling thread's count. Whether one is idle depends on whether the previous
+    /// delivery's persist has returned to the pool, which is timing, not behaviour; the
+    /// pins measure the bridge, not the pool. The tasks rendezvous on a barrier, so every
+    /// one of them holds its own thread at once; the pool then keeps them idle for its
+    /// keep-alive, far longer than a run.
+    fn warm_the_blocking_pool() {
+        let barrier = Arc::new(std::sync::Barrier::new(WARM_BLOCKING_THREADS + 1));
+        let tasks: Vec<_> = (0..WARM_BLOCKING_THREADS)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                tauri::async_runtime::spawn_blocking(move || {
+                    barrier.wait();
+                })
+            })
+            .collect();
+        barrier.wait();
+        tauri::async_runtime::block_on(async {
+            for task in tasks {
+                task.await.expect("a warming task finished");
+            }
+        });
+    }
+
+    fn bridge_measure(world: &Arc<World>, event: AudioLifecycleEvent) {
+        let state = world.state();
+        let (_, allocations) = count_under_d(&state.app_state.dictation, || world.notify(1, event));
+        ALLOCATIONS_UNDER_D.with(|total| total.set(total.get() + allocations));
+    }
+
+    /// One scenario per bridge arm that takes a decision section: Ready (R207),
+    /// StillConnecting (R208), Recovering (R209), CleanupFinished (R210), Idle (R211)
+    /// and the short idle (R215.3/R216).
+    fn bridge_scenarios() -> Vec<Scenario> {
+        vec![
+            Scenario {
+                title: "bridge Ready while starting (R207)",
+                setup: at(DictationStatus::Starting, 1),
+                body: |w| bridge_measure(w, AudioLifecycleEvent::Ready),
+            },
+            Scenario {
+                title: "bridge StillConnecting while starting (R208)",
+                setup: at(DictationStatus::Starting, 1),
+                body: |w| bridge_measure(w, AudioLifecycleEvent::StillConnecting),
+            },
+            Scenario {
+                title: "bridge Recovering while recording (R209)",
+                setup: at(DictationStatus::Recording, 1),
+                body: |w| {
+                    bridge_measure(
+                        w,
+                        AudioLifecycleEvent::Recovering {
+                            reason: crate::audio_lifecycle::AudioCancelReason::DeviceChanged,
+                        },
+                    )
+                },
+            },
+            Scenario {
+                title: "bridge CleanupFinished while recovering (R210)",
+                setup: at(DictationStatus::Recovering, 1),
+                body: |w| bridge_measure(w, AudioLifecycleEvent::CleanupFinished),
+            },
+            Scenario {
+                title: "bridge Idle while recording (R211)",
+                setup: at(DictationStatus::Recording, 1),
+                body: |w| bridge_measure(w, AudioLifecycleEvent::Idle),
+            },
+            Scenario {
+                title: "bridge Idle while idle (short idle, R215.3/R216)",
+                setup: Setup::idle(),
+                body: |w| bridge_measure(w, AudioLifecycleEvent::Idle),
+            },
+        ]
+    }
+
+    /// Each lifecycle-bridge arm allocates under D exactly its pinned count, on a
+    /// thread's first delivery and on a later one.
+    #[test]
+    fn each_lifecycle_bridge_arm_allocates_its_pinned_count_under_d() {
+        // A delivery's first run on a thread pays that thread's one-time costs (a
+        // thread-local's first use); a later one does not. Both are pinned, separately:
+        // taking the least of several runs would hide a regression only the first delivery
+        // makes. The run happens on a fresh thread under a subscriber that formats nothing,
+        // so a logged duration's digits cannot move the count. One throwaway delivery
+        // first warms the process-wide state (callsite registration) so the numbers do
+        // not depend on which test ran before.
+        let pair = |scenario: &Scenario| -> (u64, u64) {
+            warm_the_blocking_pool();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let quiet = tracing_subscriber::Registry::default();
+                        tracing::subscriber::with_default(quiet, || {
+                            (run_measured(scenario), run_measured(scenario))
+                        })
+                    })
+                    .join()
+                    .expect("the measuring thread panicked")
+            })
+        };
+        let mut measured = Vec::new();
+        for scenario in bridge_scenarios() {
+            let _ = pair(&scenario);
+            let actual = pair(&scenario);
+            let (_, cold, steady) = DEFAULT_BUILD_BRIDGE_ALLOCATIONS_UNDER_D
+                .iter()
+                .find(|(title, _, _)| *title == scenario.title)
+                .unwrap_or_else(|| panic!("{}: no pinned count", scenario.title));
+            measured.push((scenario.title, actual, (*cold, *steady)));
+        }
+        assert!(
+            measured
+                .iter()
+                .any(|(_, (cold, steady), _)| cold + steady > 0),
+            "the probe counted no allocation under D at all"
+        );
+        assert_pins(&measured);
+    }
+}

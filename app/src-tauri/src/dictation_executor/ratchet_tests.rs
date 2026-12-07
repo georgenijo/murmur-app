@@ -591,11 +591,30 @@ fn call_sites(sources: &[(String, String)], pattern: &str) -> Vec<String> {
 }
 
 /// `DictationCore::project`: the view built from the live fields. Every dictation family
-/// decides on the persisted core since its cutover (C9.7), so no production code calls it
+/// decides on the persisted core since its cutover (C9.7), so no production code names it
 /// (#1154, D-S2c-18 amendment 2 a).
+///
+/// The scan is on the parsed tree, not the text: any path or method whose last segment is
+/// `project`, called or used as a value, in an expression or a macro's tokens. A type
+/// alias (`type Core = DictationCore; Core::project(..)`), a renamed import, a qualified
+/// self type (`<DictationCore>::project`) and a parenthesised callee
+/// (`(DictationCore::project)(..)`) all end in that segment. No other production item is
+/// named `project`, so the rule has no exemptions.
+fn is_projection(segments: &[String]) -> bool {
+    segments.last().is_some_and(|name| name == "project")
+}
+
+/// `file: enclosing scope` of every projection in the production code of `sources`
+/// (`(file, raw Rust source)`; `#[cfg(test)]` items are skipped).
 fn projection_sites(sources: &[(String, String)]) -> Vec<String> {
-    let pattern = Regex::new(r"\bDictationCore\s*::\s*project\s*\(").expect("regex");
-    hits(sources, &pattern, &[])
+    sources
+        .iter()
+        .flat_map(|(file, source)| {
+            call_scopes(source, false, &is_projection)
+                .into_iter()
+                .map(move |scope| format!("{file}: {scope}"))
+        })
+        .collect()
 }
 
 // -------------------------------------------------------------------- tests
@@ -603,35 +622,44 @@ fn projection_sites(sources: &[(String, String)]) -> Vec<String> {
 /// #1154: no production file, anywhere under `src/`, projects a decision view from the live
 /// fields. Test code (`#![cfg(test)]` files, `#[cfg(test)]` items) may.
 fn no_production_code_projects() {
-    let found = projection_sites(production_view(&src_root()).blanked());
+    let found = projection_sites(production_view(&src_root()).raw());
     assert!(
         found.is_empty(),
         "production code calls `DictationCore::project`: {found:?}"
     );
 }
 
-/// The projection check sees a production call however it is spaced, in any file, and not a
-/// comment, a string or a `#[cfg(test)]` item.
+/// The projection check sees a production projection however it is spelled (spacing, a
+/// qualified path, a type alias, a renamed import, a qualified self type, a parenthesised
+/// callee, a value, a macro argument), in any file, and not a comment, a string or a
+/// `#[cfg(test)]` item.
 #[test]
 fn a_production_projection_fails_the_projection_check() {
     let sites = |code: &str| {
         projection_sites(&[(
             "commands/recording/stop_ports.rs".to_string(),
-            production_code(code),
+            code.to_string(),
         )])
     };
     for production in [
         "fn f(a: S, b: R, o: O) -> DictationCore { DictationCore::project(a, b, o) }",
         "fn f() { let _ = DictationCore :: project (s, r, o); }",
         "impl X { fn f() { core::DictationCore::project(s, r, o); } }",
+        "type Core = DictationCore; fn f() { Core::project(s, r, o); }",
+        "use murmur_dictation_core::state::DictationCore as Core; fn f() { Core::project(s, r, o); }",
+        "fn f() { (DictationCore::project)(s, r, o); }",
+        "fn f() { <DictationCore>::project(s, r, o); }",
+        "fn f() { let make = DictationCore::project; make(s, r, o); }",
+        "fn f() { let _ = vec![DictationCore::project(s, r, o)]; }",
     ] {
         assert_eq!(sites(production).len(), 1, "{production}");
     }
     for not_production in [
-        "// DictationCore::project(s, r, o)",
+        "// DictationCore::project(s, r, o)\nfn f() {}",
         r#"fn f() { let _ = "DictationCore::project(s, r, o)"; }"#,
         "#[cfg(test)] mod tests { fn f() { DictationCore::project(s, r, o); } }",
         "#[cfg(test)] fn f() { DictationCore::project(s, r, o); }",
+        "#[cfg(test)] fn f() { (DictationCore::project)(s, r, o); }",
         "fn f() { DictationCore::persisted(s, r, o); }",
     ] {
         assert_eq!(

@@ -38,16 +38,14 @@ use std::sync::Arc;
 /// the live fields directly.
 static CORE_DIVERGENCES: AtomicU64 = AtomicU64::new(0);
 
-/// The divergences counted so far (in a test build, less the ones a test planted on purpose:
-/// [`forgive_planted_divergences`]).
-#[cfg_attr(not(test), allow(dead_code))] // Read only by tests.
+/// The divergences counted so far, less the ones a test planted on purpose
+/// ([`forgive_planted_divergences`]). Read only by tests.
+#[cfg(test)]
 pub(crate) fn core_divergences() -> u64 {
-    let counted = CORE_DIVERGENCES.load(Ordering::SeqCst);
-    #[cfg(test)]
-    let counted = counted.saturating_sub(FORGIVEN_DIVERGENCES.load(Ordering::SeqCst));
-    #[cfg(test)]
-    let counted = counted.saturating_sub(START_FORGIVEN_DIVERGENCES.load(Ordering::SeqCst));
-    counted
+    CORE_DIVERGENCES
+        .load(Ordering::SeqCst)
+        .saturating_sub(FORGIVEN_DIVERGENCES.load(Ordering::SeqCst))
+        .saturating_sub(START_FORGIVEN_DIVERGENCES.load(Ordering::SeqCst))
 }
 
 /// Divergences a **start** test planted on purpose (the start cutover's own allowance, so its
