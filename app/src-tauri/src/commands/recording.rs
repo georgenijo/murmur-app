@@ -2623,21 +2623,29 @@ fn paste_posted_at(
 
 /// The native key release that drove the accepted stop, for `releaseToPaste`.
 ///
-/// Only a keyboard stop owns one: a hold release (the tail anchor, taken from
-/// the trigger as requested) or a double-tap's stop-key release (the pending
+/// Only a keyboard stop owns one: an explicit `HoldRelease` (from the
+/// `hold-down-stop` listeners) or a double-tap's stop-key release (the pending
 /// stamp, kept only for the resolved toggle by [`attributable_stop_stamp`]). An
-/// overlay click or silence auto-stop that won admission gets `None` even when
-/// a hold-release stamp for the same recording is still lying around (#1082
-/// attribution, #487).
+/// overlay click, silence auto-stop, or main-window/other stop that won
+/// admission gets `None` even when a hold-release stamp for the same recording
+/// is still lying around (#1082 attribution, #487).
 fn stop_release_anchor(
     requested: audio_lifecycle::DictationStopTrigger,
     hotkey_release: Option<crate::hotkey_release::HotkeyRelease>,
     pending_stop_stamp: Option<crate::stop_gesture::StopStamp>,
 ) -> Option<std::time::Instant> {
-    let stamp = attributable_stop_stamp(requested.resolve(hotkey_release), pending_stop_stamp);
-    requested
-        .tail_anchor(hotkey_release)
-        .or(stamp.map(|stamp| stamp.released_at))
+    match requested {
+        audio_lifecycle::DictationStopTrigger::HoldRelease => {
+            hotkey_release.map(|release| release.released_at())
+        }
+        audio_lifecycle::DictationStopTrigger::Toggle => {
+            attributable_stop_stamp(requested.resolve(hotkey_release), pending_stop_stamp)
+                .map(|stamp| stamp.released_at)
+        }
+        audio_lifecycle::DictationStopTrigger::Overlay
+        | audio_lifecycle::DictationStopTrigger::AutoStop
+        | audio_lifecycle::DictationStopTrigger::Other => None,
+    }
 }
 
 /// `releaseToPaste` exists only for a keyboard-stopped, successful run whose
@@ -12004,24 +12012,21 @@ pub(crate) mod tests {
             released_at: stop_key_released,
         });
 
-        // Hold-to-talk: the rdev release drives the stop. The webview requests
-        // it as `Other` (default) or `HoldRelease`.
-        for requested in [T::HoldRelease, T::Other] {
-            assert_eq!(
-                stop_release_anchor(requested, hold, None),
-                Some(hold_released),
-                "{requested:?}"
-            );
-        }
+        // Hold-to-talk: only an explicit `HoldRelease` inherits the hold stamp.
+        assert_eq!(
+            stop_release_anchor(T::HoldRelease, hold, None),
+            Some(hold_released)
+        );
         // Double-tap: the stop-key release is the stop's own, and a pending
         // stamp survives only for the resolved toggle.
         assert_eq!(
             stop_release_anchor(T::Toggle, None, stamp),
             Some(stop_key_released)
         );
-        // An overlay click or silence auto-stop that wins after a hold
-        // release (or a stop-key release) was stamped inherits neither.
-        for requested in [T::Overlay, T::AutoStop] {
+        // An overlay click, silence auto-stop, or main-window/other stop that
+        // wins after a hold release (or a stop-key release) was stamped
+        // inherits neither.
+        for requested in [T::Overlay, T::AutoStop, T::Other] {
             for (release, pending) in [(hold, None), (None, stamp), (hold, stamp), (None, None)] {
                 assert_eq!(
                     stop_release_anchor(requested, release, pending),
@@ -12069,29 +12074,37 @@ pub(crate) mod tests {
 
         assert_eq!(
             facts(
-                T::Other,
+                T::HoldRelease,
                 DictationDeliveryOutcome::AutoPastePosted,
                 Some(posted)
             ),
             (Some(240), true)
         );
-        // The overlay won after a hold-release stamp: posted, but unattributed.
-        assert_eq!(
-            facts(
-                T::Overlay,
-                DictationDeliveryOutcome::AutoPastePosted,
-                Some(posted)
-            ),
-            (None, true)
-        );
+        // The overlay or main-window button (`Other`) won after a hold-release
+        // stamp: posted, but unattributed.
+        for non_keyboard in [T::Overlay, T::Other] {
+            assert_eq!(
+                facts(
+                    non_keyboard,
+                    DictationDeliveryOutcome::AutoPastePosted,
+                    Some(posted)
+                ),
+                (None, true),
+                "{non_keyboard:?}"
+            );
+        }
         // Clipboard-only and refused deliveries are never press-to-paste.
         assert_eq!(
-            facts(T::Other, DictationDeliveryOutcome::ClipboardOnly, None),
+            facts(
+                T::HoldRelease,
+                DictationDeliveryOutcome::ClipboardOnly,
+                None
+            ),
             (None, false)
         );
         assert_eq!(
             facts(
-                T::Other,
+                T::HoldRelease,
                 DictationDeliveryOutcome::ClipboardOnly,
                 Some(posted)
             ),

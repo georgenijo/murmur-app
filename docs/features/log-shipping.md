@@ -375,11 +375,10 @@ run used the new-install default model, `parakeet-tdt-0.6b-v3-coreml`), and
 `auto_paste_posted` (Murmur posted the native paste event, rather than a
 clipboard-only delivery). The model name itself is still stripped from release
 telemetry; only the boolean leaves the Mac. `release_to_paste_ms` is omitted,
-never zero, when an overlay click or silence auto-stop wins the stop (even
-after a hold release was stamped), when no key release was stamped for the
-stop (a main-window button), when no paste was posted
-(clipboard-only, refused, failed or stopped delivery), and for unconfirmed
-delivery.
+never zero, when a non-keyboard stop (main-window button, overlay click, or
+silence auto-stop) wins the stop (even after a hold release was stamped), when
+no paste was posted (clipboard-only, refused, failed or stopped delivery), and
+for unconfirmed delivery.
 
 The watch keeps a press-to-paste subset of the target cohort: an eligible
 1 to 15 second target sample that also has a valid `release_to_paste_ms`
