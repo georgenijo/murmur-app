@@ -16,7 +16,6 @@ def test_docs_only():
 
 
 @pytest.mark.parametrize(("path", "expected_validators", "expected_tests"), [
-    ("docs/testing/dictation-shadow-soak.md", {"validate_reference_docs"}, {"shadow_soak_verdict"}),
     ("CHANGELOG.md", {"validate_reference_docs"}, {"release_version"}),
     (".github/workflows/ci.yml", {"validate_workflow_policy"}, {"workflow_policy"}),
     (".github/workflows/merge-train.yml", {"validate_workflow_policy"}, {"workflow_policy"}),
@@ -24,9 +23,8 @@ def test_docs_only():
     ("app/src-tauri/Cargo.toml", {"validate_workflow_policy", "validate_capture_boundary"},
      {"ci_rust_library", "release_version", "workflow_policy"}),
     ("app/src-tauri/.config/nextest.toml", {"validate_workflow_policy"}, {"workflow_policy"}),
-    ("app/src-tauri/src/lib.rs", {"validate_reference_docs", "check_hunt_sites", "check_shadow_sites"},
-     {"reference_docs", "release_artifacts", "shadow_diff_scoped", "shadow_soak_verdict",
-      "shadow_sites", "hunt_sites"}),
+    ("app/src-tauri/src/lib.rs", {"validate_reference_docs", "check_hunt_sites"},
+     {"reference_docs", "release_artifacts", "hunt_sites"}),
     ("app/src-tauri/macos/FoundationModelsBridge.swift", {"validate_capture_boundary"},
      {"foundation_models_bridge"}),
     ("app/package-lock.json", set(), {"release_version", "workflow_policy"}),
@@ -92,19 +90,5 @@ def test_non_pr_events_run_all_validators_and_auto_discover_tests(monkeypatch, e
     }
     run.assert_called_with(
         [sys.executable, "-m", "pytest", "-q", "tests", "-n", "auto", "--dist", "worksteal"],
-        check=True,
-    )
-
-
-def test_rust_pr_keeps_the_shadow_diff_guard(monkeypatch):
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    monkeypatch.setenv("PR_BASE_SHA", "a" * 40)
-    with (
-        patch.object(run_policy, "pull_request_paths", return_value=["app/src-tauri/src/lib.rs"]),
-        patch.object(run_policy.subprocess, "run") as run,
-    ):
-        run_policy.main()
-    run.assert_any_call(
-        [sys.executable, "scripts/check_shadow_diff.py", "--base", "a" * 40],
         check=True,
     )

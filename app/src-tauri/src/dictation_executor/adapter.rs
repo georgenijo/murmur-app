@@ -38,16 +38,14 @@ use std::sync::Arc;
 /// the live fields directly.
 static CORE_DIVERGENCES: AtomicU64 = AtomicU64::new(0);
 
-/// The divergences counted so far (in a test build, less the ones a test planted on purpose:
-/// [`forgive_planted_divergences`]).
-#[cfg_attr(not(test), allow(dead_code))] // Read by tests and by the shadow (removed in #1154).
+/// The divergences counted so far, less the ones a test planted on purpose
+/// ([`forgive_planted_divergences`]). Read only by tests.
+#[cfg(test)]
 pub(crate) fn core_divergences() -> u64 {
-    let counted = CORE_DIVERGENCES.load(Ordering::SeqCst);
-    #[cfg(test)]
-    let counted = counted.saturating_sub(FORGIVEN_DIVERGENCES.load(Ordering::SeqCst));
-    #[cfg(test)]
-    let counted = counted.saturating_sub(START_FORGIVEN_DIVERGENCES.load(Ordering::SeqCst));
-    counted
+    CORE_DIVERGENCES
+        .load(Ordering::SeqCst)
+        .saturating_sub(FORGIVEN_DIVERGENCES.load(Ordering::SeqCst))
+        .saturating_sub(START_FORGIVEN_DIVERGENCES.load(Ordering::SeqCst))
 }
 
 /// Divergences a **start** test planted on purpose (the start cutover's own allowance, so its
@@ -160,16 +158,6 @@ impl FieldAdapter {
         app.cancel_recording(id);
     }
 
-    /// [`Self::cancel_through`], returning the shadow's witness of the write.
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn cancel_through_observed(
-        app: &AppState,
-        id: u64,
-    ) -> crate::dictation_shadow::types::MirrorWitness {
-        crate::core_history::assert_not_held();
-        app.cancel_recording_observed(id)
-    }
-
     /// `CX+`: `set_active_context`. Live only: M4 is never stored in the core.
     pub(crate) fn set_context(
         app: &AppState,
@@ -178,17 +166,6 @@ impl FieldAdapter {
     ) {
         crate::core_history::assert_not_held();
         app.set_active_context(id, snapshot);
-    }
-
-    /// [`Self::set_context`], returning the shadow's witness of the write.
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn set_context_observed(
-        app: &AppState,
-        id: u64,
-        snapshot: Arc<crate::dictation_context::DictationContextSnapshot>,
-    ) -> crate::dictation_shadow::types::MirrorWitness {
-        crate::core_history::assert_not_held();
-        app.set_active_context_observed(id, snapshot)
     }
 
     /// `CX-`: `clear_active_context(id)`, which also clears `vad_stream` and
@@ -203,79 +180,33 @@ impl FieldAdapter {
         app.clear_active_context(id)
     }
 
-    /// [`Self::clear_context`], returning the shadow's witness of the write.
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn clear_context_observed(
-        app: &AppState,
-        id: u64,
-    ) -> (bool, crate::dictation_shadow::types::MirrorWitness) {
-        crate::core_history::assert_not_held();
-        #[cfg(test)]
-        crate::barrier_hook::at("adapter.clear_context");
-        app.clear_active_context_observed(id)
-    }
-
     /// The M3/M4 observations of the live slots (C1.2): `cancelled_id` is one
     /// atomic load and the context id is one leaf-mutex read, the same reads
     /// `DictationCore::project` performs and a cut-over entry will perform.
     #[cfg_attr(not(test), allow(dead_code))] // Read only by tests.
     pub(crate) fn observe_live(app: &AppState) -> LiveObs {
-        #[cfg(test)]
-        super::probe::view();
         LiveObs {
             cancelled_through: RecordingId(app.cancelled_id.load(Ordering::SeqCst)),
             context_for: app.active_context_id().map(RecordingId),
         }
     }
 
-    /// The decision view of the supervisor-lifecycle sites (207-211, 216), built
-    /// under the D hold the caller already has: M1 and M2 from the live fields
-    /// (`project()`, authoritative until the lifecycle cutover) and the M3
-    /// atomic. **M4 is left `None` on purpose**: no lifecycle decide function
-    /// reads it (`Ready` asks for the context through
-    /// `NeedObservation(ContextPresence)` after its stale check, decision
-    /// D-S1-2), so the leaf-mutex read stays where today's code does it. The crate
-    /// test `no_lifecycle_decision_reads_m3_or_m4` pins that.
-    #[cfg_attr(test, track_caller)]
-    // No caller in any build, on purpose: the cutover tests assert no family entry reaches it,
-    // and the per-family cutover rollback patches call it again. Kept until #1154.
-    #[allow(dead_code)]
-    pub(crate) fn project_lifecycle_view(
-        app: &AppState,
-        dictation: &DictationState,
-    ) -> DictationCore {
-        #[cfg(test)]
-        super::probe::view();
-        #[cfg(test)]
-        super::probe::projected(std::panic::Location::caller());
-        DictationCore::project(
-            core_status(dictation.status),
-            RecordingId(app.recording_id.load(Ordering::SeqCst)),
-            LiveObs {
-                cancelled_through: RecordingId(app.cancelled_id.load(Ordering::SeqCst)),
-                context_for: None,
-            },
-        )
-    }
-
     /// The decision view of the lifecycle family's D entries (207-211, 216) after the
     /// cutover (C9.7 b, C8.6): M1 and M2 come from the **persisted core**, not from the
-    /// live fields, and M3 is the same atomic observation [`Self::project_lifecycle_view`]
-    /// makes (M4 stays `None` for the same reason). `DictationCore::project` is not
-    /// called.
+    /// live fields, and M3 is one atomic load of `cancelled_id`. M4 is left `None` on
+    /// purpose: no lifecycle decide function reads it (`Ready` asks for the context through
+    /// `NeedObservation(ContextPresence)` after its stale check, decision D-S1-2); the crate
+    /// test `no_lifecycle_decision_reads_m3_or_m4` pins that. No production code calls
+    /// `DictationCore::project` (the SP5 ratchet's `no_production_code_projects`).
     ///
     /// **The C8.6 assertion** runs here, on every lifecycle entry and under the D hold the
     /// entry already has: the persisted M1/M2 are compared with the live `status` and
-    /// `recording_id`. A difference is **counted** ([`core_divergences`], the summary's
-    /// `core_divergences` and the soak's `diff_kind 5` gate) and then **re-synced** from
+    /// `recording_id`. A difference is **counted** ([`core_divergences`]) and then **re-synced** from
     /// live through [`Self::seed_core`], never ignored, so the decision below runs on a
     /// persisted core that equals live. Before either happens, a test build records the
     /// persisted and live values exactly as read (`probe::lifecycle_entry`), so a test can
     /// prove the entry read the persisted fields before any later adapter write repaired
     /// them.
-    ///
-    /// Nothing is added under D beyond what [`Self::project_lifecycle_view`] did: the
-    /// same two atomic loads and the same single view.
     pub(crate) fn lifecycle_view(app: &AppState, dictation: &mut DictationState) -> DictationCore {
         Self::persisted_view(
             app,
@@ -305,8 +236,6 @@ impl FieldAdapter {
         ),
         #[cfg(test)] caller: &'static std::panic::Location<'static>,
     ) -> DictationCore {
-        #[cfg(test)]
-        super::probe::view();
         let live_status = core_status(dictation.status);
         let live_id = RecordingId(app.recording_id.load(Ordering::SeqCst));
         #[cfg(test)]
@@ -410,8 +339,6 @@ impl FieldAdapter {
     /// twice (once per read), by design.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn start_query_view(app: &AppState, dictation: &DictationState) -> DictationCore {
-        #[cfg(test)]
-        super::probe::view();
         let live_status = core_status(dictation.status);
         let live_id = RecordingId(app.recording_id.load(Ordering::SeqCst));
         #[cfg(test)]
@@ -440,8 +367,6 @@ impl FieldAdapter {
 
     /// The atomics a D-less lifecycle entry (212-215) reads, with no lock.
     pub(crate) fn lock_free_facts(app: &AppState) -> LockFreeFacts {
-        #[cfg(test)]
-        super::probe::view();
         LockFreeFacts {
             current_id: RecordingId(app.recording_id.load(Ordering::SeqCst)),
             cancelled_through: RecordingId(app.cancelled_id.load(Ordering::SeqCst)),

@@ -14,7 +14,6 @@ VALIDATORS = (
     "validate_reference_docs",
     "validate_markdown_links",
     "check_hunt_sites",
-    "check_shadow_sites",
 )
 
 # Some docs and agent instructions can link to any file in the repository.
@@ -32,7 +31,6 @@ PATH_CHECKS = (
         ("validate_reference_docs",),
         ("reference_docs",),
     ),
-    (("docs/testing/dictation-shadow-soak.md",), (), ("shadow_soak_verdict",)),
     ((".github/workflows/", ".github/actions/setup-frontend/action.yml"),
      ("validate_workflow_policy",), ("workflow_policy",)),
     # The screenshot policy searches the whole app, including files outside src/.
@@ -44,11 +42,9 @@ PATH_CHECKS = (
     ),
     (
         ("app/src-tauri/src/",),
-        ("check_hunt_sites", "check_shadow_sites", "validate_reference_docs"),
-        ("hunt_sites", "reference_docs", "shadow_sites", "shadow_diff_scoped",
-         "shadow_soak_verdict"),
+        ("check_hunt_sites", "validate_reference_docs"),
+        ("hunt_sites", "reference_docs"),
     ),
-    (("app/src-tauri/crates/",), (), ("shadow_diff_scoped", "shadow_soak_verdict")),
     (("app/src-tauri/macos/FoundationModelsBridge.swift",), (), ("foundation_models_bridge",)),
     (("app/src-tauri/Cargo.toml", "app/src-tauri/.config/nextest.toml"),
      ("validate_workflow_policy",), ("workflow_policy",)),
@@ -126,8 +122,6 @@ def main() -> None:
         print(f"Policy scope: {', '.join(validators)} and {', '.join(sorted(tests))}", flush=True)
 
     commands = [[f"scripts/{validator}.py"] for validator in validators]
-    if is_pr and (selection is None or any(path.startswith("app/src-tauri/") for path in paths)):
-        commands.append(["scripts/check_shadow_diff.py", "--base", base])
     with ThreadPoolExecutor() as executor:
         list(executor.map(run_validator, commands))
     subprocess.run([sys.executable, "-m", "pytest", "-q", *pytest_args], check=True)

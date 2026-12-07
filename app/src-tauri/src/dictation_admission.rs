@@ -866,12 +866,10 @@ pub(crate) fn model_preparation_eligible(
 
 /// Per-site proof that routing admission through `admit` changed no reply: each
 /// test drives the old refusal paths through the production function and pins
-/// the literal the old predicate returned (copied from the pre-Stage-1b code),
-/// and the gate tests compare against the old predicate itself.
+/// the literal the old predicate returned (copied from the pre-Stage-1b code).
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio_lifecycle::{set_public_for_test, PublicForTest};
     use crate::commands::permissions::CommittedRelaunchForTest;
     use crate::commands::recording::{dictation_start_blocker, DictationStartBlocker};
     use crate::microphone_preview::PreviewPhase;
@@ -882,87 +880,6 @@ mod tests {
 
     fn blocker(kind: &'static str, state: &'static str) -> Option<DictationStartBlocker> {
         Some(DictationStartBlocker { kind, state })
-    }
-
-    // -- the old predicates: literal copies from origin/main ------------------
-    //
-    // `dictation_start_blocker`, `dictation_activity_blocker` and
-    // `dictation_refusal` exactly as `commands/recording.rs` had them before
-    // Stage 1b. Only the names carry a `legacy_` prefix (the copies sit beside
-    // the new functions); no body line was edited, merged or simplified.
-
-    fn legacy_dictation_start_blocker(
-        state: &State,
-        status: DictationStatus,
-    ) -> Option<DictationStartBlocker> {
-        // A permission relaunch that has committed to exiting refuses new work. The
-        // callers hold the dictation lock, and the relaunch re-reads the activity
-        // gate after it commits, so a start is either seen by that re-read or
-        // refused here.
-        if crate::commands::permissions::relaunch_committed() {
-            return Some(DictationStartBlocker {
-                kind: "busy_restarting",
-                state: "idle",
-            });
-        }
-        legacy_dictation_activity_blocker(state, status)
-    }
-
-    /// What currently occupies dictation, ignoring a committed relaunch. The
-    /// relaunch itself asks this, so its own commitment cannot read as activity.
-    fn legacy_dictation_activity_blocker(
-        state: &State,
-        status: DictationStatus,
-    ) -> Option<DictationStartBlocker> {
-        let blocked = |kind, state| Some(DictationStartBlocker { kind, state });
-        if state.app_state.meeting_blocks_asr() {
-            return blocked("busy_meeting", "idle");
-        }
-        // Refuse if a file transcription holds the shared Whisper backend.
-        // `transcribe_file` takes the dictation lock only after claiming the flag.
-        if state.app_state.file_transcribing.load(Ordering::SeqCst) {
-            return blocked("busy_transcribing_file", "idle");
-        }
-        #[cfg(feature = "internal-benchmark")]
-        if state.corpus.is_active() {
-            return blocked("busy_recording_corpus", "idle");
-        }
-        if state.benchmark.is_running() {
-            return blocked("busy_benchmarking", "idle");
-        }
-
-        match status {
-            DictationStatus::Starting => blocked("already_starting", "starting"),
-            DictationStatus::Recording => blocked("already_recording", "recording"),
-            DictationStatus::Recovering => blocked("audio_recovering", "recovering"),
-            DictationStatus::Processing => blocked("already_processing", "processing"),
-            DictationStatus::Idle => None,
-        }
-    }
-
-    fn legacy_dictation_refusal(
-        state: &State,
-        honor_committed_relaunch: bool,
-    ) -> Option<&'static str> {
-        let dictation = state.app_state.dictation.lock_or_recover();
-        let blocker = if honor_committed_relaunch {
-            legacy_dictation_start_blocker(state, dictation.status)
-        } else {
-            legacy_dictation_activity_blocker(state, dictation.status)
-        };
-        if blocker.is_some() {
-            Some("dictation_busy")
-        } else if state.app_state.microphone_preview.is_active() {
-            Some("preview_active")
-        } else if audio_lifecycle::is_audio_active() {
-            Some("microphone_busy")
-        } else if audio_lifecycle::is_dictation_cleanup_pending(
-            state.app_state.recording_id.load(Ordering::SeqCst),
-        ) {
-            Some("cleanup_pending")
-        } else {
-            None
-        }
     }
 
     // -- dictation start -----------------------------------------------------
@@ -1113,162 +1030,6 @@ mod tests {
             )),
             failure
         );
-    }
-
-    // -- prepare / key-down / relaunch gate ------------------------------------
-
-    /// Every fact the old gates read, varied together: relaunch, meeting,
-    /// meeting inference, file transcription, corpus (feature), benchmark,
-    /// dictation status, preview (none / connecting / active) and the audio
-    /// supervisor's public state (idle / owner-less capture / this recording
-    /// retiring / another dictation retiring). The oracles are the literal old
-    /// functions. Returns `(combinations, comparisons)`.
-    fn compare_gates_with_the_old_predicate() -> (usize, usize) {
-        let state = State::for_test();
-        let preview = &state.app_state.microphone_preview;
-        let recording_id = state.app_state.recording_id.load(Ordering::SeqCst);
-        #[cfg(feature = "internal-benchmark")]
-        let corpus_states = [false, true];
-        #[cfg(not(feature = "internal-benchmark"))]
-        let corpus_states = [false];
-        let (mut combinations, mut comparisons) = (0, 0);
-        for relaunch in [false, true] {
-            let committed = relaunch.then(CommittedRelaunchForTest::raise);
-            for meeting in [false, true] {
-                for inference in [false, true] {
-                    for file in [false, true] {
-                        for corpus in corpus_states {
-                            for benchmark in [false, true] {
-                                for status in [
-                                    DictationStatus::Idle,
-                                    DictationStatus::Starting,
-                                    DictationStatus::Recording,
-                                    DictationStatus::Recovering,
-                                    DictationStatus::Processing,
-                                ] {
-                                    // none / connecting / active (a handoff candidate)
-                                    for preview_kind in 0..3 {
-                                        for audio in [
-                                            PublicForTest::Idle,
-                                            PublicForTest::Active,
-                                            PublicForTest::CleanupPending(recording_id),
-                                            PublicForTest::CleanupPending(recording_id + 1),
-                                        ] {
-                                            state
-                                                .app_state
-                                                .meeting_active
-                                                .store(meeting, Ordering::SeqCst);
-                                            state
-                                                .app_state
-                                                .meeting_inference_active
-                                                .store(inference, Ordering::SeqCst);
-                                            state
-                                                .app_state
-                                                .file_transcribing
-                                                .store(file, Ordering::SeqCst);
-                                            #[cfg(feature = "internal-benchmark")]
-                                            state.corpus.set_active_for_test(corpus);
-                                            #[cfg(not(feature = "internal-benchmark"))]
-                                            let _ = corpus;
-                                            if benchmark {
-                                                assert!(state.benchmark.try_start());
-                                            }
-                                            set_status(&state, status);
-                                            let id = (preview_kind > 0)
-                                                .then(|| preview.claim(50).unwrap());
-                                            if let (2, Some(id)) = (preview_kind, id) {
-                                                preview.set_phase_if(id, PreviewPhase::Active);
-                                            }
-                                            let _audio = set_public_for_test(audio);
-
-                                            let facts = format!(
-                                                "relaunch={relaunch} meeting={meeting} \
-                                                 inference={inference} file={file} \
-                                                 corpus={corpus} benchmark={benchmark} \
-                                                 {status:?} preview={preview_kind} \
-                                                 audio={audio:?}"
-                                            );
-                                            assert_eq!(
-                                                dictation_prepare_refusal(&state),
-                                                legacy_dictation_refusal(&state, true),
-                                                "prepare: {facts}"
-                                            );
-                                            assert_eq!(
-                                                dictation_relaunch_busy(&state),
-                                                legacy_dictation_refusal(&state, false),
-                                                "relaunch gate: {facts}"
-                                            );
-                                            let legacy_key_down =
-                                                match legacy_dictation_refusal(&state, true) {
-                                                    None => Ok(None),
-                                                    Some("preview_active") => preview
-                                                        .handoff_candidate()
-                                                        .map(Some)
-                                                        .ok_or("preview_active"),
-                                                    Some(reason) => Err(reason),
-                                                };
-                                            assert_eq!(
-                                                key_down_capture_admission(&state),
-                                                legacy_key_down,
-                                                "key-down: {facts}"
-                                            );
-                                            // The start path's blocker (the D read of
-                                            // `start_native_recording_inner`).
-                                            assert_eq!(
-                                                dictation_start_blocker(&state, status),
-                                                legacy_dictation_start_blocker(&state, status),
-                                                "start blocker: {facts}"
-                                            );
-                                            combinations += 1;
-                                            comparisons += 4;
-
-                                            drop(_audio);
-                                            if let Some(id) = id {
-                                                preview.clear_if(id);
-                                            }
-                                            if benchmark {
-                                                state.benchmark.finish();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            drop(committed);
-        }
-        state
-            .app_state
-            .meeting_active
-            .store(false, Ordering::SeqCst);
-        state
-            .app_state
-            .meeting_inference_active
-            .store(false, Ordering::SeqCst);
-        state
-            .app_state
-            .file_transcribing
-            .store(false, Ordering::SeqCst);
-        #[cfg(feature = "internal-benchmark")]
-        state.corpus.set_active_for_test(false);
-        set_status(&state, DictationStatus::Idle);
-        (combinations, comparisons)
-    }
-
-    #[test]
-    fn gates_match_the_old_predicate_over_the_whole_fact_space() {
-        let (combinations, comparisons) = compare_gates_with_the_old_predicate();
-        let corpus_states = if cfg!(feature = "internal-benchmark") {
-            2
-        } else {
-            1
-        };
-        // relaunch, meeting, inference, file, corpus, benchmark, status,
-        // preview, audio
-        assert_eq!(combinations, 2 * 2 * 2 * 2 * corpus_states * 2 * 5 * 3 * 4);
-        assert_eq!(comparisons, 4 * combinations);
     }
 
     // -- no silent fallbacks -------------------------------------------------
@@ -1489,6 +1250,54 @@ mod tests {
         assert_eq!(dictation_relaunch_busy(&state), Some("preview_active"));
         assert_eq!(key_down_capture_admission(&state), Err("preview_active"));
         state.app_state.microphone_preview.clear_if(id);
+    }
+
+    /// An active corpus recording blocks the live dictation start and the prepare,
+    /// key-down and relaunch gates: each reads `facts::corpus` from the real corpus
+    /// recorder, and the same state with the recorder inactive admits every one.
+    #[cfg(feature = "internal-benchmark")]
+    #[test]
+    fn an_active_corpus_recording_blocks_the_start_and_every_dictation_gate() {
+        let state = State::for_test();
+        let start = |state: &State| {
+            let occupancy = dictation_start_occupancy(state, DictationStatus::Idle);
+            (
+                occupancy.corpus_active,
+                admit(Request::DictationStart, &occupancy),
+            )
+        };
+        let (corpus_read, admission) = start(&state);
+        assert!(!corpus_read);
+        assert!(matches!(admission, Admission::Admit(_)), "{admission:?}");
+        assert_eq!(dictation_prepare_refusal(&state), None);
+        assert_eq!(key_down_capture_admission(&state), Ok(None));
+        assert_eq!(dictation_relaunch_busy(&state), None);
+
+        state.corpus.set_active_for_test(true);
+        assert!(state.corpus.is_active());
+        let (corpus_read, admission) = start(&state);
+        assert!(
+            corpus_read,
+            "the start's occupancy reads the corpus recorder"
+        );
+        let Admission::RefuseWith(code) = admission else {
+            panic!("an active corpus recording refuses the start: {admission:?}");
+        };
+        assert_eq!(code, RefusalCode::BusyRecordingCorpus);
+        assert_eq!(
+            code.reply()
+                .map(|(kind, state)| (kind.as_str(), state.as_str())),
+            Some(("busy_recording_corpus", "idle"))
+        );
+        assert_eq!(dictation_prepare_refusal(&state), Some("dictation_busy"));
+        assert_eq!(key_down_capture_admission(&state), Err("dictation_busy"));
+        assert_eq!(dictation_relaunch_busy(&state), Some("dictation_busy"));
+
+        state.corpus.set_active_for_test(false);
+        assert!(matches!(start(&state).1, Admission::Admit(_)));
+        assert_eq!(dictation_prepare_refusal(&state), None);
+        assert_eq!(key_down_capture_admission(&state), Ok(None));
+        assert_eq!(dictation_relaunch_busy(&state), None);
     }
 
     #[test]

@@ -6,6 +6,10 @@
 mod accuracy_corpus;
 #[cfg(target_os = "macos")]
 mod alloc;
+// The lib's test binary counts allocations under the dictation lock (the default-build
+// allocation pins): its global allocator is a counting wrapper over the app's.
+#[cfg(test)]
+mod alloc_probe;
 #[cfg(all(test, target_os = "macos"))]
 mod alloc_watch;
 
@@ -55,37 +59,13 @@ mod dictation_context_equivalence_tests;
 mod dictation_diagnostics;
 #[cfg(test)]
 mod dictation_diagnostics_contract;
-// Shadow builds only: `dictation_executor/shadow.rs` has items (`Flight::none`, `observed`,
-// `is_submitted`) with no caller, and that file stays untouched until the shadow goes in #1154.
-// Default builds carry no allow here.
-#[cfg_attr(feature = "dictation-shadow", allow(dead_code))]
 mod dictation_executor;
-// Stage 2c shadow mode (appendix C8): only in builds with the `dictation-shadow`
-// feature, and active only with MURMUR_SHADOW=1. Removal: #1154.
-//
-// The shadow catches its own panics so they can never reach the live path, and
-// `catch_unwind` does nothing under `panic = "abort"` (the release profile): a bug
-// in the comparison would then abort the app. The feature therefore refuses to build
-// there. Native soak builds use `cargo build --profile shadow-soak --features
-// dictation-shadow` (inherits `release`, `panic = "unwind"`). Pinned by
-// `dictation_shadow_policy_tests`.
-#[cfg(all(feature = "dictation-shadow", panic = "abort"))]
-compile_error!(
-    "the `dictation-shadow` feature needs `panic = \"unwind\"`: build it with \
-     `--profile shadow-soak` (or a debug/test profile), not the release profile"
-);
-#[cfg(feature = "dictation-shadow")]
-mod dictation_shadow;
 // Dev-only scripted permission answers for native onboarding tests (#972). Only
 // `npm run tauri:dev:fake-permissions` enables the feature, it refuses to build
 // without debug assertions, and it is idle unless MURMUR_FAKE_PERMISSIONS is set.
 // `fake_permissions_default_tests` pins that a default build has none of it.
 #[cfg(all(feature = "fake-permissions", not(debug_assertions)))]
 compile_error!("the `fake-permissions` feature is dev-only: it must never be in a release build");
-#[cfg(all(test, not(feature = "dictation-shadow")))]
-mod dictation_shadow_default_tests;
-#[cfg(test)]
-mod dictation_shadow_policy_tests;
 mod dictation_telemetry;
 mod dock_watch;
 pub mod evaluation;
@@ -154,13 +134,9 @@ mod vocab;
 mod vocabulary_alias;
 mod window_state;
 
-#[cfg(all(target_os = "macos", not(all(test, feature = "dictation-shadow"))))]
+#[cfg(all(target_os = "macos", not(test)))]
 #[global_allocator]
 static ALLOCATOR: alloc::RustZoneAllocator = alloc::RustZoneAllocator;
-
-// The lib's own test binary built with the shadow feature installs a counting
-// wrapper over this allocator instead (`dictation_shadow::alloc_probe`), for the
-// shadow's no-allocation test.
 
 /// Current Rust heap usage in megabytes (from macOS malloc zone stats).
 #[cfg(target_os = "macos")]
@@ -213,33 +189,18 @@ use tauri::{Emitter, Manager};
 
 /// Helper trait to recover from poisoned mutexes
 pub(crate) trait MutexExt<T> {
-    type Guard<'a>: std::ops::DerefMut<Target = T>
-    where
-        Self: 'a;
-
-    #[track_caller]
-    fn lock_or_recover(&self) -> Self::Guard<'_>;
+    fn lock_or_recover(&self) -> MutexGuard<'_, T>;
 
     /// Non-blocking sibling of [`MutexExt::lock_or_recover`]: recovers from
     /// poisoning exactly the same way, but returns `None` instead of waiting
     /// when the lock is held. Diagnostics use this so a probe investigating a
     /// stall can never join the queue behind it — contention is reported as a
     /// fact rather than waited out.
-    fn try_lock_or_recover(&self) -> Option<Self::Guard<'_>>;
+    fn try_lock_or_recover(&self) -> Option<MutexGuard<'_, T>>;
 }
 
 impl<T> MutexExt<T> for Mutex<T> {
-    type Guard<'a>
-        = MutexGuard<'a, T>
-    where
-        Self: 'a;
-
-    #[track_caller]
     fn lock_or_recover(&self) -> MutexGuard<'_, T> {
-        // The shadow counts every acquisition of the dictation lock D here, in the guard
-        // function itself, so a site cannot take D without being counted (D-S2c-9 a).
-        #[cfg(feature = "dictation-shadow")]
-        crate::dictation_executor::shadow::dictation_lock_taken::<T>(std::panic::Location::caller());
         self.lock().unwrap_or_else(|poisoned| {
             tracing::warn!(target: "system", "Mutex was poisoned, recovering data");
             poisoned.into_inner()
@@ -373,25 +334,13 @@ pub fn run() {
         .invoke_handler(main_thread_watch::instrument_invoke_handler(tauri::generate_handler![
             commands::recording::init_dictation,
             delivery_recovery::retry_last_delivery,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::process_audio,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::process_audio_witnessed,
             commands::recording::get_status,
             commands::recording::configure_dictation,
             commands::recording::report_start_cue_finished,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::start_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::start_native_recording_witnessed,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::stop_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::stop_native_recording_witnessed,
-            #[cfg(not(feature = "dictation-shadow"))]
             commands::recording::cancel_native_recording,
-            #[cfg(feature = "dictation-shadow")]
-            commands::recording::shadow_commands::cancel_native_recording_witnessed,
             commands::recording::cancel_audio_initialization,
             commands::recording::preview_vocabulary_aliases,
             commands::recording::transcribe_file,
@@ -577,8 +526,6 @@ pub fn run() {
         .setup(|app| {
             window_state::initialize(app.handle())?;
             telemetry::init(app.handle().clone());
-            #[cfg(feature = "dictation-shadow")]
-            dictation_shadow::start();
             #[cfg(feature = "fake-permissions")]
             fake_permissions::announce();
             // After telemetry and Tauri's event loop. Off unless the Diagnostics
@@ -867,8 +814,6 @@ pub fn run() {
                     state.meetings.shutdown(_app_handle);
                     state.meeting_suggestions.shutdown();
                 }
-                #[cfg(feature = "dictation-shadow")]
-                dictation_shadow::finish_on_exit();
                 // Last: write out the log tail.
                 telemetry::flush_on_exit();
             }

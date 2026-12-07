@@ -76,7 +76,7 @@ impl CorpusRecorderState {
     }
 
     /// Make `is_active()` report `active` without the command's request.
-    #[cfg(all(test, feature = "internal-benchmark"))]
+    #[cfg(test)]
     pub(crate) fn set_active_for_test(&self, active: bool) {
         *self.active.lock_or_recover() = active.then(|| ActiveCapture {
             capture_id: 0,

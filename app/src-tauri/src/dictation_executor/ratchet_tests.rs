@@ -590,7 +590,86 @@ fn call_sites(sources: &[(String, String)], pattern: &str) -> Vec<String> {
     found
 }
 
+/// `DictationCore::project`: the view built from the live fields. Every dictation family
+/// decides on the persisted core since its cutover (C9.7), so no production code names it
+/// (#1154, D-S2c-18 amendment 2 a).
+///
+/// The scan is on the parsed tree, not the text: any path or method whose last segment is
+/// `project`, called or used as a value, in an expression or a macro's tokens. A type
+/// alias (`type Core = DictationCore; Core::project(..)`), a renamed import, a qualified
+/// self type (`<DictationCore>::project`) and a parenthesised callee
+/// (`(DictationCore::project)(..)`) all end in that segment. No other production item is
+/// named `project`, so the rule has no exemptions.
+fn is_projection(segments: &[String]) -> bool {
+    segments.last().is_some_and(|name| name == "project")
+}
+
+/// `file: enclosing scope` of every projection in the production code of `sources`
+/// (`(file, raw Rust source)`; `#[cfg(test)]` items are skipped).
+fn projection_sites(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .flat_map(|(file, source)| {
+            call_scopes(source, false, &is_projection)
+                .into_iter()
+                .map(move |scope| format!("{file}: {scope}"))
+        })
+        .collect()
+}
+
 // -------------------------------------------------------------------- tests
+
+/// #1154: no production file, anywhere under `src/`, projects a decision view from the live
+/// fields. Test code (`#![cfg(test)]` files, `#[cfg(test)]` items) may.
+fn no_production_code_projects() {
+    let found = projection_sites(production_view(&src_root()).raw());
+    assert!(
+        found.is_empty(),
+        "production code calls `DictationCore::project`: {found:?}"
+    );
+}
+
+/// The projection check sees a production projection however it is spelled (spacing, a
+/// qualified path, a type alias, a renamed import, a qualified self type, a parenthesised
+/// callee, a value, a macro argument), in any file, and not a comment, a string or a
+/// `#[cfg(test)]` item.
+#[test]
+fn a_production_projection_fails_the_projection_check() {
+    let sites = |code: &str| {
+        projection_sites(&[(
+            "commands/recording/stop_ports.rs".to_string(),
+            code.to_string(),
+        )])
+    };
+    for production in [
+        "fn f(a: S, b: R, o: O) -> DictationCore { DictationCore::project(a, b, o) }",
+        "fn f() { let _ = DictationCore :: project (s, r, o); }",
+        "impl X { fn f() { core::DictationCore::project(s, r, o); } }",
+        "type Core = DictationCore; fn f() { Core::project(s, r, o); }",
+        "use murmur_dictation_core::state::DictationCore as Core; fn f() { Core::project(s, r, o); }",
+        "fn f() { (DictationCore::project)(s, r, o); }",
+        "fn f() { <DictationCore>::project(s, r, o); }",
+        "fn f() { let make = DictationCore::project; make(s, r, o); }",
+        "fn f() { let _ = vec![DictationCore::project(s, r, o)]; }",
+        "fn f() { let _ = vec![DictationCore::project as fn(_, _, _) -> _]; }",
+    ] {
+        assert_eq!(sites(production).len(), 1, "{production}");
+    }
+    for not_production in [
+        "// DictationCore::project(s, r, o)\nfn f() {}",
+        r#"fn f() { let _ = "DictationCore::project(s, r, o)"; }"#,
+        "#[cfg(test)] mod tests { fn f() { DictationCore::project(s, r, o); } }",
+        "#[cfg(test)] fn f() { DictationCore::project(s, r, o); }",
+        "#[cfg(test)] fn f() { (DictationCore::project)(s, r, o); }",
+        "fn f() { DictationCore::persisted(s, r, o); }",
+    ] {
+        assert_eq!(
+            sites(not_production),
+            Vec::<String>::new(),
+            "{not_production}"
+        );
+    }
+}
 
 /// SP5, field half: no production code writes M1-M4 except through the adapter.
 fn no_direct_m_field_writes_outside_the_adapter() {
@@ -695,6 +774,7 @@ impl SiteFinder<'_> {
     fn scan_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::TokenTree;
         let mut chain: Vec<String> = Vec::new();
+        let mut colons: u8 = 0;
         let flush = |this: &mut Self, chain: &mut Vec<String>| {
             if !chain.is_empty() && (this.is_target)(chain) {
                 this.hit();
@@ -704,14 +784,28 @@ impl SiteFinder<'_> {
         for token in tokens {
             match token {
                 TokenTree::Ident(ident) => {
-                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string())
+                    if !chain.is_empty() && colons != 2 {
+                        flush(self, &mut chain);
+                    }
+                    colons = 0;
+                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string());
                 }
-                TokenTree::Punct(punct) if punct.as_char() == ':' => {}
+                TokenTree::Punct(punct) if punct.as_char() == ':' => {
+                    colons = colons.saturating_add(1);
+                    if colons > 2 {
+                        flush(self, &mut chain);
+                        colons = 0;
+                    }
+                }
                 TokenTree::Group(group) => {
                     flush(self, &mut chain);
+                    colons = 0;
                     self.scan_tokens(group.stream());
                 }
-                _ => flush(self, &mut chain),
+                _ => {
+                    flush(self, &mut chain);
+                    colons = 0;
+                }
             }
         }
         flush(self, &mut chain);
@@ -4645,6 +4739,7 @@ fn real_source_ratchet_cases() {
         editing_a_pinned_wrapper_fails_but_reformatting_does_not,
         the_real_events_module_is_valid_and_declares_the_emitted_constants,
         persisted_core_new_has_one_caller,
+        no_production_code_projects,
         test_only_files_are_skipped_and_production_files_are_scanned,
     );
 }

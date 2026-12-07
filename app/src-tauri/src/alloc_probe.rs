@@ -1,13 +1,13 @@
-//! A counting allocator hook for the shadow's no-allocation test (D-S2c-1 a).
+//! A counting allocator for the lib's own test binary: the default-build allocation
+//! pins under the dictation lock (`commands/recording_pd_witness_tests.rs`,
+//! `commands/recording_process_audio_tests.rs`).
 //!
-//! The lib's own test binary, built with the `dictation-shadow` feature, installs
-//! [`CountingAllocator`] as the global allocator (`lib.rs`). It forwards every call
-//! to the allocator the app really uses (the macOS Rust-zone allocator, or the
-//! system one elsewhere) and, only on a thread that armed it through
-//! [`count_heap_calls`], counts allocation **and deallocation** calls (D-S2c-2 b: the
-//! live path must neither allocate nor free). The counters are const-initialised
-//! thread-locals without destructors, so reading them from inside the allocator
-//! cannot allocate or recurse, and other test threads never disturb a measurement.
+//! [`CountingAllocator`] forwards every call to the allocator the app really uses (the
+//! macOS Rust-zone allocator, or the system one elsewhere) and, only on a thread that
+//! armed it through [`count_allocations_when`], counts allocation calls made while a
+//! caller-supplied condition holds. The counters are const-initialised thread-locals
+//! without destructors, so reading them from inside the allocator cannot allocate or
+//! recurse, and other test threads never disturb a measurement.
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
@@ -20,9 +20,8 @@ static INNER: std::alloc::System = std::alloc::System;
 thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-    /// An optional condition a counted call must also meet (it must not allocate): the
-    /// probe at the shell counts only the calls made while the dictation lock is held.
+    /// The condition a counted call must also meet (it must not allocate): the pins
+    /// count only the calls made while the dictation lock is held.
     static ONLY_WHEN: Cell<Option<fn() -> bool>> = const { Cell::new(None) };
     static IN_GATE: Cell<bool> = const { Cell::new(false) };
 }
@@ -30,9 +29,9 @@ thread_local! {
 /// Forwards to the app's allocator, counting allocation calls on an armed thread.
 pub(crate) struct CountingAllocator;
 
-// Installed for the lib's test binary only (this module is `cfg(test)` inside the
-// `dictation-shadow` feature). `lib.rs` leaves the macOS Rust-zone allocator out of
-// that configuration so there is exactly one global allocator.
+// Installed for the lib's test binary only (this module is `cfg(test)`). `lib.rs`
+// leaves the macOS Rust-zone allocator out of that configuration so there is exactly
+// one global allocator.
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
 
@@ -59,14 +58,6 @@ fn gate_open() -> bool {
     open
 }
 
-fn note_free() {
-    let _ = ARMED.try_with(|armed| {
-        if armed.get() {
-            let _ = DEALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-        }
-    });
-}
-
 // SAFETY: every method forwards unchanged to the allocator the app already uses; the
 // only addition is a counter update that performs no allocation.
 unsafe impl GlobalAlloc for CountingAllocator {
@@ -76,7 +67,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        note_free();
         unsafe { INNER.dealloc(ptr, layout) }
     }
 
@@ -92,13 +82,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
 }
 
 /// Run `f` and return its result with the number of allocation calls **this thread**
-/// made while it ran.
-pub(crate) fn count_allocations<R>(f: impl FnOnce() -> R) -> (R, u64) {
-    let (result, allocations, _) = count_heap_calls(f);
-    (result, allocations)
-}
-
-/// Run `f` and return its result with the number of allocation calls **this thread**
 /// made while `only_when()` held (it must not allocate or lock): the calls made while
 /// a lock of interest was held.
 pub(crate) fn count_allocations_when<R>(
@@ -106,23 +89,33 @@ pub(crate) fn count_allocations_when<R>(
     f: impl FnOnce() -> R,
 ) -> (R, u64) {
     ONLY_WHEN.with(|gate| gate.set(Some(only_when)));
-    let (result, allocations, _) = count_heap_calls(f);
-    ONLY_WHEN.with(|gate| gate.set(None));
-    (result, allocations)
-}
-
-/// Run `f` and return its result with the allocation and the deallocation calls
-/// **this thread** made while it ran. Anything `f` drops is freed inside the
-/// measurement; the returned value is not.
-pub(crate) fn count_heap_calls<R>(f: impl FnOnce() -> R) -> (R, u64, u64) {
     ALLOCATIONS.with(|count| count.set(0));
-    DEALLOCATIONS.with(|count| count.set(0));
     ARMED.with(|armed| armed.set(true));
     let result = f();
     ARMED.with(|armed| armed.set(false));
-    (
-        result,
-        ALLOCATIONS.with(Cell::get),
-        DEALLOCATIONS.with(Cell::get),
-    )
+    ONLY_WHEN.with(|gate| gate.set(None));
+    (result, ALLOCATIONS.with(Cell::get))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn always() -> bool {
+        true
+    }
+
+    fn never() -> bool {
+        false
+    }
+
+    /// The probe measures: an allocation under an open gate counts, one under a
+    /// closed gate does not.
+    #[test]
+    fn the_probe_counts_only_while_its_gate_is_open() {
+        let (_, counted) = count_allocations_when(always, || std::hint::black_box(vec![1u8; 8]));
+        assert_eq!(counted, 1);
+        let (_, skipped) = count_allocations_when(never, || std::hint::black_box(vec![1u8; 8]));
+        assert_eq!(skipped, 0);
+    }
 }

@@ -3,7 +3,7 @@
 //!
 //! * **H1 `pending_ops`**: continuations a flight has registered and not yet
 //!   consumed, keyed by an [`OperationId`] the **shell** draws from the static
-//!   [`NEXT_OP`] (never the core, never the shadow).
+//!   [`NEXT_OP`] (never the core).
 //! * **H2 `pipelines`**: the transcription pipelines that are running.
 //!
 //! ## The lock is a leaf, by construction
@@ -19,7 +19,7 @@
 //! ## Rules this module implements
 //!
 //! * **Ids** are monotonic and never reused; `NEXT_OP` is a `static` outside
-//!   [`CoreHistory`] shared by every history, live and shadow.
+//!   [`CoreHistory`] shared by every history.
 //! * **`validate`** is an observation (`Outstanding` / `Unknown`); no decision
 //!   branches into a no-effect outcome on it (rule 3). [`CoreHistoryLock::consume`]
 //!   is that protocol: validate, run the site's decide **always**, retire.
@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The one process-global operation counter, used by live and shadow (C1.4.1).
+/// The one process-global operation counter (C1.4.1).
 /// A `static` **outside** [`CoreHistory`]; only [`draw_op_id`] reads it.
 static NEXT_OP: AtomicU64 = AtomicU64::new(1);
 
@@ -54,8 +54,8 @@ thread_local! {
     static HELD: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Draw the next operation id. Shell only: the core never allocates one and
-/// the shadow replays the id the live shell drew (C1.4.1 rule 2).
+/// Draw the next operation id. Shell only: the core never allocates one
+/// (C1.4.1 rule 2).
 pub(crate) fn draw_op_id() -> OperationId {
     OperationId(NEXT_OP.fetch_add(1, Ordering::SeqCst))
 }
@@ -319,27 +319,11 @@ impl CoreHistoryLock {
     /// **whatever the status** with no history lock held, then
     /// `ret_if_matches` (lock, released). A site never skips its stale rule
     /// because the status is `Unknown`.
-    #[cfg_attr(feature = "dictation-shadow", allow(dead_code))] // The guard calls `consume_observed` instead when the shadow is compiled in; #1154.
     pub(crate) fn consume<R>(&self, token: Continuation, decide: impl FnOnce(OpStatus) -> R) -> R {
         let status = self.validate(token);
         let outcome = decide(status);
         self.ret_if_matches(token);
         outcome
-    }
-
-    /// With the shadow compiled in: [`Self::consume`] that also returns what the
-    /// retirement answered, the shadow's H1 witness (D-S2c-9 c: handed back to the
-    /// consumer, never stashed for a later lookup).
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn consume_observed<R>(
-        &self,
-        token: Continuation,
-        decide: impl FnOnce(OpStatus) -> R,
-    ) -> (R, Retired) {
-        let status = self.validate(token);
-        let outcome = decide(status);
-        let retired = self.ret_if_matches(token);
-        (outcome, retired)
     }
 
     /// `H2 reg` (R203.9, R301.5).
@@ -455,10 +439,6 @@ pub(crate) struct ContinuationGuard {
     history: CoreHistoryLock,
     token: Continuation,
     consumed: bool,
-    /// The H1 retirement this guard's consumption made, for the one flight that
-    /// witnesses it (taken by that site; nothing unless the shadow is armed).
-    #[cfg(feature = "dictation-shadow")]
-    retired: Option<crate::dictation_shadow::types::LiveOp>,
 }
 
 impl ContinuationGuard {
@@ -468,8 +448,6 @@ impl ContinuationGuard {
             history: history.clone(),
             token: history.reg(spec),
             consumed: false,
-            #[cfg(feature = "dictation-shadow")]
-            retired: None,
         }
     }
 
@@ -497,8 +475,6 @@ impl ContinuationGuard {
             history: self.history.clone(),
             token: self.token,
             consumed: self.consumed,
-            #[cfg(feature = "dictation-shadow")]
-            retired: None,
         };
         self.consumed = true;
         moved
@@ -509,33 +485,10 @@ impl ContinuationGuard {
     /// retire. The guard is disarmed only **after** consumption and retirement
     /// returned: if `decide` panics, the owner's `Drop` still retires the op
     /// (nothing is evicted, so a skipped retirement would leak it forever).
-    #[cfg(not(feature = "dictation-shadow"))]
     pub(crate) fn consume<R>(&mut self, decide: impl FnOnce(OpStatus) -> R) -> R {
         let outcome = self.history.consume(self.token, decide);
         self.consumed = true;
         outcome
-    }
-
-    /// With the shadow compiled in: the same consumption, keeping the retirement's
-    /// answer (armed only) for [`Self::take_retired`].
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn consume<R>(&mut self, decide: impl FnOnce(OpStatus) -> R) -> R {
-        let (outcome, retired) = self.history.consume_observed(self.token, decide);
-        if crate::dictation_shadow::enabled() {
-            self.retired = Some(crate::dictation_executor::shadow::retired(
-                self.token, retired,
-            ));
-        }
-        self.consumed = true;
-        outcome
-    }
-
-    /// The retirement this guard's consumption made, once (the flight's H1 witness).
-    #[cfg(feature = "dictation-shadow")]
-    pub(crate) fn take_retired(&mut self) -> Option<crate::dictation_shadow::types::LiveOp> {
-        #[cfg(test)]
-        crate::dictation_executor::probe::shadow_read();
-        self.retired.take()
     }
 }
 

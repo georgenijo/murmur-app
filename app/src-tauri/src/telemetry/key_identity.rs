@@ -273,12 +273,30 @@ pub(super) fn bounded_summary(stream: &str, summary: String) -> String {
     }
 }
 
+/// Event codes no build emits any more. A record of one still on disk is dropped
+/// whole, never passed to the generic sanitizer as an anonymous event:
+/// `pipeline.dictation_shadow_mismatch` came from the dictation shadow, removed in
+/// #1154 together with its schema.
+const RETIRED_EVENT_CODES: [&str; 1] = ["pipeline.dictation_shadow_mismatch"];
+
+fn is_retired_event(event: &serde_json::Map<String, serde_json::Value>) -> bool {
+    event
+        .get("data")
+        .and_then(|data| data.get("event_code"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|code| RETIRED_EVENT_CODES.contains(&code))
+}
+
 /// Re-apply the privacy boundary to persisted JSONL before replay or upload.
-/// Unchanged and unparseable lines keep their original framing and offsets.
+/// Unchanged and unparseable lines keep their original framing and offsets. A
+/// retired event becomes an empty line, which replay and upload both discard.
 pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
     let Ok(serde_json::Value::Object(mut event)) = serde_json::from_str(line) else {
         return Cow::Borrowed(line);
     };
+    if is_retired_event(&event) {
+        return Cow::Borrowed("");
+    }
     let stream = event
         .get("stream")
         .and_then(serde_json::Value::as_str)
@@ -289,14 +307,7 @@ pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
     let mut changed = event.remove("privacy_version").is_some() | had_content;
     if let Some(data) = event.get_mut("data") {
         let before = data.clone();
-        let shadow = data
-            .as_object()
-            .is_some_and(super::is_dictation_shadow_mismatch_event);
         strict |= super::sanitize_content_and_fields(&stream, data, had_content);
-        if super::rejected_by_sanitizer(shadow, data) {
-            // Both replay and upload already discard non-events.
-            return Cow::Borrowed("");
-        }
         changed |= *data != before;
     }
     if strict {
@@ -350,9 +361,7 @@ where
     ) -> std::fmt::Result {
         let meta = event.metadata();
         let stream = meta.target();
-        let Some((summary, data)) = super::local_log_payload(stream, event) else {
-            return Ok(());
-        };
+        let (summary, data) = super::local_log_payload(stream, event);
         writer.write_str(&super::local_log_line(
             &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
             meta.level().as_str(),
@@ -502,11 +511,7 @@ mod tests {
         impl<S: tracing::Subscriber> Layer<S> for Capture {
             fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
                 let stream = event.metadata().target();
-                let Some((summary, data)) =
-                    super::super::sanitized_event_payload(stream, event, self.1)
-                else {
-                    return;
-                };
+                let (summary, data) = super::super::sanitized_event_payload(stream, event, self.1);
                 self.0
                     .lock()
                     .unwrap()
@@ -755,5 +760,27 @@ mod tests {
             sanitize_persisted_line("not json"),
             Cow::Borrowed(_)
         ));
+    }
+
+    /// A shadow mismatch record written before #1154 removed the shadow is dropped
+    /// whole on replay and upload, whatever its fields, and not kept as an anonymous
+    /// event. A record of a live code with the same shape is kept.
+    #[test]
+    fn a_persisted_dictation_shadow_mismatch_is_dropped() {
+        let retired = [
+            // As a `dictation-shadow` build wrote it.
+            r#"{"timestamp":"t1","stream":"pipeline","level":"warn","summary":"Structured event","data":{"event_code":"pipeline.dictation_shadow_mismatch","site_id":101,"input_kind":3,"diff_kind":1}}"#,
+            // Out of the old schema: extra and string fields.
+            r#"{"timestamp":"t2","stream":"pipeline","level":"warn","summary":"Shadow mismatch","data":{"event_code":"pipeline.dictation_shadow_mismatch","site_id":"101","detail":"anything"}}"#,
+        ];
+        for line in retired {
+            assert_eq!(sanitize_persisted_line(line), "", "{line}");
+            assert!(
+                serde_json::from_str::<super::super::AppEvent>(&sanitize_persisted_line(line))
+                    .is_err()
+            );
+        }
+        let live = r#"{"timestamp":"t3","stream":"pipeline","level":"warn","summary":"Structured event","data":{"event_code":"pipeline.dictation_shadow_mismatches","site_id":101}}"#;
+        assert!(!sanitize_persisted_line(live).is_empty());
     }
 }

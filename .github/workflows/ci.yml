@@ -28,7 +28,7 @@ jobs:
       linux: ${{ github.event_name == 'push' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.github == 'true' }}
       native: ${{ steps.native.outputs.native }}
       site: ${{ steps.mode.outputs.cache_only != 'true' && steps.filter.outputs.site == 'true' }}
-      rust_suites: ${{ steps.mode.outputs.cache_only == 'true' && '["default"]' || '["default","internal-benchmark","dictation-shadow","lint"]' }}
+      rust_suites: ${{ steps.mode.outputs.cache_only == 'true' && '["default"]' || '["default","internal-benchmark","lint"]' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -390,9 +390,6 @@ jobs:
       - name: Lint Rust
         run: cd app/src-tauri && cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Lint Rust with the dictation shadow
-        run: cd app/src-tauri && cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
-
   rust-linux:
     needs: changes
     if: needs.changes.outputs.linux == 'true'
@@ -526,7 +523,7 @@ jobs:
         run: |
           case "$SUITE" in
             default) targets=(--workspace --exclude murmur-capture-helper --lib --test c13_3_bug_replays) ;;
-            internal-benchmark|dictation-shadow) targets=(--lib --features "$SUITE") ;;
+            internal-benchmark) targets=(--lib --features "$SUITE") ;;
             *) exit 1 ;;
           esac
           mkdir -p target
@@ -547,15 +544,8 @@ jobs:
           --binaries-metadata target/ci-test-binaries.json
           -E 'test(/dictation_admission::/) | test(/corpus::/)'
 
-      - name: Run dictation shadow tests
-        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'dictation-shadow'
-        run: >-
-          cargo nextest run --cargo-metadata target/ci-cargo-metadata.json
-          --binaries-metadata target/ci-test-binaries.json
-          -E 'test(/dictation_shadow::/) | test(/dictation_shadow_policy_tests::/) | test(/every_family_pd_is_witnessed/) | test(/headers_leave_d/) | test(/pd_witness_tests::under_d::/) | test(/the_armed_shadow_adds_nothing_under_d_at_a_process_audio_refusal/) | test(/pd_witness_tests::/) | test(/ready_handoff_tests::/) | test(/lifecycle_cutover_tests::/) | test(/stop_cutover_tests::/) | test(/cancel_cutover_tests::/) | test(/start_cutover_tests::/)'
-
       - name: Run golden dictation scenarios 100 times
-        if: needs.changes.outputs.cache_only != 'true' && (matrix.suite == 'default' || matrix.suite == 'dictation-shadow')
+        if: needs.changes.outputs.cache_only != 'true' && matrix.suite == 'default'
         timeout-minutes: 5
         env:
           MURMUR_GOLDEN_REPEAT: "100"
@@ -578,13 +568,6 @@ jobs:
           (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&
           steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      - name: Lint Rust with the dictation shadow
-        if: >-
-          matrix.suite == 'lint' ||
-          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&
-          steps.rust-cache-lookup.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true')
-        run: cargo clippy --locked --all-targets --features dictation-shadow -- -D warnings
 
   site-check:
     # The static landing page in site/: axe, overflow, images, console, motion and
