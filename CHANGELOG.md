@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-07
+
+<!-- Release notes generated using configuration in .github/release.yml at 9745cf1e7f50c1d62a80a653e29874b4f589857d -->
+
+## What's Changed
+### Other Changes
+* Add a landing page in Murmur's own design language (extract-taste) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1348
+* ci: gate the landing page and deploy it to GitHub Pages by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1349
+* test: fix three flakes (first-run viewport resize, macOS ref case, ready-file race) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1350
+* refactor: remove dictation shadow mode and the legacy admission oracle by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1351
+* test(dictation): PD-20 follow-ups: pin the paired-claim lock, model parity, docs (#1192) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1229
+* feat(telemetry): press-to-paste cohort on the Fleet watch (Refs #487) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1234
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.72.0...v0.73.0
+
 ## [0.72.0] - 2026-12-06
 
 <!-- Release notes generated using configuration in .github/release.yml at 296810df526b9ac49a1eacfe77d86b82319366a8 -->
