@@ -13,6 +13,15 @@ async function expectTitleBarHitTarget(page: Page) {
   expect(hits).toEqual([true, true, true]);
 }
 
+// `setViewportSize` resolves before the renderer has produced a frame at the new size, so
+// `(max-height: 660px)` rules and centering can still reflect the previous viewport (the
+// model step briefly keeps its 32px padding at 840x620, shifting `.model-options` by 2px).
+// Wait for two animation frames so every geometry read sees the resized layout.
+async function resizeViewport(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
 // Centered welcome/model coordinates and drag-region hit targets are theme-independent;
 // check both desktop and minimum viewports on one walkthrough instead of reloading twice.
 test('first-run native chrome and model focus stay reachable at 1100x780 and 840x620 (light)', async ({ page }) => {
@@ -22,7 +31,7 @@ test('first-run native chrome and model focus stay reachable at 1100x780 and 840
   await page.goto('/visual-fixtures.html?state=copy-onboarding&permission=granted&installed=true&appearance=light');
   await expect(page.getByRole('heading', { name: 'Welcome to Murmur', exact: true })).toBeVisible();
   for (const size of sizes) {
-    await page.setViewportSize(size);
+    await resizeViewport(page, size);
     await expectTitleBarHitTarget(page);
     // Raising the header must leave the approved Welcome composition intact.
     expect(await page.locator('.onboarding-content').boundingBox()).toEqual({
@@ -38,7 +47,7 @@ test('first-run native chrome and model focus stay reachable at 1100x780 and 840
       const cards = page.locator('.model-option');
       await page.keyboard.press('Tab'); // Establish keyboard modality before moving focus.
       for (const size of sizes) {
-        await page.setViewportSize(size);
+        await resizeViewport(page, size);
         for (const card of [cards.first(), cards.last()]) {
           await card.focus();
           await expect(card).toBeFocused();
@@ -66,7 +75,7 @@ test('first-run native chrome and model focus stay reachable at 1100x780 and 840
   await page.goto('/visual-fixtures.html?state=first-run-model&appearance=light');
   await expect(page.getByRole('heading', { name: 'Speech model', exact: true })).toBeVisible();
   for (const size of sizes) {
-    await page.setViewportSize(size);
+    await resizeViewport(page, size);
     await expectTitleBarHitTarget(page);
     expect(await page.locator('.model-options').boundingBox()).toEqual({ x: (size.width - 620) / 2, y: size.height / 2 - 122, width: 620, height: 258 });
   }
