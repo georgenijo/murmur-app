@@ -574,14 +574,16 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ("    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.enabled == 'true'\n", "    if: needs.preflight.outputs.enabled == 'true'\n"),
             ("    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}\n", ""),
             ("          path: ${{ runner.temp }}/site-dist\n", "          path: site\n"),
+            ("      - name: Stage public site files\n        run: |\n", "      - name: Stage public site files\n        run: >\n"),
             ('          test ! -e "$out/tools"\n', '          # test ! -e "$out/tools"\n'),
             ("      - name: Configure Pages\n        uses: actions/configure-pages@v5\n\n", ""),
             ("      - name: Deploy to GitHub Pages\n        id: deployment\n", "      - name: Deploy to GitHub Pages\n        if: false\n        id: deployment\n"),
         ):
-            with self.subTest(old=old.strip()[:50]), self.assertRaises(AssertionError):
+            with self.subTest(old=old.strip()[:50]):
                 mutated = workflow.replace(old, new, 1)
                 self.assertNotEqual(workflow, mutated)
-                validate_pages(mutated)
+                with self.assertRaises(AssertionError):
+                    validate_pages(mutated)
 
     def test_frontend_checks_keep_all_shards_and_browsers(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

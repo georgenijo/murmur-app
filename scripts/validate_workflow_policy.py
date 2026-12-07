@@ -659,18 +659,19 @@ def validate_pages(workflow: str) -> None:
         "      name: github-pages\n"
         "      url: ${{ steps.deployment.outputs.page_url }}\n"
     ) in deploy, "Pages deploy must target the github-pages environment"
-    validate_exact_step(deploy, "Stage public site files", {
-        "run": (
-            'out="$RUNNER_TEMP/site-dist" '
-            'rm -rf "$out" '
-            'mkdir -p "$out" '
-            'cp site/index.html site/styles.css site/main.js "$out/" '
-            'cp -R site/assets "$out/assets" '
-            'test -f "$out/index.html" '
-            'test ! -e "$out/tools" '
-            'test ! -e "$out/README.md"'
-        ),
-    })
+    stage_step = named_step_block(deploy, "Stage public site files", 6)
+    assert stage_step.rstrip("\n") == (
+        "      - name: Stage public site files\n"
+        "        run: |\n"
+        '          out="$RUNNER_TEMP/site-dist"\n'
+        '          rm -rf "$out"\n'
+        '          mkdir -p "$out"\n'
+        '          cp site/index.html site/styles.css site/main.js "$out/"\n'
+        '          cp -R site/assets "$out/assets"\n'
+        '          test -f "$out/index.html"\n'
+        '          test ! -e "$out/tools"\n'
+        '          test ! -e "$out/README.md"'
+    ), f"Pages staging step must preserve exact line-separated commands: {stage_step!r}"
     validate_exact_step(deploy, "Configure Pages", {
         "uses": "actions/configure-pages@v5",
     })
