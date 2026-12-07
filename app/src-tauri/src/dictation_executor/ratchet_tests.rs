@@ -651,6 +651,7 @@ fn a_production_projection_fails_the_projection_check() {
         "fn f() { <DictationCore>::project(s, r, o); }",
         "fn f() { let make = DictationCore::project; make(s, r, o); }",
         "fn f() { let _ = vec![DictationCore::project(s, r, o)]; }",
+        "fn f() { let _ = vec![DictationCore::project as fn(_, _, _) -> _]; }",
     ] {
         assert_eq!(sites(production).len(), 1, "{production}");
     }
@@ -773,6 +774,7 @@ impl SiteFinder<'_> {
     fn scan_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::TokenTree;
         let mut chain: Vec<String> = Vec::new();
+        let mut colons: u8 = 0;
         let flush = |this: &mut Self, chain: &mut Vec<String>| {
             if !chain.is_empty() && (this.is_target)(chain) {
                 this.hit();
@@ -782,14 +784,28 @@ impl SiteFinder<'_> {
         for token in tokens {
             match token {
                 TokenTree::Ident(ident) => {
-                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string())
+                    if !chain.is_empty() && colons != 2 {
+                        flush(self, &mut chain);
+                    }
+                    colons = 0;
+                    chain.push(syn::ext::IdentExt::unraw(&ident).to_string());
                 }
-                TokenTree::Punct(punct) if punct.as_char() == ':' => {}
+                TokenTree::Punct(punct) if punct.as_char() == ':' => {
+                    colons = colons.saturating_add(1);
+                    if colons > 2 {
+                        flush(self, &mut chain);
+                        colons = 0;
+                    }
+                }
                 TokenTree::Group(group) => {
                     flush(self, &mut chain);
+                    colons = 0;
                     self.scan_tokens(group.stream());
                 }
-                _ => flush(self, &mut chain),
+                _ => {
+                    flush(self, &mut chain);
+                    colons = 0;
+                }
             }
         }
         flush(self, &mut chain);
