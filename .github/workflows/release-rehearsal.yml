@@ -121,18 +121,19 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.96.0
 
-      - name: Install capture worker build tools
-        run: brew install meson ninja pkg-config
-
       - name: Restore isolated macOS release cache
         id: rust-cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
           shared-key: macos-release-rehearsal-${{ needs.context.outputs.source-sha }}
-          key: profile-release
+          add-rust-environment-hash-key: false
           add-job-id-key: false
           save-if: ${{ needs.context.outputs.cache-write == 'true' }}
+
+      - name: Install capture worker build tools
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: brew install meson ninja pkg-config
 
       - name: Refresh sherpa-onnx native libraries
         # Same partial-cache-hit guard as release-build.yml: rust-cache prunes
@@ -175,7 +176,8 @@ jobs:
         run: |
           STARTED=$(date +%s)
           cd app
-          npx tauri build --no-sign --bundles app --verbose
+          npx tauri build --no-sign --bundles app --verbose \
+            --config '{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs"}}'
           echo "build_seconds=$(($(date +%s) - STARTED))" >> "$GITHUB_OUTPUT"
 
       - name: Record macOS timing and size metrics

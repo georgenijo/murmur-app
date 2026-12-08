@@ -1,0 +1,45 @@
+name: Cache Hygiene
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_run:
+    workflows: [Release Build]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report caches that would be pruned without deleting them
+        type: boolean
+        default: false
+
+concurrency:
+  group: cache-hygiene
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  prune:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Prune superseded and orphaned caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/prune_github_caches.py --repo "${{ github.repository }}"
+          else
+            python3 scripts/prune_github_caches.py --repo "${{ github.repository }}" --apply
+          fi

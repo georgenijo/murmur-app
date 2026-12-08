@@ -110,18 +110,61 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.96.0
 
-      - name: Install capture worker build tools
-        run: brew install meson ninja pkg-config
+      - name: Read release Rust cache inputs
+        id: release-deps
+        run: python3 scripts/release_cache_key.py
 
       - name: Restore release-profile Rust cache
         id: rust-cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
-          shared-key: macos-release-v2
-          key: profile-release
+          shared-key: macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-${{ steps.release-deps.outputs.cache }}
+          add-rust-environment-hash-key: false
           add-job-id-key: false
+          cache-directories: |
+            .ci-sherpa-onnx/archive
           save-if: ${{ needs.context.outputs.cache-write == 'true' }}
+
+      - name: Restore partial release-profile Rust cache
+        id: rust-cache-partial
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/src-tauri/target
+            .ci-sherpa-onnx/archive
+          key: v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-${{ steps.release-deps.outputs.cache }}-Darwin-arm64
+          restore-keys: |
+            v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-
+            v0-rust-macos-release-v2-Darwin-arm64-
+
+      - name: Install capture worker build tools
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: brew install meson ninja pkg-config
+
+      - name: Prepare sherpa-onnx native libraries
+        env:
+          SHERPA_VERSION: ${{ steps.release-deps.outputs.sherpa }}
+        run: |
+          set -euo pipefail
+          archive_dir=.ci-sherpa-onnx/archive
+          archive="sherpa-onnx-v${SHERPA_VERSION}-osx-arm64-static-lib.tar.bz2"
+          mkdir -p "$archive_dir"
+          if [ ! -f "$archive_dir/$archive" ]; then
+            rm -f "$archive_dir"/*.tar.bz2
+            curl --fail --silent --show-error --location --max-time 60 --retry 3 --retry-max-time 180 \
+              --output "$archive_dir/$archive" \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/$archive"
+          fi
+          rm -rf .ci-sherpa-onnx/lib .ci-sherpa-onnx/include
+          tar -xjf "$archive_dir/$archive" --strip-components=1 -C .ci-sherpa-onnx
+          echo "SHERPA_ONNX_LIB_DIR=$GITHUB_WORKSPACE/.ci-sherpa-onnx/lib" >> "$GITHUB_ENV"
 
       - name: Refresh sherpa-onnx native libraries
         # rust-cache prunes files under target/sherpa-onnx-prebuilt but keeps
@@ -199,7 +242,10 @@ jobs:
           # finalizer signs nested code inside-out afterwards. Only the .app
           # bundle is produced here; the DMG and updater archive are rebuilt from
           # the finalized, notarized app in the next step.
-          cd app && npx tauri build --no-sign --bundles app --verbose
+          # TypeScript checking runs in the parallel `typecheck` job (required for
+          # this workflow to succeed), so skip the duplicate `tsc` pass here.
+          cd app && npx tauri build --no-sign --bundles app --verbose \
+            --config '{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs"}}'
 
       - name: Finalize, notarize, and repackage
         env:
@@ -425,7 +471,8 @@ jobs:
         run: |
           {
             echo "### macOS release cache"
-            echo "- restore hit: \`${{ steps.rust-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- exact hit: \`${{ steps.rust-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- partial fallback matched key: \`${{ steps.rust-cache-partial.outputs.cache-matched-key || 'none' }}\`"
             echo "- write authorized: \`${{ needs.context.outputs.cache-write }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

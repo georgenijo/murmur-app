@@ -10,6 +10,7 @@ from scripts.validate_workflow_policy import (
     release_tag_for_versions,
     should_auto_promote,
     tag_action,
+    validate_cache_hygiene,
     validate_ci,
     validate_dependency_audit,
     validate_dev_signing_isolation,
@@ -1079,6 +1080,34 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         cargo_toml = (ROOT / "app/src-tauri/Cargo.toml").read_text()
         with self.assertRaises(AssertionError):
             validate_release_profile(cargo_toml.replace("strip = false", "strip = true"))
+
+    def test_release_build_keeps_stable_cache_key_and_read_only_partial_fallback(self) -> None:
+        workflow = (ROOT / ".github/workflows/release-build.yml").read_text()
+        validate_release_build(workflow)
+        for old, new in (
+            ("add-rust-environment-hash-key: false", "add-rust-environment-hash-key: true"),
+            ("uses: actions/cache/restore@v4", "uses: actions/cache@v4"),
+            ("python3 scripts/release_cache_key.py", "true"),
+        ):
+            with self.subTest(old=old), self.assertRaises(AssertionError):
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(workflow, mutated)
+                validate_release_build(mutated)
+
+    def test_cache_hygiene_is_main_only_secretless_and_minimally_privileged(self) -> None:
+        workflow = (ROOT / ".github/workflows/cache-hygiene.yml").read_text()
+        validate_cache_hygiene(workflow)
+        for old, new in (
+            ("github.ref == 'refs/heads/main'", "always()"),
+            ("contents: read", "contents: write"),
+            ("ubuntu-latest", "self-hosted"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("workflow_dispatch:", "pull_request:\n  workflow_dispatch:"),
+        ):
+            with self.subTest(old=old), self.assertRaises(AssertionError):
+                mutated = workflow.replace(old, new, 1)
+                self.assertNotEqual(workflow, mutated)
+                validate_cache_hygiene(mutated)
 
 
 if __name__ == "__main__":
