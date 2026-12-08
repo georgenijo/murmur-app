@@ -72,6 +72,7 @@ def compute_release_cache_inputs(
     *,
     rust_version: str,
     xcode_version: str,
+    cargo_home: Path | None = None,
 ) -> dict[str, str]:
     lock_data = tomllib.loads((tauri_root / "Cargo.lock").read_text(encoding="utf-8"))
     packages = lock_data.get("package", [])
@@ -116,10 +117,19 @@ def compute_release_cache_inputs(
         digest.update(b"\ncargo-config:")
         digest.update(cargo_config.read_bytes())
 
+    resolved_cargo_home = (
+        cargo_home
+        if cargo_home is not None
+        else Path(os.environ.get("CARGO_HOME") or (Path.home() / ".cargo"))
+    )
+    resolved_target_dir = Path(os.path.abspath(tauri_root)) / "target"
+
     return {
         "rust": rust_version.strip(),
         "sherpa": sherpa_version,
         "cache": digest.hexdigest()[:16],
+        "cargo_home": str(resolved_cargo_home),
+        "target_dir": str(resolved_target_dir),
     }
 
 

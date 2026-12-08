@@ -1088,6 +1088,8 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ("add-rust-environment-hash-key: false", "add-rust-environment-hash-key: true"),
             ("uses: actions/cache/restore@v4", "uses: actions/cache@v4"),
             ("python3 scripts/release_cache_key.py", "true"),
+            ("${{ steps.release-deps.outputs.cargo_home }}/registry", "~/.cargo/registry"),
+            ("${{ steps.release-deps.outputs.target_dir }}", "app/src-tauri/target"),
         ):
             with self.subTest(old=old), self.assertRaises(AssertionError):
                 mutated = workflow.replace(old, new, 1)

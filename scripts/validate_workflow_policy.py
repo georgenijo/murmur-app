@@ -896,6 +896,9 @@ def validate_release_build(workflow: str) -> int:
     assert "uses: actions/cache/restore@v4" in partial_step
     assert "uses: actions/cache@" not in partial_step
     assert "if: steps.rust-cache.outputs.cache-hit != 'true'" in partial_step
+    assert "${{ steps.release-deps.outputs.cargo_home }}/registry" in partial_step
+    assert "${{ steps.release-deps.outputs.target_dir }}" in partial_step
+    assert "~/.cargo/" not in partial_step
     validate_sherpa_refresh(
         release_macos, "- name: Build capture helpers"
     )
