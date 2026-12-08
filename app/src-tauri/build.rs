@@ -23,7 +23,37 @@ fn main() {
     // (commands::permissions::check_microphone_permission). AppKit does not load it.
     println!("cargo:rustc-link-lib=framework=AVFoundation");
     build_foundation_models_bridge();
+    defer_external_bin_stage();
     tauri_build::build()
+}
+
+/// Opt-in single-pass release path (`MURMUR_DEFER_EXTERNAL_BIN_STAGE=1`).
+///
+/// One `tauri build` compiles `ui` and the capture helper/worker in a single
+/// `cargo build`, so `binaries/*` cannot exist yet when `tauri_build::build()`
+/// runs and its externalBin copy step would fail. The capture helper script
+/// stages them from `beforeBundleCommand`, i.e. after cargo and before the
+/// bundler, which still sees the full externalBin list. Only the config handed
+/// to `tauri_build` drops externalBin (JSON merge-patch `null` deletes the key);
+/// the config the app is compiled against is untouched.
+fn defer_external_bin_stage() {
+    println!("cargo:rerun-if-env-changed=MURMUR_DEFER_EXTERNAL_BIN_STAGE");
+    if std::env::var("MURMUR_DEFER_EXTERNAL_BIN_STAGE").as_deref() != Ok("1") {
+        return;
+    }
+    let mut config: serde_json::Value = match std::env::var("TAURI_CONFIG") {
+        Ok(raw) => serde_json::from_str(&raw).expect("TAURI_CONFIG is valid JSON"),
+        Err(_) => serde_json::json!({}),
+    };
+    config
+        .as_object_mut()
+        .expect("TAURI_CONFIG is a JSON object")
+        .entry("bundle")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .expect("TAURI_CONFIG bundle is a JSON object")
+        .insert("externalBin".to_string(), serde_json::Value::Null);
+    std::env::set_var("TAURI_CONFIG", config.to_string());
 }
 
 /// Compile the small Swift bridge used by the optional homophone context pass

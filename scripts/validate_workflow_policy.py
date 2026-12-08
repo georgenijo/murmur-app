@@ -243,6 +243,40 @@ def validate_sherpa_refresh(job: str, build_marker: str) -> None:
     assert restore < job.index(guard) < job.index(build_marker)
 
 
+def validate_single_pass_native_build(job: str, step_name: str) -> None:
+    """The app, capture helper and capture worker build in one cargo invocation.
+
+    `tauri build` forwards `-p ui -p murmur-capture-helper` to one `cargo build`
+    (the dependency graph the three binaries share compiles once). build.rs drops
+    externalBin from the tauri-build config only, and beforeBundleCommand stages
+    the three binaries after cargo and before the bundler.
+    """
+    step = named_step_block(job, step_name, 6)
+    assert 'MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"' in step
+    assert (
+        '"beforeBundleCommand":"python3 ../scripts/build_capture_helpers.py '
+        '--release --stage-only"' in step
+    )
+    assert "-- --locked -p ui -p murmur-capture-helper" in step
+    assert "--bins" not in step, "tauri-cli already appends --bins"
+    for marker in (
+        "CCACHE_DIR: ${{ github.workspace }}/.ci-ccache",
+        'CCACHE_NOHASHDIR: "1"',
+        "CCACHE_BASEDIR: ${{ github.workspace }}",
+        'CCACHE_COMPILERCHECK: "%compiler% --version"',
+        "CCACHE_MAXSIZE: 150M",
+        'CFLAGS: "-g0"',
+        'CXXFLAGS: "-g0"',
+        "PKG_CONFIG_LIBDIR: /var/empty",
+        "unset PKG_CONFIG_PATH",
+        "export MURMUR_APP_VERSION",
+        "CMAKE_C_COMPILER_LAUNCHER=ccache",
+    ):
+        assert marker in step, marker
+    # The launcher is only valid where ccache was installed (Rust-cache miss).
+    assert "if command -v ccache" in step
+
+
 def should_run_release_build(
     event_name: str, head_commit_message: Optional[str]
 ) -> bool:
@@ -483,11 +517,14 @@ def validate_native_ci(job: str) -> None:
     for command in (
         "swiftc -warnings-as-errors",
         "sidecars/capture-agent/main.swift",
-        "MURMUR_CAPTURE_ROLE=worker cargo build --locked -p murmur-capture-helper",
-        "MURMUR_CAPTURE_ROLE=helper cargo build --locked -p murmur-capture-helper",
+        "cargo build --locked -p murmur-capture-helper --bins",
+        "cp target/debug/murmur-capture-worker",
+        "cp target/debug/murmur-capture-helper",
         "binaries/murmur-capture-worker-aarch64-apple-darwin",
+        "binaries/murmur-capture-helper-aarch64-apple-darwin",
     ):
         assert command in capture["run"], command
+    assert "MURMUR_CAPTURE_ROLE" not in capture["run"]
     assert "CARGO_TARGET_DIR" not in capture["run"]
     build = step_fields(named_step_block(job, "Build native test binaries", 6), 6)
     assert set(build) == {"run"}
@@ -900,8 +937,27 @@ def validate_release_build(workflow: str) -> int:
     assert "${{ steps.release-deps.outputs.target_dir }}" in partial_step
     assert "~/.cargo/" not in partial_step
     validate_sherpa_refresh(
-        release_macos, "- name: Build capture helpers"
+        release_macos, "- name: Build unsigned application"
     )
+    assert "- name: Build capture helpers" not in release_macos
+    validate_single_pass_native_build(
+        release_macos, "Build unsigned application"
+    )
+    assert "brew install meson ninja pkg-config ccache" in release_macos
+    assert partial_step.count(".ci-ccache") == 1
+    assert rust_cache_step.count(".ci-ccache") == 1
+    # Both cache restores must list the same literal paths in the same order
+    # so @actions/cache derives one version hash.
+    assert partial_step.index(".ci-sherpa-onnx/archive") < partial_step.index(".ci-ccache")
+    prune = named_step_block(release_macos, "Prune release build cache", 6)
+    assert "if: steps.rust-cache.outputs.cache-hit != 'true'" in prune
+    assert (
+        "python3 scripts/prune_release_build_cache.py --target-dir app/src-tauri/target"
+        in prune
+    )
+    assert release_macos.index("- name: Upload immutable macOS artifacts") < release_macos.index(
+        prune
+    ) < release_macos.index("- name: Summarize macOS cache")
     assert release_macos.index(rust_cache_step) < release_macos.index(partial_step) < release_macos.index(
         "- name: Refresh sherpa-onnx native libraries"
     )
@@ -957,8 +1013,24 @@ def validate_release_rehearsal(workflow: str) -> int:
     )
     assert "macos-release-v1" not in workflow
     assert "macos-release-v2" not in workflow
-    validate_sherpa_refresh(
-        job_block(workflow, "rehearse-macos"), "- name: Build capture helpers"
+    rehearse_macos = job_block(workflow, "rehearse-macos")
+    validate_sherpa_refresh(rehearse_macos, "- name: Build unsigned macOS release proxy")
+    assert "- name: Build capture helpers" not in rehearse_macos
+    validate_single_pass_native_build(
+        rehearse_macos, "Build unsigned macOS release proxy"
+    )
+    assert "brew install meson ninja pkg-config ccache" in rehearse_macos
+    assert ".ci-ccache" in named_step_block(
+        rehearse_macos, "Restore isolated macOS release cache", 6
+    )
+    rehearsal_prune = named_step_block(rehearse_macos, "Prune release build cache", 6)
+    assert "if: steps.rust-cache.outputs.cache-hit != 'true'" in rehearsal_prune
+    assert (
+        "python3 scripts/prune_release_build_cache.py --target-dir app/src-tauri/target"
+        in rehearsal_prune
+    )
+    assert rehearse_macos.index("- name: Record macOS timing and size metrics") < rehearse_macos.index(
+        rehearsal_prune
     )
     assert workflow.count("--no-sign") == 1
     assert '"proxy": "unsigned-release-build"' in workflow

@@ -303,7 +303,7 @@ fn revocation_outcome_survives_a_queued_protocol_failure_during_teardown() {
 
 #[test]
 fn production_capture_helper_has_only_its_required_self_process_group_surface() {
-    let source = include_str!("../sidecars/capture/src/main.rs");
+    let source = include_str!("../sidecars/capture/src/lib.rs");
     for forbidden in [
         "std::process::Command",
         "libc::fork(",

@@ -291,6 +291,7 @@ pub async fn download(app: &tauri::AppHandle) -> Result<(), String> {
     sweep_staging(parent);
     let staging = Staging(parent.join(format!(".murmur-diarization-{}", uuid::Uuid::new_v4())));
     fs::create_dir(&staging.0).map_err(|_| "The speaker model download could not start.")?;
+    crate::ensure_rustls_provider();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()

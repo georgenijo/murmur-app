@@ -274,11 +274,20 @@ impl State {
     }
 }
 
+/// reqwest is built with `rustls-no-provider`, so a process-wide rustls
+/// CryptoProvider must exist before any client is built. Idempotent: a second
+/// install returns Err, which is ignored.
+pub(crate) fn ensure_rustls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if cfg!(target_os = "linux") {
         panic!("Murmur app runs on macOS only");
     }
+
+    ensure_rustls_provider();
 
     telemetry::install_panic_flush();
     launch::process_start();

@@ -308,6 +308,7 @@ fn ship_bundle(capture_id: u64, bundle: String) {
         return;
     };
     let outcome = tauri::async_runtime::block_on(async move {
+        crate::ensure_rustls_provider();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()

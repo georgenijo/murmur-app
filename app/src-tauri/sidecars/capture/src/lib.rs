@@ -385,7 +385,10 @@ mod supported {
     }
 }
 
-fn main() {
+/// Shared entry point for the `murmur-capture-helper` and
+/// `murmur-capture-worker` binaries. They differ only in the Info.plist that
+/// `build.rs` links into each executable, so the implementation compiles once.
+pub fn run() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let arguments = std::env::args().skip(1).collect::<Vec<_>>();

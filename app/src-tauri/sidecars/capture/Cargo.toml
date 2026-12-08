@@ -4,6 +4,21 @@ version = "0.1.1"
 edition = "2021"
 publish = false
 
+# One shared library, two thin executables. They differ only in the Info.plist
+# build.rs links into each, so the dependency graph and the implementation
+# compile once per profile.
+[lib]
+name = "murmur_capture_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "murmur-capture-helper"
+path = "src/bin/murmur-capture-helper.rs"
+
+[[bin]]
+name = "murmur-capture-worker"
+path = "src/bin/murmur-capture-worker.rs"
+
 [dependencies]
 murmur-capture-helper-protocol = { path = "../../crates/capture-helper-protocol" }
 # Pin the young 2.x API exactly. The signed Apple Silicon capture worker bundles
@@ -21,10 +36,18 @@ coreaudio-unit = { package = "coreaudio-rs", version = "=0.14.2" }
 core-foundation-sys = "0.8"
 core-graphics = { version = "0.25", features = ["elcapitan"] }
 objc2 = "0.6"
-objc2-core-audio = "0.3"
-objc2-core-audio-types = { version = "0.3", features = ["CoreAudioBaseTypes"] }
-objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFDictionary", "CFString"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSUUID", "NSValue"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "dispatch2",
+  "objc2",
+  "objc2-core-audio-types",
+  "objc2-foundation",
+  "AudioHardware",
+] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSUUID", "NSValue"] }
 webrtc-audio-processing = { version = "=2.1.0", features = ["bundled"] }
 
 [dev-dependencies]
