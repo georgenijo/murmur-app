@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.73.1] - 2026-12-08
+
+<!-- Release notes generated using configuration in .github/release.yml at 11d79225736d294ac012b450c3910c6b1d30ee56 -->
+
+## What's Changed
+### Other Changes
+* Defer Smart Destination post-paste settlement by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1352
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.73.0...v0.73.1
+
 ## [0.73.0] - 2026-12-07
 
 <!-- Release notes generated using configuration in .github/release.yml at 9745cf1e7f50c1d62a80a653e29874b4f589857d -->
