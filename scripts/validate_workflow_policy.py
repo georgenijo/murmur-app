@@ -11,6 +11,7 @@ CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 DEPENDENCY_AUDIT_WORKFLOW = ROOT / ".github/workflows/dependency-audit.yml"
 MERGE_TRAIN_WORKFLOW = ROOT / ".github/workflows/merge-train.yml"
 FRONTEND_CACHE_WORKFLOW = ROOT / ".github/workflows/frontend-cache.yml"
+CACHE_HYGIENE_WORKFLOW = ROOT / ".github/workflows/cache-hygiene.yml"
 FRONTEND_SETUP_ACTION = ROOT / ".github/actions/setup-frontend/action.yml"
 RELEASE_BUILD_WORKFLOW = ROOT / ".github/workflows/release-build.yml"
 RELEASE_REHEARSAL_WORKFLOW = ROOT / ".github/workflows/release-rehearsal.yml"
@@ -884,8 +885,22 @@ def validate_release_build(workflow: str) -> int:
     assert "Print :CFBundleExecutable" in workflow
     assert '$(ls "$APP/Contents/MacOS/" | head -1)' not in workflow
     assert workflow.count("${{ needs.context.outputs.cache-write == 'true' }}") == 1
+    release_macos = job_block(workflow, "release-macos")
+    rust_cache_step = named_step_block(release_macos, "Restore release-profile Rust cache", 6)
+    assert "add-rust-environment-hash-key: false" in rust_cache_step
+    assert "python3 scripts/release_cache_key.py" in release_macos
+    assert release_macos.index("python3 scripts/release_cache_key.py") < release_macos.index(
+        rust_cache_step
+    )
+    partial_step = named_step_block(release_macos, "Restore partial release-profile Rust cache", 6)
+    assert "uses: actions/cache/restore@v4" in partial_step
+    assert "uses: actions/cache@" not in partial_step
+    assert "if: steps.rust-cache.outputs.cache-hit != 'true'" in partial_step
     validate_sherpa_refresh(
-        job_block(workflow, "release-macos"), "- name: Build capture helpers"
+        release_macos, "- name: Build capture helpers"
+    )
+    assert release_macos.index(rust_cache_step) < release_macos.index(partial_step) < release_macos.index(
+        "- name: Refresh sherpa-onnx native libraries"
     )
 
     cases = (
@@ -1119,6 +1134,33 @@ def validate_promotion_policy(workflow: str) -> int:
 DEV_SIGNING_MARKERS = ("MURMUR_DEV_SIGNING_IDENTITY", "build_dev_bundle")
 
 
+def validate_cache_hygiene(workflow: str) -> None:
+    assert "name: Cache Hygiene" in workflow
+    assert "\n  schedule:" in workflow
+    assert "\n  workflow_dispatch:" in workflow
+    for forbidden in (
+        "\n  pull_request:",
+        "self-hosted",
+        "secrets.",
+        "contents: write",
+        "pull-requests: write",
+        "id-token: write",
+    ):
+        assert forbidden not in workflow, f"cache-hygiene must not contain {forbidden!r}"
+    permissions = re.search(r"^permissions:\n(?P<body>(?:  [^\n]+\n)+)", workflow, re.MULTILINE)
+    assert permissions and set(permissions["body"].splitlines()) == {
+        "  contents: read",
+        "  actions: write",
+        "  pull-requests: read",
+    }, "cache-hygiene must use only minimal cache-pruning permissions"
+    prune = job_block(workflow, "prune")
+    assert scalar(prune, "if") == "github.ref == 'refs/heads/main'"
+    assert scalar(prune, "runs-on") == "ubuntu-latest"
+    assert "ref: main" in prune
+    assert "persist-credentials: false" in prune
+    assert "python3 scripts/prune_github_caches.py" in prune
+
+
 def validate_dev_signing_isolation(workflows: dict[str, str]) -> int:
     """Keep the opt-in dev signing identity out of CI and release paths."""
     for name, workflow in workflows.items():
@@ -1139,6 +1181,7 @@ def main() -> None:
     validate_pages(PAGES_WORKFLOW.read_text())
     validate_merge_train(MERGE_TRAIN_WORKFLOW.read_text())
     validate_frontend_cache(FRONTEND_CACHE_WORKFLOW.read_text(), FRONTEND_SETUP_ACTION.read_text())
+    validate_cache_hygiene(CACHE_HYGIENE_WORKFLOW.read_text())
     validate_nextest_config(NEXTEST_CONFIG.read_text())
     release_build_cases = validate_release_build(release_build)
     rehearsal_jobs = validate_release_rehearsal(release_rehearsal)
