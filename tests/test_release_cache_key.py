@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,21 @@ class ReleaseCacheKeyTests(unittest.TestCase):
             self.assertEqual(first["rust"], "1.96.0")
             self.assertEqual(first["sherpa"], "1.13.3")
             self.assertEqual(len(first["cache"]), 16)
+            self.assertEqual(first["target_dir"], str(Path(os.path.abspath(root)) / "target"))
+
+    def test_cargo_home_override_and_resolved_paths_match_rust_cache_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_workspace(root)
+            custom_cargo = Path("/Users/runner/.cargo")
+            inputs = compute_release_cache_inputs(
+                root,
+                rust_version="1.96.0",
+                xcode_version="Xcode 16.4",
+                cargo_home=custom_cargo,
+            )
+            self.assertEqual(inputs["cargo_home"], "/Users/runner/.cargo")
+            self.assertEqual(inputs["target_dir"], str(Path(os.path.abspath(root)) / "target"))
 
     def test_external_dependency_profile_xcode_or_rust_change_updates_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

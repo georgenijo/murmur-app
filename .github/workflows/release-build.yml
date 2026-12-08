@@ -131,18 +131,19 @@ jobs:
         if: steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
+          # Match swatinem/rust-cache's exact literal path strings so
+          # @actions/cache computes the same cache version hash.
           path: |
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-            ~/.cargo/registry
-            ~/.cargo/git
-            app/src-tauri/target
+            ${{ steps.release-deps.outputs.cargo_home }}/bin
+            ${{ steps.release-deps.outputs.cargo_home }}/.crates.toml
+            ${{ steps.release-deps.outputs.cargo_home }}/.crates2.json
+            ${{ steps.release-deps.outputs.cargo_home }}/registry
+            ${{ steps.release-deps.outputs.cargo_home }}/git
+            ${{ steps.release-deps.outputs.target_dir }}
             .ci-sherpa-onnx/archive
           key: v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-${{ steps.release-deps.outputs.cache }}-Darwin-arm64
           restore-keys: |
             v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-
-            v0-rust-macos-release-v2-Darwin-arm64-
 
       - name: Install capture worker build tools
         if: steps.rust-cache.outputs.cache-hit != 'true'
