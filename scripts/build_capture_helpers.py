@@ -21,6 +21,14 @@ CAPTURE_HELPER_NAME = "murmur-capture-helper"
 CAPTURE_AGENT_NAME = "murmur-capture-agent"
 CAPTURE_WORKER_NAME = "murmur-capture-worker"
 TARGET = "aarch64-apple-darwin"
+
+
+def cargo_target_dir() -> Path:
+    """Where cargo wrote build output (honours a user-level target-dir override)."""
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    return (TAURI_ROOT / configured) if configured else TAURI_ROOT / "target"
+
+
 EMPTY_PKG_CONFIG_DIR = "/var/empty"
 ALLOWED_DYLIB_PREFIXES = (
     "/System/Library/",
@@ -45,13 +53,8 @@ def unexpected_dynamic_dependencies(otool_output: str) -> list[str]:
     return dependencies
 
 
-def publish_binary(
-    name: str,
-    profile: str,
-    source_name: str | None = None,
-    built_path: Path | None = None,
-) -> Path:
-    built = built_path or TAURI_ROOT / "target" / profile / (source_name or name)
+def publish_binary(name: str, profile: str) -> Path:
+    built = cargo_target_dir() / profile / name
     if not built.is_file():
         raise SystemExit(f"helper build did not produce {built}")
 
@@ -78,7 +81,7 @@ def publish_binary(
 
 def build_capture_agent(profile: str, env: dict[str, str]) -> None:
     """Build the probe-only SMAppService launch agent with the system Swift toolchain."""
-    output = TAURI_ROOT / "target" / profile / CAPTURE_AGENT_NAME
+    output = cargo_target_dir() / profile / CAPTURE_AGENT_NAME
     output.parent.mkdir(parents=True, exist_ok=True)
     with (TAURI_ROOT / "capture-agent-info.plist").open("rb") as handle:
         embedded_info_payload = plistlib.load(handle)
@@ -124,6 +127,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--print-output", action="store_true")
+    parser.add_argument(
+        "--stage-only",
+        action="store_true",
+        help=(
+            "skip the Rust build: target/<profile>/murmur-capture-{helper,worker} "
+            "were already built by a unified `cargo build`; build the Swift agent "
+            "and validate and publish all three binaries"
+        ),
+    )
     args = parser.parse_args()
 
     if sys.platform != "darwin" or platform.machine() != "arm64":
@@ -138,37 +150,21 @@ def main() -> int:
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "MURMUR_APP_VERSION": app_version,
     }
-    capture_command = ["cargo", "build", "-p", CAPTURE_HELPER_NAME]
-    if args.release:
-        capture_command.append("--release")
-    capture_env = env.copy()
-    capture_env.pop("PKG_CONFIG_PATH", None)
-    # A fixed, always-empty directory keeps system pkg-config out of the build.
-    # Cargo tracks this variable, so a checkout-relative path would rerun every
-    # native build script whenever the target directory is copied or relocated.
-    capture_env["PKG_CONFIG_LIBDIR"] = EMPTY_PKG_CONFIG_DIR
-    # The helper and the worker are the same crate. Only the Info.plist that its
-    # build script links in differs (MURMUR_CAPTURE_ROLE), so both builds share
-    # one target directory: the dependency graph (webrtc/abseil alone is ~25 s)
-    # compiles once and the second build only rebuilds this crate. The worker is
-    # published before the helper rebuilds over it, and the helper is built last
-    # so target/<profile>/murmur-capture-helper keeps the helper Info.plist.
-    built_capture = TAURI_ROOT / "target" / profile / CAPTURE_HELPER_NAME
-    subprocess.run(
-        capture_command,
-        cwd=TAURI_ROOT,
-        env={**capture_env, "MURMUR_CAPTURE_ROLE": "worker"},
-        check=True,
-    )
-    capture_worker_destination = publish_binary(
-        CAPTURE_WORKER_NAME, profile, built_path=built_capture
-    )
-    subprocess.run(
-        capture_command,
-        cwd=TAURI_ROOT,
-        env={**capture_env, "MURMUR_CAPTURE_ROLE": "helper"},
-        check=True,
-    )
+    if not args.stage_only:
+        # The helper and the worker are two thin binaries over one library; the
+        # package build script links each one's own Info.plist. One build
+        # compiles the dependency graph and the implementation exactly once.
+        capture_command = ["cargo", "build", "-p", CAPTURE_HELPER_NAME, "--bins"]
+        if args.release:
+            capture_command.append("--release")
+        capture_env = env.copy()
+        capture_env.pop("PKG_CONFIG_PATH", None)
+        # A fixed, always-empty directory keeps system pkg-config out of the
+        # build. Cargo tracks this variable, so a checkout-relative path would
+        # rerun every native build script whenever the target directory moves.
+        capture_env["PKG_CONFIG_LIBDIR"] = EMPTY_PKG_CONFIG_DIR
+        subprocess.run(capture_command, cwd=TAURI_ROOT, env=capture_env, check=True)
+    capture_worker_destination = publish_binary(CAPTURE_WORKER_NAME, profile)
     capture_destination = publish_binary(CAPTURE_HELPER_NAME, profile)
     build_capture_agent(profile, env)
     capture_agent_destination = publish_binary(CAPTURE_AGENT_NAME, profile)

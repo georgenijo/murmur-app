@@ -160,6 +160,7 @@ async fn transfer_with_space_check(
     use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
     use tokio::io::AsyncWriteExt;
     cancel.check()?;
+    crate::ensure_rustls_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(idle)

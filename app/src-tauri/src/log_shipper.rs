@@ -623,6 +623,7 @@ pub fn start(app_handle: &tauri::AppHandle) {
     let endpoint = std::env::var("MURMUR_LOG_ENDPOINT").unwrap_or_else(|_| ENDPOINT.to_string());
 
     tauri::async_runtime::spawn(async move {
+        crate::ensure_rustls_provider();
         let client = match reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()
@@ -1314,6 +1315,7 @@ mod tests {
                 .unwrap();
         });
 
+        crate::ensure_rustls_provider();
         let client = reqwest::Client::new();
         let device = DeviceInfo {
             name: "test-host".to_string(),

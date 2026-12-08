@@ -843,13 +843,51 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
     def test_macos_compile_check_builds_capture_worker(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         mutated = workflow.replace(
-            "          MURMUR_CAPTURE_ROLE=worker cargo build --locked -p murmur-capture-helper\n",
+            "          cargo build --locked -p murmur-capture-helper --bins\n",
             "          cargo build --locked -p murmur-capture-helper\n",
             1,
         )
         self.assertNotEqual(workflow, mutated)
         with self.assertRaises(AssertionError):
             validate_ci(mutated)
+
+    def test_release_build_keeps_the_single_pass_native_build_and_ccache(self) -> None:
+        workflow = (ROOT / ".github/workflows/release-build.yml").read_text()
+        for old, new in (
+            ('          MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"\n', ""),
+            ("--release --stage-only", "--release"),
+            ("-- --locked -p ui -p murmur-capture-helper", "-- --locked -p ui"),
+            ("-p murmur-capture-helper\n          if command -v", "-p murmur-capture-helper --bins\n          if command -v"),
+            ("          export MURMUR_APP_VERSION\n", ""),
+            ('          CFLAGS: "-g0"\n', ""),
+            ("          PKG_CONFIG_LIBDIR: /var/empty\n", ""),
+            ("          CCACHE_MAXSIZE: 150M\n", ""),
+            ("brew install meson ninja pkg-config ccache", "brew install meson ninja pkg-config"),
+            ("            .ci-ccache\n          save-if", "          save-if"),
+            ("            .ci-ccache\n          key:", "          key:"),
+            ("      - name: Prune release build cache\n", "      - name: Unrelated\n"),
+            (
+                "      - name: Prune release build cache\n        if: steps.rust-cache.outputs.cache-hit != 'true'\n",
+                "      - name: Prune release build cache\n",
+            ),
+        ):
+            self.assertIn(old, workflow)
+            with self.subTest(policy=old), self.assertRaises(AssertionError):
+                validate_release_build(workflow.replace(old, new, 1))
+
+    def test_release_rehearsal_keeps_the_single_pass_native_build_and_ccache(self) -> None:
+        workflow = (ROOT / ".github/workflows/release-rehearsal.yml").read_text()
+        for old, new in (
+            ('          MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"\n', ""),
+            ("--release --stage-only", "--release"),
+            ("CARGO_ARGS=(-- --locked -p ui -p murmur-capture-helper)", "CARGO_ARGS=(-- --locked -p ui)"),
+            ('          CXXFLAGS: "-g0"\n', ""),
+            ("          cache-directories: |\n            .ci-ccache\n", ""),
+            ("      - name: Prune release build cache\n", "      - name: Unrelated\n"),
+        ):
+            self.assertIn(old, workflow)
+            with self.subTest(policy=old), self.assertRaises(AssertionError):
+                validate_release_rehearsal(workflow.replace(old, new, 1))
 
     def test_automatic_promotion_requires_workflow_run_trigger(self) -> None:
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -1031,7 +1069,7 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
         end = workflow.index("      - name: Install frontend dependencies")
         guard = workflow[start:end]
         without = workflow[:start] + workflow[end:]
-        anchor = "      - name: Import Developer ID certificate\n"
+        anchor = "      - name: Finalize, notarize, and repackage\n"
         late = without.replace(anchor, guard + anchor, 1)
         with self.assertRaises(AssertionError):
             validate_release_build(late)

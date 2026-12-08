@@ -42,13 +42,14 @@ def main() -> None:
         env = os.environ.copy()
         env.pop("PKG_CONFIG_PATH", None)
         env.update(
-            MURMUR_CAPTURE_ROLE="worker", CARGO_TARGET_DIR=str(target),
+            CARGO_TARGET_DIR=str(target),
             MURMUR_APP_VERSION=str(json.loads((tauri / "tauri.conf.json").read_text())["version"]),
             PKG_CONFIG_LIBDIR=str(empty), MACOSX_DEPLOYMENT_TARGET="14.0",
             CMAKE_OSX_DEPLOYMENT_TARGET="14.0",
         )
-        command("cargo", "build", "--locked", "-p", "murmur-capture-helper", "-j", "2", cwd=tauri, env=env)
-        worker = target / "debug/murmur-capture-helper"
+        command("cargo", "build", "--locked", "-p", "murmur-capture-helper", "--bin", "murmur-capture-worker",
+                "-j", "2", cwd=tauri, env=env)
+        worker = target / "debug/murmur-capture-worker"
         print(json.dumps({"source_sha": sha, "source_ref": ref}), flush=True)
         command("python3", "scripts/smoke_test_capture_first_pcm.py", "--worker", str(worker),
                 "--first-pcm-seconds", "2", "--timeout-seconds", "10", cwd=source, timeout=45)

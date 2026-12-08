@@ -123,6 +123,7 @@ async fn stream_verified_download(dest: &std::path::Path) -> Result<(u64, String
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
 
+    crate::ensure_rustls_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(5 * 60))

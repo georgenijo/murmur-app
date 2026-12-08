@@ -124,6 +124,7 @@ jobs:
           add-job-id-key: false
           cache-directories: |
             .ci-sherpa-onnx/archive
+            .ci-ccache
           save-if: ${{ needs.context.outputs.cache-write == 'true' }}
 
       - name: Restore partial release-profile Rust cache
@@ -141,13 +142,14 @@ jobs:
             ${{ steps.release-deps.outputs.cargo_home }}/git
             ${{ steps.release-deps.outputs.target_dir }}
             .ci-sherpa-onnx/archive
+            .ci-ccache
           key: v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-${{ steps.release-deps.outputs.cache }}-Darwin-arm64
           restore-keys: |
             v0-rust-macos-release-v2-rust-${{ steps.release-deps.outputs.rust }}-
 
       - name: Install capture worker build tools
         if: steps.rust-cache.outputs.cache-hit != 'true'
-        run: brew install meson ninja pkg-config
+        run: brew install meson ninja pkg-config ccache
 
       - name: Prepare sherpa-onnx native libraries
         env:
@@ -194,18 +196,6 @@ jobs:
           fi
           echo "RUSTFLAGS=-C link-arg=$CLANG_RT -C link-arg=-mmacosx-version-min=14.0 -C link-arg=-Wl,-rpath,/usr/lib/swift" >> "$GITHUB_ENV"
 
-      - name: Build capture helpers
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "14.0"
-          CMAKE_OSX_DEPLOYMENT_TARGET: "14.0"
-          CMAKE_C_FLAGS: "-march=armv8.5-a -mmacosx-version-min=14.0"
-          CMAKE_CXX_FLAGS: "-march=armv8.5-a -mmacosx-version-min=14.0"
-        run: |
-          # RUSTFLAGS (libclang_rt for ggml-metal symbols) is already exported by
-          # needs it too. The script places the arm64 binary at the target-triple
-          # path Tauri's macOS externalBin overlay expects.
-          python3 scripts/build_capture_helpers.py --release
-
       - name: Import Developer ID certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -236,6 +226,21 @@ jobs:
           CMAKE_CXX_FLAGS: "-march=armv8.5-a -mmacosx-version-min=14.0"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # One cargo invocation builds the app, the capture helper and the
+          # capture worker (shared dependencies compile once). build.rs drops
+          # externalBin for tauri-build only; beforeBundleCommand stages the
+          # three binaries after cargo and before the bundler runs.
+          MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"
+          # Debuginfo-free native objects (webrtc/abseil, whisper.cpp) and a
+          # cached ccache directory make a partial Rust-cache hit cheap.
+          CCACHE_DIR: ${{ github.workspace }}/.ci-ccache
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_COMPILERCHECK: "%compiler% --version"
+          CCACHE_MAXSIZE: 150M
+          CFLAGS: "-g0"
+          CXXFLAGS: "-g0"
+          PKG_CONFIG_LIBDIR: /var/empty
         run: |
           # Tauri applies one entitlement file to the main binary and every
           # externalBin, so its stock signing cannot give the helper its stricter
@@ -245,8 +250,21 @@ jobs:
           # the finalized, notarized app in the next step.
           # TypeScript checking runs in the parallel `typecheck` job (required for
           # this workflow to succeed), so skip the duplicate `tsc` pass here.
+          # Meson picks ccache up from PATH; CMake needs an explicit launcher.
+          # ccache is installed only on a Rust-cache miss, so guard it.
+          unset PKG_CONFIG_PATH
+          # The capture helper and worker embed the app version in their
+          # Info.plists (sidecars/capture/build.rs reads this variable).
+          MURMUR_APP_VERSION=$(python3 -c "import json;print(json.load(open('app/src-tauri/tauri.conf.json'))['version'])")
+          export MURMUR_APP_VERSION
+          if command -v ccache >/dev/null 2>&1; then
+            export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+            ccache --zero-stats >/dev/null
+          fi
           cd app && npx tauri build --no-sign --bundles app --verbose \
-            --config '{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs"}}'
+            --config '{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs","beforeBundleCommand":"python3 ../scripts/build_capture_helpers.py --release --stage-only"}}' \
+            -- --locked -p ui -p murmur-capture-helper
+          if command -v ccache >/dev/null 2>&1; then ccache --show-stats; fi
 
       - name: Finalize, notarize, and repackage
         env:
@@ -467,6 +485,10 @@ jobs:
           retention-days: 30
           compression-level: 0
           overwrite: true
+
+      - name: Prune release build cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/prune_release_build_cache.py --target-dir app/src-tauri/target
 
       - name: Summarize macOS cache
         run: |

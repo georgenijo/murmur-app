@@ -778,7 +778,13 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertEqual(helper_info["CFBundleExecutable"], "murmur-capture-helper")
         self.assertEqual(worker_info["CFBundleExecutable"], "murmur-capture-worker")
         build_script = (capture_helper / "build.rs").read_text()
-        self.assertIn("MURMUR_CAPTURE_ROLE", build_script)
+        self.assertNotIn("MURMUR_CAPTURE_ROLE", build_script)
+        for binary, template in (
+            ("murmur-capture-helper", "Info.plist"),
+            ("murmur-capture-worker", "WorkerInfo.plist"),
+        ):
+            self.assertIn(f'("{binary}", "{template}")', build_script)
+        self.assertIn("cargo:rustc-link-arg-bin={binary}=", build_script)
         self.assertIn("MURMUR_APP_VERSION", build_script)
 
     def test_capture_probe_requires_complete_confirmed_allowlisted_evidence(self) -> None:

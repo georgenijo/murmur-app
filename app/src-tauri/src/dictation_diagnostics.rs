@@ -398,6 +398,7 @@ async fn upload_capture_once(
     install_id: &str,
     capture: &DictationDiagnosticCaptureV1,
 ) -> Result<(), String> {
+    crate::ensure_rustls_provider();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
