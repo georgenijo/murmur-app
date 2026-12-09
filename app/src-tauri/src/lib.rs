@@ -86,6 +86,7 @@ mod keyboard;
 pub mod launch;
 mod legacy_query_cleanup;
 mod legacy_transform_cleanup;
+mod lid_watch;
 mod log_shipper;
 mod main_thread_watch;
 pub mod managed_child;
@@ -389,6 +390,9 @@ pub fn run() {
             commands::keyboard::start_keyboard_listener,
             commands::keyboard::stop_keyboard_listener,
             commands::keyboard::update_keyboard_key,
+            commands::keyboard::begin_key_capture,
+            commands::keyboard::cancel_key_capture,
+            lid_watch::get_lid_state,
             commands::keyboard::set_fn_capture_input,
             commands::keyboard::set_keyboard_recording,
             commands::keyboard::set_app_disabled,

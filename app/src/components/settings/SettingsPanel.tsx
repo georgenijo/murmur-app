@@ -21,19 +21,25 @@ import {
   AUTO_STOP_SILENCE_OPTIONS,
   AVAILABLE_MODEL_OPTIONS,
   DEFAULT_SETTINGS,
-  DICTATION_KEY_OPTIONS,
   IDLE_TIMEOUT_OPTIONS,
   LANGUAGE_OPTIONS,
-  PASTE_LAST_SHORTCUT_OPTIONS,
   RECORDING_MODE_OPTIONS,
+  dictationKeyLabel,
+  effectivePasteLastShortcut,
+  effectiveTriggerKey,
   isFunctionDictationKey,
   GLOBE_DICTATION_KEY,
   pasteLastShortcutConflict,
   pasteLastShortcutLabel,
+  type DictationKey,
+  type LidState,
   type PasteLastShortcut,
+  type PasteLastSlot,
   type RecordingMode,
   type Settings,
 } from '../../lib/settings';
+import { KeyRecorder } from '../ui/KeyRecorder';
+import { isModifierKeyId } from '../../lib/keys';
 import { setPasteLastShortcut } from '../../lib/deliveryRecovery';
 import { useVocabScan } from '../../lib/hooks/useVocabScan';
 import { useAudioInputInventory } from '../../lib/hooks/useAudioInputInventory';
@@ -244,6 +250,8 @@ interface SettingsPanelProps {
   onLatencyViewChange?: (view: string) => void;
   /** Stable ref avoids re-rendering the warm Settings tree when its surface is hidden. */
   activeRef?: React.RefObject<boolean>;
+  /** The MacBook lid, for the lid-closed keys. `unknown` on Macs without one. */
+  lidState?: LidState;
 }
 
 interface SettingTargetRequest {
@@ -266,6 +274,31 @@ function customizationRoute(destination: CustomizationDestination): {
 }
 
 export { isMacOSSettingsPlatform };
+
+/** Marks the key that works right now, when lid-closed keys are on. */
+function KeyModeInUse({ active }: { active: boolean }) {
+  if (!active) return null;
+  return <span className="key-mode-in-use"><span className="key-mode-in-use-dot" aria-hidden="true" />In use</span>;
+}
+
+function TriggerKeyNotes({ triggerKey, lidClosed = false }: { triggerKey: DictationKey; lidClosed?: boolean }) {
+  if (triggerKey === GLOBE_DICTATION_KEY) {
+    return lidClosed
+      ? <p className="settings-row-description">Most external keyboards have no 🌐 key. Apple’s Magic Keyboard does.</p>
+      : (
+        <p className="settings-row-description" data-testid="globe-key-hint">
+          The mic opens while Fn is held so the first word isn't lost; audio from presses that don't start a dictation is discarded. If Fn also opens the emoji picker or switches input source, set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”.
+        </p>
+      );
+  }
+  if (isFunctionDictationKey(triggerKey)) {
+    return <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">May need Fn on Apple keyboards. The key keeps its normal action.</p>;
+  }
+  if (!isModifierKeyId(triggerKey)) {
+    return <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">The key keeps its normal action.</p>;
+  }
+  return null;
+}
 
 function SettingsNavIcon({ icon }: { icon: string }) {
   const paths: Record<string, React.ReactNode> = {
@@ -347,6 +380,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   pageRequest = null,
   onLatencyViewChange,
   activeRef,
+  lidState = 'unknown',
 }: SettingsPanelProps) {
   const { models: runtimeModels, byName: runtimeByName } = useModelRuntimeCatalog();
   const settingsSurfaceActive = useSettingsSurfaceActive();
@@ -641,29 +675,37 @@ export const SettingsPanel = memo(function SettingsPanel({
   useEffect(() => setPreviewVadSensitivity(settings.vadSensitivity), [settings.vadSensitivity]);
 
 
-  const [pasteLastShortcutError, setPasteLastShortcutError] = useState<string | null>(null);
   const [pasteLastShortcutBusy, setPasteLastShortcutBusy] = useState(false);
+  const lid = lidState;
 
-  const updatePasteLastShortcut = async (next: PasteLastShortcut | null) => {
-    setPasteLastShortcutError(null);
-    const conflict = pasteLastShortcutConflict(next, settings);
-    if (conflict) {
-      setPasteLastShortcutError(conflict);
+  /** Throws a sentence the key field shows when the shortcut can't be used. */
+  const updatePasteLastShortcut = async (slot: PasteLastSlot, next: PasteLastShortcut | null) => {
+    const conflict = pasteLastShortcutConflict(next);
+    if (conflict) throw new Error(conflict);
+    const field = slot === 'open' ? 'pasteLastShortcut' : 'pasteLastShortcutLidClosed';
+    const before = effectivePasteLastShortcut(settings, lid).shortcut;
+    const after = effectivePasteLastShortcut({ ...settings, [field]: next }, lid).shortcut;
+    if (before === after) {
+      onUpdateSettings({ [field]: next });
       return;
     }
     setPasteLastShortcutBusy(true);
     try {
       // The native command changes the active chord atomically. Persist only
       // after it succeeds, so a registration/permission failure leaves both
-      // the listener and controlled picker on the last working value.
-      await setPasteLastShortcut(next);
-      onUpdateSettings({ pasteLastShortcut: next });
+      // the listener and the key field on the last working value.
+      await setPasteLastShortcut(after);
+      onUpdateSettings({ [field]: next });
     } catch (error) {
-      setPasteLastShortcutError(String(error));
+      throw new Error(String(error).replace(/^Error: /, ''));
     } finally {
       setPasteLastShortcutBusy(false);
     }
   };
+  const liveSlot: PasteLastSlot | null = lid === 'unknown'
+    ? null
+    : settings.lidClosedKeyEnabled && lid === 'closed' ? 'closed' : 'open';
+  const liveShortcut = effectivePasteLastShortcut(settings, lid).shortcut;
 
   const isRecording = status !== 'idle';
   const isDoubleTap = settings.recordingMode === 'double_tap';
@@ -929,6 +971,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             settings={settings}
             activePage={activeCat}
             onOpenOwner={openShortcutOwner}
+            lidState={lid}
           />
           <SettingsSection hideHeading card={false} pageId="recording" activePage={activeCat} title="Recording">
             <div className="settings-groups">
@@ -996,23 +1039,55 @@ export const SettingsPanel = memo(function SettingsPanel({
                 {accessibilityNoteRow}
               </div>
             )}
-            <SettingsRow title={<>{keyLabel}</>} targetId="trigger-key" disabled={isRecording} onReset={settings.doubleTapKey !== DEFAULT_SETTINGS.doubleTapKey ? () => onUpdateSettings({ doubleTapKey: DEFAULT_SETTINGS.doubleTapKey }) : undefined} control={<Select
+            <SettingToggle
+              targetId="lid-closed-key"
+              title="Different key when the lid is closed"
+              description="For a MacBook in clamshell mode, where its keyboard is out of reach"
+              checked={settings.lidClosedKeyEnabled} defaultChecked={DEFAULT_SETTINGS.lidClosedKeyEnabled}
+              disabled={isRecording}
+              onChange={() => onUpdateSettings({ lidClosedKeyEnabled: !settings.lidClosedKeyEnabled })}
+            />
+            <SettingsRow
+              title={settings.lidClosedKeyEnabled ? 'Lid open' : keyLabel}
+              badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open'} />}
+              targetId="trigger-key"
+              disabled={isRecording}
+              onReset={settings.doubleTapKey !== DEFAULT_SETTINGS.doubleTapKey ? () => onUpdateSettings({ doubleTapKey: DEFAULT_SETTINGS.doubleTapKey }) : undefined}
+              control={<KeyRecorder
+                kind="trigger"
                 value={settings.doubleTapKey}
-                onChange={(doubleTapKey) => onUpdateSettings({ doubleTapKey })}
+                onChange={(doubleTapKey) => { if (doubleTapKey) onUpdateSettings({ doubleTapKey }); }}
                 disabled={isRecording}
-                items={DICTATION_KEY_OPTIONS}
-                aria-label="Dictation trigger key"
-              />}><p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">{keyHelp}</p>
-{settings.doubleTapKey === GLOBE_DICTATION_KEY && (
-                <p className="settings-row-description" data-testid="globe-key-hint">
-                  The mic opens while Fn is held so the first word isn't lost; audio from presses that don't start a dictation is discarded. If Fn also opens the emoji picker or switches input source, set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”.
+                aria-label={settings.lidClosedKeyEnabled ? `${keyLabel} with the lid open` : keyLabel}
+              />}
+            >
+              <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">{settings.lidClosedKeyEnabled ? 'MacBook keyboard' : keyHelp}</p>
+              <TriggerKeyNotes triggerKey={settings.doubleTapKey} />
+            </SettingsRow>
+            <SettingsBranch open={settings.lidClosedKeyEnabled}>
+              <SettingsRow
+                title="Lid closed"
+                badge={<KeyModeInUse active={liveSlot === 'closed'} />}
+                targetId="lid-closed-trigger-key"
+                disabled={isRecording}
+                onReset={settings.lidClosedKey !== DEFAULT_SETTINGS.lidClosedKey ? () => onUpdateSettings({ lidClosedKey: DEFAULT_SETTINGS.lidClosedKey }) : undefined}
+                control={<KeyRecorder
+                  kind="trigger"
+                  value={settings.lidClosedKey}
+                  onChange={(lidClosedKey) => { if (lidClosedKey) onUpdateSettings({ lidClosedKey }); }}
+                  disabled={isRecording}
+                  aria-label={`${keyLabel} with the lid closed`}
+                />}
+              >
+                <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">Clamshell, with an external keyboard</p>
+                <TriggerKeyNotes triggerKey={settings.lidClosedKey} lidClosed />
+              </SettingsRow>
+              {lid !== 'unknown' && (
+                <p role="status" data-tone="accent" className="settings-callout text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface" data-testid="lid-key-status">
+                  The lid is {lid}, so {dictationKeyLabel(effectiveTriggerKey(settings, lid))} starts recording. Murmur switches keys when you open or close the lid; a recording already in progress finishes on the key that started it.
                 </p>
               )}
-{isFunctionDictationKey(settings.doubleTapKey) && (
-                <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">
-                  May need Fn on Apple keyboards. The key keeps its normal action.
-                </p>
-              )}</SettingsRow>
+            </SettingsBranch>
             <SettingsBranch open={isDoubleTap || isBoth}><SettingToggle targetId="hotkey-feedback" title="Hotkey timing feedback" description="Flash the overlay when a tap misses the double-tap window" checked={settings.hotkeyMissFeedback} defaultChecked={DEFAULT_SETTINGS.hotkeyMissFeedback} onChange={() => onUpdateSettings({ hotkeyMissFeedback: !settings.hotkeyMissFeedback })} /></SettingsBranch>
             <SettingsRow
               title={<label className="block text-[length:var(--ui-font-label)] font-medium text-on-surface">Stop on silence</label>}
@@ -1277,23 +1352,26 @@ export const SettingsPanel = memo(function SettingsPanel({
                 />
               )}
             </SettingsBranch>
-            <SettingsRow title={<>Paste last shortcut
-              </>} targetId="paste-last-shortcut" disabled={pasteLastShortcutBusy} onReset={settings.pasteLastShortcut !== DEFAULT_SETTINGS.pasteLastShortcut ? () => { void updatePasteLastShortcut(DEFAULT_SETTINGS.pasteLastShortcut); } : undefined} control={<Select
-                aria-label="Paste last shortcut"
-                value={settings.pasteLastShortcut ?? 'disabled'}
+            <SettingsRow
+              title="Paste last shortcut"
+              badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open' || (liveSlot === 'closed' && settings.pasteLastShortcutLidClosed === null)} />}
+              targetId="paste-last-shortcut"
+              disabled={pasteLastShortcutBusy}
+              onReset={settings.pasteLastShortcut !== DEFAULT_SETTINGS.pasteLastShortcut ? () => { void updatePasteLastShortcut('open', DEFAULT_SETTINGS.pasteLastShortcut).catch(() => {}); } : undefined}
+              control={<KeyRecorder
+                kind="shortcut"
+                value={settings.pasteLastShortcut}
+                onChange={(next) => updatePasteLastShortcut('open', next)}
                 disabled={pasteLastShortcutBusy}
-                onChange={(value) => {
-                  void updatePasteLastShortcut(
-                    value === 'disabled' ? null : value as PasteLastShortcut,
-                  );
-                }}
-                items={PASTE_LAST_SHORTCUT_OPTIONS}
-              />}><p className="text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">
-                {settings.pasteLastShortcut === null
+                emptyLabel="Off"
+                clearLabel="Turn off the Paste last shortcut"
+                aria-label={settings.lidClosedKeyEnabled ? 'Paste last shortcut with the lid open' : 'Paste last shortcut'}
+              />}
+            ><p className="text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">
+                {liveShortcut === null
                   ? 'Paste your latest dictation again from anywhere'
-                  : `Press ${pasteLastShortcutLabel(settings.pasteLastShortcut)} to paste your latest dictation again`}
+                  : `Press ${pasteLastShortcutLabel(liveShortcut)} to paste your latest dictation again`}
               </p>
-{pasteLastShortcutError && <p role="alert" className="text-[length:var(--ui-font-caption)] text-error">{pasteLastShortcutError}</p>}
 {accessibilityGranted === false && settings.pasteLastShortcut !== null && (
                 <>
                   <div className="flex items-center gap-2 text-[length:var(--ui-font-caption)] text-primary">
@@ -1303,6 +1381,27 @@ export const SettingsPanel = memo(function SettingsPanel({
                   {accessibilityNoteRow}
                 </>
               )}</SettingsRow>
+            <SettingsBranch open={settings.lidClosedKeyEnabled}>
+              <SettingsRow
+                title="Paste last with the lid closed"
+                badge={<KeyModeInUse active={liveSlot === 'closed' && settings.pasteLastShortcutLidClosed !== null} />}
+                targetId="paste-last-lid-closed"
+                disabled={pasteLastShortcutBusy}
+                control={<KeyRecorder
+                  kind="shortcut"
+                  value={settings.pasteLastShortcutLidClosed}
+                  onChange={(next) => updatePasteLastShortcut('closed', next)}
+                  disabled={pasteLastShortcutBusy}
+                  emptyLabel={settings.pasteLastShortcut === null ? 'Same as lid open' : `Same as lid open · ${pasteLastShortcutLabel(settings.pasteLastShortcut)}`}
+                  clearLabel="Use the lid-open Paste last shortcut"
+                  aria-label="Paste last shortcut with the lid closed"
+                />}
+              >
+                <p className="text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">
+                  {settings.pasteLastShortcutLidClosed === null ? 'Follows the lid-open shortcut unless you record one' : 'Used instead of the lid-open shortcut while the lid is closed'}
+                </p>
+              </SettingsRow>
+            </SettingsBranch>
             </SettingsGroup>
             <SettingsGroup title="Files">
               <SettingToggle targetId="file-output" title="Save transcript to file" description="Save live dictation text as a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />

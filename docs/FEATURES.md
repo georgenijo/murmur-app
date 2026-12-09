@@ -38,7 +38,8 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 | Double-Tap | Two taps (up to 200ms each, within 400ms of each other) start; single tap stops |
 | Both | Both at once, via 200ms deferred hold promotion |
 
-- Trigger keys: Left Shift, Left Option, Right Control, Fn / Globe, or F1–F20.
+- Trigger key: set by pressing it. Any single modifier (left and right sides are distinct), Fn / Globe, F1–F24, an arrow, or a non-typing key such as Home, Page Up or Forward Delete. Keys that type text, Escape, Caps Lock and combinations are refused, because the passive listener cannot stop a trigger from also typing. In the app the native listener records the key, so 🌐 and Right-side modifiers are captured exactly as they will be matched; without Accessibility the field records from the webview, which cannot see 🌐.
+- Lid-closed key (`lidClosedKeyEnabled`, off by default): a second trigger key used while a MacBook's lid is closed (clamshell mode). Murmur reads `AppleClamshellState` at launch and after each display change. A recording already in progress finishes on the key that started it; the switch applies once Murmur is idle. Macs without a lid always use the lid-open key.
 - Fn / Globe opens the microphone at key-down so the first word is kept. Presses that never become a confirmed dictation are discarded, with no transcription, file, or log content, within a 1.5 s backstop. Other keys never capture before a confirmed start. Murmur does not suppress the system Globe action (details).
 - Shortcut chords during the initial hold window cancel the pending or newly started modifier gesture, so using the trigger as a modifier does not normally produce a dictation.
 - Optional amber overlay flash when a double-tap's second-tap window expires (`hotkeyMissFeedback`, off by default).
@@ -354,7 +355,7 @@ headless runner, and regression gate are excluded from normal distribution.
 
 | Area | Location |
 |------|----------|
-| Rust backend | `app/src-tauri/src/` — 169 registered commands |
+| Rust backend | `app/src-tauri/src/` — 172 registered commands |
 | Frontend | `app/src/` — React 18 + TypeScript + Tailwind 4 |
 | Capture worker | `app/src-tauri/sidecars/capture/`, protocol in `crates/capture-helper-protocol` |
 | Diagnostics MCP tool | `tools/murmur-diag/` |

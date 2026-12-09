@@ -14,8 +14,9 @@ use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
 
 /// rdev `Key` names (Debug form) that are unambiguous in any text. Modifiers
-/// and F1–F20 are absent: they are the configurable hotkeys and reveal
-/// nothing the user typed.
+/// and F1–F20 are absent: they are configurable hotkeys and reveal nothing
+/// the user typed. Other trigger keys (arrows, F21–F24) stay redacted here;
+/// the keyboard stream names a configured trigger only by its settings id.
 const DISTINCT_KEY_NAMES: &[&str] = &[
     "KeyA",
     "KeyB",
@@ -227,7 +228,9 @@ fn is_safe_keyboard_string(key: &str, value: &str) -> bool {
             "none" | "modifier" | "function" | "navigation" | "editing" | "character" | "other"
         ),
         "target_key" => {
-            matches!(value, "none" | "other") || crate::keyboard::is_dictation_key_id(value)
+            // "code" stands for a raw-keycode trigger without its number.
+            matches!(value, "none" | "other" | "code")
+                || crate::keyboard::is_dictation_key_id(value)
         }
         "modifier_edge" => matches!(value, "press" | "release" | "not_modifier"),
         "companion" => value == "globe",

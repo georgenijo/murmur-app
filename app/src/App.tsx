@@ -88,7 +88,15 @@ import {
   retryLastDelivery,
   setPasteLastShortcut,
 } from './lib/deliveryRecovery';
-import { pasteLastShortcutLabel, smartAutoMicrophoneRequest } from './lib/settings';
+import {
+  effectivePasteLastShortcut,
+  effectiveTriggerKey,
+  pasteLastShortcutLabel,
+  smartAutoMicrophoneRequest,
+  type PasteLastSlot,
+} from './lib/settings';
+import { useLidState } from './lib/hooks/useLidState';
+import { useHeldWhileBusy } from './lib/hooks/useHeldWhileBusy';
 import {
   beginCurrentUiTransition,
   useUiLatencyDestination,
@@ -153,7 +161,7 @@ function App() {
     clearNotice: clearDeliveryRecoveryNotice,
   } = useDeliveryRecoveryNotice();
   const pasteLastShortcutGenerationRef = useRef(0);
-  const lastWorkingPasteLastShortcutRef = useRef<typeof settings.pasteLastShortcut>(null);
+  const lastWorkingPasteLastShortcutRef = useRef<Record<PasteLastSlot, typeof settings.pasteLastShortcut>>({ open: null, closed: null });
   const meetings = useMeetings(settings);
   useMeetingSuggestionAcceptance(meetings.start, (message) => {
     presentDeliveryRecoveryNotice({ message, retryable: false });
@@ -226,22 +234,29 @@ function App() {
   // Keep settings in sync when the overlay's quick controls change them.
   useOverlaySettingsSync(applyExternalSettings);
 
+  // The lid decides which of the configured keys the native listeners use.
+  const lidState = useLidState();
+  const livePasteLast = effectivePasteLastShortcut(settings, lidState);
   useEffect(() => {
-    const requested = settings.pasteLastShortcut;
+    const { slot, shortcut: requested } = livePasteLast;
     const generation = ++pasteLastShortcutGenerationRef.current;
     void setPasteLastShortcut(requested)
       .then(() => {
         if (pasteLastShortcutGenerationRef.current === generation) {
-          lastWorkingPasteLastShortcutRef.current = requested;
+          lastWorkingPasteLastShortcutRef.current[slot] = requested;
         }
       })
       .catch((error: unknown) => {
         if (pasteLastShortcutGenerationRef.current !== generation) return;
         presentDeliveryRecoveryNotice({ message: String(error), retryable: false });
-        const fallback = lastWorkingPasteLastShortcutRef.current;
-        if (requested !== fallback) updateSettings({ pasteLastShortcut: fallback });
+        const fallback = lastWorkingPasteLastShortcutRef.current[slot];
+        if (requested !== fallback) {
+          updateSettings(slot === 'open' ? { pasteLastShortcut: fallback } : { pasteLastShortcutLidClosed: fallback });
+        }
       });
-  }, [presentDeliveryRecoveryNotice, settings.pasteLastShortcut, updateSettings]);
+    // The slot and shortcut are the whole input; the object is rebuilt each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presentDeliveryRecoveryNotice, livePasteLast.slot, livePasteLast.shortcut, updateSettings]);
 
   useDeliveryRecoveryListeners(presentDeliveryRecoveryNotice);
 
@@ -293,10 +308,13 @@ function App() {
   // can be granted mid-wizard, and a hold/double-tap must not start a recording
   // behind the OnboardingFlow screen.
   const hotkeysArmed = mainAppReady;
+  // A lid change while dictating waits until the recording is done, so it
+  // finishes on the key that started it.
+  const liveTriggerKey = useHeldWhileBusy(effectiveTriggerKey(settings, lidState), status === 'idle');
   const handleHoldStop = useCallback(() => handleStop('hold_release'), [handleStop]);
-  useHoldDownToggle({ enabled: hotkeysArmed && settings.recordingMode === 'hold_down', initialized, accessibilityGranted, holdDownKey: settings.doubleTapKey, onStart: handleHoldStart, onStop: handleHoldStop });
-  useDoubleTapToggle({ enabled: hotkeysArmed && settings.recordingMode === 'double_tap', initialized, accessibilityGranted, doubleTapKey: settings.doubleTapKey, status, onToggle: toggleRecording });
-  useCombinedToggle({ enabled: hotkeysArmed && settings.recordingMode === 'both', initialized, accessibilityGranted, triggerKey: settings.doubleTapKey, status, onStart: handleHoldStart, onStop: handleHoldStop, onToggle: toggleRecording });
+  useHoldDownToggle({ enabled: hotkeysArmed && settings.recordingMode === 'hold_down', initialized, accessibilityGranted, holdDownKey: liveTriggerKey, onStart: handleHoldStart, onStop: handleHoldStop });
+  useDoubleTapToggle({ enabled: hotkeysArmed && settings.recordingMode === 'double_tap', initialized, accessibilityGranted, doubleTapKey: liveTriggerKey, status, onToggle: toggleRecording });
+  useCombinedToggle({ enabled: hotkeysArmed && settings.recordingMode === 'both', initialized, accessibilityGranted, triggerKey: liveTriggerKey, status, onStart: handleHoldStart, onStop: handleHoldStop, onToggle: toggleRecording });
   useEscapeCancel({ status, enabled: hotkeysArmed && initialized && accessibilityGranted === true });
   // Hands-free finish for any recording not started by holding the trigger
   // key (double-tap, button, overlay, locked mode). The hook tracks the
@@ -540,7 +558,7 @@ function App() {
             ? 'Stop recording'
             : 'Start dictation',
         hintPrefix: recordingGesture,
-        hint: recordingGesture ? dictationKeyLabel(settings.doubleTapKey) : undefined,
+        hint: recordingGesture ? dictationKeyLabel(liveTriggerKey) : undefined,
         section: 'Recording',
         keywords: ['dictate', 'microphone', 'transcribe'],
         run: () => { void (isRecording ? handleStop() : handleStart()); },
@@ -581,7 +599,7 @@ function App() {
         title: 'Paste last or retry delivery',
         section: 'History',
         keywords: ['clipboard', 'again', 'recover', 'retry', 'delivery'],
-        hint: pasteLastShortcutLabel(settings.pasteLastShortcut),
+        hint: pasteLastShortcutLabel(livePasteLast.shortcut),
         run: () => { void retryLastDelivery(); },
       },
       {
@@ -670,8 +688,8 @@ function App() {
     ];
     return items;
   }, [
-    status, historyEntries, settings.disabled, settings.pasteLastShortcut, settings.microphone,
-    settings.recordingMode, settings.doubleTapKey,
+    status, historyEntries, settings.disabled, livePasteLast.shortcut, settings.microphone,
+    settings.recordingMode, liveTriggerKey,
     settings.smartAutoMicrophoneEnabled, settings.smartAutoApprovedDeviceIds,
     settings.smartAutoPreferredDeviceIds, settings.smartAutoAllowContinuity,
     updateSettings, handleStart, handleStop,
@@ -785,7 +803,7 @@ function App() {
         initialized={initialized}
         recordingDuration={recordingDuration}
         audioLevel={audioLevel}
-        triggerKey={settings.doubleTapKey}
+        triggerKey={liveTriggerKey}
         recordingMode={settings.recordingMode}
         onRecord={handleStart}
         onStop={handleStop}
@@ -851,6 +869,7 @@ function App() {
                   smartDestinationStatus={smartDestinationStatus}
                   smartDestinationAppName={smartDestinationAppName}
                   settings={settings}
+                  triggerKey={liveTriggerKey}
                   meetings={meetings}
                   statsVersion={combinedStatsVersion}
                   onRecord={handleStart}
@@ -947,6 +966,7 @@ function App() {
               countExpiredTranscripts={countExpiredTranscripts}
               onRerunSetup={rerunSetup}
               accessibilityGranted={accessibilityGranted}
+              lidState={lidState}
               onCheckForUpdate={checkForUpdate}
               onDownloadUpdate={startDownload}
               onRestartUpdate={restartUpdate}

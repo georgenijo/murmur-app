@@ -73,7 +73,9 @@ interface Settings {
 
   // Recording
   recordingMode: RecordingMode;
-  doubleTapKey: DictationKey;
+  doubleTapKey: DictationKey;              // the lid-open key when lidClosedKeyEnabled
+  lidClosedKeyEnabled: boolean;
+  lidClosedKey: DictationKey;
   hotkeyMissFeedback: boolean;
   dailyWordGoal: number;                   // 0 = off (default)
   showPersonalBests: boolean;              // off by default
@@ -99,6 +101,7 @@ interface Settings {
   smartDestinationEnabled: boolean;
   autoPasteDelayMs: number;
   pasteLastShortcut: PasteLastShortcut | null;
+  pasteLastShortcutLidClosed: PasteLastShortcut | null; // null follows pasteLastShortcut
   retainHistory: boolean;
   vocabularySuggestions: boolean;
   historyRetentionDays: 0 | 1 | 7 | 30 | 90; // 0 = never
@@ -155,6 +158,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Whisper and sherpa selections remain valid and are never force-migrated.
   model: 'parakeet-tdt-0.6b-v3-coreml',
   doubleTapKey: 'shift_l',
+  lidClosedKeyEnabled: false,
+  lidClosedKey: 'shift_l',
   // 'auto' lets Whisper auto-detect the spoken language ("just works"); the
   // non-Whisper models may auto-detect or ignore this value.
   language: 'auto',
@@ -164,6 +169,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // focus asynchronously can still opt into a settling delay in Settings.
   autoPasteDelayMs: 0,
   pasteLastShortcut: null,
+  pasteLastShortcutLidClosed: null,
   recordingMode: 'hold_down',
   hotkeyMissFeedback: false,
   dailyWordGoal: 0,
@@ -268,7 +274,9 @@ model-selection side effects.
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
 | `recordingMode` | `RecordingMode` | `'hold_down'` | `'hold_down'`, `'double_tap'`, `'both'` | How recording is triggered via keyboard. Hold-down: press-and-hold to record. Double-tap: double-tap to start, single-tap to stop. Both: combined mode with deferred hold promotion. |
-| `doubleTapKey` | `DictationKey` | `'shift_l'` | `'shift_l'` (Left Shift), `'alt_l'` (Left Option), `'ctrl_r'` (Right Control), `'fn'` (Fn / Globe), `'f1'`–`'f20'` | The key used for recording triggers. `'fn'` also enables key-down capture. Used by all three recording modes as the trigger key. Label in the settings UI changes based on `recordingMode`. |
+| `doubleTapKey` | `DictationKey` | `'shift_l'` | A trigger key id: a modifier (`'shift_l'`, `'shift_r'`, `'alt_l'`, `'alt_r'`, `'ctrl_l'`, `'ctrl_r'`, `'cmd_l'`, `'cmd_r'`, `'fn'`), `'f1'`–`'f24'`, an arrow (`'up'`, `'down'`, `'left'`, `'right'`), or a non-typing raw macOS key code `'code_<n>'` (e.g. `'code_115'` Home). Ids that type text are invalid. The grammar is shared with the native listener; `app/src/lib/keyIdContract.json` is checked by both test suites. | The key used for recording triggers, recorded by pressing it. `'fn'` also enables key-down capture. Used by all three recording modes as the trigger key. Label in the settings UI changes based on `recordingMode`. When `lidClosedKeyEnabled`, this is the lid-open key. An invalid persisted id loads as the default. |
+| `lidClosedKeyEnabled` | `boolean` | `false` | `true` / `false` | Use `lidClosedKey` (and `pasteLastShortcutLidClosed`, when set) while a MacBook's lid is closed. Only an explicit `true` enables it. Macs without a lid always use the lid-open keys. |
+| `lidClosedKey` | `DictationKey` | `'shift_l'` | Same as `doubleTapKey` | Trigger key while the lid is closed. A recording in progress finishes on the key that started it. An invalid persisted id loads as the default. |
 | `hotkeyMissFeedback` | `boolean` | `false` | `true` / `false` | In Double-Tap or Both mode, briefly flashes the overlay amber when the 400ms second-tap window expires. It does not fire for holds, modifier shortcuts, processing skips, or successful gestures. Frontend/overlay only. |
 | `dailyWordGoal` | `number` | `0` | `0` (off) or a whole number of words, capped at 100,000 | Insights daily word goal, set from the Insights page (Off, 250, 500, 1,000, 2,000, 5,000). Shows today's progress, days met in the last 7, and a goal streak from local daily word counts. Display only; never changes transcription or delivery. Invalid values load as off. |
 | `showPersonalBests` | `boolean` | `false` | `true` / `false` | Insights Personal bests card, switched on from the Insights page. Shows most words in a day, best calendar week, most dictations in a day and longest recording streak from local daily statistics. Display only; never changes transcription or delivery. Only an explicit `true` enables it. |
@@ -306,7 +314,8 @@ model-selection side effects.
 | `autoPaste` | `boolean` | `false` | `true` / `false` | Stored preference for automatically pasting transcribed text after clipboard copy. Requires macOS Accessibility permission. Text is always copied. When either file-output toggle is on, the UI shows auto-paste unavailable without overwriting this preference. An enabled preference is labeled paused and resumes when file output is off; a disabled preference remains off. |
 | `smartDestinationEnabled` | `boolean` | `false` | `true` / `false` | macOS-only opt-in that keeps dictation associated with the recent text field while supported media controls are used. The switch is available only while auto-paste is active and file output is off. If auto-paste or file output makes it unavailable, the enabled preference remains stored and resumes when delivery is eligible again. If no field can be proven, delivery uses normal auto-paste; secure fields, media without a retained field, and changed destinations stay on the clipboard. Missing or malformed persisted values fail closed to `false`. |
 | `autoPasteDelayMs` | `number` | `0` | 0–500 ms, step 10 in UI | Delay in milliseconds before auto-paste fires, to allow window focus to settle. Zero uses the immediate native-paste fast path; increase it only for apps that move focus asynchronously. The backend clamps this value to the 0–500 range. The slider is shown when auto-paste is on and file output is off. |
-| `pasteLastShortcut` | `PasteLastShortcut \| null` | `null` | `'command_shift_v'` (⌘⇧V), `'command_option_v'` (⌘⌥V), `'command_control_v'` (⌘⌃V), or `null` to disable | Configures the global Paste Last / Retry Delivery chord. Changes take effect immediately; invalid or Murmur-owned conflicting identifiers fail closed, and native registration failure leaves the last working value selected. Retried text stays memory-only and uses the normal secure delivery checks. Settings v4 migrates the former `pasteLastShortcutEnabled: true` to ⌘⇧V and `false`/absent to Disabled. |
+| `pasteLastShortcut` | `PasteLastShortcut \| null` | `null` | A combination id `[ctrl+][alt+][shift+][cmd+]<key>` with at least one of ⌃, ⌥ or ⌘ (e.g. `'shift+cmd+v'` ⇧⌘V), or `null` to disable. ⌘ alone with A, C, V, X, Z, Q, W, H, M, Tab, Space, Comma, K, F or L is reserved. | Configures the global Paste Last / Retry Delivery chord, recorded by pressing it. Modifiers match exactly and either side counts. Changes take effect immediately; invalid or reserved identifiers fail closed, and native registration failure leaves the last working value selected. Retried text stays memory-only and uses the normal secure delivery checks. Settings v4 migrates the former `pasteLastShortcutEnabled: true` to ⇧⌘V and `false`/absent to Disabled; the earlier ids `'command_shift_v'`, `'command_option_v'` and `'command_control_v'` load as `'shift+cmd+v'`, `'alt+cmd+v'` and `'ctrl+cmd+v'`. |
+| `pasteLastShortcutLidClosed` | `PasteLastShortcut \| null` | `null` | Same as `pasteLastShortcut`; `null` follows it | Paste Last chord while the lid is closed and `lidClosedKeyEnabled` is on. Only the chord for the current lid state is registered. |
 | `retainHistory` | `boolean` | `true` | `true` / `false` | Persist new microphone and imported-file transcripts in local History. Turning it off leaves active History in place, empties Dictation Trash, and prevents new entries and recoverable dictation deletions. Delivery and content-free statistics continue. |
 | `vocabularySuggestions` | `boolean` | `false` | `true` / `false` | Shows the opt-in **Suggestions from history** card in the Aliases editor. When on, recurring names and identifiers from local saved transcripts are listed in memory for an explicit Add or Dismiss. It never changes delivered text by itself. |
 | `historyRetentionDays` | `0 \| 1 \| 7 \| 30 \| 90` | `0` | `0` (Never), `1`, `7`, `30`, `90` | When non-zero, old unpinned entries leave History on enable, at launch, and hourly while the app is open. They move to Trash for 30 days if Save transcription history is on; otherwise they are removed directly. Age runs from the original timestamp or the most recent restore. Pinned, future-dated, and unusably dated entries are kept. Choosing a window that removes existing entries asks for confirmation naming the count. Statistics, meetings, and files written by file output are not affected. Invalid values fall back to `0`. |

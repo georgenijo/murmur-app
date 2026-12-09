@@ -1,6 +1,7 @@
 import { act, useState, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { keyboardEvent, recordTriggerKey, startKeyRecording } from '../../test-utils/keyRecorder';
 import { OnboardingFlow } from './OnboardingFlow';
 
 const mocks = vi.hoisted(() => ({
@@ -453,20 +454,20 @@ describe('OnboardingFlow', () => {
 
     await clickButton('Double-tap');
     expect(container.querySelector('select')).toBeNull();
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
-    await act(async () => Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(option => option.textContent?.includes('Left Option'))!.click());
+    expect(container.querySelector('[role="combobox"]')).toBeNull();
+    await recordTriggerKey(container.querySelector('.key-recorder-field')!, 'AltLeft');
 
     await clickButton('Continue');
     await clickButton('Back');
     expect(getButton('Double-tap').getAttribute('aria-pressed')).toBe('true');
-    expect(container.querySelector('[role="combobox"]')?.textContent).toContain('Left Option');
+    expect(container.querySelector('.key-recorder-field')?.textContent).toContain('Left Option');
 
     await clickButton('Continue');
     await clickButton('Start using Murmur');
     expect(onComplete).toHaveBeenCalledWith('base.en', 'double_tap', 'alt_l');
   });
 
-  it('offers F1 through F20 and carries a function key into the final hint', async () => {
+  it('records a pressed function key and carries it into the final hint', async () => {
     const onComplete = vi.fn();
     await renderFlow({ onComplete });
     await clickButton('Get started');
@@ -476,10 +477,14 @@ describe('OnboardingFlow', () => {
     await clickButton('Skip for now');
     await clickButton('Continue');
 
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
-    const functionOptions = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).filter(option => /^F\d+$/.test(option.textContent?.trim() ?? ''));
-    expect(functionOptions.map(option => option.textContent?.trim())).toEqual(Array.from({ length: 20 }, (_, index) => `F${index + 1}`));
-    await act(async () => functionOptions[11].click());
+    const field = container.querySelector('.key-recorder-field')!;
+    await startKeyRecording(field);
+    expect(field.textContent).toContain('Press a key…');
+    await keyboardEvent('keydown', { code: 'KeyA' });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('types text');
+    expect(field.textContent).toContain('Left Shift');
+    await recordTriggerKey(field, 'F12');
+    expect(field.textContent).toContain('F12');
     expect(container.textContent).toContain('F1–F12 may require Fn');
     expect(container.textContent).toContain("does not suppress the key's normal system or app action");
 

@@ -400,8 +400,8 @@ pub(super) fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        arming_combo_resets_double_tap, hold_arming_ms, hotkey_to_rdev_key, DoubleTapDetector,
-        GlobeCompanion, HoldDownDetector, HoldDownEvent, RejectionReason, DICTATION_KEY_IDS,
+        arming_combo_resets_double_tap, hold_arming_ms, hotkey_to_rdev_key, key_ids,
+        DoubleTapDetector, GlobeCompanion, HoldDownDetector, HoldDownEvent, RejectionReason,
         DOUBLE_TAP_WINDOW_MS, GLOBE_COMPANION_WINDOW, GLOBE_KEYCODE,
     };
     use super::*;
@@ -934,7 +934,11 @@ mod tests {
     #[test]
     fn no_other_dictation_key_opens_capture_before_a_confirmed_start() {
         let mut checked = 0;
-        for id in DICTATION_KEY_IDS.iter().filter(|id| **id != "fn") {
+        let ids: Vec<&str> = key_ids::named_trigger_ids()
+            .chain(["code_115"])
+            .filter(|id| *id != "fn")
+            .collect();
+        for id in &ids {
             let key = hotkey_to_rdev_key(id).unwrap();
             for mode in [
                 DetectorMode::DoubleTap,
@@ -967,7 +971,7 @@ mod tests {
                 blocked: false,
             }));
         }
-        assert_eq!(checked, (DICTATION_KEY_IDS.len() - 1) * 3);
+        assert_eq!(checked, ids.len() * 3);
     }
 
     #[test]

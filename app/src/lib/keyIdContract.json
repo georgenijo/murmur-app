@@ -1,0 +1,49 @@
+{
+  "_comment": "Key ids the frontend (src/lib/keys.ts) and the native listener (src-tauri/src/keyboard/key_ids.rs) must classify identically. Both test suites read this file.",
+  "triggers": {
+    "allowed": [
+      "fn", "shift_l", "shift_r", "alt_l", "alt_r", "ctrl_l", "ctrl_r", "cmd_l", "cmd_r",
+      "f1", "f5", "f12", "f13", "f19", "f20", "f21", "f24",
+      "up", "down", "left", "right",
+      "code_71", "code_102", "code_104", "code_114", "code_115", "code_116", "code_117", "code_119", "code_121", "code_255"
+    ],
+    "types_text": [
+      "a", "j", "z", "0", "9",
+      "space", "return", "tab", "backspace",
+      "backquote", "minus", "equal", "bracket_l", "bracket_r", "semicolon", "quote", "backslash", "comma", "period", "slash",
+      "code_10", "code_65", "code_67", "code_69", "code_75", "code_76", "code_78", "code_81",
+      "code_82", "code_86", "code_89", "code_91", "code_92", "code_93", "code_94", "code_95"
+    ],
+    "unsupported": [
+      "escape", "caps_lock",
+      "code_179", "code_256", "code_007", "code_", "code_-1", "code_1000",
+      "f0", "f25", "F1", "Fn", "shift", "cmd", "option", "A", "",
+      "command_shift_v", "shift+cmd+v", " fn", "fn "
+    ]
+  },
+  "combos": {
+    "canonical": {
+      "shift+cmd+v": "shift+cmd+v",
+      "command_shift_v": "shift+cmd+v",
+      "command_option_v": "alt+cmd+v",
+      "command_control_v": "ctrl+cmd+v",
+      "alt+cmd+v": "alt+cmd+v",
+      "ctrl+alt+shift+cmd+f5": "ctrl+alt+shift+cmd+f5",
+      "alt+space": "alt+space",
+      "ctrl+code_115": "ctrl+code_115",
+      "cmd+p": "cmd+p",
+      "cmd+f5": "cmd+f5",
+      "shift+cmd+a": "shift+cmd+a",
+      "ctrl+cmd+space": "ctrl+cmd+space"
+    },
+    "needs_modifier": ["v", "shift+v", "f5", "shift+f5", "code_115"],
+    "reserved": [
+      "cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+q", "cmd+w", "cmd+h",
+      "cmd+m", "cmd+tab", "cmd+space", "cmd+comma", "cmd+k", "cmd+f", "cmd+l"
+    ],
+    "unsupported": [
+      "cmd+shift+v", "shift+shift+v", "cmd+cmd+v", "cmd+escape", "cmd+caps_lock", "cmd+fn",
+      "cmd+shift_l", "super+v", "cmd+", "+v", "", "cmd+V", "cmd+code_179", "command_shift_x"
+    ]
+  }
+}

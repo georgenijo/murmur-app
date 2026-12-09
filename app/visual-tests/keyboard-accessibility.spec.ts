@@ -113,7 +113,7 @@ test('Settings tabs from search and navigation through Recording controls, Picke
   await tabThrough(page, [
     page.getByRole('slider', { name: 'Sensitivity' }), page.getByRole('switch', { name: 'Mute speakers while dictating' }),
     button(page, 'Hold down'), button(page, 'Double-tap'), button(page, 'Both'),
-    page.getByRole('combobox', { name: 'Dictation trigger key' }), button(page, 'Off'),
+    page.getByRole('switch', { name: 'Different key when the lid is closed' }), button(page, /^Hold key: /), button(page, 'Off'),
     button(page, '1.5s'), button(page, '2.5s'), button(page, '4s'), button(page, /^Advanced/),
   ]);
 });

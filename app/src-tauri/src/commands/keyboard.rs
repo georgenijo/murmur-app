@@ -26,7 +26,7 @@ fn validate_dictation_key(hotkey: &str) -> Result<(), String> {
     if keyboard::is_dictation_key_id(hotkey) {
         Ok(())
     } else {
-        Err("Unsupported dictation key. Choose one from Settings.".to_string())
+        Err("That key can't start dictation. Choose another in Settings.".to_string())
     }
 }
 
@@ -163,19 +163,7 @@ pub fn set_paste_last_shortcut(
         return Ok(());
     };
 
-    if keyboard::is_dictation_key_id(&shortcut) {
-        return Err("That shortcut is already assigned to Dictation.".to_string());
-    }
-
-    if shortcut == "command_shift_p" {
-        return Err("That shortcut opens Murmur's command palette.".to_string());
-    }
-    if shortcut == "command_comma" {
-        return Err("That shortcut opens Murmur Settings.".to_string());
-    }
-    if !keyboard::is_paste_last_shortcut_id(&shortcut) {
-        return Err("Unsupported Paste Last shortcut. Choose one from Settings.".to_string());
-    }
+    paste_last_shortcut_error(&shortcut)?;
     if !injector::is_accessibility_enabled() {
         return Err(
             "Accessibility permission is required for the Paste Last shortcut.".to_string(),
@@ -184,6 +172,36 @@ pub fn set_paste_last_shortcut(
     // `start_paste_last_listener` validates before mutating its active target,
     // so an unsupported id or registration failure preserves the old binding.
     keyboard::start_paste_last_listener(app_handle, &shortcut)
+}
+
+fn paste_last_shortcut_error(shortcut: &str) -> Result<(), String> {
+    keyboard::paste_last_shortcut_refusal(shortcut).map_err(|reason| {
+        match reason {
+            "reserved" => {
+                "That shortcut belongs to macOS or Murmur. Choose another Paste Last shortcut."
+            }
+            "needs_modifier" => "Include Command, Option or Control in the Paste Last shortcut.",
+            _ => "Unsupported Paste Last shortcut. Choose one from Settings.",
+        }
+        .to_string()
+    })
+}
+
+/// Record the next key pressed for Settings. `kind` is `"trigger"` (one key
+/// that starts dictation) or `"shortcut"` (a Paste Last chord). The result
+/// arrives as a `key-capture` event carrying the returned token.
+#[tauri::command]
+pub fn begin_key_capture(app_handle: tauri::AppHandle, kind: String) -> Result<u64, String> {
+    if !injector::is_accessibility_enabled() {
+        return Err("Accessibility permission is required to record a key.".to_string());
+    }
+    keyboard::begin_key_capture(app_handle, &kind)
+}
+
+/// Stop the capture `token` without a result. A stale token is a no-op.
+#[tauri::command]
+pub fn cancel_key_capture(token: u64) {
+    keyboard::cancel_key_capture(token);
 }
 
 #[cfg(test)]
@@ -205,12 +223,38 @@ mod tests {
     use super::validate_dictation_key;
 
     #[test]
-    fn dictation_ipc_accepts_only_picker_keys() {
-        for key in ["shift_l", "alt_l", "ctrl_r", "f1", "f10", "f20"] {
+    fn dictation_ipc_accepts_only_trigger_keys() {
+        for key in [
+            "shift_l", "shift_r", "alt_l", "ctrl_r", "cmd_r", "fn", "f1", "f10", "f20", "f21",
+            "up", "code_115",
+        ] {
             assert!(validate_dictation_key(key).is_ok(), "{key}");
         }
-        for key in ["", "f0", "f21", "shift_r", "space", "mouse_4"] {
+        for key in [
+            "", "f0", "space", "a", "escape", "code_82", "code_179", "mouse_4",
+        ] {
             assert!(validate_dictation_key(key).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn paste_last_ipc_explains_each_refusal() {
+        use super::paste_last_shortcut_error;
+        assert!(paste_last_shortcut_error("shift+cmd+v").is_ok());
+        assert!(paste_last_shortcut_error("command_shift_v").is_ok());
+        assert!(paste_last_shortcut_error("cmd+v")
+            .unwrap_err()
+            .contains("macOS or Murmur"));
+        assert!(paste_last_shortcut_error("cmd+comma")
+            .unwrap_err()
+            .contains("macOS or Murmur"));
+        assert!(paste_last_shortcut_error("shift+v")
+            .unwrap_err()
+            .contains("Command, Option or Control"));
+        for id in ["shift_l", "command_shift_p", "", "cmd+shift+v"] {
+            assert!(paste_last_shortcut_error(id)
+                .unwrap_err()
+                .starts_with("Unsupported Paste Last shortcut"));
         }
     }
 }

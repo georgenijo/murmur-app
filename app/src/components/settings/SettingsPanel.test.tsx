@@ -15,6 +15,7 @@ import {
   resolvePage,
 } from './SettingsPanel';
 import { searchSettingsItems } from './settingsPages';
+import { keyboardEvent, keyFieldName, recordShortcut, recordTriggerKey, startKeyRecording } from '../../test-utils/keyRecorder';
 import { settingsPaletteCommands } from '../../lib/paletteSettings';
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '0.18.0') }));
@@ -156,7 +157,7 @@ describe('SettingsPanel information architecture', () => {
     isOpen = true,
     settings: Settings = DEFAULT_SETTINGS,
     pageRequest: SettingsPageRequest | null = null,
-    extras: Pick<Parameters<typeof SettingsPanel>[0], 'activeRef'> = {},
+    extras: Pick<Parameters<typeof SettingsPanel>[0], 'activeRef' | 'lidState'> = {},
   ) {
     void isOpen;
     return root.render(
@@ -309,6 +310,7 @@ describe('SettingsPanel information architecture', () => {
       revealed,
       { ...revealed, recordingMode: 'double_tap' },
       { ...revealed, recordingMode: 'both' },
+      { ...revealed, lidClosedKeyEnabled: true },
     ];
     const pages = ['general', 'shortcuts', 'recording', 'customize', 'delivery', 'meetings', 'text', 'ai', 'ai-transcription', 'appearance'];
     const rows = new Map<string, { page: string; target: string | undefined; label: string }>();
@@ -332,7 +334,10 @@ describe('SettingsPanel information architecture', () => {
     expect(new Set([...rows.values()].map((row) => row.page))).toEqual(
       new Set(['general', 'recording', 'delivery', 'meetings', 'text', 'ai-transcription']),
     );
-    for (const label of ['Keep meeting audio', 'Label remote speakers', 'Mirror captions to NotchPill', 'Double-tap key']) {
+    for (const label of [
+      'Keep meeting audio', 'Label remote speakers', 'Mirror captions to NotchPill', 'Double-tap key',
+      'Different key when the lid is closed', 'Lid open', 'Lid closed', 'Paste last with the lid closed',
+    ]) {
       expect([...rows.values()].map((row) => row.label)).toContain(label);
     }
     const misses: string[] = [];
@@ -610,44 +615,97 @@ describe('SettingsPanel information architecture', () => {
     expect(onUpdateSettings).toHaveBeenCalledWith({ vadSensitivity: 85 });
   });
 
-  it('shows a flat keyboard-operable trigger picker', async () => {
-    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'f12' }));
+  const openRecording = async () => {
     const recording = Array.from(container.querySelectorAll('nav button')).find(
       (button) => button.textContent === 'Recording',
     ) as HTMLButtonElement;
     await act(async () => recording.click());
+  };
+  const keyField = (target: string) =>
+    container.querySelector<HTMLButtonElement>(`[data-setting-target="${target}"] .key-recorder-field`)!;
 
-    const picker = container.querySelector<HTMLButtonElement>('[aria-label="Dictation trigger key"]');
-    expect(picker?.textContent).toContain('F12');
-    await act(async () => picker?.click());
-    const listbox = container.querySelector('[role="listbox"]')!;
-    expect(listbox.querySelector('[role="group"]')).toBeNull();
-    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(24);
+  it('records the trigger key by pressing it', async () => {
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'f12' }));
+    await openRecording();
 
-    await act(async () => {
-      picker?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    });
-    await act(async () => {
-      picker?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+    const field = keyField('trigger-key');
+    expect(field.textContent).toContain('F12');
+    expect(keyFieldName(field)).toBe('Hold key: F12');
+    // The old picker is gone: no listbox of keys to scroll through.
+    await startKeyRecording(field);
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(field.dataset.state).toBe('listening');
+    await keyboardEvent('keydown', { code: 'F20' });
+    await keyboardEvent('keyup', { code: 'F20' });
     expect(onUpdateSettings).toHaveBeenCalledWith({ doubleTapKey: 'f20' });
     expect(container.textContent).toContain('May need Fn on Apple keyboards');
     expect(container.textContent).toContain('keeps its normal action');
   });
 
+  it('refuses a trigger key that types text and keeps the current key', async () => {
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn' }));
+    await openRecording();
+
+    await recordTriggerKey(keyField('trigger-key'), 'KeyJ');
+    expect(onUpdateSettings).not.toHaveBeenCalledWith(expect.objectContaining({ doubleTapKey: expect.anything() }));
+    const alert = container.querySelector('[data-setting-target="trigger-key"] [role="alert"]');
+    expect(alert?.textContent).toContain('types text');
+
+    // Escape cancels without saving.
+    await startKeyRecording(keyField('trigger-key'));
+    await keyboardEvent('keydown', { code: 'Escape' });
+    expect(keyField('trigger-key').dataset.state).not.toBe('listening');
+    expect(onUpdateSettings).not.toHaveBeenCalledWith(expect.objectContaining({ doubleTapKey: expect.anything() }));
+  });
+
   it('explains Fn / Globe key-down capture and the system Globe action', async () => {
     await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn' }));
-    const recording = Array.from(container.querySelectorAll('nav button')).find(
-      (button) => button.textContent === 'Recording',
-    ) as HTMLButtonElement;
-    await act(async () => recording.click());
+    await openRecording();
 
-    const picker = container.querySelector<HTMLButtonElement>('[aria-label="Dictation trigger key"]');
-    expect(picker?.textContent).toContain('Fn / Globe');
+    expect(keyField('trigger-key').textContent).toContain('🌐');
     const hint = container.querySelector('[data-testid="globe-key-hint"]');
     expect(hint?.textContent).toContain('discarded');
     expect(hint?.textContent).toContain('Do Nothing');
     expect(container.textContent).not.toContain('May need Fn on Apple keyboards');
+  });
+
+  it('adds a lid-closed trigger key and marks the key in use for the lid state', async () => {
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn' }, null, { lidState: 'closed' }));
+    await openRecording();
+    expect(container.querySelector('[data-setting-target="lid-closed-trigger-key"]')?.closest('[inert]')).not.toBeNull();
+    const toggle = container.querySelector<HTMLElement>('[role="switch"][aria-label="Different key when the lid is closed"]')!;
+    await act(async () => toggle.click());
+    expect(onUpdateSettings).toHaveBeenCalledWith({ lidClosedKeyEnabled: true });
+
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn', lidClosedKeyEnabled: true }, null, { lidState: 'closed' }));
+    const open = container.querySelector('[data-setting-target="trigger-key"]')!;
+    const closed = container.querySelector('[data-setting-target="lid-closed-trigger-key"]')!;
+    expect(closed.closest('[inert]')).toBeNull();
+    expect(open.querySelector('.settings-row-title')?.textContent).toBe('Lid open');
+    expect(closed.querySelector('.settings-row-title')?.textContent).toBe('Lid closedIn use');
+    expect(keyField('lid-closed-trigger-key').textContent).toContain('⇧ Left Shift');
+    expect(keyFieldName(keyField('lid-closed-trigger-key'))).toBe('Hold key with the lid closed: ⇧ Left Shift');
+    expect(container.querySelector('[data-testid="lid-key-status"]')?.textContent)
+      .toContain('The lid is closed, so ⇧ Left Shift starts recording.');
+
+    await recordTriggerKey(keyField('lid-closed-trigger-key'), 'ShiftRight');
+    expect(onUpdateSettings).toHaveBeenCalledWith({ lidClosedKey: 'shift_r' });
+
+    // Lid open: the in-use marker moves and the status names the open key.
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn', lidClosedKeyEnabled: true }, null, { lidState: 'open' }));
+    expect(container.querySelector('[data-setting-target="trigger-key"] .key-mode-in-use')).not.toBeNull();
+    // The In use marker sits beside the title, not inside the name the reset button borrows.
+    const reset = container.querySelector('[data-setting-target="trigger-key"] .settings-reset')!;
+    const resetName = (reset.getAttribute('aria-labelledby') ?? '').split(' ')
+      .map((id) => document.getElementById(id)?.getAttribute('aria-label') ?? document.getElementById(id)?.textContent).join(' ');
+    expect(resetName).toBe('Reset to default Lid open');
+    expect(container.querySelector('[data-setting-target="lid-closed-trigger-key"] .key-mode-in-use')).toBeNull();
+    expect(container.querySelector('[data-testid="lid-key-status"]')?.textContent).toContain('The lid is open, so 🌐');
+
+    // A desktop Mac reports no lid: no status line, no in-use marker.
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn', lidClosedKeyEnabled: true }, null, { lidState: 'unknown' }));
+    expect(container.querySelector('[data-testid="lid-key-status"]')).toBeNull();
+    expect(container.querySelector('.key-mode-in-use')).toBeNull();
   });
 
   it('updates and previews recording sound cues', async () => {
@@ -1329,86 +1387,67 @@ describe('SettingsPanel information architecture', () => {
     expect(selectedTool).toBeTruthy();
     expect(container.textContent).toContain('Diagnostics workspace');
   });
-  it('offers configurable and disabled Paste last choices in Delivery settings', async () => {
+  const openDelivery = async () => {
     const delivery = Array.from(container.querySelectorAll('nav button')).find(
       (button) => button.textContent === 'Delivery',
     ) as HTMLButtonElement;
     await act(async () => delivery.click());
-    const picker = container.querySelector('button[aria-label="Paste last shortcut"]') as HTMLButtonElement;
-    expect(picker.textContent).toContain('Disabled');
-    await act(async () => picker.click());
-    expect(Array.from(container.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual([
-      expect.stringContaining('Disabled'),
-      expect.stringContaining('⌘⇧V'),
-      expect.stringContaining('⌘⌥V'),
-      expect.stringContaining('⌘⌃V'),
-    ]);
-    const option = Array.from(container.querySelectorAll('[role="option"]')).find(
-      (item) => item.textContent?.includes('⌘⌥V'),
-    ) as HTMLElement;
-    await act(async () => option.click());
-    expect(coreMocks.invoke).toHaveBeenCalledWith('set_paste_last_shortcut', {
-      shortcut: 'command_option_v',
-    });
-    expect(onUpdateSettings).toHaveBeenCalledWith({ pasteLastShortcut: 'command_option_v' });
-    await act(async () => root.render(
-      <SettingsPanel
-        settings={{ ...DEFAULT_SETTINGS, pasteLastShortcut: 'command_option_v' }}
-        onUpdateSettings={onUpdateSettings}
-        initialized
-        status="idle"
-        onResetStats={vi.fn()}
-        onRerunSetup={vi.fn()}
-        accessibilityGranted
-        onCheckForUpdate={vi.fn(async () => {})}
-        onDownloadUpdate={vi.fn()}
-        onRestartUpdate={vi.fn()}
-        onOpenUpdate={vi.fn()}
-        updateStatus={{ phase: 'idle' }}
-        configureError={null}
-      />,
-    ));
-    expect(container.textContent).toContain('Press ⌘⌥V to paste your latest dictation again');
+  };
+
+  it('records, refuses and turns off the Paste last shortcut in Delivery settings', async () => {
+    await openDelivery();
+    const field = () => keyField('paste-last-shortcut');
+    expect(field().textContent).toContain('Off');
+    expect(keyFieldName(field())).toBe('Paste last shortcut: Off');
+
+    // A plain letter could fire while typing; a system shortcut is taken.
+    await recordShortcut(field(), { code: 'KeyV', key: 'v' });
+    expect(container.querySelector('[data-setting-target="paste-last-shortcut"] [role="alert"]')?.textContent).toContain('Include ⌘, ⌥ or ⌃');
+    await recordShortcut(field(), { code: 'KeyV', key: 'v', metaKey: true });
+    expect(container.querySelector('[data-setting-target="paste-last-shortcut"] [role="alert"]')?.textContent).toContain('already uses that shortcut');
+    expect(coreMocks.invoke).not.toHaveBeenCalledWith('set_paste_last_shortcut', expect.anything());
+
+    await recordShortcut(field(), { code: 'KeyV', key: 'v', metaKey: true, altKey: true });
+    expect(coreMocks.invoke).toHaveBeenCalledWith('set_paste_last_shortcut', { shortcut: 'alt+cmd+v' });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ pasteLastShortcut: 'alt+cmd+v' });
+
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, pasteLastShortcut: 'alt+cmd+v' }, { page: 'delivery', token: 2 }));
+    expect(field().textContent).toContain('⌥⌘V');
+    expect(container.textContent).toContain('Press ⌥⌘V to paste your latest dictation again');
+    const clear = container.querySelector<HTMLButtonElement>('[aria-label="Turn off the Paste last shortcut"]')!;
+    await act(async () => clear.click());
+    expect(coreMocks.invoke).toHaveBeenCalledWith('set_paste_last_shortcut', { shortcut: null });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ pasteLastShortcut: null });
   });
 
   it('keeps the last working Paste last value when native registration fails', async () => {
-    const current = { ...DEFAULT_SETTINGS, pasteLastShortcut: 'command_shift_v' as const };
-    await act(async () => root.render(
-      <SettingsPanel
-        settings={current}
-        onUpdateSettings={onUpdateSettings}
-        initialized
-        status="idle"
-        onResetStats={vi.fn()}
-        onRerunSetup={vi.fn()}
-        accessibilityGranted
-        onCheckForUpdate={vi.fn(async () => {})}
-        onDownloadUpdate={vi.fn()}
-        onRestartUpdate={vi.fn()}
-        onOpenUpdate={vi.fn()}
-        updateStatus={{ phase: 'idle' }}
-        configureError={null}
-      />,
-    ));
-    const delivery = Array.from(container.querySelectorAll('nav button')).find(
-      (button) => button.textContent === 'Delivery',
-    ) as HTMLButtonElement;
-    await act(async () => delivery.click());
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, pasteLastShortcut: 'shift+cmd+v' }, { page: 'delivery', token: 1 }));
     coreMocks.invoke.mockImplementation(async (command: string) => {
       if (command === 'set_paste_last_shortcut') throw new Error('Shortcut registration failed');
       return undefined;
     });
-    const picker = container.querySelector('button[aria-label="Paste last shortcut"]') as HTMLButtonElement;
-    expect(picker.textContent).toContain('⌘⇧V');
-    await act(async () => picker.click());
-    const option = Array.from(container.querySelectorAll('[role="option"]')).find(
-      (item) => item.textContent?.includes('⌘⌃V'),
-    ) as HTMLElement;
-    await act(async () => option.click());
-    expect(onUpdateSettings).not.toHaveBeenCalledWith({ pasteLastShortcut: 'command_control_v' });
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Shortcut registration failed');
-    expect((container.querySelector('button[aria-label="Paste last shortcut"]') as HTMLButtonElement).textContent)
-      .toContain('⌘⇧V');
+    expect(keyField('paste-last-shortcut').textContent).toContain('⇧⌘V');
+    await recordShortcut(keyField('paste-last-shortcut'), { code: 'KeyV', key: 'v', metaKey: true, ctrlKey: true });
+    expect(onUpdateSettings).not.toHaveBeenCalledWith({ pasteLastShortcut: 'ctrl+cmd+v' });
+    expect(container.querySelector('[data-setting-target="paste-last-shortcut"] [role="alert"]')?.textContent)
+      .toContain('Shortcut registration failed');
+    expect(keyField('paste-last-shortcut').textContent).toContain('⇧⌘V');
+  });
+
+  it('registers a lid-closed Paste last shortcut only when the lid is closed', async () => {
+    const settings: Settings = { ...DEFAULT_SETTINGS, lidClosedKeyEnabled: true, pasteLastShortcut: 'shift+cmd+v' };
+    await act(async () => renderPanel(true, settings, { page: 'delivery', token: 1 }, { lidState: 'open' }));
+    expect(keyField('paste-last-lid-closed').textContent).toContain('Same as lid open · ⇧⌘V');
+
+    // The lid is open, so the lid-closed shortcut is saved without touching the live chord.
+    await recordShortcut(keyField('paste-last-lid-closed'), { code: 'KeyP', key: 'p', metaKey: true, altKey: true });
+    expect(coreMocks.invoke).not.toHaveBeenCalledWith('set_paste_last_shortcut', expect.anything());
+    expect(onUpdateSettings).toHaveBeenCalledWith({ pasteLastShortcutLidClosed: 'alt+cmd+p' });
+
+    // With the lid closed it becomes the live chord, so it registers first.
+    await act(async () => renderPanel(true, settings, { page: 'delivery', token: 2 }, { lidState: 'closed' }));
+    await recordShortcut(keyField('paste-last-lid-closed'), { code: 'KeyP', key: 'p', metaKey: true, altKey: true });
+    expect(coreMocks.invoke).toHaveBeenCalledWith('set_paste_last_shortcut', { shortcut: 'alt+cmd+p' });
   });
 
   it('marks the Auto-Paste switch data-disabled and ignores clicks while file output is on', async () => {

@@ -1,0 +1,68 @@
+/* Press-to-set key field (components/ui/KeyRecorder.tsx). */
+.key-recorder { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
+.key-recorder-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.key-recorder-field {
+  display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: min(12rem, 100%); max-width: 100%;
+  height: var(--ui-control-standard); padding: 0 10px 0 4px;
+  border: 1px solid var(--ui-control-border, var(--murmur-outline-variant)); border-radius: var(--ui-radius-control);
+  background: var(--ui-control-bg, var(--murmur-background)); box-shadow: var(--ui-control-shadow, none);
+  color: var(--murmur-on-surface); text-align: left; cursor: pointer;
+  font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption);
+  transition: border-color 120ms, box-shadow 120ms, background-color 120ms;
+}
+.key-recorder[data-size='large'] .key-recorder-field { height: 2.5rem; padding-left: 6px; }
+.key-recorder-field:hover:not(:disabled) { border-color: color-mix(in srgb, var(--murmur-primary) 45%, var(--murmur-outline-variant)); }
+.key-recorder-field:focus-visible { outline: none; border-color: var(--murmur-primary); box-shadow: var(--ui-control-focus, 0 0 0 3px color-mix(in oklab, var(--murmur-primary) 24%, transparent)); }
+.key-recorder-field:disabled { opacity: var(--ui-disabled-opacity, .64); cursor: not-allowed; }
+.key-recorder-field[data-state='listening'] {
+  border-color: var(--murmur-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--murmur-primary) 24%, transparent);
+  background: var(--murmur-surface-container-lowest);
+}
+.key-recorder-field[data-state='saved'] {
+  border-color: var(--murmur-success);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--murmur-success) 20%, transparent);
+}
+.key-recorder-field[data-state='error'] { border-color: var(--murmur-error); }
+.key-recorder-cap {
+  display: inline-flex; align-items: center; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 7px; border: 1px solid var(--ui-hairline); border-radius: 0.3125rem;
+  background: var(--murmur-surface-container-lowest); color: var(--murmur-on-surface);
+  font-family: var(--ui-font-sans); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: 600; white-space: nowrap;
+}
+.key-recorder-prompt { flex: 1 1 auto; min-width: 0; padding-left: 6px; color: var(--murmur-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.key-recorder-field[data-state='listening'] .key-recorder-prompt { color: var(--murmur-on-surface); padding-left: 0; }
+.key-recorder-hint { margin-left: auto; flex: none; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-micro); line-height: var(--ui-leading-caption); white-space: nowrap; }
+.key-recorder-change { opacity: 0; transition: opacity 120ms; }
+.key-recorder-field:is(:hover, :focus-visible) .key-recorder-change { opacity: 1; }
+.key-recorder-field[data-state='empty'] .key-recorder-change { opacity: 1; }
+.key-recorder-saved { margin-left: auto; width: 14px; height: 14px; flex: none; color: var(--murmur-success); }
+.key-recorder-pulse { width: 8px; height: 8px; margin-left: 6px; flex: none; border-radius: 999px; background: var(--murmur-primary); animation: key-recorder-pulse 1.2s ease-in-out infinite; }
+@keyframes key-recorder-pulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+.key-recorder-clear {
+  display: grid; place-items: center; width: var(--ui-control-xs, 1.5rem); height: var(--ui-control-xs, 1.5rem); flex: none;
+  border: 0; border-radius: 6px; background: transparent; color: var(--murmur-on-surface-variant); cursor: pointer;
+}
+.key-recorder-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--murmur-on-surface) 8%, transparent); color: var(--murmur-on-surface); }
+.key-recorder-clear svg { width: 12px; height: 12px; }
+.key-recorder-message { margin: 0; color: var(--murmur-error); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
+.key-recorder-note { margin: 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
+@media (prefers-reduced-motion: reduce) {
+  .key-recorder-field, .key-recorder-change { transition: none; }
+  .key-recorder-pulse { animation: none; }
+}
+
+/* "In use" marker beside the key for the current lid state. */
+.key-mode-in-use {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 0 7px; vertical-align: 1px;
+  border: 1px solid var(--ui-hairline); border-radius: 999px; background: var(--murmur-surface-container-lowest);
+  color: var(--murmur-on-surface); font-size: var(--ui-font-micro); line-height: var(--ui-leading-caption); font-weight: 500; white-space: nowrap;
+}
+.key-mode-in-use-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--murmur-success); }
+
+/* Keyboard shortcuts page: one binding per lid state. */
+.settings-shortcut-modes { flex-direction: column; align-items: flex-end; gap: 4px; }
+.settings-shortcut-mode { display: inline-flex; align-items: center; gap: 8px; }
+.settings-shortcut-mode[data-live='false'] { opacity: .55; }
+.settings-shortcut-mode-name { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); white-space: nowrap; }
+.settings-shortcut-label-gesture { display: block; }

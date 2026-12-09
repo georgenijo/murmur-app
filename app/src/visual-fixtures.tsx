@@ -41,7 +41,7 @@ import { OverlayPill } from './components/overlay/OverlayPill';
 import overlayGeometryFixture from './components/overlay/overlay-geometry.fixture.json';
 import type { OverlayGeometry } from './lib/overlayGeometry';
 import type { ModelUnavailableReason } from './lib/modelUnavailable';
-import { DEFAULT_SETTINGS, type Settings } from './lib/settings';
+import { DEFAULT_SETTINGS, type LidState, type Settings } from './lib/settings';
 import { AppearanceProvider } from './lib/hooks/useAppearance';
 import type { DictationStatus } from './lib/types';
 import type { MainDestination } from './lib/homeDashboard';
@@ -654,7 +654,10 @@ const entries: HistoryEntry[] = [
 ];
 
 const shortcutFixtureEnabled = requestedState === 'settings-shortcuts';
-const fixturePasteLastShortcut: Settings['pasteLastShortcut'] = shortcutFixtureEnabled ? 'command_option_v' : null;
+// `lidKeys=1` turns on lid-closed keys; `lid=open|closed` is what macOS reports.
+const fixtureLidKeys = query.get('lidKeys') === '1';
+const fixtureLid: LidState = query.get('lid') === 'open' || query.get('lid') === 'closed' ? query.get('lid') as LidState : 'unknown';
+const fixturePasteLastShortcut: Settings['pasteLastShortcut'] = shortcutFixtureEnabled ? 'alt+cmd+v' : fixtureLidKeys ? 'shift+cmd+v' : null;
 
 const fixtureRecordingMode = (['hold_down', 'double_tap', 'both'] as const)
   .find((mode) => mode === query.get('trigger')) ?? DEFAULT_SETTINGS.recordingMode;
@@ -664,7 +667,8 @@ const fixtureTriggerKey = (['fn', 'shift_l', 'alt_l', 'ctrl_r'] as const)
 const fixtureSettings = {
   ...DEFAULT_SETTINGS,
   recordingMode: fixtureRecordingMode,
-  doubleTapKey: fixtureTriggerKey,
+  doubleTapKey: fixtureLidKeys ? 'fn' : fixtureTriggerKey,
+  lidClosedKeyEnabled: fixtureLidKeys,
   historyShowRecognition: requestedState === 'home-history-changes',
   historyShowProfile: requestedState === 'home-history-profile',
   smartAutoMicrophoneEnabled: requestedState.startsWith('settings-smart-auto'),
@@ -888,6 +892,7 @@ function VisualFixture() {
           onOpenUpdate={() => {}}
           updateStatus={{ phase: 'idle' }}
           configureError={null}
+          lidState={fixtureLid}
           pageRequest={requestedState === 'settings-folding'
             ? { page: query.get('page') ?? 'recording', target: query.get('target') ?? undefined, token: 849 }
             : copyFixture
