@@ -29,8 +29,10 @@ export function SettingReset({ onReset, disabled, titleId }: { onReset?: () => v
   );
 }
 
-export function SettingsRow({ title, description, control, children, onReset, disabled = false, targetId, align, compact = false, className = '', ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
+export function SettingsRow({ title, badge, description, control, children, onReset, disabled = false, targetId, align, compact = false, className = '', ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
   title: ReactNode;
+  /** Status beside the title, kept out of the name it gives the reset button and controls. */
+  badge?: ReactNode;
   description?: ReactNode;
   control?: ReactNode;
   onReset?: () => void;
@@ -48,6 +50,7 @@ export function SettingsRow({ title, description, control, children, onReset, di
         <div className="settings-title-description">
           <div className="settings-row-title">
             <span id={titleId}>{title}</span>
+            {badge}
             <SettingReset onReset={onReset} disabled={disabled} titleId={titleId} />
           </div>
           {description && <p className="settings-row-description">{description}</p>}

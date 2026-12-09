@@ -1048,7 +1048,8 @@ export const SettingsPanel = memo(function SettingsPanel({
               onChange={() => onUpdateSettings({ lidClosedKeyEnabled: !settings.lidClosedKeyEnabled })}
             />
             <SettingsRow
-              title={settings.lidClosedKeyEnabled ? <>Lid open<KeyModeInUse active={liveSlot === 'open'} /></> : <>{keyLabel}</>}
+              title={settings.lidClosedKeyEnabled ? 'Lid open' : keyLabel}
+              badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open'} />}
               targetId="trigger-key"
               disabled={isRecording}
               onReset={settings.doubleTapKey !== DEFAULT_SETTINGS.doubleTapKey ? () => onUpdateSettings({ doubleTapKey: DEFAULT_SETTINGS.doubleTapKey }) : undefined}
@@ -1065,7 +1066,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             </SettingsRow>
             <SettingsBranch open={settings.lidClosedKeyEnabled}>
               <SettingsRow
-                title={<>Lid closed<KeyModeInUse active={liveSlot === 'closed'} /></>}
+                title="Lid closed"
+                badge={<KeyModeInUse active={liveSlot === 'closed'} />}
                 targetId="lid-closed-trigger-key"
                 disabled={isRecording}
                 onReset={settings.lidClosedKey !== DEFAULT_SETTINGS.lidClosedKey ? () => onUpdateSettings({ lidClosedKey: DEFAULT_SETTINGS.lidClosedKey }) : undefined}
@@ -1351,7 +1353,8 @@ export const SettingsPanel = memo(function SettingsPanel({
               )}
             </SettingsBranch>
             <SettingsRow
-              title={<>Paste last shortcut{settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open' || (liveSlot === 'closed' && settings.pasteLastShortcutLidClosed === null)} />}</>}
+              title="Paste last shortcut"
+              badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open' || (liveSlot === 'closed' && settings.pasteLastShortcutLidClosed === null)} />}
               targetId="paste-last-shortcut"
               disabled={pasteLastShortcutBusy}
               onReset={settings.pasteLastShortcut !== DEFAULT_SETTINGS.pasteLastShortcut ? () => { void updatePasteLastShortcut('open', DEFAULT_SETTINGS.pasteLastShortcut).catch(() => {}); } : undefined}
@@ -1380,7 +1383,8 @@ export const SettingsPanel = memo(function SettingsPanel({
               )}</SettingsRow>
             <SettingsBranch open={settings.lidClosedKeyEnabled}>
               <SettingsRow
-                title={<>Paste last with the lid closed<KeyModeInUse active={liveSlot === 'closed' && settings.pasteLastShortcutLidClosed !== null} /></>}
+                title="Paste last with the lid closed"
+                badge={<KeyModeInUse active={liveSlot === 'closed' && settings.pasteLastShortcutLidClosed !== null} />}
                 targetId="paste-last-lid-closed"
                 disabled={pasteLastShortcutBusy}
                 control={<KeyRecorder

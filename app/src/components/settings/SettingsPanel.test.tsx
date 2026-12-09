@@ -694,6 +694,11 @@ describe('SettingsPanel information architecture', () => {
     // Lid open: the in-use marker moves and the status names the open key.
     await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, doubleTapKey: 'fn', lidClosedKeyEnabled: true }, null, { lidState: 'open' }));
     expect(container.querySelector('[data-setting-target="trigger-key"] .key-mode-in-use')).not.toBeNull();
+    // The In use marker sits beside the title, not inside the name the reset button borrows.
+    const reset = container.querySelector('[data-setting-target="trigger-key"] .settings-reset')!;
+    const resetName = (reset.getAttribute('aria-labelledby') ?? '').split(' ')
+      .map((id) => document.getElementById(id)?.getAttribute('aria-label') ?? document.getElementById(id)?.textContent).join(' ');
+    expect(resetName).toBe('Reset to default Lid open');
     expect(container.querySelector('[data-setting-target="lid-closed-trigger-key"] .key-mode-in-use')).toBeNull();
     expect(container.querySelector('[data-testid="lid-key-status"]')?.textContent).toContain('The lid is open, so 🌐');
 
