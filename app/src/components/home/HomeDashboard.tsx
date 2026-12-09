@@ -29,6 +29,8 @@ interface HomeDashboardProps {
   smartDestinationStatus?: SmartDestinationStatus | null;
   smartDestinationAppName?: string | null;
   settings: Settings;
+  /** The key that starts recording right now (lid-aware); defaults to the setting. */
+  triggerKey?: string;
   meetings: ReturnType<typeof useMeetings>;
   statsVersion: number;
   onRecord: () => void;
@@ -54,6 +56,7 @@ export function HomeDashboard({
   smartDestinationStatus = null,
   smartDestinationAppName = null,
   settings,
+  triggerKey = settings.doubleTapKey,
   meetings,
   statsVersion,
   onRecord,
@@ -74,7 +77,7 @@ export function HomeDashboard({
             audioLevel={audioLevel}
             smartDestinationStatus={smartDestinationStatus}
             smartDestinationAppName={smartDestinationAppName}
-            triggerKey={settings.doubleTapKey}
+            triggerKey={triggerKey}
             recordingMode={settings.recordingMode}
             meetingPhase={meetings.status.phase}
             onRecord={onRecord}

@@ -268,7 +268,7 @@ impl DoubleTapDetector {
         &mut self,
         event_type: &EventType,
         shortcut_modifiers_held: bool,
-        repeated_function_press: bool,
+        repeated_press: bool,
     ) -> bool {
         self.last_rejection = None;
         let target = match self.target_key {
@@ -276,11 +276,10 @@ impl DoubleTapDetector {
             None => return false,
         };
 
-        let function_chord_rejected = is_function_key(target)
+        let chord_rejected = !is_modifier_only_hotkey(target)
             && match (self.state, event_type) {
                 (DetectorState::Idle, EventType::KeyPress(key)) => {
-                    is_target_key(*key, target)
-                        && (shortcut_modifiers_held || repeated_function_press)
+                    is_target_key(*key, target) && (shortcut_modifiers_held || repeated_press)
                 }
                 (DetectorState::WaitingFirstUp, EventType::KeyPress(_))
                 | (DetectorState::WaitingSecondDown, EventType::KeyPress(_))
@@ -289,7 +288,7 @@ impl DoubleTapDetector {
                 }
                 _ => false,
             };
-        if function_chord_rejected {
+        if chord_rejected {
             self.log_rejection(RejectionReason::ComboCancelled, event_type);
             self.reset();
             return false;
@@ -529,27 +528,25 @@ fn is_function_key(key: Key) -> bool {
     )
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct PressedFunctionKeys(u32);
+/// Physically held non-modifier keys, for autorepeat detection. Identities
+/// stay in memory only and are never logged.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct PressedKeys(std::collections::BTreeSet<Key>);
 
-impl PressedFunctionKeys {
-    /// Record physical F-key state and report whether this KeyPress is an OS
-    /// autorepeat. Releases always clear the bit, even while dictation is
+impl PressedKeys {
+    /// Record physical key state and report whether this KeyPress is an OS
+    /// autorepeat. Releases always clear the key, even while dictation is
     /// disabled or processing, so the next physical press starts fresh.
+    /// Modifiers, Fn and Caps Lock arrive as flag changes and never repeat.
     fn update(&mut self, event_type: &EventType) -> bool {
         match event_type {
-            EventType::KeyPress(key) => {
-                let Some(bit) = function_key_bit(*key) else {
-                    return false;
-                };
-                let repeated = self.0 & bit != 0;
-                self.0 |= bit;
-                repeated
+            EventType::KeyPress(key)
+                if !key_ids::is_capture_modifier(*key) && *key != Key::CapsLock =>
+            {
+                !self.0.insert(*key)
             }
             EventType::KeyRelease(key) => {
-                if let Some(bit) = function_key_bit(*key) {
-                    self.0 &= !bit;
-                }
+                self.0.remove(key);
                 false
             }
             _ => false,
@@ -615,32 +612,6 @@ impl GlobeCompanion {
             }
             _ => None,
         }
-    }
-}
-
-fn function_key_bit(key: Key) -> Option<u32> {
-    match key {
-        Key::F1 => Some(1 << 0),
-        Key::F2 => Some(1 << 1),
-        Key::F3 => Some(1 << 2),
-        Key::F4 => Some(1 << 3),
-        Key::F5 => Some(1 << 4),
-        Key::F6 => Some(1 << 5),
-        Key::F7 => Some(1 << 6),
-        Key::F8 => Some(1 << 7),
-        Key::F9 => Some(1 << 8),
-        Key::F10 => Some(1 << 9),
-        Key::F11 => Some(1 << 10),
-        Key::F12 => Some(1 << 11),
-        Key::F13 => Some(1 << 12),
-        Key::F14 => Some(1 << 13),
-        Key::F15 => Some(1 << 14),
-        Key::F16 => Some(1 << 15),
-        Key::F17 => Some(1 << 16),
-        Key::F18 => Some(1 << 17),
-        Key::F19 => Some(1 << 18),
-        Key::F20 => Some(1 << 19),
-        _ => None,
     }
 }
 
@@ -831,23 +802,22 @@ impl HoldDownDetector {
         &mut self,
         event_type: &EventType,
         shortcut_modifiers_held: bool,
-        repeated_function_press: bool,
+        repeated_press: bool,
     ) -> HoldDownEvent {
         let target = match self.target_key {
             Some(k) => k,
             None => return HoldDownEvent::None,
         };
 
-        let function_chord_rejected = is_function_key(target)
+        let chord_rejected = !is_modifier_only_hotkey(target)
             && match (self.state, event_type) {
                 (HoldState::Idle, EventType::KeyPress(key)) => {
-                    is_target_key(*key, target)
-                        && (shortcut_modifiers_held || repeated_function_press)
+                    is_target_key(*key, target) && (shortcut_modifiers_held || repeated_press)
                 }
                 (HoldState::Held, EventType::KeyPress(_)) => shortcut_modifiers_held,
                 _ => false,
             };
-        if function_chord_rejected {
+        if chord_rejected {
             self.log_rejection(RejectionReason::ComboCancelled, event_type);
             return match self.state {
                 HoldState::Idle => HoldDownEvent::None,
@@ -1150,59 +1120,16 @@ fn now_unix_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Hotkey ids reserved for the dictation listener (`DictationKey` in
-/// settings.ts). The transform hotkey commands (`start_transform_listener`,
-/// `set_transform_key` in `commands/keyboard.rs`) reject these so the two key
-/// sets stay disjoint at the Rust boundary too, not just in the TS type —
-/// `hotkey_to_rdev_key` below accepts either set with no id-ownership check
-/// of its own.
-pub const DICTATION_KEY_IDS: &[&str] = &[
-    "shift_l", "alt_l", "ctrl_r", "fn", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9",
-    "f10", "f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20",
-];
-
-/// Whether `hotkey` is one of the ids reserved for the dictation listener
-/// (see `DICTATION_KEY_IDS`). Pure so it's unit-testable without a listener
-/// or `tauri::AppHandle`.
+/// Whether `hotkey` is a settings id (see `key_ids`) that may start
+/// dictation. Pure so it's unit-testable without a listener or
+/// `tauri::AppHandle`.
 pub fn is_dictation_key_id(hotkey: &str) -> bool {
-    DICTATION_KEY_IDS.contains(&hotkey)
+    key_ids::is_trigger_key_id(hotkey)
 }
 
-/// Map hotkey string from settings to rdev Key.
-///
-/// The dictation and Paste Last listeners share this mapping.
+/// Map a settings key id to its rdev Key (see `key_ids` for the grammar).
 fn hotkey_to_rdev_key(hotkey: &str) -> Option<Key> {
-    match hotkey {
-        // Fn/Globe arrives as a flags-changed event for the hardware Fn key.
-        "fn" => Some(Key::Function),
-        "shift_l" => Some(Key::ShiftLeft),
-        "alt_l" => Some(Key::Alt),
-        "ctrl_r" => Some(Key::ControlRight),
-        "f1" => Some(Key::F1),
-        "f2" => Some(Key::F2),
-        "f3" => Some(Key::F3),
-        "f4" => Some(Key::F4),
-        "f5" => Some(Key::F5),
-        "f6" => Some(Key::F6),
-        "f7" => Some(Key::F7),
-        "f8" => Some(Key::F8),
-        "f9" => Some(Key::F9),
-        "f10" => Some(Key::F10),
-        "f11" => Some(Key::F11),
-        "f12" => Some(Key::F12),
-        "f13" => Some(Key::F13),
-        "f14" => Some(Key::F14),
-        "f15" => Some(Key::F15),
-        "f16" => Some(Key::F16),
-        "f17" => Some(Key::F17),
-        "f18" => Some(Key::F18),
-        "f19" => Some(Key::F19),
-        "f20" => Some(Key::F20),
-        "shift_r" => Some(Key::ShiftRight),
-        "alt_r" => Some(Key::AltGr),
-        "ctrl_l" => Some(Key::ControlLeft),
-        _ => None,
-    }
+    key_ids::parse_key_id(hotkey)
 }
 
 fn event_key(event_type: &EventType) -> Option<Key> {
@@ -1221,15 +1148,6 @@ fn event_kind(event_type: &EventType) -> &'static str {
         EventType::MouseMove { .. } => "mouse_move",
         EventType::Wheel { .. } => "wheel",
     }
-}
-
-/// Inverse of `hotkey_to_rdev_key`: the settings id of a configurable hotkey.
-fn hotkey_id(key: Key) -> Option<&'static str> {
-    DICTATION_KEY_IDS
-        .iter()
-        .chain(["shift_r", "alt_r", "ctrl_l"].iter())
-        .copied()
-        .find(|id| hotkey_to_rdev_key(id) == Some(key))
 }
 
 /// Bounded, content-free class of a key for telemetry.
@@ -1335,11 +1253,15 @@ fn is_target_event(event_type: &EventType, target: Option<Key>) -> bool {
     matches!((event_key(event_type), target), (Some(key), Some(target)) if is_target_key(key, target))
 }
 
-/// The configured hotkey's settings id. Never the raw identity of another key.
+/// The configured hotkey's settings id. Never the raw identity of another
+/// key: keys that cannot be triggers are "other", and a raw-code trigger is
+/// the bounded "code".
 fn target_key_label(target: Option<Key>) -> &'static str {
     match target {
         None => "none",
-        Some(key) => hotkey_id(key).unwrap_or("other"),
+        Some(key) if key_ids::trigger_verdict(key).is_err() => "other",
+        Some(Key::Unknown(_)) => "code",
+        Some(key) => key_ids::named_key_id(key).unwrap_or("other"),
     }
 }
 
@@ -1594,6 +1516,8 @@ fn log_hotkey_arming_cancelled(mode: DetectorMode, reason: &'static str, held_ms
 
 mod fn_capture;
 mod hold_promotion;
+mod key_capture;
+pub(crate) mod key_ids;
 pub(crate) use fn_capture::{set_capture_input as set_fn_capture_input, CaptureInput};
 use hold_promotion::HoldPromotion;
 
@@ -1808,93 +1732,51 @@ static DOUBLE_TAP_DETECTOR: Mutex<Option<DoubleTapDetector>> = Mutex::new(None);
 static HOLD_DOWN_DETECTOR: Mutex<Option<HoldDownDetector>> = Mutex::new(None);
 
 static PASTE_LAST_ACTIVE: AtomicBool = AtomicBool::new(false);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PasteLastShortcut {
-    CommandShiftV,
-    CommandOptionV,
-    CommandControlV,
+
+/// Whether `id` is a Paste Last chord the listener accepts (canonical or
+/// legacy, not reserved).
+#[cfg(test)]
+fn is_paste_last_shortcut_id(id: &str) -> bool {
+    key_ids::PasteLastCombo::parse(id).is_ok()
 }
 
-impl PasteLastShortcut {
-    fn from_id(id: &str) -> Option<Self> {
-        match id {
-            "command_shift_v" => Some(Self::CommandShiftV),
-            "command_option_v" => Some(Self::CommandOptionV),
-            "command_control_v" => Some(Self::CommandControlV),
-            _ => None,
-        }
-    }
+/// Why `id` is not an acceptable Paste Last chord (`reserved`,
+/// `needs_modifier` or `unsupported`), or `Ok` when it is.
+pub(crate) fn paste_last_shortcut_refusal(id: &str) -> Result<(), &'static str> {
+    key_ids::PasteLastCombo::parse(id)
+        .map(|_| ())
+        .map_err(key_ids::Refusal::as_str)
 }
 
-pub fn is_paste_last_shortcut_id(id: &str) -> bool {
-    PasteLastShortcut::from_id(id).is_some()
-}
-
-static PASTE_LAST_SHORTCUT: Mutex<Option<PasteLastShortcut>> = Mutex::new(None);
-static PASTE_LAST_META_DOWN: AtomicBool = AtomicBool::new(false);
-static PASTE_LAST_SHIFT_DOWN: AtomicBool = AtomicBool::new(false);
-static PASTE_LAST_OPTION_DOWN: AtomicBool = AtomicBool::new(false);
-static PASTE_LAST_CONTROL_DOWN: AtomicBool = AtomicBool::new(false);
+static PASTE_LAST_SHORTCUT: Mutex<Option<key_ids::PasteLastCombo>> = Mutex::new(None);
 static PASTE_LAST_LATCHED: AtomicBool = AtomicBool::new(false);
 
 fn reset_paste_last_chord_state() {
-    PASTE_LAST_META_DOWN.store(false, Ordering::SeqCst);
-    PASTE_LAST_SHIFT_DOWN.store(false, Ordering::SeqCst);
-    PASTE_LAST_OPTION_DOWN.store(false, Ordering::SeqCst);
-    PASTE_LAST_CONTROL_DOWN.store(false, Ordering::SeqCst);
     PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
 }
 
-fn handle_paste_last_chord(event_type: &EventType) -> bool {
+/// Fire once when the configured chord's key is pressed with exactly its
+/// modifier classes held (side-agnostic; Fn ignored). `held` is the
+/// listener's side-specific modifier state after this event. Key repeat is
+/// latched until the key or any modifier is released.
+fn handle_paste_last_chord(event_type: &EventType, held: u16) -> bool {
     match event_type {
-        EventType::KeyPress(Key::MetaLeft | Key::MetaRight) => {
-            PASTE_LAST_META_DOWN.store(true, Ordering::SeqCst);
-        }
-        EventType::KeyRelease(Key::MetaLeft | Key::MetaRight) => {
-            PASTE_LAST_META_DOWN.store(false, Ordering::SeqCst);
+        EventType::KeyRelease(key) if is_modifier(*key) => {
             PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
         }
-        EventType::KeyPress(Key::ShiftLeft | Key::ShiftRight) => {
-            PASTE_LAST_SHIFT_DOWN.store(true, Ordering::SeqCst);
+        EventType::KeyPress(key) => {
+            let matches = PASTE_LAST_SHORTCUT.lock_or_recover().is_some_and(|combo| {
+                combo.key == *key && combo.matches(key_ids::ModifierClasses::from_side_bits(held))
+            });
+            if matches && !PASTE_LAST_LATCHED.swap(true, Ordering::SeqCst) {
+                return true;
+            }
         }
-        EventType::KeyRelease(Key::ShiftLeft | Key::ShiftRight) => {
-            PASTE_LAST_SHIFT_DOWN.store(false, Ordering::SeqCst);
-            PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
-        }
-        EventType::KeyPress(Key::Alt | Key::AltGr) => {
-            PASTE_LAST_OPTION_DOWN.store(true, Ordering::SeqCst);
-        }
-        EventType::KeyRelease(Key::Alt | Key::AltGr) => {
-            PASTE_LAST_OPTION_DOWN.store(false, Ordering::SeqCst);
-            PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
-        }
-        EventType::KeyPress(Key::ControlLeft | Key::ControlRight) => {
-            PASTE_LAST_CONTROL_DOWN.store(true, Ordering::SeqCst);
-        }
-        EventType::KeyRelease(Key::ControlLeft | Key::ControlRight) => {
-            PASTE_LAST_CONTROL_DOWN.store(false, Ordering::SeqCst);
-            PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
-        }
-        EventType::KeyPress(Key::KeyV)
-            if PASTE_LAST_META_DOWN.load(Ordering::SeqCst)
-                && PASTE_LAST_SHORTCUT.lock_or_recover().is_some_and(
-                    |shortcut| match shortcut {
-                        PasteLastShortcut::CommandShiftV => {
-                            PASTE_LAST_SHIFT_DOWN.load(Ordering::SeqCst)
-                        }
-                        PasteLastShortcut::CommandOptionV => {
-                            PASTE_LAST_OPTION_DOWN.load(Ordering::SeqCst)
-                        }
-                        PasteLastShortcut::CommandControlV => {
-                            PASTE_LAST_CONTROL_DOWN.load(Ordering::SeqCst)
-                        }
-                    },
-                )
-                && !PASTE_LAST_LATCHED.swap(true, Ordering::SeqCst) =>
+        EventType::KeyRelease(key)
+            if PASTE_LAST_SHORTCUT
+                .lock_or_recover()
+                .is_some_and(|combo| combo.key == *key) =>
         {
-            return true;
-        }
-        EventType::KeyRelease(Key::KeyV) => {
             PASTE_LAST_LATCHED.store(false, Ordering::SeqCst);
         }
         _ => {}
@@ -2032,7 +1914,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
 
             crate::launch::milestone("system.launch_listener_armed");
             let mut shortcut_modifiers = ShortcutModifierState::default();
-            let mut pressed_function_keys = PressedFunctionKeys::default();
+            let mut pressed_keys = PressedKeys::default();
             let mut globe_companion = GlobeCompanion::default();
             let callback = move |event: Event| {
                 // Track these even while every feature is idle. If a user
@@ -2041,7 +1923,27 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                 // intentionally absent because Apple keyboards may require it
                 // to produce F1–F12 events.
                 shortcut_modifiers.update(&event.event_type);
-                let repeated_function_press = pressed_function_keys.update(&event.event_type);
+                let repeated_press = pressed_keys.update(&event.event_type);
+
+                // Press-to-set recording owns every event while it runs, even
+                // when dictation is idle, disabled, or not armed at all.
+                if key_capture::active() {
+                    match key_capture::route(&event.event_type, shortcut_modifiers.0) {
+                        key_capture::CaptureEmit::None => return,
+                        key_capture::CaptureEmit::Progress(progress) => {
+                            let _ = handle.emit("key-capture-progress", progress);
+                            return;
+                        }
+                        key_capture::CaptureEmit::Done(payload) => {
+                            let _ = handle.emit("key-capture", payload);
+                            return;
+                        }
+                        // An abandoned capture ended; this event is a normal one.
+                        key_capture::CaptureEmit::Expired(payload) => {
+                            let _ = handle.emit("key-capture", payload);
+                        }
+                    }
+                }
 
                 // Dictation and Paste Last independently keep this thread active.
                 if !LISTENER_ACTIVE.load(Ordering::SeqCst)
@@ -2060,7 +1962,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                 trace_raw_callback(&event, mode);
 
                 if PASTE_LAST_ACTIVE.load(Ordering::SeqCst)
-                    && handle_paste_last_chord(&event.event_type)
+                    && handle_paste_last_chord(&event.event_type, shortcut_modifiers.0)
                 {
                     crate::delivery_recovery::spawn_retry(handle.clone());
                 }
@@ -2143,7 +2045,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                     &handle,
                                     &event.event_type,
                                     shortcut_modifiers.any(),
-                                    repeated_function_press,
+                                    repeated_press,
                                 );
                                 let wait_started_at = d
                                     .second_tap_wait_started_at()
@@ -2182,7 +2084,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                 let result = d.handle_event_with_context(
                                     &event.event_type,
                                     shortcut_modifiers.any(),
-                                    repeated_function_press,
+                                    repeated_press,
                                 );
                                 (result, HoldArming::of(d))
                             } else {
@@ -2264,7 +2166,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                 let result = d.handle_event_with_context(
                                     &event.event_type,
                                     shortcut_modifiers.any(),
-                                    repeated_function_press,
+                                    repeated_press,
                                 );
                                 (result, HoldArming::of(d), was_arming)
                             } else {
@@ -2291,7 +2193,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                         &handle,
                                         &event.event_type,
                                         shortcut_modifiers.any(),
-                                        repeated_function_press,
+                                        repeated_press,
                                     );
                                     let wait_started_at = d
                                         .second_tap_wait_started_at()
@@ -2464,7 +2366,7 @@ fn configure_paste_last_shortcut(shortcut: Option<&str>) -> Result<(), String> {
     // Resolve first: a bad replacement must not tear down the working target.
     let shortcut = shortcut
         .map(|id| {
-            PasteLastShortcut::from_id(id).ok_or_else(|| {
+            key_ids::PasteLastCombo::parse(id).map_err(|_| {
                 "Unsupported Paste Last shortcut. Choose one from Settings.".to_string()
             })
         })
@@ -2486,6 +2388,46 @@ pub fn start_paste_last_listener(
 
 pub fn stop_paste_last_listener() {
     configure_paste_last_shortcut(None).expect("disabling Paste Last is infallible");
+}
+
+/// Start recording the next key for Settings (`"trigger"` or `"shortcut"`)
+/// and return the capture's token. The result arrives as `key-capture`.
+///
+/// Every event goes to the capture until it ends, so any half-finished
+/// dictation gesture is abandoned first, as Escape would, but without
+/// cancelling a recording. A hold the capture would strand is stopped.
+pub fn begin_key_capture(app_handle: tauri::AppHandle, kind: &str) -> Result<u64, String> {
+    let kind = key_capture::CaptureKind::from_wire(kind)
+        .ok_or_else(|| "Unsupported key capture.".to_string())?;
+    crate::audio_lifecycle::gesture::clear_pending();
+    let was_held = {
+        let mut det = HOLD_DOWN_DETECTOR.lock_or_recover();
+        det.as_mut().is_some_and(|d| {
+            let held = d.state == HoldState::Held;
+            d.escape();
+            held
+        })
+    };
+    {
+        let mut det = DOUBLE_TAP_DETECTOR.lock_or_recover();
+        if let Some(d) = det.as_mut() {
+            d.reset();
+        }
+    }
+    HOLD_PROMOTION.invalidate();
+    invalidate_preparation(crate::audio::prepare::InvalidateReason::ListenerChanged);
+    fn_capture::abandon(crate::audio_lifecycle::speculative::DiscardReason::ListenerChanged);
+    let token = key_capture::begin(kind);
+    if was_held {
+        let _ = app_handle.emit("hold-down-stop", ());
+    }
+    ensure_listener_thread_spawned(app_handle);
+    Ok(token)
+}
+
+/// End the capture `token` without a result; a stale token is a no-op.
+pub fn cancel_key_capture(token: u64) {
+    key_capture::cancel(token);
 }
 
 /// Stop processing keyboard events (the thread stays alive but idle).
@@ -2585,6 +2527,9 @@ pub fn set_recording_state(recording: bool) {
 mod tests {
     use super::*;
     use std::thread::sleep;
+
+    /// Paste Last state is process-global; serialize the tests that set it.
+    static PASTE_LAST_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn globe_companion_filter_is_scoped_to_fn_and_its_window() {
@@ -2695,76 +2640,135 @@ mod tests {
         EventType::KeyRelease(key)
     }
 
+    /// Feed Paste Last the way the listener does: modifier state first.
+    struct ChordFeed(ShortcutModifierState);
+
+    impl ChordFeed {
+        fn new() -> Self {
+            reset_paste_last_chord_state();
+            Self(ShortcutModifierState::default())
+        }
+
+        fn send(&mut self, event: EventType) -> bool {
+            self.0.update(&event);
+            handle_paste_last_chord(&event, self.0 .0)
+        }
+    }
+
+    fn use_paste_last(id: &str) {
+        stop_paste_last_listener();
+        configure_paste_last_shortcut(Some(id)).unwrap();
+    }
+
     #[test]
     fn paste_last_chord_uses_configured_binding_and_latches_key_repeat() {
+        let _guard = PASTE_LAST_TEST_LOCK.lock_or_recover();
+        use_paste_last("shift+cmd+v");
+        let mut feed = ChordFeed::new();
+        assert!(!feed.send(press(Key::MetaLeft)));
+        assert!(!feed.send(press(Key::KeyV)));
+        assert!(!feed.send(release(Key::KeyV)));
+        assert!(!feed.send(press(Key::ShiftLeft)));
+        assert!(feed.send(press(Key::KeyV)));
+        assert!(!feed.send(press(Key::KeyV)), "autorepeat is latched");
+        assert!(!feed.send(release(Key::KeyV)));
+        assert!(feed.send(press(Key::KeyV)));
+        assert!(!feed.send(release(Key::MetaLeft)));
+        assert!(!feed.send(release(Key::ShiftLeft)));
         stop_paste_last_listener();
-        *PASTE_LAST_SHORTCUT.lock_or_recover() = Some(PasteLastShortcut::CommandShiftV);
-        assert!(!handle_paste_last_chord(&press(Key::MetaLeft)));
-        assert!(!handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&release(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&press(Key::ShiftLeft)));
-        assert!(handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&release(Key::KeyV)));
-        assert!(handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&release(Key::MetaLeft)));
-        assert!(!handle_paste_last_chord(&release(Key::ShiftLeft)));
+    }
+
+    #[test]
+    fn paste_last_matches_modifier_classes_exactly_on_either_side() {
+        let _guard = PASTE_LAST_TEST_LOCK.lock_or_recover();
+        use_paste_last("shift+cmd+v");
+        let mut feed = ChordFeed::new();
+        // ⌥⇧⌘V is Paste and Match Style; it must not fire ⇧⌘V.
+        feed.send(press(Key::Alt));
+        feed.send(press(Key::ShiftLeft));
+        feed.send(press(Key::MetaLeft));
+        assert!(!feed.send(press(Key::KeyV)));
+        feed.send(release(Key::KeyV));
+        feed.send(release(Key::Alt));
+        assert!(
+            feed.send(press(Key::KeyV)),
+            "dropping Option leaves exactly ⇧⌘"
+        );
+        feed.send(release(Key::KeyV));
+        feed.send(release(Key::ShiftLeft));
+        feed.send(release(Key::MetaLeft));
+
+        // Right-side modifiers count as the same classes.
+        feed.send(press(Key::ShiftRight));
+        feed.send(press(Key::MetaRight));
+        assert!(feed.send(press(Key::KeyV)));
+        feed.send(release(Key::KeyV));
+        feed.send(release(Key::ShiftRight));
+        feed.send(release(Key::MetaRight));
+
+        // Any key of the grammar can end a chord, including raw codes.
+        use_paste_last("ctrl+alt+code_115");
+        let mut feed = ChordFeed::new();
+        feed.send(press(Key::ControlRight));
+        feed.send(press(Key::AltGr));
+        assert!(feed.send(press(Key::Unknown(115))));
+        stop_paste_last_listener();
     }
 
     #[test]
     fn paste_last_reconfiguration_unregisters_the_previous_chord() {
-        stop_paste_last_listener();
-        *PASTE_LAST_SHORTCUT.lock_or_recover() = Some(PasteLastShortcut::CommandShiftV);
-        assert!(!handle_paste_last_chord(&press(Key::MetaLeft)));
-        assert!(!handle_paste_last_chord(&press(Key::ShiftLeft)));
-        assert!(handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&release(Key::KeyV)));
+        let _guard = PASTE_LAST_TEST_LOCK.lock_or_recover();
+        use_paste_last("command_shift_v");
+        let mut feed = ChordFeed::new();
+        feed.send(press(Key::MetaLeft));
+        feed.send(press(Key::ShiftLeft));
+        assert!(feed.send(press(Key::KeyV)));
+        feed.send(release(Key::KeyV));
+        feed.send(release(Key::ShiftLeft));
 
-        reset_paste_last_chord_state();
-        *PASTE_LAST_SHORTCUT.lock_or_recover() = Some(PasteLastShortcut::CommandOptionV);
-        assert!(!handle_paste_last_chord(&press(Key::MetaLeft)));
-        assert!(!handle_paste_last_chord(&press(Key::ShiftLeft)));
-        assert!(!handle_paste_last_chord(&press(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&release(Key::KeyV)));
-        assert!(!handle_paste_last_chord(&press(Key::Alt)));
-        assert!(handle_paste_last_chord(&press(Key::KeyV)));
+        configure_paste_last_shortcut(Some("command_option_v")).unwrap();
+        assert!(!feed.send(press(Key::KeyV)));
+        feed.send(release(Key::KeyV));
+        feed.send(press(Key::Alt));
+        assert!(feed.send(press(Key::KeyV)));
+        feed.send(release(Key::KeyV));
 
         stop_paste_last_listener();
         assert_eq!(*PASTE_LAST_SHORTCUT.lock_or_recover(), None);
-        assert!(!handle_paste_last_chord(&release(Key::KeyV)));
+        assert!(!feed.send(press(Key::KeyV)));
     }
 
     #[test]
-    fn paste_last_shortcut_ids_are_allow_listed() {
+    fn paste_last_shortcut_ids_follow_the_chord_grammar() {
+        assert!(is_paste_last_shortcut_id("command_shift_v"));
+        assert!(is_paste_last_shortcut_id("command_control_v"));
+        assert!(is_paste_last_shortcut_id("shift+cmd+v"));
+        assert!(is_paste_last_shortcut_id("ctrl+alt+f5"));
+        assert!(!is_paste_last_shortcut_id("shift_l"));
+        assert!(!is_paste_last_shortcut_id("command_shift_p"));
+        assert!(!is_paste_last_shortcut_id(""));
+        assert_eq!(paste_last_shortcut_refusal("cmd+v"), Err("reserved"));
         assert_eq!(
-            PasteLastShortcut::from_id("command_shift_v"),
-            Some(PasteLastShortcut::CommandShiftV)
+            paste_last_shortcut_refusal("shift+v"),
+            Err("needs_modifier")
         );
-        assert_eq!(
-            PasteLastShortcut::from_id("command_control_v"),
-            Some(PasteLastShortcut::CommandControlV)
-        );
-        assert_eq!(PasteLastShortcut::from_id("shift_l"), None);
-        assert_eq!(PasteLastShortcut::from_id("command_shift_p"), None);
-        assert_eq!(PasteLastShortcut::from_id(""), None);
+        assert_eq!(paste_last_shortcut_refusal("cmd+nope"), Err("unsupported"));
+        assert_eq!(paste_last_shortcut_refusal("alt+cmd+v"), Ok(()));
     }
 
     #[test]
     fn paste_last_invalid_reconfiguration_preserves_the_working_binding() {
+        let _guard = PASTE_LAST_TEST_LOCK.lock_or_recover();
         stop_paste_last_listener();
         configure_paste_last_shortcut(Some("command_control_v")).unwrap();
+        let working = key_ids::PasteLastCombo::parse("ctrl+cmd+v").ok();
         assert!(PASTE_LAST_ACTIVE.load(Ordering::SeqCst));
-        assert_eq!(
-            *PASTE_LAST_SHORTCUT.lock_or_recover(),
-            Some(PasteLastShortcut::CommandControlV)
-        );
+        assert_eq!(*PASTE_LAST_SHORTCUT.lock_or_recover(), working);
 
         assert!(configure_paste_last_shortcut(Some("command_shift_p")).is_err());
+        assert!(configure_paste_last_shortcut(Some("cmd+v")).is_err());
         assert!(PASTE_LAST_ACTIVE.load(Ordering::SeqCst));
-        assert_eq!(
-            *PASTE_LAST_SHORTCUT.lock_or_recover(),
-            Some(PasteLastShortcut::CommandControlV)
-        );
+        assert_eq!(*PASTE_LAST_SHORTCUT.lock_or_recover(), working);
 
         configure_paste_last_shortcut(None).unwrap();
         assert!(!PASTE_LAST_ACTIVE.load(Ordering::SeqCst));
@@ -3253,53 +3257,20 @@ mod tests {
 
     #[test]
     fn hotkey_string_mapping() {
-        assert_eq!(
-            DICTATION_KEY_IDS,
-            [
-                "shift_l", "alt_l", "ctrl_r", "fn", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8",
-                "f9", "f10", "f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20",
-            ]
-        );
         assert_eq!(hotkey_to_rdev_key("shift_l"), Some(Key::ShiftLeft));
-        assert_eq!(hotkey_to_rdev_key("alt_l"), Some(Key::Alt));
-        assert_eq!(hotkey_to_rdev_key("ctrl_r"), Some(Key::ControlRight));
-        assert_eq!(hotkey_to_rdev_key("fn"), Some(Key::Function));
-        let function_keys = [
-            Key::F1,
-            Key::F2,
-            Key::F3,
-            Key::F4,
-            Key::F5,
-            Key::F6,
-            Key::F7,
-            Key::F8,
-            Key::F9,
-            Key::F10,
-            Key::F11,
-            Key::F12,
-            Key::F13,
-            Key::F14,
-            Key::F15,
-            Key::F16,
-            Key::F17,
-            Key::F18,
-            Key::F19,
-            Key::F20,
-        ];
-        for (index, key) in function_keys.into_iter().enumerate() {
-            assert_eq!(hotkey_to_rdev_key(&format!("f{}", index + 1)), Some(key));
-        }
-        assert_eq!(hotkey_to_rdev_key("unknown"), None);
-    }
-
-    #[test]
-    fn transform_hotkey_string_mapping() {
-        // TransformKey ids (settings.ts) — distinct from the dictation
-        // DictationKey ids above, so both hotkeys can be configured at once
-        // without colliding on the same physical key.
         assert_eq!(hotkey_to_rdev_key("shift_r"), Some(Key::ShiftRight));
+        assert_eq!(hotkey_to_rdev_key("alt_l"), Some(Key::Alt));
         assert_eq!(hotkey_to_rdev_key("alt_r"), Some(Key::AltGr));
         assert_eq!(hotkey_to_rdev_key("ctrl_l"), Some(Key::ControlLeft));
+        assert_eq!(hotkey_to_rdev_key("ctrl_r"), Some(Key::ControlRight));
+        assert_eq!(hotkey_to_rdev_key("cmd_l"), Some(Key::MetaLeft));
+        assert_eq!(hotkey_to_rdev_key("cmd_r"), Some(Key::MetaRight));
+        assert_eq!(hotkey_to_rdev_key("fn"), Some(Key::Function));
+        assert_eq!(hotkey_to_rdev_key("f20"), Some(Key::F20));
+        assert_eq!(hotkey_to_rdev_key("f24"), Some(Key::F24));
+        assert_eq!(hotkey_to_rdev_key("up"), Some(Key::UpArrow));
+        assert_eq!(hotkey_to_rdev_key("code_115"), Some(Key::Unknown(115)));
+        assert_eq!(hotkey_to_rdev_key("unknown"), None);
     }
 
     #[test]
@@ -3831,15 +3802,73 @@ mod tests {
     }
 
     #[test]
-    fn physical_function_key_state_marks_repeats_until_the_matching_release() {
-        let mut pressed = PressedFunctionKeys::default();
+    fn physical_key_state_marks_repeats_until_the_matching_release() {
+        let mut pressed = PressedKeys::default();
         assert!(!pressed.update(&press(Key::F8)));
         assert!(pressed.update(&press(Key::F8)));
         assert!(!pressed.update(&release(Key::F9)));
         assert!(pressed.update(&press(Key::F8)));
         assert!(!pressed.update(&release(Key::F8)));
         assert!(!pressed.update(&press(Key::F8)));
+        assert!(!pressed.update(&press(Key::UpArrow)));
+        assert!(pressed.update(&press(Key::UpArrow)));
+        assert!(!pressed.update(&press(Key::Unknown(115))));
+        assert!(pressed.update(&press(Key::Unknown(115))));
+        // Flag-change keys never repeat.
         assert!(!pressed.update(&press(Key::Function)));
+        assert!(!pressed.update(&press(Key::Function)));
+        assert!(!pressed.update(&press(Key::ShiftLeft)));
+        assert!(!pressed.update(&press(Key::ShiftLeft)));
+        assert!(!pressed.update(&press(Key::CapsLock)));
+        assert!(!pressed.update(&press(Key::CapsLock)));
+    }
+
+    #[test]
+    fn arrow_trigger_rejects_autorepeat_and_modified_presses() {
+        // A repeat of a key held since before the gesture is not a tap.
+        let mut double_tap = make_detector(Key::UpArrow);
+        assert!(!double_tap.handle_event_with_context(&press(Key::UpArrow), false, true));
+        assert_eq!(double_tap.state, DetectorState::Idle);
+        // Shift+Up selects text; it is not a trigger press.
+        assert!(!double_tap.handle_event_with_shortcut_modifiers(&press(Key::UpArrow), true));
+        assert_eq!(double_tap.state, DetectorState::Idle);
+        // A clean double tap still fires.
+        assert!(!double_tap.handle_event(&press(Key::UpArrow)));
+        assert!(!double_tap.handle_event(&release(Key::UpArrow)));
+        assert!(!double_tap.handle_event(&press(Key::UpArrow)));
+        assert!(double_tap.handle_event(&release(Key::UpArrow)));
+
+        let mut hold = HoldDownDetector::new();
+        let _ = hold.set_target(Some(Key::UpArrow));
+        assert_eq!(
+            hold.handle_event_with_context(&press(Key::UpArrow), false, true),
+            HoldDownEvent::None
+        );
+        assert_eq!(
+            hold.handle_event_with_shortcut_modifiers(&press(Key::UpArrow), true),
+            HoldDownEvent::None
+        );
+        assert_eq!(
+            hold.handle_event(&press(Key::UpArrow)),
+            HoldDownEvent::Start
+        );
+        assert_eq!(
+            hold.handle_event_with_context(&press(Key::UpArrow), false, true),
+            HoldDownEvent::None,
+            "autorepeat while held keeps the hold"
+        );
+        assert_eq!(
+            hold.handle_event(&release(Key::UpArrow)),
+            HoldDownEvent::Stop
+        );
+    }
+
+    #[test]
+    fn modifier_triggers_ignore_the_repeat_flag() {
+        // Only non-modifier triggers consult the repeat and chord rules.
+        let mut double_tap = make_detector(Key::ShiftLeft);
+        assert!(!double_tap.handle_event_with_context(&press(Key::ShiftLeft), false, true));
+        assert_eq!(double_tap.state, DetectorState::WaitingFirstUp);
     }
 
     #[test]
@@ -5089,19 +5118,28 @@ mod tests {
     }
 
     #[test]
-    fn dictation_key_ids_are_rejected_for_transform() {
-        assert!(is_dictation_key_id("shift_l"));
-        assert!(is_dictation_key_id("alt_l"));
-        assert!(is_dictation_key_id("ctrl_r"));
-        assert!(is_dictation_key_id("f1"));
-        assert!(is_dictation_key_id("f10"));
-        assert!(is_dictation_key_id("f20"));
-        // The transform key set must remain distinct.
-        assert!(!is_dictation_key_id("shift_r"));
-        assert!(!is_dictation_key_id("alt_r"));
-        assert!(!is_dictation_key_id("ctrl_l"));
-        assert!(!is_dictation_key_id("not_a_real_key"));
-        assert!(!is_dictation_key_id(""));
+    fn dictation_key_ids_follow_the_trigger_rule() {
+        for id in [
+            "shift_l", "shift_r", "alt_l", "alt_r", "ctrl_l", "ctrl_r", "cmd_l", "cmd_r", "fn",
+            "f1", "f10", "f20", "f21", "f24", "up", "right", "code_115", "code_0",
+        ] {
+            assert!(is_dictation_key_id(id), "{id}");
+        }
+        for id in [
+            "a",
+            "space",
+            "return",
+            "escape",
+            "caps_lock",
+            "code_82",
+            "code_179",
+            "f0",
+            "F1",
+            "not_a_real_key",
+            "",
+        ] {
+            assert!(!is_dictation_key_id(id), "{id}");
+        }
     }
 
     /// Collect every tracing field emitted by `f` as `name=value` lines.

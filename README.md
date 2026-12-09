@@ -36,10 +36,15 @@ Murmur needs an Apple Silicon Mac on macOS 14 or later. It updates itself.
 
 ## Using it
 
-Pick a trigger key: Left Shift, Left Option, Right Control, Fn, or any of
-F1–F20. Then either hold it while you talk, or double-tap to start and tap once
-to stop. You can have both. If you like, a recording started with a double-tap
+Pick a trigger key by pressing it: a modifier such as Left Shift or Right
+Option, 🌐 Fn, an F-key, or a key like Home or an arrow. Keys that type text
+can't be triggers. Then either hold it while you talk, or double-tap to start
+and tap once to stop. You can have both. If you like, a recording started with a double-tap
 ends on its own after a few seconds of silence.
+
+On a MacBook you can set a second key for when the lid is closed, for example 🌐
+with the lid open and Left Shift on an external keyboard in clamshell mode.
+Murmur switches when you open or close the lid.
 
 The text always lands on your clipboard. Auto-paste into the app you were using
 is optional. While you talk, a small overlay shows that Murmur is listening,

@@ -1252,9 +1252,13 @@ pub(crate) fn register_screen_change_observer(app_handle: tauri::AppHandle) {
         move || follow_dock(&follow_app),
     );
 
+    let lid_app = app_handle.clone();
     let block = block2::RcBlock::new(move |_notification: std::ptr::NonNull<NSNotification>| {
         crate::main_thread_watch::callback("overlay.display_change_notification", || {
-            request_placement_refresh(PlacementTrigger::DisplayChange)
+            request_placement_refresh(PlacementTrigger::DisplayChange);
+            // Closing or opening the lid reconfigures displays; the
+            // dictation key follows the lid (see `lid_watch`).
+            crate::lid_watch::display_changed(&lid_app);
         });
     });
 

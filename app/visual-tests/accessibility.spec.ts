@@ -45,6 +45,7 @@ const fixtures = {
     'settings-smart-auto', 'settings-smart-auto-empty', 'settings-smart-auto-no-probes',
     'settings-folding&page=recording', 'settings-folding&page=ai-transcription&runtime=failed',
     'settings-folding&page=delivery', 'settings-folding&page=advanced&profile=1',
+    'settings-folding&page=recording&lidKeys=1&lid=closed', 'settings-folding&page=delivery&lidKeys=1&lid=closed',
     'settings-copy&page=text&editor=aliases&suggestions=1',
     'settings-copy&page=text&editor=vocabulary', 'select-fold-review',
   ],

@@ -6,6 +6,7 @@ import { ModelDownloader } from '../ModelDownloader';
 import { useSettings } from '../../lib/hooks/useSettings';
 import { DEFAULT_SETTINGS, type ModelOption } from '../../lib/settings';
 import { isOnboardingComplete, markOnboardingComplete } from '../../lib/onboarding';
+import { recordTriggerKey } from '../../test-utils/keyRecorder';
 import { buildConfigureOptions, configure } from '../../lib/dictation';
 
 const native = vi.hoisted(() => ({
@@ -70,8 +71,7 @@ describe('onboarding model state with native IPC boundaries', () => {
   const done = async () => {
     await click('Continue'); // model -> hotkey
     await click('Double-tap');
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
-    await act(async () => Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(option => option.textContent?.trim() === 'F12')!.click());
+    await recordTriggerKey(container.querySelector('.key-recorder-field')!, 'F12');
     await click('Continue'); // hotkey -> summary
     await click('Start using Murmur');
   };

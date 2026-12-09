@@ -5,7 +5,7 @@ import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Accessibility, AudioLines, CalendarDays, Check, CircleAlert, Cpu, Keyboard, LoaderCircle, Mic, Minus, Sparkles } from 'lucide-react';
-import { Select } from '../ui/Select';
+import { KeyRecorder } from '../ui/KeyRecorder';
 import { Button } from '../ui/FormControls';
 import {
   checkAccessibilityPermission,
@@ -30,7 +30,6 @@ import {
   rememberOnboardingResume,
 } from '../../lib/permissionOutcome';
 import {
-  DICTATION_KEY_OPTIONS,
   isFunctionDictationKey,
   GLOBE_DICTATION_KEY,
   type DictationKey,
@@ -594,7 +593,8 @@ export function OnboardingFlow({ initialModel, recordingMode, triggerKey, onComp
                   {([['hold_down', 'Hold down'], ['double_tap', 'Double-tap'], ['both', 'Both']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={selectedRecordingMode === value} data-selected={selectedRecordingMode === value} onClick={() => setSelectedRecordingMode(value)} className="settings-segmented-btn">{label}</button>)}
                 </div>
                 <p id="onboarding-trigger-key-label" className="onboarding-label">Trigger key</p>
-                <Select aria-labelledby="onboarding-trigger-key-label" value={selectedTriggerKey} onChange={setSelectedTriggerKey} items={DICTATION_KEY_OPTIONS} />
+                <KeyRecorder kind="trigger" size="large" aria-label="Trigger key" value={selectedTriggerKey} onChange={(key) => { if (key) setSelectedTriggerKey(key); }} />
+                <p className="onboarding-copy">Click the field, then press the key you want: a modifier like ⇧ or ⌥, 🌐, or an F-key.</p>
                 {selectedTriggerKey === GLOBE_DICTATION_KEY && <p className="onboarding-copy" data-testid="globe-key-hint">The mic opens while Fn is held so the first word isn't lost; audio from presses that don't start a dictation is discarded. If Fn also opens the emoji picker or switches input source, set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”.</p>}
                 {isFunctionDictationKey(selectedTriggerKey) && <p className="onboarding-copy">On Apple keyboards, F1–F12 may require Fn or the macOS setting that uses function keys as standard keys. Murmur does not suppress the key's normal system or app action.</p>}
               </div>

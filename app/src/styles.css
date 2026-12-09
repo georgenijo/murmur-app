@@ -6,6 +6,7 @@
 @import "./styles/overlay.css";
 @import "./styles/buttons.css";
 @import "./styles/meetings.css";
+@import "./styles/key-recorder.css";
 
 @custom-variant dark (&:where([data-appearance="dark"], [data-appearance="dark"] *));
 

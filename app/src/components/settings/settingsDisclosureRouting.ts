@@ -20,6 +20,7 @@ export function visibleSettingsTarget(target: string, settings: Settings): strin
   if (['sound-volume', 'sound-preview', 'meeting-cues'].includes(target) && !settings.soundCuesEnabled) return 'sound-cues';
   if (target === 'meeting-speaker-model' && !settings.meetingDiarization) return 'meeting-speakers';
   if (target === 'hotkey-feedback' && settings.recordingMode === 'hold_down') return 'recording-trigger';
+  if (['lid-closed-trigger-key', 'paste-last-lid-closed'].includes(target) && !settings.lidClosedKeyEnabled) return 'lid-closed-key';
   if (target === 'meeting-calendar' && !settings.meetingSuggestionsEnabled) return 'meeting-suggestions';
   return target;
 }

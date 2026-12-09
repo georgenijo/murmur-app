@@ -20,8 +20,11 @@ import {
   AUTO_STOP_SILENCE_OPTIONS,
   AVAILABLE_MODEL_OPTIONS,
   DEFAULT_SETTINGS,
-  DICTATION_KEY_OPTIONS,
   dictationKeyLabel,
+  effectivePasteLastShortcut,
+  effectiveTriggerKey,
+  pasteLastShortcutConflict,
+  pasteLastShortcutLabel,
   isFunctionDictationKey,
   IDLE_TIMEOUT_NEVER_ON_POWER_ADAPTER,
   IDLE_TIMEOUT_OPTIONS,
@@ -76,15 +79,12 @@ it('logs malformed settings without quoting private cached input', () => {
 });
 
 describe('dictation keys', () => {
-  it('keeps the three existing modifiers and F1 through F20 in one catalog', () => {
-    expect(DICTATION_KEY_OPTIONS.map((option) => option.value)).toEqual([
-      'shift_l', 'alt_l', 'ctrl_r', 'fn',
-      ...Array.from({ length: 20 }, (_, index) => `f${index + 1}`),
+  it('labels every modifier by side and keeps the earlier picker ids', () => {
+    expect(['shift_l', 'shift_r', 'alt_l', 'alt_r', 'ctrl_l', 'ctrl_r', 'cmd_l', 'cmd_r', 'fn'].map(dictationKeyLabel)).toEqual([
+      '⇧ Left Shift', '⇧ Right Shift', '⌥ Left Option', '⌥ Right Option',
+      '⌃ Left Control', '⌃ Right Control', '⌘ Left Command', '⌘ Right Command', '🌐 Fn / Globe',
     ]);
-    expect(DICTATION_KEY_OPTIONS.map((option) => option.label)).toEqual([
-      '⇧ Left Shift', '⌥ Left Option', '⌃ Right Control', '🌐 Fn / Globe',
-      ...Array.from({ length: 20 }, (_, index) => `F${index + 1}`),
-    ]);
+    for (let index = 1; index <= 24; index++) expect(dictationKeyLabel(`f${index}`)).toBe(`F${index}`);
   });
 
   it('treats Fn / Globe as a modifier-style trigger, not an F-key', () => {
@@ -113,7 +113,11 @@ describe('dictation keys', () => {
     }));
     expect(dictationKeyLabel(loadSettings().doubleTapKey)).toBe('⌥ Left Option');
 
-    for (const bad of ['F1', 'f0', 'f21', 'space', 'shift_r', 'mouse_4', null, 8]) {
+    for (const good of ['shift_r', 'cmd_r', 'f21', 'f24', 'up', 'code_115']) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, doubleTapKey: good }));
+      expect(loadSettings().doubleTapKey).toBe(good);
+    }
+    for (const bad of ['F1', 'f0', 'f25', 'space', 'a', 'code_10', 'code_179', 'escape', 'mouse_4', null, 8]) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         ...DEFAULT_SETTINGS,
         doubleTapKey: bad,
@@ -325,7 +329,7 @@ describe('loadSettings', () => {
     };
     delete persisted.pasteLastShortcut;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
-    expect(loadSettings().pasteLastShortcut).toBe('command_shift_v');
+    expect(loadSettings().pasteLastShortcut).toBe('shift+cmd+v');
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).not.toHaveProperty(
       'pasteLastShortcutEnabled',
     );
@@ -350,13 +354,66 @@ describe('loadSettings', () => {
       settingsVersion: 4,
       pasteLastShortcut: 'command_option_v',
     }));
-    expect(loadSettings().pasteLastShortcut).toBe('command_option_v');
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    expect(loadSettings().pasteLastShortcut).toBe('alt+cmd+v');
+    for (const [stored, loaded] of [
+      ['command_control_v', 'ctrl+cmd+v'],
+      ['ctrl+alt+f5', 'ctrl+alt+f5'],
+      ['shift+cmd+code_115', 'shift+cmd+code_115'],
+      ['command_shift_p', null],
+      ['cmd+v', null],
+      ['shift+v', null],
+      ['cmd+shift+v', null],
+      ['cmd+shift_l', null],
+      [42, null],
+    ] as const) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        settingsVersion: 4,
+        pasteLastShortcut: stored,
+        pasteLastShortcutLidClosed: stored,
+      }));
+      expect(loadSettings().pasteLastShortcut).toBe(loaded);
+      expect(loadSettings().pasteLastShortcutLidClosed).toBe(loaded);
+    }
+  });
+
+  it('labels recorded Paste Last shortcuts in macOS modifier order', () => {
+    expect(pasteLastShortcutLabel('shift+cmd+v')).toBe('⇧⌘V');
+    expect(pasteLastShortcutLabel('ctrl+alt+shift+cmd+f5')).toBe('⌃⌥⇧⌘F5');
+    expect(pasteLastShortcutLabel('cmd+code_115')).toBe('⌘↖');
+    expect(pasteLastShortcutLabel(null)).toBeUndefined();
+    expect(pasteLastShortcutConflict('cmd+v')).toMatch(/already uses/);
+    expect(pasteLastShortcutConflict('shift+v')).toMatch(/Include ⌘, ⌥ or ⌃/);
+    expect(pasteLastShortcutConflict('alt+cmd+v')).toBeNull();
+  });
+
+  it('keeps lid-closed keys off until chosen, and validates them like the main key', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, lidClosedKeyEnabled: 'yes', lidClosedKey: 'a' }));
+    const loaded = loadSettings();
+    expect(loaded.lidClosedKeyEnabled).toBe(false);
+    expect(loaded.lidClosedKey).toBe(DEFAULT_SETTINGS.lidClosedKey);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, lidClosedKeyEnabled: true, lidClosedKey: 'shift_r' }));
+    expect(loadSettings()).toMatchObject({ lidClosedKeyEnabled: true, lidClosedKey: 'shift_r' });
+  });
+
+  it('chooses keys from the lid only when lid-closed keys are on', () => {
+    const settings = {
       ...DEFAULT_SETTINGS,
-      settingsVersion: 4,
-      pasteLastShortcut: 'command_shift_p',
-    }));
-    expect(loadSettings().pasteLastShortcut).toBeNull();
+      doubleTapKey: 'fn',
+      lidClosedKey: 'shift_l',
+      pasteLastShortcut: 'shift+cmd+v',
+      pasteLastShortcutLidClosed: null,
+    };
+    expect(effectiveTriggerKey(settings, 'closed')).toBe('fn');
+    const on = { ...settings, lidClosedKeyEnabled: true };
+    expect(effectiveTriggerKey(on, 'open')).toBe('fn');
+    expect(effectiveTriggerKey(on, 'unknown')).toBe('fn');
+    expect(effectiveTriggerKey(on, 'closed')).toBe('shift_l');
+    expect(effectivePasteLastShortcut(on, 'closed')).toEqual({ slot: 'open', shortcut: 'shift+cmd+v' });
+    expect(effectivePasteLastShortcut({ ...on, pasteLastShortcutLidClosed: 'ctrl+alt+v' }, 'closed'))
+      .toEqual({ slot: 'closed', shortcut: 'ctrl+alt+v' });
+    expect(effectivePasteLastShortcut({ ...on, pasteLastShortcutLidClosed: 'ctrl+alt+v' }, 'open'))
+      .toEqual({ slot: 'open', shortcut: 'shift+cmd+v' });
   });
 
   it('defaults and bounds persisted sound cue settings', () => {

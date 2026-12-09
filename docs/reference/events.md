@@ -80,6 +80,9 @@ the `useMeetings` subscription to this emitted contract.
 | `hotkey-tap-rejected` | `{reason: "second_tap_expired", mode: "double_tap" \| "both"}` | `keyboard.rs` | An idle first tap is not followed by a second within 400ms. Never for holds, combos, processing skips, or valid double-taps. | Overlay — amber timing-miss flash, only when `hotkeyMissFeedback` is on. |
 | `keyboard-listener-error` | `string` | `keyboard.rs` | The rdev listener thread errors. | All three recording hooks; they wait 2s and restart the listener. |
 | `app-disabled-changed` | `boolean` | `commands/keyboard.rs` | Global disable toggled from the tray or the overlay's power button. | Main window, overlay (`useOverlayRuntime`). |
+| `key-capture` | `{token, outcome: "key", id}` \| `{token, outcome: "refused", reason}` \| `{token, outcome: "cancelled"}` | `keyboard.rs` | A press-to-set capture from `begin_key_capture` ends. `id` is a key id (trigger) or chord id (shortcut). `reason` is `types_text`, `combination`, `needs_modifier`, `reserved` or `unsupported`; refused keys are never named. Escape cancels. | Settings and onboarding key fields. |
+| `key-capture-progress` | `{token, partial}` | `keyboard.rs` | While a capture runs: the held modifier id (trigger) or held-modifier chord prefix such as `shift+cmd+` (shortcut); empty when nothing is held. | Settings and onboarding key fields. |
+| `lid-state-changed` | `"open"` \| `"closed"` \| `"unknown"` | `lid_watch.rs` | After a display configuration change (which closing or opening the lid causes), when a settle re-read at 0, 0.3, 1 or 3 s differs from the last value read. | Main window: picks the lid-open or lid-closed dictation key and Paste Last chord. |
 
 **Dead listener:** `useCombinedToggle` registers `hold-down-cancel`, which nothing emits. In Both mode an unpromoted tap emits nothing at all, because no recording was ever started.
 

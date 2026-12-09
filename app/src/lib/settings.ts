@@ -7,31 +7,31 @@ import {
 } from './legacyModes';
 import { DEFAULT_HISTORY_RETENTION_DAYS, isHistoryRetentionDays, type HistoryRetentionDays } from './history';
 import { sanitizeDailyWordGoal } from './dailyGoal';
+import {
+  comboLabel,
+  comboRefusal,
+  isFunctionKeyId,
+  isTriggerKeyId,
+  keyLabel,
+  keyRefusalMessage,
+  normalizePasteLastShortcut,
+  parseCombo,
+} from './keys';
 
 export type RecordingMode = 'hold_down' | 'double_tap' | 'both';
 
-const MODIFIER_DICTATION_KEY_IDS = ['shift_l', 'alt_l', 'ctrl_r'] as const;
-const FUNCTION_DICTATION_KEY_IDS = [
-  'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10',
-  'f11', 'f12', 'f13', 'f14', 'f15', 'f16', 'f17', 'f18', 'f19', 'f20',
-] as const;
 /** Fn/Globe: the only trigger whose press opens the microphone before the
  * gesture is confirmed (unconfirmed audio is discarded natively). */
 export const GLOBE_DICTATION_KEY = 'fn';
-const DICTATION_KEY_IDS = [
-  ...MODIFIER_DICTATION_KEY_IDS,
-  GLOBE_DICTATION_KEY,
-  ...FUNCTION_DICTATION_KEY_IDS,
-] as const;
 
-export type DictationKey = (typeof DICTATION_KEY_IDS)[number];
-const FUNCTION_DICTATION_KEY_SET: ReadonlySet<string> = new Set(FUNCTION_DICTATION_KEY_IDS);
-export type FunctionDictationKey = (typeof FUNCTION_DICTATION_KEY_IDS)[number];
+/** A recorded trigger key id (see `keys.ts`), e.g. `shift_l`, `fn`, `f13`. */
+export type DictationKey = string;
 
-export type PasteLastShortcut =
-  | 'command_shift_v'
-  | 'command_option_v'
-  | 'command_control_v';
+/** A recorded Paste Last combination id (see `keys.ts`), e.g. `shift+cmd+v`. */
+export type PasteLastShortcut = string;
+
+/** What macOS reports about the built-in display's lid. */
+export type LidState = 'open' | 'closed' | 'unknown';
 
 export type WritingStyle =
   | 'conversational'
@@ -211,7 +211,11 @@ const MAX_SAMPLE_TERMS = 50;
 
 export interface Settings {
   model: ModelOption;
+  /** The trigger key, or the lid-open key when `lidClosedKeyEnabled`. */
   doubleTapKey: DictationKey;
+  /** Use `lidClosedKey` (and `pasteLastShortcutLidClosed`) while the lid is closed. */
+  lidClosedKeyEnabled: boolean;
+  lidClosedKey: DictationKey;
   language: string;
   autoPaste: boolean;
   /** Keep delivery associated with the recent text field across supported media controls. */
@@ -219,6 +223,8 @@ export interface Settings {
   autoPasteDelayMs: number;
   /** Global Paste Last chord. `null` disables it. */
   pasteLastShortcut: PasteLastShortcut | null;
+  /** Paste Last while the lid is closed. `null` follows `pasteLastShortcut`. */
+  pasteLastShortcutLidClosed: PasteLastShortcut | null;
   recordingMode: RecordingMode;
   hotkeyMissFeedback: boolean;
   /** Insights daily word goal; 0 = off (default). Display only. */
@@ -386,36 +392,16 @@ export const MODEL_OPTIONS: { value: ModelOption; label: string; size: string; b
 
 export const AVAILABLE_MODEL_OPTIONS = MODEL_OPTIONS;
 
-export interface DictationKeyOption {
-  value: DictationKey;
-  label: string;
-}
-
-export const DICTATION_KEY_OPTIONS: DictationKeyOption[] =
-  DICTATION_KEY_IDS.map((value) => ({ value, label: dictationKeyLabel(value) }));
-
-const DICTATION_KEY_ID_SET: ReadonlySet<string> = new Set(DICTATION_KEY_IDS);
-
 export function isDictationKey(value: unknown): value is DictationKey {
-  return typeof value === 'string' && DICTATION_KEY_ID_SET.has(value);
+  return isTriggerKeyId(value);
 }
 
 export function dictationKeyLabel(key: DictationKey): string {
-  if (isFunctionDictationKey(key)) return key.toUpperCase();
-  switch (key) {
-    case 'fn': return '🌐 Fn / Globe';
-    case 'shift_l': return '⇧ Left Shift';
-    case 'alt_l': return '⌥ Left Option';
-    case 'ctrl_r': return '⌃ Right Control';
-    default: {
-      const exhaustive: never = key;
-      return exhaustive;
-    }
-  }
+  return keyLabel(key);
 }
 
-export function isFunctionDictationKey(key: DictationKey): key is FunctionDictationKey {
-  return FUNCTION_DICTATION_KEY_SET.has(key);
+export function isFunctionDictationKey(key: DictationKey): boolean {
+  return isFunctionKeyId(key);
 }
 
 /** The gesture words for a recording mode, without the key. */
@@ -429,37 +415,46 @@ export function recordingShortcutHint(mode: RecordingMode, key: DictationKey): s
   return `${recordingShortcutGesture(mode)} ${dictationKeyLabel(key)}`;
 }
 
-export const PASTE_LAST_SHORTCUT_OPTIONS: {
-  value: PasteLastShortcut | 'disabled';
-  label: string;
-}[] = [
-  { value: 'disabled', label: 'Disabled' },
-  { value: 'command_shift_v', label: '⌘⇧V' },
-  { value: 'command_option_v', label: '⌘⌥V' },
-  { value: 'command_control_v', label: '⌘⌃V' },
-];
-
 export function pasteLastShortcutLabel(shortcut: PasteLastShortcut | null): string | undefined {
   if (shortcut === null) return undefined;
-  return PASTE_LAST_SHORTCUT_OPTIONS.find((option) => option.value === shortcut)?.label;
+  return comboLabel(shortcut);
 }
 
-export function pasteLastShortcutConflict(
-  shortcut: string | null,
-  settings: Pick<Settings, 'doubleTapKey'>,
-): string | null {
+/** Why a Paste Last shortcut can't be used, as a sentence, or null when it can. */
+export function pasteLastShortcutConflict(shortcut: string | null): string | null {
   if (shortcut === null) return null;
-  if (shortcut === settings.doubleTapKey) {
-    return 'That shortcut is already assigned to Dictation. Choose another Paste Last shortcut.';
-  }
+  const combo = parseCombo(shortcut);
+  const refusal = combo ? comboRefusal(combo) : 'unsupported';
+  return refusal ? keyRefusalMessage(refusal, 'shortcut') : null;
+}
 
-  if (shortcut === 'command_shift_p') {
-    return 'That shortcut opens Murmur\'s command palette. Choose another Paste Last shortcut.';
+/** True while the lid-closed keys replace the lid-open ones. */
+export function lidClosedKeysActive(
+  settings: Pick<Settings, 'lidClosedKeyEnabled'>,
+  lid: LidState,
+): boolean {
+  return settings.lidClosedKeyEnabled && lid === 'closed';
+}
+
+/** The trigger key the listener should use for this lid state. */
+export function effectiveTriggerKey(
+  settings: Pick<Settings, 'doubleTapKey' | 'lidClosedKeyEnabled' | 'lidClosedKey'>,
+  lid: LidState,
+): DictationKey {
+  return lidClosedKeysActive(settings, lid) ? settings.lidClosedKey : settings.doubleTapKey;
+}
+
+export type PasteLastSlot = 'open' | 'closed';
+
+/** The Paste Last shortcut for this lid state, and which setting it came from. */
+export function effectivePasteLastShortcut(
+  settings: Pick<Settings, 'pasteLastShortcut' | 'pasteLastShortcutLidClosed' | 'lidClosedKeyEnabled'>,
+  lid: LidState,
+): { slot: PasteLastSlot; shortcut: PasteLastShortcut | null } {
+  if (lidClosedKeysActive(settings, lid) && settings.pasteLastShortcutLidClosed !== null) {
+    return { slot: 'closed', shortcut: settings.pasteLastShortcutLidClosed };
   }
-  if (shortcut === 'command_comma') {
-    return 'That shortcut opens Murmur Settings. Choose another Paste Last shortcut.';
-  }
-  return null;
+  return { slot: 'open', shortcut: settings.pasteLastShortcut };
 }
 
 export const RECORDING_MODE_OPTIONS: { value: RecordingMode; label: string }[] = [
@@ -510,6 +505,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Whisper and sherpa selections remain valid and are never force-migrated.
   model: 'parakeet-tdt-0.6b-v3-coreml',
   doubleTapKey: 'shift_l',
+  lidClosedKeyEnabled: false,
+  lidClosedKey: 'shift_l',
   // Disabled by default — no settings UI to configure it yet (Phase D).
   // 'auto' lets Whisper auto-detect the spoken language ("just works"); the
   // non-Whisper models may auto-detect or ignore this value.
@@ -522,6 +519,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // focus asynchronously can still opt into a settling delay in Settings.
   autoPasteDelayMs: 0,
   pasteLastShortcut: null,
+  pasteLastShortcutLidClosed: null,
   recordingMode: 'hold_down',
   hotkeyMissFeedback: false,
   dailyWordGoal: 0,
@@ -928,8 +926,8 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
 
       // The trigger crosses localStorage and the durable settings file before
-      // reaching the native listener. Only install keys represented by the
-      // shared picker catalog; malformed or future values return to the safe
+      // reaching the native listener. Only install trigger ids the listener
+      // accepts (see keys.ts); malformed or future values return to the safe
       // default instead of silently disabling keyboard recording.
       if (!isDictationKey(parsed.doubleTapKey)) {
         parsed.doubleTapKey = DEFAULT_SETTINGS.doubleTapKey;
@@ -987,32 +985,23 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
         parsed.smartDestinationEnabled = DEFAULT_SETTINGS.smartDestinationEnabled;
       }
       // v4 replaces the opt-in boolean with an explicit, allow-listed chord.
-      // Preserve the old working ⌘⇧V binding for enabled upgrades. Any
-      // malformed new value fails closed instead of arming an unexpected key.
+      // Preserve the old working ⌘⇧V binding for enabled upgrades. Recorded
+      // combinations normalize here (legacy picker ids included); any
+      // malformed value fails closed instead of arming an unexpected key.
       if (!Object.prototype.hasOwnProperty.call(parsed, 'pasteLastShortcut')) {
         parsed.pasteLastShortcut = parsed.pasteLastShortcutEnabled === true
           ? 'command_shift_v'
           : null;
       }
       delete parsed.pasteLastShortcutEnabled;
-      {
-        const validPasteLastShortcuts = new Set<string>(
-          PASTE_LAST_SHORTCUT_OPTIONS
-            .map((option) => option.value)
-            .filter((value) => value !== 'disabled'),
-        );
-        if (
-          parsed.pasteLastShortcut !== null
-          && (
-            typeof parsed.pasteLastShortcut !== 'string'
-            || !validPasteLastShortcuts.has(parsed.pasteLastShortcut)
-            || pasteLastShortcutConflict(parsed.pasteLastShortcut, {
-              doubleTapKey: parsed.doubleTapKey ?? DEFAULT_SETTINGS.doubleTapKey,
-            }) !== null
-          )
-        ) {
-          parsed.pasteLastShortcut = null;
-        }
+      parsed.pasteLastShortcut = normalizePasteLastShortcut(parsed.pasteLastShortcut);
+      parsed.pasteLastShortcutLidClosed = normalizePasteLastShortcut(parsed.pasteLastShortcutLidClosed);
+
+      // Lid-closed keys are an explicit opt-in. A malformed key falls back to
+      // the default rather than silently disabling keyboard recording.
+      parsed.lidClosedKeyEnabled = parsed.lidClosedKeyEnabled === true;
+      if (!isDictationKey(parsed.lidClosedKey)) {
+        parsed.lidClosedKey = DEFAULT_SETTINGS.lidClosedKey;
       }
 
       // outputDir feeds a filesystem path on the Rust side — coerce anything
