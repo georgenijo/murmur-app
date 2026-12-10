@@ -331,7 +331,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               <div>
                 <p className="text-sm font-semibold text-on-surface">Select a meeting</p>
                 <p className="mt-1 max-w-xs text-xs leading-relaxed text-on-surface-variant">
-                  Durable Me/Them transcripts are searchable and stay local to this Mac.
+                  Pick one on the left to read its transcript.
                 </p>
               </div>
             </div>
