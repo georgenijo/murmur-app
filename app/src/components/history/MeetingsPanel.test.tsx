@@ -297,6 +297,21 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(title?.nextElementSibling?.textContent).toBe('Interrupted');
   });
 
+  it('names an untitled meeting row by its opening line, said once', async () => {
+    const meetings = meetingsController(vi.fn());
+    meetings.page.sessions = [
+      { ...detail.session, id: 'untitled', title: null, preview: 'Thanks for joining the launch sync.' },
+      { ...detail.session, id: 'silent', title: null, preview: '' },
+    ];
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    const [lead, silent] = container.querySelectorAll('.meetings-row');
+    expect(lead.querySelector('.meetings-row-title-text')?.textContent).toBe('Thanks for joining the launch sync.');
+    expect(lead.querySelector('.meetings-row-preview')).toBeNull();
+    expect(lead.textContent?.match(/Thanks for joining/g)).toHaveLength(1);
+    // With nothing said yet there is no line to lead with, so the row keeps its name.
+    expect(silent.querySelector('.meetings-row-title-text')?.textContent).toBe('Meeting');
+  });
+
   it('moves a meeting to Trash with one plain Space or Enter press', async () => {
     const press = async (item: HTMLElement, key: ' ' | 'Enter') => {
       const down = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });

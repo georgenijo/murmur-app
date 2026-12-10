@@ -259,6 +259,9 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               const selected = detail?.session.id === session.id;
               const capture = meetingCapturePresentation(session.id, meetings.status);
               const matches = meetings.page.searchMatches[session.id] ?? [];
+              // An untitled meeting leads with what was said, the way a note takes its first
+              // line: a column of identical "Meeting" titles tells the rows apart by nothing.
+              const leadsWithPreview = !session.title && !capture && Boolean(session.preview);
               return (
                 <Fragment key={session.id}>
                   {showDay && <p className="meetings-day-label">{historyDayLabel(session.startedAtMs)}</p>}
@@ -268,16 +271,18 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
                     aria-current={selected || undefined}
                     className="meetings-row" data-live={capture !== null}
                   >
-                    <span className="meetings-row-title" data-untitled={!session.title}>
-                      <span className="meetings-row-title-text" title={session.title || undefined}>{session.title || 'Meeting'}</span>
+                    <span className="meetings-row-title" data-untitled={!session.title} data-lead={leadsWithPreview || undefined}>
+                      <span className="meetings-row-title-text" title={session.title || undefined}>{leadsWithPreview ? session.preview : session.title || 'Meeting'}</span>
                       {session.status !== 'complete' && session.status !== 'active' && (
                         <span className="meetings-row-status" data-status={session.status}>{session.status === 'failed' ? 'Failed' : 'Interrupted'}</span>
                       )}
                     </span>
                     <span className="meetings-row-time">{meetingTime(session.startedAtMs)}</span>
-                    <span className="meetings-row-preview">
-                      {capture ? <>{capture.phase === 'recording' && <span className="meetings-live-dot" aria-hidden="true" />}{capture.summary}</> : session.preview || `${session.segmentCount} transcript ${session.segmentCount === 1 ? 'segment' : 'segments'}`}
-                    </span>
+                    {!leadsWithPreview && (
+                      <span className="meetings-row-preview">
+                        {capture ? <>{capture.phase === 'recording' && <span className="meetings-live-dot" aria-hidden="true" />}{capture.summary}</> : session.preview || `${session.segmentCount} transcript ${session.segmentCount === 1 ? 'segment' : 'segments'}`}
+                      </span>
+                    )}
                     {!capture && <span className="meetings-row-duration">{formatMeetingDuration(session.durationMs)}</span>}
                     {matches.length > 0 && (
                       <span className="meetings-row-matches">
