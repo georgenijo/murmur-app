@@ -108,12 +108,9 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(starts).toHaveLength(1);
     await act(async () => starts[0].click());
     expect(meetings.start).toHaveBeenCalledOnce();
-    expect(container.querySelector('.meetings-phase-dot')?.getAttribute('data-phase')).toBe('idle');
-    expect(container.querySelector('.meetings-phase p')?.textContent).toBe('Meeting capture is idle');
-    expect(container.querySelector('.meetings-statusbar')?.textContent).toContain('Microphone');
-    expect(container.querySelector('.meetings-statusbar')?.textContent).toContain('System audio');
-    expect(container.querySelector('.meetings-statusbar')?.textContent).not.toContain('(Me)');
-    expect(container.querySelector('.meetings-statusbar')?.textContent).not.toContain('(Them)');
+    // Idle capture with access granted has nothing to report, so no status row.
+    expect(container.querySelector('.meetings-statusbar')).toBeNull();
+    expect(container.textContent).not.toContain('Meeting capture is idle');
   });
 
   it('offers System Settings and an enabled retry when Mac audio access is denied', async () => {
@@ -284,7 +281,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     const title = container.querySelector('.meetings-row-title-text');
     expect(title?.textContent).toBe('A very long synthetic meeting title');
     expect(title?.nextElementSibling?.className).toBe('meetings-row-status');
-    expect(title?.nextElementSibling?.textContent).toBe('interrupted');
+    expect(title?.nextElementSibling?.textContent).toBe('Interrupted');
   });
 
   it('moves a meeting to Trash with one plain Space or Enter press', async () => {
