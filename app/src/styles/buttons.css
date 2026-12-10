@@ -84,3 +84,26 @@
   .sheet-secondary,
   .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
+
+/* One quiet text action for "more of this" and inline follow-ups (Show more,
+   Show 50 older, Show all, Copy what was heard): accent text, no fill, like a
+   Finder or Mail inline link button. Underline only on hover. */
+[class]:where(.ui-text-button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.25rem;
+  border: 0;
+  border-radius: var(--ui-radius-inset);
+  padding: 0;
+  background: none;
+  color: var(--murmur-primary);
+  font-family: var(--ui-font-sans);
+  font-size: var(--ui-font-caption);
+  font-weight: var(--ui-weight-label);
+  line-height: var(--ui-leading-caption);
+}
+[class]:where(.ui-text-button):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+[class]:where(.ui-text-button):focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
+[class]:where(.ui-text-button):disabled { color: var(--murmur-on-surface-variant); cursor: default; }
+/* End-of-list loaders sit centred under the rows they extend. */
+[class]:where(.ui-text-button[data-placement="list-end"]) { align-self: center; margin: var(--ui-space-4) auto; }

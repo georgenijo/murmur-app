@@ -315,29 +315,14 @@
   accent-color: var(--murmur-primary);
 }
 
+/* The checkbox already says whether a mic is included; only the live
+   Smart Auto pick gets a word, as quiet accent text rather than a pill. */
 .settings-microphone-active-badge {
   flex: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--murmur-primary) 12%, transparent);
-  padding: var(--ui-space-1) var(--ui-space-3);
   color: var(--murmur-primary);
-  font-size: var(--ui-font-micro);
-  font-weight: 600;
-}
-
-.settings-microphone-inclusion-state {
-  flex: none;
-  border-radius: 999px;
-  background: var(--murmur-surface-container-high);
-  padding: var(--ui-space-1) var(--ui-space-3);
-  color: var(--murmur-on-surface-variant);
-  font-size: var(--ui-font-micro);
-  font-weight: 600;
-}
-
-.settings-microphone-inclusion-state-on {
-  background: color-mix(in srgb, var(--murmur-success) 12%, transparent);
-  color: var(--murmur-success);
+  font-size: var(--ui-font-caption);
+  line-height: var(--ui-leading-caption);
+  font-weight: var(--ui-weight-label);
 }
 
 @media (prefers-reduced-motion: reduce) {

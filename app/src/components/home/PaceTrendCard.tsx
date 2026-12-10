@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { formatDay } from '../../lib/dates';
 import { dateForKey } from '../../lib/personalBests';
 import { describePaceChange, getPaceTrend, hasPaceTrend, hasWeeklyPace, paceScale, paceY, type PaceScale, type PaceTrend, type PaceWeek } from '../../lib/paceTrend';
 import { dayKey, type DictationStats } from '../../lib/stats';
@@ -12,11 +13,11 @@ interface PaceTrendCardProps {
   now?: Date;
 }
 
-const WEEK_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
 const DAY_CHECK_MS = 60_000;
 
 function weekLabel(key: string): string {
-  return dateForKey(key)?.toLocaleDateString(undefined, WEEK_FORMAT) ?? key;
+  const date = dateForKey(key);
+  return date ? formatDay(date) : key;
 }
 
 function pace(wpm: number | null): string {

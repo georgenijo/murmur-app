@@ -49,3 +49,19 @@ for (const size of [{ width: 840, height: 620 }]) {
       await expect(footer).toContainText('Copy');
     });
 }
+
+// Reduced motion collapses declared transitions to ~0 ms. It must not give the
+// palette's undeclared rows an `all` transition: axe once caught a row whose
+// highlight had switched while its text still held the old color.
+test('reduced motion: moving the palette selection starts no transition', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/visual-fixtures.html?state=palette-transcripts&appearance=light');
+  const combobox = page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox');
+  await expect(combobox).toHaveValue('transcript');
+  await combobox.press('ArrowDown');
+  const running = await page.evaluate(() => document.getAnimations()
+    .filter(animation => (animation as CSSTransition).transitionProperty !== undefined)
+    .map(animation => ((animation.effect as KeyframeEffect).target as Element).closest('.palette-row')?.id)
+    .filter(Boolean));
+  expect(running).toEqual([]);
+});

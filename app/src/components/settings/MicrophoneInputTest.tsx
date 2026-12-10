@@ -240,7 +240,6 @@ function SmartAutoMicrophoneList({ devices, defaultInputId, disabled, smartAuto,
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{deviceLabel(device)}</span>
-                  <span className={`settings-microphone-inclusion-state ${approved ? 'settings-microphone-inclusion-state-on' : ''}`}>{approved ? 'Included' : 'Excluded'}</span>
                   {previewCandidate && <span className="settings-microphone-active-badge">Candidate</span>}
                 </span>
                 <span className="settings-microphone-detail">{microphoneAvailabilityReason(device, defaultInputId, lidState, smartAuto.smartAutoAllowContinuity)}</span>
@@ -256,7 +255,7 @@ function SmartAutoMicrophoneList({ devices, defaultInputId, disabled, smartAuto,
         <label key={id} className="settings-microphone-choice">
           <input type="checkbox" checked disabled={disabled} onChange={() => setApproved(id, false)} />
           <span>
-            <span className="flex items-center gap-2"><span className="font-medium">Disconnected microphone {index + 1}</span><span className="settings-microphone-inclusion-state settings-microphone-inclusion-state-on">Included</span></span>
+            <span className="font-medium">Disconnected microphone {index + 1}</span>
             <span className="settings-microphone-detail">Its saved preference is kept. Uncheck to forget it.</span>
           </span>
         </label>

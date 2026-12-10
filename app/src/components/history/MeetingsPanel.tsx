@@ -3,6 +3,7 @@ import { MEETING_SEARCH_FIELD_LABELS } from '../../lib/meetings';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { echoCancellationNotice, formatMeetingDuration, meetingErrorMessage, formatMeetingTimestamp } from '../../lib/meetings';
+import { formatDayTime, formatTime } from '../../lib/dates';
 import { historyDayKey, historyDayLabel } from '../../lib/history';
 import type { useMeetings } from '../../lib/hooks/useMeetings';
 import { meetingCapturePresentation } from './meetingCapturePresentation';
@@ -44,7 +45,7 @@ function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase'], el
   return 'Meeting capture is idle';
 }
 
-const meetingTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const meetingTime = formatTime;
 
 export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingTrashCount = 0, onOpenTrash, onTrashMeeting, onClearMeetings }: MeetingsPanelProps) {
   const [query, setQuery] = useState(meetings.appliedQuery);
@@ -284,12 +285,12 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
             {meetings.hasMore && (
               <button
                 type="button"
-                className="ui-form-button meeting-header-action my-2 w-full justify-center"
-                aria-label="Load more meetings"
+                className="ui-text-button"
+                data-placement="list-end"
                 disabled={meetings.loading || meetings.loadingMore || query.trim() !== appliedQuery}
                 onClick={() => void meetings.loadMore()}
               >
-                Load more meetings
+                Show older meetings
               </button>
             )}
             <p role="status" className="ui-visually-hidden">
@@ -310,7 +311,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               onNotice={showNotice}
               headerMeta={detailCapture
                 ? detailCapture.summary
-                : [detail.session.title ? new Date(detail.session.startedAtMs).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null,
+                : [detail.session.title ? formatDayTime(detail.session.startedAtMs) : null,
                   formatMeetingDuration(detail.session.durationMs),
                   !detail.session.retainAudio
                     ? 'Transcript only'

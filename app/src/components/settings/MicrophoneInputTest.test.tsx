@@ -264,9 +264,9 @@ describe('MicrophoneInputTest', () => {
     expect(submenu.closest('[data-expanded]')?.getAttribute('data-expanded')).toBe('true');
     expect(submenu.textContent).not.toContain('Built-in Speakers');
     expect(submenu.textContent).not.toContain('Legacy Audio Input');
-    expect(submenu.textContent).toContain('Built-in MicrophoneIncluded');
-    expect(submenu.textContent).toContain('USB MicrophoneIncludedCandidate');
-    expect(submenu.textContent).toContain('Disconnected microphone 1Included');
+    expect(submenu.textContent).toContain('Built-in Microphone');
+    expect(submenu.textContent).toContain('USB MicrophoneCandidate');
+    expect(submenu.textContent).toContain('Disconnected microphone 1');
     const approvals = Array.from(submenu.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
     expect(approvals.some((approval) => approval.checked)).toBe(true);
     expect(submenu.textContent).toContain('Its saved preference is kept. Uncheck to forget it.');
@@ -450,8 +450,11 @@ describe('MicrophoneInputTest', () => {
     };
     await render();
 
-    expect(container.textContent).toContain('Built-in MicrophoneExcluded');
-    expect(container.textContent).toContain('USB MicrophoneExcluded');
+    // The unchecked boxes carry "excluded"; no duplicate text label.
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Smart Auto microphone inclusion"] input[type="checkbox"]')];
+    expect(boxes.length).toBeGreaterThan(0);
+    expect(boxes.every(box => !box.checked)).toBe(true);
+    expect(container.textContent).not.toContain('Excluded');
     expect(smartAutoDisclosure().textContent).toBe('Smart Auto microphonesNone included');
     expect(container.textContent).toContain('No microphones are included. Include at least one available input for Smart Auto.');
     expect(container.textContent).not.toContain('Retry background checks');
@@ -467,7 +470,7 @@ describe('MicrophoneInputTest', () => {
     };
     await render();
 
-    expect(container.textContent).toContain('Disconnected microphone 1Included');
+    expect(container.textContent).toContain('Disconnected microphone 1');
     expect(container.textContent).toContain('Its saved preference is kept.');
     expect(container.textContent).toContain('None of the included microphones are available right now.');
     expect(smartAuto.smartAutoApprovedDeviceIds).toEqual(['missing-device']);
