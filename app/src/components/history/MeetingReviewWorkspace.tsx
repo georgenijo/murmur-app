@@ -312,7 +312,6 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
       >
         <div className="meeting-transcript-header">
           <h3 id="meeting-transcript-title">Transcript</h3>
-          {!detail.session.retainAudio && !(detail.session.status === 'failed' && segments.length === 0) && <span className="meeting-transcript-hint">Audio wasn't kept for this meeting. Keep meeting audio is in Settings › Meetings.</span>}
           {echoCount > 0 && <button
             type="button"
             className="meeting-echo-toggle"

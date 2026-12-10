@@ -91,40 +91,37 @@ test('Notetaker notice leaves the last saved meeting and transcript row visible'
   expect(await split.boundingBox()).toEqual(before);
 });
 
-test(`Notetaker transcript hints never start with a separator ${appearance}`, async ({ page }) => {
+test(`Notetaker says a meeting is transcript-only once, and transcript header items never start with a separator ${appearance}`, async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 780 });
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
   await page.locator('.meetings-row').nth(1).click();
-  const hint = page.locator('.meeting-transcript-hint');
-  await expect(hint).toContainText("Audio wasn't kept");
+  // The header meta carries "Transcript only"; no sentence under Transcript repeats it.
+  await expect(page.locator('.meeting-detail-meta')).toContainText('Transcript only');
+  await expect(page.locator('.meeting-transcript-hint')).toHaveCount(0);
+  await expect(page.getByText("Audio wasn't kept")).toHaveCount(0);
+  const header = page.locator('.meeting-transcript-header');
+  const titleBox = (await header.getByRole('heading', { name: 'Transcript' }).boundingBox())!;
+  const firstRow = (await page.locator('.meeting-transcript-row').first().boundingBox())!;
+  // With nothing between them, the first line of speech sits directly under the Transcript header row.
+  expect(firstRow.y - (titleBox.y + titleBox.height)).toBeLessThan(40);
   // A real echo toggle exists only with echo data; give the stylesheet a stand-in to inspect.
   await page.evaluate(() => {
-    const header = document.querySelector('.meeting-transcript-header')!;
+    const element = document.querySelector('.meeting-transcript-header')!;
     const toggle = Object.assign(document.createElement('button'), { className: 'meeting-echo-toggle', textContent: 'Show 3 speaker echoes' });
-    header.append(toggle);
+    element.append(toggle);
   });
   for (const width of [1100, 840, 620]) {
     await page.setViewportSize({ width, height: 780 });
-    const lines = await page.evaluate(() => {
-      const header = document.querySelector('.meeting-transcript-header')!;
-      const elements = [...header.querySelectorAll<HTMLElement>('.meeting-transcript-count, .meeting-transcript-hint, .meeting-echo-toggle')];
-      const result = elements.map((element) => ({
-        className: element.className,
-        text: element.textContent!.trim(),
-        before: getComputedStyle(element, '::before').content,
-        left: element.getBoundingClientRect().left,
-      }));
-      return { result, headerLeft: header.getBoundingClientRect().left };
-    });
-    for (const item of lines.result) {
+    const items = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.meeting-transcript-header .meeting-transcript-count, .meeting-transcript-header .meeting-echo-toggle')]
+      .map((element) => ({ text: element.textContent!.trim(), before: getComputedStyle(element, '::before').content })));
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
       expect(item.text.startsWith('·')).toBe(false);
       expect(['none', 'normal']).toContain(item.before);
     }
-    // The hint sentence owns a row, so it starts at the header's left edge however the header wraps.
-    const hintLine = lines.result.find((item) => item.className.includes('meeting-transcript-hint'))!;
-    expect(hintLine.left).toBeCloseTo(lines.headerLeft, 0);
   }
 });
+
 
 test('Notetaker play affordance and keyboard menus', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 780 });

@@ -257,7 +257,6 @@ describe('MeetingReviewWorkspace', () => {
 
   it('hides the with-audio export when audio was not retained', async () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).toContain("Audio wasn't kept for this meeting. Keep meeting audio is in Settings › Meetings.");
     await openExport();
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Export with audio…');
   });
@@ -315,19 +314,13 @@ describe('MeetingReviewWorkspace', () => {
     expect([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'Export with audio…')?.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('does not talk about audio retention for a failed meeting that captured nothing', async () => {
-    const failed: MeetingDetail = { ...detail, session: { ...detail.session, status: 'failed', errorCode: 'capture_failed' }, segments: [] };
-    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={[]} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).not.toContain("Audio wasn't kept");
-    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).toContain("Audio wasn't kept");
-  });
-
-  it('omits playback controls and explains audio retention for transcript-only meetings', async () => {
+  it('omits playback controls for transcript-only meetings without a sentence repeating the header', async () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={segments} captureBusy={false} onNotice={() => {}} />));
 
     expect(container.querySelector('[aria-label="Meeting audio playback"]')).toBeNull();
-    expect(container.textContent).toContain("Audio wasn't kept for this meeting. Keep meeting audio is in Settings › Meetings.");
+    // The header meta already says "Transcript only"; the transcript does not say it again.
+    expect(container.textContent).not.toContain("Audio wasn't kept");
+    expect(container.querySelector('.meeting-transcript-hint')).toBeNull();
     expect(container.querySelector('[aria-label^="Play segment at"]')).toBeNull();
   });
 
