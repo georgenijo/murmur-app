@@ -51,7 +51,7 @@ const fixtures = {
   ],
   dialogs: [
     'palette', 'palette-transcripts', 'about', 'update-flow', 'update-dialog-cumulative',
-    'update-downloading', 'update-ready',
+    'update-downloading', 'update-ready', 'whats-new',
   ],
   onboarding: [
     'first-run-model', 'first-run-model&download=failed', 'first-run-onboarding',

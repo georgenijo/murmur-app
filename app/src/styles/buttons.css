@@ -8,9 +8,8 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ) {
   border-radius: var(--ui-radius-control);
   font-family: var(--ui-font-sans);
@@ -23,9 +22,8 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):not(:where(
   [data-tone="danger"], [data-confirming="true"], [data-variant="destructive"],
   .text-error, .text-on-error-container
@@ -42,9 +40,8 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):not(:where(
   [data-tone="danger"], [data-confirming="true"], [data-variant="destructive"],
   .text-error, .text-on-error-container
@@ -56,9 +53,8 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):not(:where(
   [data-tone="danger"], [data-confirming="true"], [data-variant="destructive"],
   .text-error, .text-on-error-container
@@ -70,9 +66,8 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):is(:disabled, [aria-disabled="true"]) {
   opacity: var(--ui-disabled-opacity);
   cursor: not-allowed;
@@ -86,7 +81,6 @@
   .meeting-header-action,
   .settings-workspace .settings-quiet-btn,
   .settings-window-header button,
-  [aria-label="About Murmur"] .dialog-pill-btn,
-  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary),
-  [aria-labelledby="update-dialog-title"] .dialog-pill-btn:not([data-default-button])
+  .sheet-secondary,
+  .main-first-run .dialog-pill-btn:not([data-default-button]):not(.text-on-primary)
 ):focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }

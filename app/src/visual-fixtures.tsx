@@ -14,6 +14,7 @@ import { RunsView } from './components/log-viewer/RunsView';
 import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
 import { CommandPalette } from './components/CommandPalette';
 import { AboutModal } from './components/AboutModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
 import { DictationPreviewCard } from './components/dictation-preview/DictationPreviewApp';
 import { HomeDashboard } from './components/home/HomeDashboard';
 import { HomeSidebar } from './components/home/HomeSidebar';
@@ -1025,6 +1026,11 @@ function VisualFixture() {
         <DiscoveryHintToast hint="double_tap_timing" onAction={() => {}} onDismiss={() => {}} />
       )}
       <AboutModal isOpen={requestedState === 'about'} onClose={() => {}} />
+      <WhatsNewModal
+        update={requestedState === 'whats-new' ? { version: '0.44.2', notes: longUpdateNotes }
+          : requestedState === 'whats-new-short' ? { version: '0.44.2', notes: shortUpdateNotes } : null}
+        onDismiss={() => {}}
+      />
       <UpdateModal
         status={requestedState === 'update-dialog-cumulative'
           ? { phase: 'available', version: '0.63.4', notes: cumulativeNotes, isForced: false }

@@ -86,26 +86,89 @@
   }
 }
 
-.about-dialog, .update-dialog, .command-palette { --ui-font-meta: 11px; --ui-font-dialog-title: 16px; }
+.command-palette { --ui-font-meta: 11px; --ui-font-dialog-title: 16px; }
+.command-palette { font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: 18px; outline: none; }
 
-/* Auxiliary surfaces share a compact body scale and sans shortcut caps. */
-.about-dialog, .update-dialog, .command-palette { font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: 18px; outline: none; }
-.about-dialog { padding: 20px; }
-.about-dialog h2, .update-dialog h2 { font-size: var(--ui-font-dialog-title); line-height: 22px; font-weight: 600; }
-.about-dialog p, .about-dialog button, .update-dialog :is(p,li,button) { font-size: var(--ui-font-label); line-height: 18px; }
-.about-dialog > p:last-of-type { font-size: var(--ui-font-caption); line-height: 16px; }
-.about-mark { display: flex; justify-content: center; margin: 0 auto 16px; }
-.about-dialog > button { display: block; min-width: 96px; height: 32px; margin: 20px auto 0; padding: 0 12px; border-radius: var(--ui-radius-control); box-shadow: none; }
-.about-backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
-.update-dialog { max-width: 520px; padding: 20px; max-height: calc(100vh - 40px); }
-.update-dialog-header { padding-bottom: 16px; }
-.update-icon { background: color-mix(in srgb, var(--murmur-on-surface-variant) 30%, var(--murmur-surface-container)); border: 1px solid var(--ui-hairline); }
-.update-close { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; }
-.update-dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin-top: 20px; padding: 16px 0 0; }
-.update-dialog-actions button { flex: none; width: auto; height: 32px; padding: 0 12px; border-radius: var(--ui-radius-control); box-shadow: none; }
-.update-dialog .dialog-card { border: 0; box-shadow: none; }
-.about-dialog button:focus-visible, .update-dialog button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; box-shadow: none; }
-.update-dialog button:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+/* Sheets (About, Update, What's New): one shell modelled on a macOS alert.
+   App mark, one title, one quiet detail line, short body, buttons trailing
+   with the default rightmost. Colour stays neutral; only the default button
+   carries the accent. */
+.sheet {
+  --sheet-pad: 20px;
+  --sheet-gap: 16px;
+  --ui-font-dialog-title: 16px;
+  display: flex; flex-direction: column;
+  width: 100%; max-height: calc(100vh - 40px);
+  padding: var(--sheet-pad);
+  overflow: hidden; outline: none;
+  font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: 18px;
+  color: var(--murmur-on-surface);
+}
+.sheet-wide { max-width: 480px; }
+.sheet-backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.sheet-header { display: flex; align-items: center; gap: 12px; flex: none; }
+.sheet-mark { display: flex; flex: none; align-items: center; justify-content: center; }
+.sheet-mark-small { width: 40px; height: 40px; }
+.sheet-mark-small .home-brand-mark { transform: scale(1.53846154); }
+.sheet-mark-large { width: 64px; height: 64px; margin: 4px auto 12px; }
+.sheet-mark-large .home-brand-mark { transform: scale(2.46153846); }
+.sheet-title { margin: 0; font-size: var(--ui-font-dialog-title); line-height: 22px; font-weight: 600; letter-spacing: var(--ui-track-title, -0.01em); color: var(--murmur-on-surface); overflow-wrap: anywhere; }
+.sheet-detail { margin: 1px 0 0; font-size: var(--ui-font-caption); line-height: 16px; color: var(--murmur-on-surface-variant); font-variant-numeric: tabular-nums; }
+.sheet-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; margin-top: var(--sheet-gap); }
+.sheet-body:empty { display: none; }
+.sheet-text { margin: 0; text-align: left; color: var(--murmur-on-surface); }
+.sheet-text + .sheet-text, .sheet-text + .release-notes { margin-top: 8px; }
+.sheet-text-quiet { color: var(--murmur-on-surface-variant); }
+.sheet-text a, .release-notes a { font-weight: 500; color: var(--murmur-primary); text-decoration: underline; text-underline-offset: 2px; }
+.sheet-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.sheet-button { flex: none; height: 28px; min-width: 76px; padding: 0 14px; border-radius: var(--ui-radius-control); font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: 18px; font-weight: 500; white-space: nowrap; }
+.sheet-primary { border: 0; background: var(--murmur-primary); color: var(--murmur-on-primary); font-weight: 600; box-shadow: none; }
+.sheet-primary:hover { background: color-mix(in srgb, var(--murmur-primary) 90%, var(--murmur-on-surface)); }
+.sheet-button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; box-shadow: none; }
+.sheet-button:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+
+/* Progress: one bar and the number beside it; the title already names the step. */
+.sheet-progress { display: flex; align-items: center; gap: 10px; }
+.sheet-progress-track { position: relative; flex: 1 1 auto; height: 6px; overflow: hidden; border-radius: 999px; background: var(--ui-tint-sunken); }
+.sheet-progress-fill { height: 100%; border-radius: inherit; background: var(--murmur-primary); transition: width 200ms ease; }
+.sheet-progress-fill.is-indeterminate { width: 33%; animation: sheet-progress-sweep 1.4s ease-in-out infinite; }
+.sheet-progress-value { flex: none; min-width: 3ch; text-align: right; font-size: var(--ui-font-caption); line-height: 16px; color: var(--murmur-on-surface-variant); font-variant-numeric: tabular-nums; }
+@keyframes sheet-progress-sweep { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-progress-fill { transition: none; }
+  .sheet-progress-fill.is-indeterminate { animation: none; width: 100%; opacity: 0.4; }
+}
+
+/* Release notes: a neutral glyph names each group, short items sit beneath it. */
+.release-notes { --release-indent: 24px; color: var(--murmur-on-surface-variant); }
+.release-notes :is(.release-section, .release-version) { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; font-size: var(--ui-font-label); line-height: 18px; font-weight: 600; color: var(--murmur-on-surface); }
+.release-notes .release-version { margin-top: 18px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: 16px; font-variant-numeric: tabular-nums; }
+.release-notes .release-version + .release-section { margin-top: 4px; }
+.release-notes > :is(.release-section, .release-version, p, ul, ol):first-child { margin-top: 0; }
+.release-notes hr { margin: 14px 0 0; border: 0; border-top: 1px solid var(--ui-hairline); }
+.release-glyph { width: 16px; height: 16px; flex: none; color: var(--murmur-on-surface-variant); }
+.release-glyph-dot { display: inline-flex; align-items: center; justify-content: center; }
+.release-glyph-dot::before { content: ''; width: 5px; height: 5px; border-radius: 999px; background: currentColor; }
+.release-notes :is(ul, ol) { margin: 0; padding-left: 0; list-style: none; }
+/* Items indent under a glyph-led group title; a bare list starts flush. */
+.release-notes .release-section + :is(ul, ol) { padding-left: var(--release-indent); }
+.release-notes li { margin: 0; line-height: 18px; }
+.release-notes li + li { margin-top: 6px; }
+.release-notes p { margin: 6px 0; }
+.release-notes :is(ul, ol) + p { margin-top: 8px; font-size: var(--ui-font-caption); line-height: 16px; overflow-wrap: anywhere; }
+.release-notes :is(ul, ol) + p strong { font-weight: 500; color: inherit; }
+.release-notes strong { font-weight: 600; color: var(--murmur-on-surface); }
+.release-notes code { border-radius: 4px; padding: 0 4px; background: var(--ui-tint-sunken); }
+@media (prefers-contrast: more) {
+  .release-notes { color: var(--murmur-on-surface); }
+}
+
+/* About: a centred macOS About panel. */
+.about-dialog { width: 280px; text-align: center; }
+.about-dialog .sheet-detail { margin-top: 2px; }
+.about-line { margin: 12px 0 0; color: var(--murmur-on-surface); text-wrap: balance; }
+.about-copyright { margin: 8px 0 0; font-size: var(--ui-font-caption); line-height: 16px; color: var(--murmur-on-surface-variant); }
+.about-dialog .sheet-actions { justify-content: center; }
 /* Command palette: one search field, single-line rows (icon, title, right-aligned
    detail), quiet section names, and a solid accent selection like a macOS menu.
    Row metrics follow the Settings sidebar: 32px rows, 10px inset, 16px icons. */
@@ -133,4 +196,4 @@
   .palette-row[aria-selected='true'] { outline: 1px solid var(--murmur-on-surface); outline-offset: -1px; }
 }
 
-.palette-backdrop, .dialog-backdrop:has(.update-dialog) { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.palette-backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }

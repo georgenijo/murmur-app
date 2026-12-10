@@ -1,11 +1,9 @@
 import { defaultButtonKeyDown } from '../lib/defaultButton';
 import { useEffect, useRef } from 'react';
-import { Download, RotateCw } from 'lucide-react';
 import { exit } from '@tauri-apps/plugin-process';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { motion, useReducedMotion } from 'motion/react';
-import Markdown from 'react-markdown';
-import rehypeSanitize from 'rehype-sanitize';
+import { ReleaseNotes, SheetHeader } from './ui/Sheet';
 import type { UpdateStatus } from '../lib/updater';
 import { cn } from '../lib/sona-utils';
 
@@ -112,13 +110,10 @@ export function UpdateModal({
     status.phase === 'downloading' ||
     status.phase === 'restarting';
   const hasReleaseNotes = status.phase === 'available' && status.notes.trim().length > 0;
-  const groupedNotes = status.phase === 'available' && /^# v\d+\.\d+\.\d+\s*$/m.test(status.notes);
-  const NoteSection = groupedNotes ? 'h4' : 'h3';
   const requiresReinstall = status.phase === 'error' && status.recovery === 'reinstall';
   const hasActions =
     status.phase === 'available' || status.phase === 'ready' || status.phase === 'error';
   const version = status.phase === 'error' ? null : status.version;
-  const HeaderIcon = status.phase === 'ready' || status.phase === 'restarting' ? RotateCw : Download;
   const title =
     requiresReinstall
       ? 'Reinstall Murmur to update'
@@ -138,7 +133,7 @@ export function UpdateModal({
 
   return (
     <div
-      className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-5 "
+      className="dialog-backdrop sheet-backdrop fixed inset-0 z-50 flex items-center justify-center p-5"
       onClick={(event) => {
         if (event.target === event.currentTarget && canDismiss) onDismiss();
       }}
@@ -153,137 +148,71 @@ export function UpdateModal({
         initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.98 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: shouldReduceMotion ? 0 : 0.16, ease: [0.23, 1, 0.32, 1] }}
-        className={cn(
-          'dialog-popover update-dialog relative flex w-full flex-col overflow-hidden',
-        )}
+        className="dialog-popover sheet sheet-wide update-dialog"
       >
-        <div className="update-dialog-header relative shrink-0">
-          {canDismiss && (
-            <button
-              type="button"
-              onClick={onDismiss}
-              aria-label="Close update dialog"
-              className="update-close absolute right-0 top-0 rounded-[var(--ui-radius-control)] p-1 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          )}
+        <SheetHeader titleId="update-dialog-title" title={title} detail={version && `Version ${version}`} />
 
-          <div className="flex items-center gap-3 pr-8">
-            <div className="update-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--ui-radius-card)]">
-              <HeaderIcon className="h-5 w-5 text-on-surface" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h2 id="update-dialog-title" className="font-semibold tracking-[var(--ui-track-title,-0.01em)] text-on-surface">
-                {title}
-              </h2>
-              {version && (
-                <p className="mt-0.5 text-on-surface-variant">Version {version}</p>
-              )}
-            </div>
-          </div>
-        </div>
+        <div className="sheet-body update-dialog-body">
+          {isForced && <p className="sheet-text">Required to keep using Murmur.</p>}
 
-        <div className="update-dialog-body min-h-0 overflow-y-auto">
-          {isForced && (
-            <p className="dialog-card mb-4 border-primary/20 bg-[var(--ui-tint-accent-subtle)] px-3 py-2 text-on-surface">
-              This update is required to continue using the app.
-            </p>
-          )}
+          {hasReleaseNotes && status.phase === 'available' && <ReleaseNotes notes={status.notes} />}
 
-          {hasReleaseNotes && status.phase === 'available' && (
-            <div className="leading-6 text-on-surface-variant [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-surface-container-high [&_code]:px-1 [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_strong]:font-semibold [&_strong]:text-on-surface [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown rehypePlugins={[rehypeSanitize]} components={{
-                h1: ({ children }) => <h3 className="mt-2 mb-1 font-semibold text-on-surface first:mt-0">{children}</h3>,
-                h2: ({ children }) => <NoteSection className="mt-2 mb-1 font-semibold text-on-surface first:mt-0">{children}</NoteSection>,
-                h3: ({ children }) => <NoteSection className="my-1 font-semibold text-on-surface">{children}</NoteSection>,
-                h4: ({ children }) => <NoteSection>{children}</NoteSection>,
-                h5: ({ children }) => <NoteSection>{children}</NoteSection>,
-                h6: ({ children }) => <NoteSection>{children}</NoteSection>,
-              }}>{status.notes.replace(/^#{1,6}[ \t]+What['’]s (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
-            </div>
-          )}
-
-          {status.phase === 'preparing' && (
-            <p className="text-left text-on-surface">Preparing the download…</p>
-          )}
-
-          {status.phase === 'downloading' && (
-            <div>
-              <div className="mb-2 flex justify-between text-on-surface-variant">
-                <span>Downloading…</span>
-                {status.progress !== null && <span>{Math.round(status.progress)}%</span>}
-              </div>
+          {(status.phase === 'preparing' || status.phase === 'restarting' || status.phase === 'downloading') && (
+            <div className="sheet-progress">
               <div
                 role="progressbar"
-                aria-label="Download progress"
+                aria-label={status.phase === 'downloading' ? 'Download progress' : title}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={status.progress ?? undefined}
-                className="h-2 w-full overflow-hidden rounded-full bg-[var(--ui-tint-sunken)]"
+                aria-valuenow={status.phase === 'downloading' ? status.progress ?? undefined : undefined}
+                className="sheet-progress-track"
               >
                 <div
                   className={cn(
-                    'h-full rounded-full bg-[linear-gradient(140deg,var(--murmur-primary),var(--murmur-primary-dim))]',
-                    status.progress === null
-                      ? 'w-1/3 animate-pulse'
-                      : 'transition-[width] duration-200',
+                    'sheet-progress-fill',
+                    status.phase !== 'downloading' || status.progress === null ? 'is-indeterminate' : '',
                   )}
-                  style={status.progress === null ? undefined : { width: `${status.progress}%` }}
+                  style={status.phase === 'downloading' && status.progress !== null ? { width: `${status.progress}%` } : undefined}
                 />
               </div>
+              {status.phase === 'downloading' && status.progress !== null && (
+                <span className="sheet-progress-value">{Math.round(status.progress)}%</span>
+              )}
             </div>
           )}
 
           {status.phase === 'ready' && (
-            <p className="text-left text-on-surface">
-              Restart Murmur to install the downloaded update.
-            </p>
-          )}
-
-          {status.phase === 'restarting' && (
-            <p className="text-left text-on-surface">
-              Installing the update and restarting…
-            </p>
+            <p className="sheet-text">The update installs when Murmur restarts.</p>
           )}
 
           {status.phase === 'error' && (
-            <div className="dialog-card border-error/30 bg-error/10 px-3 py-2">
-              <p className="text-error">{status.message}</p>
+            <>
+              <p className="sheet-text">{status.message}</p>
               {status.stage === 'check' && (
-                <p className="mt-2 text-on-surface-variant">
-                  You can also{' '}
+                <p className="sheet-text sheet-text-quiet">
+                  Or{' '}
                   <a
                     href={LATEST_RELEASES_URL}
                     onClick={(event) => {
                       event.preventDefault();
                       void openUrl(LATEST_RELEASES_URL);
                     }}
-                    className="font-medium text-primary underline underline-offset-2"
                   >
                     download the latest version manually
                   </a>
                   .
                 </p>
               )}
-            </div>
+            </>
           )}
         </div>
 
         {hasActions && (
-          <div
-            className="update-dialog-actions"
-          >
+          <div className="sheet-actions update-dialog-actions">
             {requiresReinstall ? (
               <>
                 {!isForced && (
-                  <button
-                    type="button"
-                    onClick={onDismiss}
-                    className="dialog-pill-btn w-full px-4 py-2 text-on-surface-variant hover:bg-surface-container hover:text-primary"
-                  >
+                  <button type="button" onClick={onDismiss} className="sheet-button sheet-secondary">
                     Later
                   </button>
                 )}
@@ -291,7 +220,7 @@ export function UpdateModal({
                   ref={primaryActionRef}
                   type="button"
                   onClick={() => exit(0)}
-                  className="dialog-pill-btn w-full px-4 py-2.5 font-semibold text-on-surface hover:bg-surface-container"
+                  className="sheet-button sheet-primary"
                 >
                   Quit
                 </button>
@@ -302,19 +231,14 @@ export function UpdateModal({
                 <button
                   type="button"
                   onClick={isForced ? () => exit(0) : onDismiss}
-                  className={cn(
-                    'dialog-pill-btn w-full px-4 py-2 hover:bg-surface-container',
-                    isForced
-                      ? 'text-on-surface'
-                      : 'text-on-surface-variant hover:text-primary',
-                  )}
+                  className="sheet-button sheet-secondary"
                 >
                   {isForced ? 'Quit' : 'Later'}
                 </button>
                 <button
                   ref={primaryActionRef}
                   type="button"
-                  className="first-run-primary update-primary"
+                  className="sheet-button sheet-primary"
                   onClick={
                     status.phase === 'available'
                       ? onDownload

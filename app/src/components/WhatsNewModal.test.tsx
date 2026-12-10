@@ -38,15 +38,16 @@ describe('WhatsNewModal', () => {
 
     const dialog = container.querySelector('[role="dialog"]') as HTMLDivElement;
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(dialog.textContent).toContain("What's new in Murmur 0.22.0");
+    expect(dialog.textContent).toContain('What’s new in Murmur');
+    expect(dialog.textContent).toContain('Version 0.22.0');
     expect(dialog.textContent).toContain('Faster transcription');
     expect(dialog.querySelector('script')).toBeNull();
-    expect(document.activeElement?.textContent).toContain('Start using Murmur');
+    expect(document.activeElement?.textContent).toContain('Continue');
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement?.textContent).toContain('Start using Murmur');
+    expect(document.activeElement?.textContent).toContain('Continue');
   });
 
   it('keeps the header and action visible while only the release notes scroll', async () => {
@@ -64,12 +65,11 @@ describe('WhatsNewModal', () => {
 
     const title = container.querySelector('#whats-new-title') as HTMLHeadingElement;
     const action = container.querySelector('button') as HTMLButtonElement;
-    const header = title.parentElement?.parentElement;
-    const footer = action.parentElement;
-    const notes = container.querySelector('.overflow-y-auto');
+    const notes = container.querySelector('.sheet-body');
 
-    expect(header?.classList.contains('shrink-0')).toBe(true);
-    expect(footer?.classList.contains('shrink-0')).toBe(true);
+    expect(title.closest('.sheet-header')).not.toBeNull();
+    expect(action.closest('.sheet-actions')).not.toBeNull();
+    expect(notes).not.toBeNull();
     expect(notes?.contains(title)).toBe(false);
     expect(notes?.contains(action)).toBe(false);
   });
@@ -123,6 +123,6 @@ describe('WhatsNewModal', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement?.textContent).toContain('Start using Murmur');
+    expect(document.activeElement?.textContent).toContain('Continue');
   });
 });

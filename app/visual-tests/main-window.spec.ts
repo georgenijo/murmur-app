@@ -265,7 +265,7 @@ test('update dialog gives short and long release notes the main reading area and
     await page.setViewportSize({ width: 880, height: 720 });
     await page.goto(`/visual-fixtures.html?state=update-dialog-${notes}&appearance=light`);
     const dialog = page.getByRole('dialog', { name: 'Update available' });
-    const notesArea = dialog.locator('.overflow-y-auto');
+    const notesArea = dialog.locator('.sheet-body');
     const actions = dialog.getByRole('button', { name: 'Download update' }).locator('..');
     const [notesBox, actionsBox] = await Promise.all([
       notesArea.boundingBox(),
