@@ -80,7 +80,7 @@ const appearance = 'dark' as const;
   test(`${appearance} Microphone helper text sits right under the picker`, async ({ page }) => {
     await open(page, appearance, 'settings', 'Recording');
     const trigger = await box(page.getByRole('button', { name: 'Microphone input' }));
-    const helper = await box(page.getByText(/Docking, undocking, or changing the system input/));
+    const helper = await box(page.getByText(/^Following macOS:/));
     const liveLevelRow = await box(page.locator('.settings-live-input-level-row'));
     // The gap is the copy gap, not the wide gap that separates label and control columns.
     expect(helper.y - trigger.bottom).toBeGreaterThanOrEqual(0);
@@ -140,8 +140,8 @@ const appearance = 'dark' as const;
     const description = suggestions.locator('.settings-row-description');
     const age = page.locator('[data-setting-target="meeting-retention"]');
     await page.getByRole('button', { name: 'Advanced Echo and retention' }).click();
-    await expect(description).toHaveCount(1);
-    expect((await box(description)).height).toBeLessThanOrEqual(18);
+    // The Calendar explanation is a hover hint, so all three rows are label-only.
+    await expect(description).toHaveCount(0);
     await expect(audio.locator('.settings-row-description')).toHaveCount(0);
     await expect(speakers.locator('.settings-row-description')).toHaveCount(0);
     for (const row of [suggestions, audio, speakers]) {
@@ -151,7 +151,7 @@ const appearance = 'dark' as const;
       expect(switchBox.y).toBeGreaterThanOrEqual(rowBox.y);
       expect(switchBox.bottom).toBeLessThanOrEqual(rowBox.bottom);
     }
-    const singleLineRows = await Promise.all([audio, speakers].map(box));
+    const singleLineRows = await Promise.all([suggestions, audio, speakers].map(box));
     // Label-only rows use the same standard height as neighboring single-line
     // picker rows, keeping every control vertically centred in the card.
     for (const row of singleLineRows) expect(row.height).toBeLessThanOrEqual(56);

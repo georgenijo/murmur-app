@@ -719,3 +719,6 @@
 .model-storage-marker svg { width: 14px; height: 14px; color: var(--murmur-primary); }
 [data-setting-target='transcription-model'] .settings-row-description { text-wrap: balance; }
 .settings-field[aria-label='Transcription model storage'] > p + p { margin-top: var(--settings-copy-gap); }
+
+/* A hinted title explains itself on hover; it never reads as a link. */
+.settings-row-hinted { cursor: default; }

@@ -60,7 +60,8 @@ export function HistoryRetentionSetting({ value, onChange, countExpired, retainH
     <SettingsRow
       targetId="history-retention"
       title="Delete transcripts automatically"
-      description={description}
+      description={value === 0 ? undefined : description}
+      hint={value === 0 ? description : undefined}
       onReset={value !== DEFAULT_HISTORY_RETENTION_DAYS ? () => choose(String(DEFAULT_HISTORY_RETENTION_DAYS)) : undefined}
       control={<Select value={String(pending?.days ?? value)} onChange={choose} items={ITEMS} />}
     >

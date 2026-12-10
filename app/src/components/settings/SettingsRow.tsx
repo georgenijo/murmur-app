@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type ComponentPropsWithoutRef } from 'react';
+import { createContext, useId, type ReactNode, type ComponentPropsWithoutRef } from 'react';
 import { SelectLabelContext } from '../ui/Select';
 import { Undo2, TriangleAlert } from 'lucide-react';
 import { Tooltip } from '@base-ui/react/tooltip';
@@ -29,11 +29,33 @@ export function SettingReset({ onReset, disabled, titleId }: { onReset?: () => v
   );
 }
 
-export function SettingsRow({ title, badge, description, control, children, onReset, disabled = false, targetId, align, compact = false, className = '', ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
+/** The id of a row's hint, so a row's own control can be described by it. */
+export const SettingsRowHintContext = createContext<string | undefined>(undefined);
+
+/** The title shows its hint on hover; the hint stays in the accessibility tree. */
+function RowTitle({ titleId, title, hint }: { titleId: string; title: ReactNode; hint?: string }) {
+  if (!hint) return <span id={titleId}>{title}</span>;
+  return (
+    <Tooltip.Provider delay={500}>
+      <Tooltip.Root>
+        <Tooltip.Trigger render={<span id={titleId} className="settings-row-hinted">{title}</span>} />
+        <Tooltip.Portal>
+          <Tooltip.Positioner side="top" align="start" sideOffset={6}>
+            <Tooltip.Popup className="ui-tooltip" aria-hidden="true">{hint}</Tooltip.Popup>
+          </Tooltip.Positioner>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  );
+}
+
+export function SettingsRow({ title, badge, description, hint, control, children, onReset, disabled = false, targetId, align, compact = false, className = '', ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
   title: ReactNode;
   /** Status beside the title, kept out of the name it gives the reset button and controls. */
   badge?: ReactNode;
   description?: ReactNode;
+  /** Secondary explanation for a self-evident setting: shown on hover, read by assistive tech. */
+  hint?: string;
   control?: ReactNode;
   onReset?: () => void;
   disabled?: boolean;
@@ -44,19 +66,23 @@ export function SettingsRow({ title, badge, description, control, children, onRe
   compact?: boolean;
 }) {
   const titleId = useId();
+  const hintId = useId();
   return (
     <div {...props} data-setting-target={targetId} data-disabled={disabled || undefined} data-compact={compact || undefined} className={`settings-setting-row ${className}`}>
       <div className="settings-row-layout" data-align={align}>
         <div className="settings-title-description">
           <div className="settings-row-title">
-            <span id={titleId}>{title}</span>
+            <RowTitle titleId={titleId} title={title} hint={hint} />
             {badge}
             <SettingReset onReset={onReset} disabled={disabled} titleId={titleId} />
           </div>
+          {hint && <span id={hintId} className="sr-only">{hint}</span>}
           {description && <p className="settings-row-description">{description}</p>}
           {children}
         </div>
-        {control && <SelectLabelContext.Provider value={titleId}><div className="settings-row-controls">{control}</div></SelectLabelContext.Provider>}
+        {control && <SelectLabelContext.Provider value={titleId}><SettingsRowHintContext.Provider value={hint ? hintId : undefined}>
+          <div className="settings-row-controls">{control}</div>
+        </SettingsRowHintContext.Provider></SelectLabelContext.Provider>}
       </div>
     </div>
   );
