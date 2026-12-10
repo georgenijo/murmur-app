@@ -44,24 +44,23 @@ afterEach(async () => {
 });
 
 describe('PaceTrendCard', () => {
-  it('shows only the title and switch while off', async () => {
-    await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={() => {}} now={NOW} />);
+  it('shows only the title while off', async () => {
+    await render(<PaceTrendCard stats={populated} enabled={false} now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.getAttribute('data-pace-state')).toBe('off');
     expect(card.querySelector('.insights-pace-plot')).toBeNull();
-    expect(card.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
     expect(card.textContent).toBe('Pace trend');
   });
 
   it('invites more dictation when no week has a minute of audio', async () => {
-    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(40, 20) })} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(40, 20) })} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.getAttribute('data-pace-state')).toBe('empty');
     expect(card.textContent).toContain('after a minute of dictation');
   });
 
   it('plots twelve weeks with gaps, compares windows and marks the fastest week', async () => {
-    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.getAttribute('data-pace-state')).toBe('on');
 
@@ -99,7 +98,7 @@ describe('PaceTrendCard', () => {
   });
 
   it('omits the comparison when the earlier window has no pace', async () => {
-    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(300, 120) })} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={stats({ '2026-11-24': day(300, 120) })} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.querySelector('[data-pace-change]')).toBeNull();
     expect(card.querySelector('[data-pace-fact="previous"] dd')?.textContent).toBe('–');
@@ -107,17 +106,11 @@ describe('PaceTrendCard', () => {
     expect(card.querySelectorAll('.insights-pace-points i')).toHaveLength(1);
   });
 
-  it('reports the switch change', async () => {
-    const onEnabledChange = vi.fn();
-    await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={onEnabledChange} now={NOW} />);
-    await act(async () => (container.querySelector('[role="switch"]') as HTMLButtonElement).click());
-    expect(onEnabledChange).toHaveBeenCalledWith(true);
-  });
 });
 
 describe('PaceTrendCard week readout', () => {
   it('lets a keyboard user reach every week and read its exact pace', async () => {
-    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     const readout = card.querySelector('.insights-pace-readout')!;
     expect(readout.getAttribute('aria-hidden')).toBe('true');
@@ -145,7 +138,7 @@ describe('PaceTrendCard week readout', () => {
   });
 
   it('keeps the focused week when the pointer leaves, and Escape clears a hover-only readout', async () => {
-    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     const readout = card.querySelector('.insights-pace-readout')!;
     const focused = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
@@ -159,20 +152,21 @@ describe('PaceTrendCard week readout', () => {
     expect(readout.textContent).toContain('156 wpm');
     expect(document.activeElement).toBe(focused);
 
-    // Hover only, with focus on the switch: Escape anywhere still dismisses it.
-    const toggle = card.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    await act(async () => toggle.focus());
+    // Hover only, with focus outside the chart: Escape anywhere still dismisses it.
+    const outside = document.body.appendChild(document.createElement('button'));
+    await act(async () => outside.focus());
     expect(readout.getAttribute('data-pace-readout')).toBe('hint');
     await act(async () => hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
     expect(readout.getAttribute('data-pace-readout')).toBe('week');
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(readout.getAttribute('data-pace-readout')).toBe('hint');
+    outside.remove();
   });
 });
 
 describe('PaceTrendCard readout dismissal', () => {
   it('clears a clicked week on an outside pointer-down even when the button never took focus', async () => {
-    await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     const readout = card.querySelector('.insights-pace-readout')!;
     const week = card.querySelector<HTMLButtonElement>('[data-week="2026-11-01"]')!;
@@ -191,15 +185,15 @@ describe('PaceTrendCard readout dismissal', () => {
   it('drops a hover readout and its listeners when the card is switched off and on again', async () => {
     const removeSpy = vi.spyOn(document, 'removeEventListener');
     try {
-      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+      await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
       const hovered = container.querySelector<HTMLButtonElement>('[data-week="2026-11-22"]')!;
       await act(async () => hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
       expect(container.querySelector('.insights-pace-readout')?.getAttribute('data-pace-readout')).toBe('week');
       // Off from the keyboard: the plot unmounts without any mouseleave.
-      await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={() => {}} now={NOW} />);
+      await render(<PaceTrendCard stats={populated} enabled={false} now={NOW} />);
       expect(removeSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(true);
       expect(removeSpy.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
-      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} now={NOW} />);
+      await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
       expect(container.querySelector('.insights-pace-readout')?.getAttribute('data-pace-readout')).toBe('hint');
       expect(container.querySelector('[data-active]')).toBeNull();
     } finally {
@@ -215,7 +209,7 @@ describe('PaceTrendCard edge states', () => {
       '2026-10-05': day(30, 30), '2026-10-12': day(30, 30), // previous: 60 words / 1 min
       '2026-11-17': day(40, 30), '2026-11-24': day(35, 30), // recent: 75 words / 1 min
     });
-    await render(<PaceTrendCard stats={pooledOnly} enabled onEnabledChange={() => {}} now={NOW} />);
+    await render(<PaceTrendCard stats={pooledOnly} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.getAttribute('data-pace-state')).toBe('on');
     expect(card.querySelector('.insights-pace-summary strong')?.textContent).toBe('75 wpm');
@@ -230,7 +224,7 @@ describe('PaceTrendCard edge states', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     try {
       vi.setSystemTime(new Date(2026, 10, 28, 23, 59, 30)); // Saturday
-      await render(<PaceTrendCard stats={populated} enabled onEnabledChange={() => {}} />);
+      await render(<PaceTrendCard stats={populated} enabled />);
       const lastWeek = () => container.querySelector('.insights-pace-points > button:last-child')?.getAttribute('data-week');
       expect(lastWeek()).toBe('2026-11-22');
       await act(async () => { vi.advanceTimersByTime(60_000); }); // now Sunday 00:00:30
@@ -247,10 +241,10 @@ describe('PaceTrendCard edge states', () => {
 });
 
 describe('InsightsView pace trend card', () => {
-  it('renders the card only when a change handler is wired', async () => {
-    await render(<InsightsView statsVersion={0} />);
-    expect(container.querySelector('.insights-pace')).toBeNull();
+  it('renders the card only while it is turned on', async () => {
     await render(<InsightsView statsVersion={0} showPaceTrend={false} onShowPaceTrendChange={() => {}} />);
-    expect(container.querySelector('.insights-pace')?.getAttribute('data-pace-state')).toBe('off');
+    expect(container.querySelector('.insights-pace')).toBeNull();
+    await render(<InsightsView statsVersion={0} showPaceTrend onShowPaceTrendChange={() => {}} />);
+    expect(container.querySelector('.insights-pace')).not.toBeNull();
   });
 });

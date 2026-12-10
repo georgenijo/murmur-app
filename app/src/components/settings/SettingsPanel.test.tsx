@@ -448,10 +448,22 @@ describe('SettingsPanel information architecture', () => {
     expect(container.querySelector('[data-setting-target="browser-sites"]')).toBeNull();
   });
 
-  it('groups General settings into Startup, Dictation and Maintenance', async () => {
+  it('groups General settings into Startup, Dictation, Insights and Maintenance', async () => {
     await act(async () => renderPanel(true));
     expect(Array.from(container.querySelectorAll('.settings-group-heading')).map(node => node.textContent))
-      .toEqual(['Startup', 'Dictation', 'Maintenance']);
+      .toEqual(['Startup', 'Dictation', 'Insights', 'Maintenance']);
+  });
+
+  it('keeps the Insights preferences on the same keys, with resets to off', async () => {
+    await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, dailyWordGoal: 500, showPaceTrend: true }));
+    const pace = container.querySelector('[data-setting-target="insights-pace-trend"] [role="switch"]')!;
+    expect(pace.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('[data-setting-target="insights-personal-bests"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(container.querySelector('[data-setting-target="daily-goal"] [aria-label="Daily word goal"]')?.textContent).toContain('500 words');
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-setting-target="daily-goal"] [aria-label="Reset to default"]')!.click());
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ dailyWordGoal: 0 });
+    await act(async () => (pace as HTMLElement).click());
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ showPaceTrend: false });
   });
 
   it.each([false, true])('resets changed Auto-paste and respects file output=%s', async (saveTranscript) => {

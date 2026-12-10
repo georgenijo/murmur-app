@@ -3,12 +3,10 @@ import { formatDay } from '../../lib/dates';
 import { dateForKey } from '../../lib/personalBests';
 import { describePaceChange, getPaceTrend, hasPaceTrend, hasWeeklyPace, paceScale, paceY, type PaceScale, type PaceTrend, type PaceWeek } from '../../lib/paceTrend';
 import { dayKey, type DictationStats } from '../../lib/stats';
-import AnimatedSwitch from '../ui/animated-switch/animated-switch';
 
 interface PaceTrendCardProps {
   stats: DictationStats;
   enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
   /** Test seam; defaults to the current time. */
   now?: Date;
 }
@@ -192,7 +190,7 @@ function PaceWeeksChart({ trend, scale }: { trend: PaceTrend; scale: PaceScale }
   );
 }
 
-export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTrendCardProps) {
+export function PaceTrendCard({ stats, enabled, now }: PaceTrendCardProps) {
   const titleId = useId();
   const localDay = useLocalDay(enabled && now === undefined);
   const trend = useMemo(
@@ -209,7 +207,6 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
     <section className="insights-pace insights-optional" aria-labelledby={titleId} data-pace-state={state}>
       <div className="insights-pace-header">
         <h2 id={titleId}>Pace trend</h2>
-        <AnimatedSwitch size="sm" aria-label="Show pace trend" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
       {state === 'empty' && (
         <p className="insights-pace-hint">Your pace trend appears after a minute of dictation in a week.</p>

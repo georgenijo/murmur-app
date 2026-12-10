@@ -68,6 +68,8 @@ import { useNotchPillInstalled } from '../../lib/hooks/useNotchPillInstalled';
 import { accessibilityOutcomeMessage, permissionErrorMessage } from '../../lib/permissionOutcome';
 import { beginCurrentUiTransition, useUiLatencyDestination } from '../../lib/uiLatency';
 import { Select } from '../ui/Select';
+import { goalOptions } from '../home/DailyGoalCard';
+import { sanitizeDailyWordGoal } from '../../lib/dailyGoal';
 import { HistoryRetentionSetting } from './HistoryRetentionSetting';
 import type { HistoryRetentionDays } from '../../lib/history';
 import { INTERNAL_BENCHMARK_BUILD } from '../../lib/buildFlavor';
@@ -1556,6 +1558,16 @@ export const SettingsPanel = memo(function SettingsPanel({
                     onChange={(overlayPlacement) => onUpdateSettings({ overlayPlacement })}
                     items={[{ value: 'notch', label: 'Notch island' }, { value: 'floating_pill', label: 'Floating pill' }]} />} />
                 <SettingToggle targetId="overlay-live-words" title="Live words" hint="Preview words as you speak on supported models" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
+              </SettingsGroup>
+              <SettingsGroup title="Insights">
+                <SettingsRow targetId="daily-goal" title="Daily goal" hint="Words to dictate each day, shown as a ring on Insights"
+                  onReset={settings.dailyWordGoal !== DEFAULT_SETTINGS.dailyWordGoal ? () => onUpdateSettings({ dailyWordGoal: DEFAULT_SETTINGS.dailyWordGoal }) : undefined}
+                  control={<Select aria-label="Daily word goal" value={String(sanitizeDailyWordGoal(settings.dailyWordGoal))}
+                    onChange={(value) => onUpdateSettings({ dailyWordGoal: sanitizeDailyWordGoal(Number(value)) })}
+                    items={goalOptions(sanitizeDailyWordGoal(settings.dailyWordGoal))} />} />
+                <SettingToggle targetId="insights-personal-bests" title="Personal bests" hint="Your best day, week and streak on Insights" checked={settings.showPersonalBests} defaultChecked={DEFAULT_SETTINGS.showPersonalBests} onChange={() => onUpdateSettings({ showPersonalBests: !settings.showPersonalBests })} />
+                <SettingToggle targetId="insights-dictation-hours" title="When you dictate" hint="Your dictations by hour of day, from History" checked={settings.showDictationHours} defaultChecked={DEFAULT_SETTINGS.showDictationHours} onChange={() => onUpdateSettings({ showDictationHours: !settings.showDictationHours })} />
+                <SettingToggle targetId="insights-pace-trend" title="Pace trend" hint="Your speaking pace week by week" checked={settings.showPaceTrend} defaultChecked={DEFAULT_SETTINGS.showPaceTrend} onChange={() => onUpdateSettings({ showPaceTrend: !settings.showPaceTrend })} />
               </SettingsGroup>
               <SettingsGroup title="Maintenance">
                 <SettingsRow targetId="setup" title="Setup assistant" hint="Re-check permissions and models"

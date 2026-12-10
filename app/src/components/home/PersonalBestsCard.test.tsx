@@ -35,17 +35,16 @@ afterEach(async () => {
 });
 
 describe('PersonalBestsCard', () => {
-  it('shows only the title and switch while off', async () => {
-    await render(<PersonalBestsCard stats={populated} enabled={false} onEnabledChange={() => {}} />);
+  it('shows only the title while off', async () => {
+    await render(<PersonalBestsCard stats={populated} enabled={false} />);
     const card = container.querySelector('.insights-bests')!;
     expect(card.getAttribute('data-bests-state')).toBe('off');
     expect(card.querySelector('dl')).toBeNull();
     expect(card.textContent).toBe('Personal bests');
-    expect(container.querySelector('[aria-label="Show personal bests"]')?.getAttribute('aria-checked')).toBe('false');
   });
 
   it('lists the four bests with dates when on', async () => {
-    await render(<PersonalBestsCard stats={populated} enabled onEnabledChange={() => {}} />);
+    await render(<PersonalBestsCard stats={populated} enabled />);
     const card = container.querySelector('.insights-bests')!;
     expect(card.getAttribute('data-bests-state')).toBe('on');
     const text = (best: string) => card.querySelector(`[data-best="${best}"] dd`)?.textContent;
@@ -69,7 +68,7 @@ describe('PersonalBestsCard', () => {
 
   it('uses singular units and a single date for a one-day streak', async () => {
     const one: DictationStats = { ...loadStats(), dailyBuckets: { '2026-11-03': { words: 1, recordings: 1, recordingSeconds: 5 } } };
-    await render(<PersonalBestsCard stats={one} enabled onEnabledChange={() => {}} />);
+    await render(<PersonalBestsCard stats={one} enabled />);
     expect(container.querySelector('[data-best="words-day"] strong')?.textContent).toBe('1 word');
     expect(container.querySelector('[data-best="dictations-day"] strong')?.textContent).toBe('1 dictation');
     expect(container.querySelector('[data-best="streak"] strong')?.textContent).toBe('1 day');
@@ -78,31 +77,25 @@ describe('PersonalBestsCard', () => {
 
   it('omits word bests when no words were transcribed', async () => {
     const silent: DictationStats = { ...loadStats(), dailyBuckets: { '2026-11-03': { words: 0, recordings: 2, recordingSeconds: 5 } } };
-    await render(<PersonalBestsCard stats={silent} enabled onEnabledChange={() => {}} />);
+    await render(<PersonalBestsCard stats={silent} enabled />);
     expect(container.querySelector('[data-best="words-day"]')).toBeNull();
     expect(container.querySelector('[data-best="week"]')).toBeNull();
     expect(container.querySelector('[data-best="dictations-day"]')).not.toBeNull();
   });
 
   it('invites a first dictation when on with no statistics', async () => {
-    await render(<PersonalBestsCard stats={{ ...loadStats(), dailyBuckets: {} }} enabled onEnabledChange={() => {}} />);
+    await render(<PersonalBestsCard stats={{ ...loadStats(), dailyBuckets: {} }} enabled />);
     expect(container.querySelector('.insights-bests')?.getAttribute('data-bests-state')).toBe('empty');
     expect(container.querySelector('.insights-bests-hint')?.textContent).toBe('Your bests appear here after your first dictation.');
   });
 
-  it('reports the switch through the change handler', async () => {
-    const onEnabledChange = vi.fn();
-    await render(<PersonalBestsCard stats={populated} enabled={false} onEnabledChange={onEnabledChange} />);
-    await act(async () => container.querySelector<HTMLElement>('[aria-label="Show personal bests"]')!.click());
-    expect(onEnabledChange).toHaveBeenCalledWith(true);
-  });
 });
 
 describe('InsightsView personal bests', () => {
-  it('omits the card without a change handler and shows it with one', async () => {
-    await render(<InsightsView statsVersion={0} />);
-    expect(container.querySelector('.insights-bests')).toBeNull();
+  it('renders the card only while it is turned on', async () => {
     await render(<InsightsView statsVersion={0} onShowPersonalBestsChange={() => {}} />);
-    expect(container.querySelector('.insights-bests')?.getAttribute('data-bests-state')).toBe('off');
+    expect(container.querySelector('.insights-bests')).toBeNull();
+    await render(<InsightsView statsVersion={0} showPersonalBests onShowPersonalBestsChange={() => {}} />);
+    expect(container.querySelector('.insights-bests')).not.toBeNull();
   });
 });

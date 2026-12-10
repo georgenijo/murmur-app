@@ -92,19 +92,22 @@
 .insights-view [data-stats="details"] .ui-dashboard-stat-value { font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view [data-stats="details"] small { font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 /* Opt-in daily word goal: one compact card between the headline and charts. */
-.insights-view .insights-goal { flex-shrink: 0; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-card); background: var(--ui-tint-raised); }
-.insights-view .insights-goal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
-.insights-view .insights-goal-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
-.insights-view .insights-goal-header > .ui-select { flex: 0 0 148px; width: 148px; }
-.insights-view .insights-goal-hint,
-.insights-view .insights-goal-history { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
-.insights-view .insights-goal-bar { height: 6px; margin-top: 10px; overflow: hidden; border-radius: 999px; background: var(--ui-hairline); }
-.insights-view .insights-goal-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--murmur-primary); }
-.insights-view .insights-goal-today { margin: 8px 0 0; color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-variant-numeric: tabular-nums; }
+/* Daily goal: absent while off; once set, one quiet line under the week's
+   sentence with a small ring, the way Activity shows a ring rather than a form. */
+.insights-view .insights-story:has(+ .insights-goal) { margin-bottom: 8px; }
+.insights-view > .ui-workspace-page-header:has(+ .insights-goal) { margin-bottom: 8px; }
+.insights-view .insights-goal { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0 0 20px; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
+.insights-view .insights-goal-ring { display: inline-grid; flex: 0 0 auto; width: 18px; height: 18px; }
+.insights-view .insights-goal-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.insights-view .insights-goal-ring circle { fill: none; stroke-width: 2.5; }
+.insights-view .insights-goal-ring circle:first-child { stroke: var(--ui-hairline); }
+.insights-view .insights-goal-ring circle:last-child { stroke: var(--murmur-primary); stroke-linecap: round; transition: stroke-dashoffset var(--ui-motion-fast) var(--ui-ease-out); }
+.insights-view .insights-goal-today { color: var(--murmur-on-surface); font-variant-numeric: tabular-nums; }
 .insights-view .insights-goal[data-goal-state="met"] .insights-goal-today { font-weight: 600; }
+.insights-view .insights-goal-history { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-variant-numeric: tabular-nums; }
 /* Opt-in personal bests below the charts: same card shape as the goal, a two-column grid when on. */
 .insights-view .insights-bests { flex-shrink: 0; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-card); background: var(--ui-tint-raised); }
-.insights-view .insights-bests-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.insights-view .insights-bests-header { display: flex; align-items: center; gap: 12px; }
 .insights-view .insights-bests-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view .insights-bests-hint { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .insights-view .insights-bests-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 6px 0 0; }
@@ -117,7 +120,7 @@
 .insights-view .insights-bests-grid small { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 /* Opt-in "When you dictate" card: same card shape as personal bests, a 24-bar hour plot when on. */
 .insights-view .insights-hours { flex-shrink: 0; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-card); background: var(--ui-tint-raised); }
-.insights-view .insights-hours-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.insights-view .insights-hours-header { display: flex; align-items: center; gap: 12px; }
 .insights-view .insights-hours-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view .insights-hours-hint { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .insights-view .insights-hours-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin: 4px 0 0; color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
@@ -138,7 +141,7 @@
 }
 /* Opt-in weekly "Pace trend" card: same card shape as personal bests, a 12-week pace line when on. */
 .insights-view .insights-pace { flex-shrink: 0; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-card); background: var(--ui-tint-raised); }
-.insights-view .insights-pace-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.insights-view .insights-pace-header { display: flex; align-items: center; gap: 12px; }
 .insights-view .insights-pace-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view .insights-pace-hint { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .insights-view .insights-pace-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin: 4px 0 0; color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
@@ -182,17 +185,16 @@
 @media (max-width: 640px) {
   .insights-view .ui-dashboard-stats[data-stats="headline"] { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
 }
-/* Opt-in cards that are switched off read as one grouped list: a title and a switch per row. */
-.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) { padding-block: 8px; }
-.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"])
-  + .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) {
-  margin-top: -1px;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]):has(
-  + .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"])) {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) h2 { font-weight: 500; }
+/* The header's one `…`: view options for this page (goal and optional sections).
+   Its 28pt hit area overhangs the 24px title line so the title stays on the
+   same baseline as every other page title. */
+.insights-view > .ui-workspace-page-header > .ui-workspace-page-trailing { display: flex; align-items: center; height: 24px; }
+.insights-view-menu-trigger[data-popup-open] { background: color-mix(in srgb, var(--murmur-on-surface) 6%, transparent); color: var(--murmur-on-surface); }
+.insights-view-menu-trigger:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
+.insights-view-menu { min-width: 200px; }
+.insights-view-menu .ui-menu-item { white-space: nowrap; }
+.insights-view-menu .ui-menu-label { padding-inline-start: calc(0.5rem + var(--ui-icon-size) + 0.5rem); }
+.insights-view-menu-mark { display: inline-grid; flex: 0 0 auto; width: var(--ui-icon-size); height: var(--ui-icon-size); place-items: center; color: var(--murmur-on-surface); }
+.insights-view-menu-mark svg { width: 100%; height: 100%; }
+.insights-view-menu .ui-menu-shortcut { padding-inline-start: 16px; letter-spacing: 0; }
+.insights-view-menu-chevron { width: var(--ui-icon-size); height: var(--ui-icon-size); margin-inline-start: -4px; color: var(--murmur-on-surface-variant); }

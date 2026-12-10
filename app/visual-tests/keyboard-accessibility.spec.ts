@@ -75,7 +75,7 @@ test('Insights gives each chart one tab stop and allows arrow navigation within 
   const bars = page.locator('[data-plot="bars"] button');
   const calendar = page.getByRole('group', { name: 'Words per day heatmap' }).getByRole('button');
   await tabThrough(page, [
-    ...mainNavigation(page), page.getByRole('combobox', { name: 'Daily word goal' }),
+    ...mainNavigation(page), button(page, 'Insights view options'),
     button(page, 'Words'), button(page, 'Speed'), bars.first(),
   ]);
   await page.keyboard.press('ArrowRight');

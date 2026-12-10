@@ -1,12 +1,10 @@
 import { useId, useMemo } from 'react';
 import { formatHour, formatHourRange, getDictationHours, periodShare } from '../../lib/dictationHours';
 import type { HistoryEntry } from '../../lib/history';
-import AnimatedSwitch from '../ui/animated-switch/animated-switch';
 
 interface DictationHoursCardProps {
   entries: readonly HistoryEntry[];
   enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
 }
 
 const AXIS_HOURS = [0, 6, 12, 18];
@@ -15,7 +13,7 @@ function plural(value: number, one: string, many: string): string {
   return `${value.toLocaleString()} ${value === 1 ? one : many}`;
 }
 
-export function DictationHoursCard({ entries, enabled, onEnabledChange }: DictationHoursCardProps) {
+export function DictationHoursCard({ entries, enabled }: DictationHoursCardProps) {
   const titleId = useId();
   const hours = useMemo(() => (enabled ? getDictationHours(entries) : null), [entries, enabled]);
   const state = !enabled ? 'off' : hours && hours.total > 0 ? 'on' : 'empty';
@@ -26,7 +24,6 @@ export function DictationHoursCard({ entries, enabled, onEnabledChange }: Dictat
     <section className="insights-hours insights-optional" aria-labelledby={titleId} data-hours-state={state}>
       <div className="insights-hours-header">
         <h2 id={titleId}>When you dictate</h2>
-        <AnimatedSwitch size="sm" aria-label="Show when you dictate" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
       {state === 'empty' && (
         <p className="insights-hours-hint">Appears after your first spoken dictation is saved in History.</p>

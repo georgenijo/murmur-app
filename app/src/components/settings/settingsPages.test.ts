@@ -5,6 +5,14 @@ const targets = (query: string, notchPill = false) =>
   searchSettingsItems(query, true, notchPill).map((item) => item.target);
 
 describe('searchSettingsItems', () => {
+  it('finds the Insights preferences that moved off the Insights page', () => {
+    expect(targets('daily goal')[0]).toBe('daily-goal');
+    expect(targets('personal bests')[0]).toBe('insights-personal-bests');
+    expect(targets('time of day')[0]).toBe('insights-dictation-hours');
+    expect(targets('pace trend')[0]).toBe('insights-pace-trend');
+    expect(targets('insights')).toEqual(expect.arrayContaining(['daily-goal', 'insights-personal-bests', 'insights-dictation-hours', 'insights-pace-trend']));
+  });
+
   it('finds a setting by its on-screen label', () => {
     expect(targets('keep meeting audio')[0]).toBe('meeting-audio');
     expect(targets('Label remote speakers')[0]).toBe('meeting-speakers');
