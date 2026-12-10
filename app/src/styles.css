@@ -1310,7 +1310,7 @@ textarea {
 .home-history .history-search:focus-within { width: auto; }
 .home-history .history-filtered-note { padding-inline: 0; }
 .home-history .history-list { flex: 1 0 auto; gap: 0; overflow: visible; padding-inline: 0; padding-bottom: var(--ui-space-2); }
-.home-history .history-date-label { display: block; margin: var(--ui-history-day-space) 0 0; padding: 0; color: var(--murmur-on-surface-variant); font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; font-size: var(--ui-font-micro); line-height: var(--ui-leading-micro); font-weight: 500; }
+.home-history .history-date-label { display: block; margin: var(--ui-history-day-space) 0 0; padding: 0; color: var(--murmur-on-surface); font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-weight: var(--ui-weight-title); }
 .home-history .history-date-label:first-child { margin-top: 0; }
 /* Day groups use space; only rows within a day have a hairline. */
 .home-history .transcript-card {
@@ -1333,7 +1333,7 @@ textarea {
 .home-history .transcript-card[data-copied="true"] { background: color-mix(in srgb, var(--murmur-success) 9%, transparent); }
 .home-history .transcript-card:focus-visible { z-index: 1; outline-offset: -2px; }
 .home-history .transcript-time { grid-column: 1; grid-row: 1; padding-top: 0.1875rem; text-align: right; color: var(--murmur-on-surface-variant); font-family: var(--ui-font-sans); font-size: var(--ui-font-caption); font-variant-numeric: tabular-nums; line-height: var(--ui-leading-caption); white-space: nowrap; }
-.home-history .transcript-body { display: flex; min-width: 0; grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: var(--ui-space-2); }
+.home-history .transcript-body { display: flex; min-width: 0; grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: var(--ui-space-1); }
 .home-history .transcript-meta { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--ui-space-3); margin: 0; }
 .home-history .transcript-text { align-self: stretch; padding-right: 0; font-size: var(--ui-font-body); line-height: var(--ui-leading-body); }
 .home-history .transcript-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); }
@@ -1344,6 +1344,13 @@ textarea {
 .home-history .transcript-card:focus-within .transcript-actions,
 .home-history .transcript-card[data-copied="true"] .transcript-actions,
 .home-history .transcript-actions:has([data-popup-open]) { opacity: 1; }
+/* The length rests in the actions slot and gives way to the actions, like Voice Memos. */
+.home-history .transcript-duration { grid-column: 3; grid-row: 1; justify-self: end; padding: 0.1875rem var(--ui-space-3) 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-variant-numeric: tabular-nums; line-height: var(--ui-leading-caption); white-space: nowrap; transition: opacity var(--ui-motion-fast); }
+.home-history .transcript-card:is(:hover, :focus-within, [data-copied="true"]) .transcript-duration,
+.home-history .transcript-card:has(.transcript-actions [data-popup-open]) .transcript-duration { opacity: 0; }
+.home-history .transcript-file { display: inline-flex; min-width: 0; max-width: 16rem; align-items: center; gap: var(--ui-space-1); }
+.home-history .transcript-file-icon { width: 0.6875rem; height: 0.6875rem; flex-shrink: 0; }
+.home-history .transcript-interrupted { color: var(--murmur-error); font-weight: var(--ui-weight-label); }
 @media (hover: none) { .home-history .transcript-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); } }
 .home-history .transcript-derived { justify-self: start; }
 /* Selection mode: a checkbox column replaces the hover actions, and the bar

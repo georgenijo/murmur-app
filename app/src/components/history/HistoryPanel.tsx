@@ -9,6 +9,7 @@ import {
   filterHistory,
   historyProfiles,
   profileFilterLabel,
+  formatClockDuration,
   formatTimestamp,
   formatHistoryExport,
   historyDayKey,
@@ -594,7 +595,7 @@ function HistoryPanelComponent({
         {entries.length === 0 ? (
           <div className="home-history-empty">
             <h2>No dictations yet</h2>
-            <p>Your dictations will appear here.</p>
+            <p>Everything you dictate is kept here, on this Mac.</p>
           </div>
         ) : visible.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-on-surface-variant">
@@ -650,11 +651,12 @@ function HistoryPanelComponent({
                 {formatTimestamp(entry.timestamp)}
               </time>
               <div className="transcript-body">
+                <ClampedTranscript text={entry.text} query={query} />
                 {(entrySource(entry) === 'file' || entry.pinned || entry.interruption || profile !== null) && (
                   <div className="transcript-meta">
                     {entrySource(entry) === 'file' ? (
-                      <span title={entry.sourceName} className="inline-flex max-w-[12rem] min-w-0 items-center gap-0.5 rounded-full bg-primary/11 px-1.5 text-[10.5px] font-semibold text-primary">
-                        <svg className="h-2 w-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
+                      <span title={entry.sourceName} className="transcript-file">
+                        <svg className="transcript-file-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
                         <span className="truncate">{entry.sourceName || 'File'}</span>
                       </span>
                     ) : null}
@@ -671,21 +673,23 @@ function HistoryPanelComponent({
                       </span>
                     )}
                     {entry.interruption && (
-                      <span
-                        title={`Capture interrupted: ${entry.interruption.reason}`}
-                        className="inline-flex shrink-0 items-center rounded-full bg-error-container px-2 py-0.5 text-[10px] font-semibold text-on-error-container"
-                      >
-                        Interrupted · partial
+                      <span title={`Capture interrupted: ${entry.interruption.reason}`} className="transcript-interrupted">
+                        Interrupted
                       </span>
                     )}
                   </div>
                 )}
-                <ClampedTranscript text={entry.text} query={query} />
                 {entry.derived && <span className="transcript-derived">Reformatted</span>}
                 {showRecognition && comparedEntry === entry && entry.rawText !== undefined && (
                   <RecognitionComparison entry={entry} onCopyOriginal={() => void handleCopyOriginal(entry)} />
                 )}
               </div>
+              {entry.duration > 0 && !selecting && (
+                <span className="transcript-duration">
+                  <span className="ui-visually-hidden">Length </span>
+                  {formatClockDuration(entry.duration)}
+                </span>
+              )}
               <span className="transcript-copy-feedback ui-visually-hidden" role="status" aria-live="polite">
                 {copiedId === entry.id ? 'Copied' : ''}
               </span>

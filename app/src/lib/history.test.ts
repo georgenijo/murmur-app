@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   addHistoryEntry,
   clearHistory,
@@ -10,6 +10,8 @@ import {
   MAX_HISTORY_PROFILE_OPTIONS,
   profileFilterValue,
   formatHistoryExport,
+  formatClockDuration,
+  historyDayLabel,
   historyExportFileName,
   loadHistory,
   matchSegments,
@@ -390,5 +392,28 @@ describe('combineHistoryText', () => {
     const one = entry({ id: 'one', text: 'one', timestamp: 5 });
     const two = entry({ id: 'two', text: 'two', timestamp: 5 });
     expect(combineHistoryText([two, one], [one, two])).toBe('one\n\ntwo');
+  });
+});
+
+describe('history list labels', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('names the past week by weekday and drops the current year', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 8, 4, 20, 0));
+    const day = (month: number, date: number, year = 2026) => new Date(year, month, date, 10, 0).getTime();
+    expect(historyDayLabel(day(8, 4))).toBe('Today');
+    expect(historyDayLabel(day(8, 3))).toBe('Yesterday');
+    expect(historyDayLabel(day(8, 2))).toBe(new Date(2026, 8, 2).toLocaleDateString(undefined, { weekday: 'long' }));
+    expect(historyDayLabel(day(7, 29))).toBe(new Date(2026, 7, 29).toLocaleDateString(undefined, { weekday: 'long' }));
+    expect(historyDayLabel(day(7, 28))).toBe(new Date(2026, 7, 28).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
+    expect(historyDayLabel(day(11, 30, 2025))).toContain('2025');
+  });
+
+  it('formats lengths like a clock', () => {
+    expect(formatClockDuration(8)).toBe('0:08');
+    expect(formatClockDuration(62.4)).toBe('1:02');
+    expect(formatClockDuration(3723)).toBe('1:02:03');
+    expect(formatClockDuration(-3)).toBe('0:00');
   });
 });
