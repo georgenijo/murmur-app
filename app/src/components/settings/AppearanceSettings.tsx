@@ -10,6 +10,7 @@ import { useAppearance } from "../../lib/hooks/useAppearance";
 import { CommunityThemeDialog } from "./CommunityThemeDialog";
 import { useDialogFocus } from '../../lib/hooks/useDialogFocus';
 import { ThemeLibrary } from "./ThemeLibrary";
+import { InlineNotice } from '../ui/Notice';
 
 const MODE_OPTIONS: readonly {
   value: AppearanceMode;
@@ -340,12 +341,7 @@ export function AppearanceSettings() {
       />
 
       {(localError || appearance.error) && (
-        <p
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-[length:var(--ui-font-caption)] text-error"
-        >
-          {localError ?? appearance.error}
-        </p>
+        <InlineNotice tone="error">{localError ?? appearance.error}</InlineNotice>
       )}
 
       {customEditorOpen && (
@@ -409,12 +405,11 @@ export function AppearanceSettings() {
               </div>
 
               {selectedAdjustments.length > 0 && (
-                <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[length:var(--ui-font-caption)] text-warning">
-                  <p className="font-medium">Adjusted for accessibility</p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <InlineNotice title="Adjusted for accessibility">
+                  <ul>
                     {selectedAdjustments.map((adjustment, index) => <li key={index}>{adjustmentText(adjustment, appearance.document.theme)}</li>)}
                   </ul>
-                </div>
+                </InlineNotice>
               )}
             </div>
 

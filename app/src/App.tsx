@@ -557,8 +557,8 @@ function App() {
         title: meetings.status.phase === 'processing' || meetings.status.phase === 'stopping'
           ? 'Show meeting transcript progress'
           : meetingCanStop
-            ? 'Stop meeting capture'
-            : 'Start meeting capture',
+            ? 'Stop meeting'
+            : 'Start meeting',
         section: 'Meeting',
         icon: 'meeting',
         keywords: ['system audio', 'call', 'me', 'them', 'record'],
@@ -622,21 +622,30 @@ function App() {
           await saveHistoryExport(historyEntries, 'markdown').catch(() => {});
         },
       }] : []),
+      // Destinations use the sidebar's names, so the palette and sidebar teach one map.
       {
         id: 'show-history',
-        title: 'Show transcription history',
+        title: 'Home',
         section: 'Navigation',
         icon: 'home',
-        keywords: ['record', 'main'],
+        keywords: ['record', 'main', 'history', 'dictations', 'transcription history'],
         run: () => { closeSettings('programmatic'); setMainDestination('home'); },
       },
       {
         id: 'show-meetings',
-        title: 'Show meeting transcripts',
+        title: 'Notetaker',
         section: 'Navigation',
         icon: 'meeting',
-        keywords: ['system audio', 'calls', 'me', 'them'],
+        keywords: ['meetings', 'meeting transcripts', 'system audio', 'calls', 'me', 'them'],
         run: () => { closeSettings('programmatic'); setMainDestination('meetings'); },
+      },
+      {
+        id: 'show-insights',
+        title: 'Insights',
+        section: 'Navigation',
+        icon: 'insights',
+        keywords: ['stats', 'statistics', 'usage', 'words', 'streak', 'pace'],
+        run: () => { closeSettings('programmatic'); setMainDestination('insights'); },
       },
       {
         id: 'settings-shortcuts',

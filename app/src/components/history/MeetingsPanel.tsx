@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/animated-dropdown/animated-dropdown';
 import { Button } from '../ui/FormControls';
 import HoldToDeleteButton from '@/components/ui/hold-to-delete-button/hold-to-delete-button';
+import { InlineNotice } from '../ui/Notice';
 
 interface MeetingsPanelProps {
   meetings: ReturnType<typeof useMeetings>;
@@ -205,14 +206,10 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
       {(failure || meetings.error || echoCancellationStatus) && (
         <div className="meetings-alerts">
           {(failure || meetings.error) && (
-            <div role="alert" className="dialog-toast flex items-center gap-2 border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
-              <span className="min-w-0 flex-1">{failure ?? meetings.error}</span>
-            </div>
+            <InlineNotice tone="error">{failure ?? meetings.error}</InlineNotice>
           )}
           {echoCancellationStatus && (
-            <p role="status" className="rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-xs text-on-surface-variant">
-              {echoCancellationStatus}
-            </p>
+            <InlineNotice tone="warning">{echoCancellationStatus}</InlineNotice>
           )}
         </div>
       )}

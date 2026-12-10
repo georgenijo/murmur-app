@@ -10,6 +10,19 @@ describe('daily chart scales', () => {
     expect(scale).toEqual({ min: 0, max: 1000, ticks: [1000, 500, 0] });
   });
 
+  it('fits the word axis to a quiet week instead of a fixed 200-word step', () => {
+    expect(dayChartScale([day(9), day(17)], 'words').ticks).toEqual([20, 10, 0]);
+    expect(dayChartScale([day(3)], 'words').ticks).toEqual([4, 2, 0]);
+    expect(dayChartScale([day(1200)], 'words').ticks).toEqual([1500, 750, 0]);
+    expect(dayChartScale([day(0)], 'words').ticks).toEqual([2, 1, 0]);
+    for (const peak of [1, 7, 15, 33, 99, 101, 250, 4321]) {
+      const { max, ticks } = dayChartScale([day(peak)], 'words');
+      expect(max).toBeGreaterThanOrEqual(peak);
+      expect(max).toBeLessThanOrEqual(peak * 2.5 + 2);
+      expect(Number.isInteger(ticks[1])).toBe(true);
+    }
+  });
+
   it('starts speed strictly below the smallest observation, including exact multiples of 20', () => {
     expect(dayChartScale([140, 170, 116, 180, 153, 120, 175].map(value => day(value)), 'wpm'))
       .toEqual({ min: 100, max: 200, ticks: [200, 150, 100] });

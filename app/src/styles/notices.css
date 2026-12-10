@@ -54,6 +54,16 @@
   .ui-notice-action:disabled { cursor: wait; opacity: 0.6; }
   .ui-notice .ui-icon-button svg { width: 0.875rem; height: 0.875rem; }
 
+  /* In-content notices sit flat on their card or pane: no floating shadow,
+     and the glyph aligns to the first line when the text wraps. */
+  .ui-inline-notice { min-height: 0; padding: var(--ui-space-4) var(--ui-space-4) var(--ui-space-4) var(--ui-space-5); box-shadow: none; }
+  /* With a title (and detail below it) the glyph sits on the first line. */
+  .ui-inline-notice:has(> .ui-notice-text > .ui-notice-title) { align-items: flex-start; }
+  .ui-inline-notice > .ui-notice-glyph { height: var(--ui-leading-caption); }
+  /* A 28pt action may borrow the row's padding instead of growing it. */
+  .ui-inline-notice-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--ui-space-2); align-self: center; margin-block: calc(-1 * var(--ui-space-2)); }
+  .ui-inline-notice ul { margin-top: var(--ui-space-1); padding-left: 1rem; list-style: disc; }
+
   /* Bottom-right stack for transient toasts (file transcription, hints). */
   .ui-notice-stack {
     pointer-events: none;

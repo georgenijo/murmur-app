@@ -113,7 +113,7 @@ describe('CommandPalette', () => {
     const meeting = vi.fn();
     const disable = vi.fn();
     commands.splice(1, 0,
-      { id: 'meeting', title: 'Stop meeting capture', section: 'Meeting', run: meeting },
+      { id: 'meeting', title: 'Stop meeting', section: 'Meeting', run: meeting },
       { id: 'disable', title: 'Disable Murmur', section: 'Recording', run: disable },
     );
     await render();

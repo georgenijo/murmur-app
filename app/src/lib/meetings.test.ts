@@ -54,7 +54,7 @@ describe('meeting presentation', () => {
       episode: 4,
       attempt: 2,
       maxAttempts: 3,
-    })).toContain('attempt 2 of 3');
+    })).toContain('(2 of 3)');
     expect(echoCancellationNotice({
       state: 'bypassed',
       reason: 'processingBacklog',

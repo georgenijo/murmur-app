@@ -90,7 +90,7 @@ export class MeetingAudioPlayback {
         this.update({ status: 'unavailable', unavailableReason: manifest.reason });
       } else this.update({ status: 'ready', durationMs: manifest.durationMs, error: null, unavailableReason: null });
     } catch {
-      if (this.current(generation) && request === this.manifestRequest) this.fail('Retained meeting audio could not be opened.');
+      if (this.current(generation) && request === this.manifestRequest) this.fail('Couldn’t open this meeting’s audio.');
     }
   }
 

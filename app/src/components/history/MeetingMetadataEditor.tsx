@@ -63,13 +63,12 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
 
   // The date and time sit in the meta line below, so an untitled meeting is just "Meeting".
   const fallbackTitle = 'Meeting';
+  // Say where a title came from only when Murmur chose it; a name you typed needs no label.
   const titleSource = session.titleSource === 'calendar'
     ? 'Named from calendar'
     : session.titleSource === 'generated'
       ? 'Generated title'
-      : session.titleSource === 'manual'
-        ? 'Manually named'
-        : null;
+      : null;
 
   return (
     <section className="meeting-detail-header" aria-label="Meeting details">

@@ -34,10 +34,10 @@
 .meeting-title-pencil { display: none; margin-left: 6px; vertical-align: -1px; }
 .meeting-detail-title:is(:hover, :focus-visible):not(:disabled) { background: var(--ui-dashboard-hover); }
 .meeting-detail-title:is(:hover, :focus-visible):not(:disabled) .meeting-title-pencil { display: inline-block; }
-.meeting-header-actions { display: flex; align-items: center; flex-shrink: 0; gap: 6px; margin-left: auto; }
-.meeting-header-actions .meeting-header-action { height: 28px; padding: 0 8px; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
-.meeting-header-actions .meeting-more { width: 28px; padding: 0; font-size: var(--ui-font-notetaker-title); }
-.meeting-copy-icon { display: none; }
+.meeting-header-actions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; margin-left: auto; }
+/* Copy, Export and More share one borderless 28pt shape; an open menu keeps its hover fill. */
+.meeting-toolbar-button[data-popup-open] { background: color-mix(in srgb, var(--murmur-on-surface) 6%, transparent); color: var(--murmur-on-surface); }
+.meeting-toolbar-button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
 .meeting-action-menu { width: 220px; background: var(--murmur-surface-container-lowest); backdrop-filter: none; }
 .meeting-action-menu .ui-menu-item { white-space: nowrap; }
 .meeting-action-menu .ui-menu-item[data-highlighted] { background: var(--ui-menu-highlight); }
@@ -66,9 +66,6 @@
   .meetings-panel .meetings-split { grid-template-columns: 208px minmax(0, 1fr); }
   .meetings-panel .meeting-workspace { padding-left: 12px; }
   .meeting-detail-heading { flex-basis: 100%; }
-  .meeting-header-actions .meeting-copy { width: 28px; min-width: 28px; padding: 0; }
-  .meeting-copy-label { display: none; }
-  .meeting-copy-icon { display: block; }
   .meetings-panel .meeting-audio { gap: 6px; padding-inline: 6px; }
   .meetings-panel .meeting-audio-channel { min-width: 120px; }
 }

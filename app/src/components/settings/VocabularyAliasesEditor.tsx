@@ -7,6 +7,7 @@ import { VocabularyFileActions } from './VocabularyFileActions';
 import { VocabularySuggestions } from './VocabularySuggestions';
 import { Button, Input } from '../ui/FormControls';
 import AnimatedSwitch from '../ui/animated-switch/animated-switch';
+import { InlineNotice } from '../ui/Notice';
 
 function newEntryId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `vocabulary-${Date.now()}-${Math.random()}`;
@@ -229,9 +230,7 @@ export function VocabularyAliasesEditor({
       )}
 
       {error && (
-        <p role="alert" className="mt-2 rounded-lg bg-error/10 px-3 py-2 text-xs text-error">
-          {error}
-        </p>
+        <InlineNotice tone="error" className="mt-2">{error}</InlineNotice>
       )}
 
       {onSuggestionsEnabledChange && (

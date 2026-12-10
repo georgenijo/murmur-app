@@ -479,7 +479,7 @@ mockIPC((command, payload) => {
       chunksCommitted: 0,
       microphoneActive: meetingRecording,
       systemAudioActive: meetingRecording,
-      echoCancellation: { state: 'off' },
+      echoCancellation: query.get('echo') === 'bypassed' ? { state: 'bypassed' } : { state: 'off' },
       errorCode: null,
     };
   }
@@ -504,6 +504,7 @@ mockIPC((command, payload) => {
   }
   if (command === 'get_meeting') return meetingFixture;
   if (command === 'get_meeting_audio_capture_busy') return false;
+  if (command === 'get_meeting_audio_manifest' && query.get('audio') === 'error') throw new Error('Retained meeting audio could not be loaded.');
   if (command === 'get_meeting_audio_manifest') return requestedState === 'meetings-review-audio'
     ? {
       kind: 'available',

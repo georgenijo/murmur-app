@@ -108,6 +108,7 @@ import {
   type GlobalShortcutId,
   type ShortcutOwnerDestination,
 } from './KeyboardShortcutsSettings';
+import { InlineNotice } from '../ui/Notice';
 
 function PasteDelaySlider({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
   const id = useId();
@@ -891,7 +892,7 @@ export const SettingsPanel = memo(function SettingsPanel({
           className="min-h-0 min-w-0 flex-1 overflow-y-auto"
         >
           <div className="settings-content-container">
-          {configureError && <p role="alert" className="mb-4 rounded-lg bg-error/10 px-3 py-2 text-xs text-error">{configureError}</p>}
+          {configureError && <InlineNotice tone="error" className="mb-4">{configureError}</InlineNotice>}
           {searchQuery ? (
             <section aria-label="Settings search results" className="settings-search-results">
               {searchResults.length === 0 ? (
@@ -1201,9 +1202,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 ? modelGuidanceSummary(modelHardwareGuidance)
                 : 'Larger models may improve accuracy but use more memory'}>
 {selectedModelMemoryWarning && (
-                <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-on-surface">
-                  {selectedModelMemoryWarning}
-                </div>
+                <InlineNotice tone="warning">{selectedModelMemoryWarning}</InlineNotice>
               )}
 {isRecording && <p className="text-[length:var(--ui-font-caption)] text-primary">Stop recording before changing model.</p>}
 </SettingsRow>

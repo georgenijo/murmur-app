@@ -13,6 +13,9 @@ interface UpdateIndicatorProps {
 
 export function UpdateIndicator({ status, onOpen, onRetryCheck, onDownload, onRestart, variant = 'compact' }: UpdateIndicatorProps) {
   const compact = variant === 'compact';
+  // The toolbar only speaks when there is news: an update, progress, a
+  // problem, or a check someone just asked for. Idle, it is the app menu's job.
+  if (compact && status.phase === 'idle') return null;
 
   const busy = status.phase === 'checking' || status.phase === 'preparing' || status.phase === 'downloading' || status.phase === 'restarting';
   const progress = status.phase === 'downloading' ? status.progress : null;
@@ -51,14 +54,14 @@ export function UpdateIndicator({ status, onOpen, onRetryCheck, onDownload, onRe
         aria-label={compact && detail ? `${label}. ${detail}` : label}
         className={cn(
           'relative flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait aria-disabled:cursor-wait',
-          compact ? 'ui-icon-button bg-surface-container-low hover:bg-surface-container'
+          compact ? 'ui-icon-button'
             : 'ui-form-button settings-update-action',
           failed ? 'text-error' : available || ready ? 'text-primary' : 'text-on-surface-variant',
         )}
       >
         <span className="relative flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
           <Icon className={cn('h-4 w-4', (status.phase === 'checking' || status.phase === 'preparing' || status.phase === 'restarting') && 'motion-safe:animate-spin')} />
-          {available && <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-primary ring-2 ring-surface-container-low" />}
+          {available && <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-primary ring-2 ring-surface" />}
           {ready && <Check className="absolute -bottom-1 -right-1 h-2.5 w-2.5 rounded-full bg-primary p-px text-on-primary" />}
         </span>
         {!compact && <span>{label}</span>}

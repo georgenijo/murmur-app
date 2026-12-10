@@ -10,12 +10,24 @@ export function hasSpeed(day: DaySummary): boolean {
   return day.recordings > 0 && Number.isFinite(day.wpm) && day.wpm > 0;
 }
 
+/** Largest 1, 2 or 5 × 10ⁿ that fits in `value`, so a quiet week of 17
+ * words reads against 0–20 instead of a near-empty 0–200 axis. */
+function niceStep(value: number): number {
+  if (value <= 1) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(value));
+  const fraction = value / magnitude;
+  return (fraction >= 5 ? 5 : fraction >= 2 ? 2 : 1) * magnitude;
+}
+
 /** Words always start at zero; speed starts strictly below its lowest observation. */
 export function dayChartScale(days: readonly DaySummary[], metric: 'words' | 'recordings' | 'wpm'): ChartScale {
   const values = days.filter(day => metric !== 'wpm' || hasSpeed(day))
     .map(day => day[metric]).filter(value => Number.isFinite(value) && value >= 0);
-  const step = metric === 'wpm' ? 40 : metric === 'words' ? 200 : 2;
-  const max = Math.ceil(Math.max(1, ...values) / step) * step;
+  const peak = Math.max(1, ...values);
+  const step = metric === 'wpm' ? 40 : metric === 'words' ? niceStep(peak / 2) : 2;
+  let max = Math.ceil(peak / step) * step;
+  // Keep the middle gridline on a whole number (15 → 20, never 7.5).
+  if (metric === 'words' && max % 2 !== 0) max += step;
   const min = metric !== 'wpm' || values.length === 0
     ? 0 : Math.max(0, (Math.ceil(Math.min(...values) / 20) - 1) * 20);
   return { min, max, ticks: [max, (min + max) / 2, min] };
