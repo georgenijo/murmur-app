@@ -97,5 +97,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Failures can be long and must stay readable, so they wrap instead. */
-.ui-notice-text[data-wrap] { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+/* Failures can be long and must stay readable, so they wrap instead. Plain
+   greedy wrapping: in the native app WebKit's `pretty` (the global `p` rule)
+   filled only 202 of 276pt per line in a file toast, leaving a ragged gap
+   beside the dismiss button. */
+.ui-notice-text[data-wrap] { overflow: visible; overflow-wrap: anywhere; white-space: normal; text-wrap: wrap; }

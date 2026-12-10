@@ -51,6 +51,7 @@ async function notices(page: Page) {
       overflow: element.scrollWidth - element.clientWidth,
       textClipped: text.scrollWidth - text.clientWidth,
       textLines: Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight)),
+      textWrapStyle: getComputedStyle(text).getPropertyValue('text-wrap-style'),
       viewport: { width: innerWidth, height: innerHeight },
     };
   }));
@@ -96,7 +97,18 @@ test('a long failure wraps inside its notice instead of truncating', async ({ pa
   const [notice] = await notices(page);
   expect(notice.textLines).toBeGreaterThan(1);
   expect(notice.overflow).toBeLessThanOrEqual(0);
+  // Greedy wrapping fills each line. WebKit's `pretty` (the global `p` rule)
+  // filled only 202 of 276pt per line of a file toast in the native app.
+  expect(notice.textWrapStyle).toBe('auto');
   await expect(alert.getByRole('button', { name: 'Dismiss error' })).toBeVisible();
+});
+
+test('a failed file toast wraps greedily so its reason fills the row', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=banners&banner=file-error');
+  const row = page.getByTestId('file-toasts').locator('.ui-notice[data-tone="error"]').first();
+  await expect(row).toBeVisible();
+  const style = await row.locator('.ui-notice-text').evaluate((text) => getComputedStyle(text).getPropertyValue('text-wrap-style'));
+  expect(style).toBe('auto');
 });
 
 test('file toasts stack as equal rows and keep each state readable beside a long name', async ({ page }) => {
