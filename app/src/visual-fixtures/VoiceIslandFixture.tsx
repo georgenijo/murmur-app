@@ -101,7 +101,7 @@ function FixtureRow({ variant, pill, external, fallback, meetingOnly, controlsSt
       display: 'flex', alignItems: g.floating ? 'flex-end' : undefined,
       width: g.windowW, height: expanded ? g.expandedH : g.collapsedH, marginInline: 'auto',
     }}>
-      <OverlayIsland geometry={g} active={!idle} expanded={expanded} tapMissed={visual.showTapMissedLabel} fitW={fitW}>
+      <OverlayIsland geometry={g} active={!idle} expanded={expanded} fitW={fitW}>
         <OverlayPill geometry={g} visual={visual} status={status} barRefs={barRefs} liveWords={liveWords}
           fitW={transcript ? g.island.pillW : fitW} onFrontWidth={wordsRow ? setFrontW : undefined}
           onFinishedLines={transcript ? setFinished : undefined} />

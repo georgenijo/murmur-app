@@ -50,7 +50,7 @@ export function OverlayMeetingSuggestion({
           onClick={onAccept}
           className={bezel
             ? 'bezel-meeting-accept rounded-[9px] px-4 py-1.5 text-xs font-semibold disabled:cursor-wait disabled:opacity-60'
-            : 'rounded-[9px] bg-cyan-300 px-4 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-200 disabled:cursor-wait disabled:opacity-60'}
+            : 'notch-meeting-accept rounded-[9px] px-4 py-1.5 text-xs font-semibold disabled:cursor-wait disabled:opacity-60'}
         >
           {busy ? 'Working…' : 'Accept'}
         </button>
@@ -60,12 +60,12 @@ export function OverlayMeetingSuggestion({
           onClick={onDismiss}
           className={bezel
             ? 'bezel-meeting-dismiss rounded-[9px] px-4 py-1.5 text-xs font-medium disabled:cursor-wait disabled:opacity-60'
-            : 'rounded-[9px] bg-white/10 px-4 py-1.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/15 disabled:cursor-wait disabled:opacity-60'}
+            : 'notch-meeting-dismiss rounded-[9px] px-4 py-1.5 text-xs font-medium disabled:cursor-wait disabled:opacity-60'}
         >
           Dismiss
         </button>
       </div>
-      {error && <p role="alert" className={`text-center text-[10px] ${bezel ? 'bezel-meeting-error' : 'text-red-300'}`}>{error}</p>}
+      {error && <p role="alert" className={`text-center text-[10px] ${bezel ? 'bezel-meeting-error' : 'notch-status'}`} data-tone={bezel ? undefined : 'attention'}>{error}</p>}
     </section>
   );
 }

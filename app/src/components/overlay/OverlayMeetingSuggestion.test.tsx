@@ -74,6 +74,8 @@ describe('OverlayMeetingSuggestion', () => {
     expect(container.querySelector('[role="alert"]')!.classList.contains('bezel-meeting-error')).toBe(true);
     await render(geometry);
     expect(section.classList.contains('text-white')).toBe(true);
-    expect(accept.classList.contains('bg-cyan-300')).toBe(true);
+    // The notch inverts its own ink, like the pill: no accent hue.
+    expect(accept.classList.contains('notch-meeting-accept')).toBe(true);
+    expect(dismiss.classList.contains('notch-meeting-dismiss')).toBe(true);
   });
 });
