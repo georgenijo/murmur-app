@@ -119,7 +119,7 @@ describe('MeetingReviewWorkspace', () => {
   });
 
   const click = async (label: string) => {
-    const element = [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"], [role="menuitemcheckbox"]')].find((candidate) => candidate.textContent?.trim() === label);
+    const element = [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"], [role="menuitemcheckbox"]')].find((candidate) => (candidate.textContent?.trim() || candidate.getAttribute('aria-label')) === label);
     if (!element) throw new Error(`Missing action: ${label}`);
     await act(async () => element.click());
   };
@@ -442,7 +442,7 @@ describe('MeetingReviewWorkspace', () => {
     ));
 
     const retry = [...container.querySelectorAll('button')].find(
-      (button) => button.textContent?.trim() === 'Retry audio access',
+      (button) => button.textContent?.trim() === 'Try again',
     );
     expect(retry?.disabled).toBe(false);
     await act(async () => retry?.click());

@@ -1,9 +1,8 @@
 import { useRef, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
+import { ChevronRight, Copy, Ellipsis, Share } from 'lucide-react';
 import { MEETING_EXPORT_FORMATS, type MeetingReviewExportFormat } from '../../lib/meetings';
 import { activateDestructiveMenuKey } from '../../lib/keyboardShortcuts';
-import { Button } from '../ui/FormControls';
 
 interface MeetingHeaderActionsProps {
   active: boolean;
@@ -27,7 +26,9 @@ function Popup({ children, submenu = false, finalFocus }: { children: ReactNode;
   </Menu.Positioner></Menu.Portal>;
 }
 
-/** All menu items dispatch the same local export/naming handlers as the workspace. */
+/** One quiet toolbar: three borderless icon buttons of the same 28pt shape,
+ * like Notes and Mail. Names live in accessible labels and tooltips.
+ * All menu items dispatch the same local export/naming handlers as the workspace. */
 export function MeetingHeaderActions(props: MeetingHeaderActionsProps) {
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -36,11 +37,11 @@ export function MeetingHeaderActions(props: MeetingHeaderActionsProps) {
     <Menu.Item key={format.value} className="ui-menu-item" disabled={props.active && (format.value === 'srt' || format.value === 'vtt')} onClick={() => action(format.value)}>{format.label}</Menu.Item>
   ));
   return <div ref={actionsRef} className="meeting-header-actions">
-    <Button size="sm" className="meeting-header-action meeting-copy" aria-label="Copy transcript" onClick={props.onCopyTranscript}>
-      <Copy aria-hidden="true" className="meeting-copy-icon h-3.5 w-3.5" /><span className="meeting-copy-label">Copy transcript</span>
-    </Button>
+    <button type="button" className="ui-icon-button meeting-toolbar-button meeting-copy" aria-label="Copy transcript" title="Copy transcript" onClick={props.onCopyTranscript}>
+      <Copy aria-hidden="true" strokeWidth={1.8} />
+    </button>
     <Menu.Root>
-      <Menu.Trigger className="ui-form-button meeting-header-action">Export <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" /></Menu.Trigger>
+      <Menu.Trigger className="ui-icon-button meeting-toolbar-button meeting-export" aria-label="Export" title="Export"><Share aria-hidden="true" strokeWidth={1.8} /></Menu.Trigger>
       <Popup>{formats(props.onExport)}
         <p className="ui-menu-label whitespace-normal">
           {props.active
@@ -55,7 +56,7 @@ export function MeetingHeaderActions(props: MeetingHeaderActionsProps) {
     {!props.busy && <Menu.Root onOpenChange={(open) => {
       if (open) focusAfterClose.current = null;
     }}>
-      <Menu.Trigger ref={moreTriggerRef} aria-label="More meeting actions" className="ui-form-button meeting-header-action meeting-more">···</Menu.Trigger>
+      <Menu.Trigger ref={moreTriggerRef} aria-label="More meeting actions" title="More" className="ui-icon-button meeting-toolbar-button meeting-more"><Ellipsis aria-hidden="true" strokeWidth={1.8} /></Menu.Trigger>
       <Popup finalFocus={() => {
         const workspace = actionsRef.current?.closest('.meeting-workspace');
         return focusAfterClose.current ? workspace?.querySelector<HTMLElement>(focusAfterClose.current) ?? moreTriggerRef.current ?? true : true;

@@ -117,20 +117,22 @@ describe('UpdateIndicator', () => {
     expect(onRetryCheck).not.toHaveBeenCalled();
   });
 
-  it('allows checking from the compact idle button', async () => {
+  it('stays out of the toolbar while idle; Settings still offers the check', async () => {
     const onRetryCheck = vi.fn();
-    await act(async () => {
-      root.render(
-        <UpdateIndicator
-          status={{ phase: 'idle' }}
-          onOpen={vi.fn()}
-          onDownload={vi.fn()}
-          onRestart={vi.fn()}
-          onRetryCheck={onRetryCheck}
-        />,
-      );
-    });
-    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Check for updates');
+    const render = (variant: 'compact' | 'settings') => root.render(
+      <UpdateIndicator
+        status={{ phase: 'idle' }}
+        variant={variant}
+        onOpen={vi.fn()}
+        onDownload={vi.fn()}
+        onRestart={vi.fn()}
+        onRetryCheck={onRetryCheck}
+      />,
+    );
+    await act(async () => render('compact'));
+    expect(container.querySelector('[data-testid="update-indicator"]')).toBeNull();
+    await act(async () => render('settings'));
+    expect(container.querySelector('button')?.textContent).toBe('Check for updates');
     await act(async () => container.querySelector('button')?.click());
     expect(onRetryCheck).toHaveBeenCalledOnce();
   });

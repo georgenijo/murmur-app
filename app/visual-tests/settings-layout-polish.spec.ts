@@ -80,7 +80,7 @@ const appearance = 'dark' as const;
   test(`${appearance} Microphone helper text sits right under the picker`, async ({ page }) => {
     await open(page, appearance, 'settings', 'Recording');
     const trigger = await box(page.getByRole('button', { name: 'Microphone input' }));
-    const helper = await box(page.getByText(/^Following macOS:/));
+    const helper = await box(page.getByText('Follows your macOS input setting', { exact: true }));
     const liveLevelRow = await box(page.locator('.settings-live-input-level-row'));
     // The gap is the copy gap, not the wide gap that separates label and control columns.
     expect(helper.y - trigger.bottom).toBeGreaterThanOrEqual(0);

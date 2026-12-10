@@ -14,6 +14,7 @@ import {
 } from '../../lib/appearance';
 import { useAppearance } from '../../lib/hooks/useAppearance';
 import { useDialogFocus } from '../../lib/hooks/useDialogFocus';
+import { InlineNotice } from '../ui/Notice';
 
 interface Props {
   onBrowse: () => void;
@@ -625,7 +626,7 @@ export function ThemeLibrary({ onBrowse, onImport, onCustomize, createThemeRef }
       )}
 
       {(error || appearance.library.error) && (
-        <p role="alert" className="rounded-lg border border-error bg-error/10 px-3 py-2 text-[length:var(--ui-font-caption)] text-error">{error ?? appearance.library.error}</p>
+        <InlineNotice tone="error">{error ?? appearance.library.error}</InlineNotice>
       )}
     </section>
   );

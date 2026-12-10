@@ -391,9 +391,9 @@ export function formatMeetingTimestamp(ms: number): string {
 export function echoCancellationNotice(status: MeetingEchoCancellationRuntime): string | null {
   switch (status.state) {
     case 'recovering':
-      return `Speaker echo reduction was interrupted. Murmur is keeping the original microphone audio while it recovers (attempt ${status.attempt} of ${status.maxAttempts}).`;
+      return `Echo reduction paused. Keeping your microphone audio as recorded while it restarts (${status.attempt} of ${status.maxAttempts}).`;
     case 'bypassed':
-      return 'Speaker echo reduction is unavailable. Murmur is keeping the original microphone audio for the rest of this meeting.';
+      return 'Echo reduction is off for the rest of this meeting. Your microphone audio is kept as recorded.';
     case 'off':
     case 'starting':
     case 'active':

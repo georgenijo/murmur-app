@@ -194,7 +194,7 @@ describe('MicrophoneInputTest', () => {
     expect(container.textContent).not.toContain('Verify signal');
     expect(container.textContent).not.toContain('Verify preview candidate');
     expect(container.querySelector('[role="meter"]')).toBeTruthy();
-    expect(container.textContent).toContain('Live input from USB Microphone');
+    expect(container.textContent).toContain('Speak to test USB Microphone');
     expect(mocks.invoke).not.toHaveBeenCalledWith('verify_microphone_preview_signal', expect.anything());
   });
 
@@ -233,13 +233,14 @@ describe('MicrophoneInputTest', () => {
   it('shows that automatic mode follows the currently resolved macOS input', async () => {
     await render();
     const selector = container.querySelector('[aria-label="Microphone input"]') as HTMLButtonElement;
-    expect(selector.textContent).toContain('Follow macOS default — USB Microphone');
+    // The closed control names the resolved mic in full; the helper says where it came from.
+    expect(selector.textContent).toBe('USB Microphone');
     const helper = document.getElementById(selector.getAttribute('aria-describedby') ?? '');
-    expect(helper?.textContent).toContain('Following macOS: USB Microphone');
+    expect(helper?.textContent).toContain('Follows your macOS input setting');
 
     defaultInputId = 'built-in';
     await render();
-    expect(selector.textContent).toContain('Follow macOS default — Built-in Microphone');
+    expect(selector.textContent).toBe('Built-in Microphone');
     expect(selected).toBe('system_default');
   });
 
@@ -248,7 +249,7 @@ describe('MicrophoneInputTest', () => {
     await render();
 
     const picker = container.querySelector('[aria-label="Microphone input"]') as HTMLButtonElement;
-    expect(picker.textContent).toContain('Smart Auto · Available: USB Microphone');
+    expect(picker.textContent).toContain('Smart Auto · USB Microphone');
     const disclosure = smartAutoDisclosure();
     const controlledRegion = document.getElementById(disclosure.getAttribute('aria-controls') ?? '');
     expect(disclosure.tagName).toBe('BUTTON');
@@ -265,12 +266,12 @@ describe('MicrophoneInputTest', () => {
     expect(submenu.textContent).not.toContain('Built-in Speakers');
     expect(submenu.textContent).not.toContain('Legacy Audio Input');
     expect(submenu.textContent).toContain('Built-in Microphone');
-    expect(submenu.textContent).toContain('USB MicrophoneCandidate');
+    expect(submenu.textContent).toContain('USB MicrophoneIn use');
     expect(submenu.textContent).toContain('Disconnected microphone 1');
     const approvals = Array.from(submenu.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
     expect(approvals.some((approval) => approval.checked)).toBe(true);
     expect(submenu.textContent).toContain('Its saved preference is kept. Uncheck to forget it.');
-    expect(submenu.querySelector('.settings-microphone-active-badge')?.textContent).toBe('Candidate');
+    expect(submenu.querySelector('.settings-microphone-active-badge')?.textContent).toBe('In use');
     const backgroundChecks = submenu.querySelector('[aria-label="Check included microphones in the background"]') as HTMLElement;
     expect(backgroundChecks.getAttribute('aria-checked')).toBe('false');
     expect(submenu.textContent).toContain('Pick the best mic ahead of time');
@@ -371,7 +372,7 @@ describe('MicrophoneInputTest', () => {
     includeSmartAuto = true;
     await render();
 
-    expect(container.textContent).toContain('Live input from USB Microphone.');
+    expect(container.textContent).toContain('Speak to test USB Microphone.');
     expect(container.textContent).toContain('Smart Auto is not ready. No included microphone has recent signal.');
     expect(container.textContent).not.toContain('Turn on Background signal checks');
     expect(container.textContent).not.toContain('Verify preview candidate');
@@ -405,7 +406,7 @@ describe('MicrophoneInputTest', () => {
 
     await render();
 
-    expect(container.textContent).toContain('Live input from USB Microphone.');
+    expect(container.textContent).toContain('Speak to test USB Microphone.');
     expect(container.textContent).toContain('Checking Built-in Microphone: checking signal.');
     expect(container.textContent).toContain('not transcribed or saved');
     expect(container.textContent).not.toContain('Next capture ready');
@@ -430,7 +431,7 @@ describe('MicrophoneInputTest', () => {
     });
     await render();
 
-    expect(container.textContent).toContain('Smart Auto · Available: USB Microphone');
+    expect(container.textContent).toContain('Smart Auto · USB Microphone');
     expect(container.textContent).not.toContain('Smart Auto will use Built-in Microphone.');
     expect(container.textContent).not.toContain('Why: previously active with recent signal');
 
@@ -496,7 +497,7 @@ describe('MicrophoneInputTest', () => {
     expect(mocks.invoke.mock.calls.filter(([command]) => command === 'get_smart_auto_microphone_status').length)
       .toBeGreaterThanOrEqual(initialCalls + 4);
     expect(mocks.invoke).toHaveBeenCalledWith('stop_microphone_preview', { previewId: 7 });
-    expect(container.textContent).toContain('Smart Auto · Available: Built-in Microphone');
+    expect(container.textContent).toContain('Smart Auto · Built-in Microphone');
   });
 
   it('commits a different microphone and closes through the shared popup transition', async () => {
@@ -812,7 +813,7 @@ describe('MicrophoneInputTest', () => {
     dictationBusy = false;
     await render();
     expect(starts).toBe(3);
-    expect(container.textContent).toContain('Speak normally and watch the live level.');
+    expect(container.textContent).toContain('Speak to test your microphone.');
   });
 
   it('retries once when a dictation rejection arrives after dictation finishes', async () => {

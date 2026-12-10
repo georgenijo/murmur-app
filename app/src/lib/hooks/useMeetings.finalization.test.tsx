@@ -66,7 +66,7 @@ describe('useMeetings selected meeting finalization', () => {
 
   it.each([['idle', 'complete'], ['failed', 'failed']] as const)('reloads persisted selected detail on %s without re-clicking', async (phase, storedStatus) => {
     await act(async () => current.select('first'));
-    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Export')!.click());
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Export')!.click());
     const captions = () => [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'SubRip (.srt)')!;
     expect(captions().getAttribute('aria-disabled')).toBe('true');
     await status('processing');

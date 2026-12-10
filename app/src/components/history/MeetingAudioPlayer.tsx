@@ -2,6 +2,7 @@ import { ChevronDown, Pause, Play } from 'lucide-react';
 import type { MeetingAudioController } from '../../lib/hooks/useMeetingAudio';
 import type { CSSProperties } from 'react';
 import { formatMeetingTimestamp } from '../../lib/meetings';
+import { InlineNotice } from '../ui/Notice';
 
 interface MeetingAudioPlayerProps {
   audio: MeetingAudioController;
@@ -23,17 +24,13 @@ export function MeetingAudioPlayer({ audio, captureBusy }: MeetingAudioPlayerPro
   }
   if (audio.status === 'error') {
     return (
-      <div role="alert" className="meeting-quiet-note border-error/25 bg-error/10 text-error">
-        <p>{audio.error ?? 'Retained meeting audio could not be loaded.'}</p>
-        <button
-          type="button"
-          disabled={captureBusy}
-          onClick={audio.retry}
-          className="ui-form-button meeting-header-action mt-2"
-        >
-          Retry audio access
+      <InlineNotice tone="error" actions={(
+        <button type="button" disabled={captureBusy} onClick={audio.retry} className="ui-notice-action">
+          Try again
         </button>
-      </div>
+      )}>
+        {audio.error ?? 'Couldn’t open this meeting’s audio.'}
+      </InlineNotice>
     );
   }
 

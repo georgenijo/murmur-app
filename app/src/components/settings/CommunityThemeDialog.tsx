@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -7,6 +8,7 @@ import type {
   OpenVsxThemeSort,
 } from '../../lib/appearance/openVsxThemes';
 import { useAppearance } from '../../lib/hooks/useAppearance';
+import { InlineNotice } from '../ui/Notice';
 
 const SUGGESTIONS = ['Dracula', 'Catppuccin', 'Nord', 'Tokyo Night'];
 const SORT_OPTIONS: Array<{ value: OpenVsxThemeSort; label: string }> = [
@@ -251,16 +253,15 @@ export function CommunityThemeDialog({ open, onClose }: Props) {
           )}
 
           {pendingUpdate && (
-            <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-3">
-              <p className="text-sm font-medium text-on-surface">Update {pendingUpdate.name}?</p>
-              <p className="mt-1 text-xs text-on-surface">
+            <InlineNotice tone="warning" role="group" aria-label={`Update ${pendingUpdate.name}`} className="mt-4" title={`Update ${pendingUpdate.name}?`}>
+              <p>
                 This replaces every installed variant from that extension, including local edits, and removes variants the new package no longer contains.
               </p>
-              <div className="mt-3 flex gap-2">
+              <div className="mt-2 -ml-2 flex gap-1">
                 <button
                   type="button"
                   onClick={() => setPendingUpdate(null)}
-                  className="rounded-lg px-3 py-1.5 text-xs font-medium text-on-surface hover:bg-surface-container"
+                  className="ui-notice-action"
                 >
                   Cancel
                 </button>
@@ -271,26 +272,22 @@ export function CommunityThemeDialog({ open, onClose }: Props) {
                     setPendingUpdate(null);
                     void install(extension, true);
                   }}
-                  className="rounded-lg border border-error/30 bg-error/10 px-3 py-1.5 text-xs font-medium text-error"
+                  className="ui-notice-action"
                 >
                   Update collection
                 </button>
               </div>
-            </div>
+            </InlineNotice>
           )}
 
           <div className="sr-only" role="status">
             {searching ? 'Searching Open VSX themes.' : results ? `${results.length} supported themes found.` : notice ?? ''}
           </div>
           {notice && (
-            <p className="mt-4 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
-              {notice}
-            </p>
+            <InlineNotice role="none" glyph={<Check strokeWidth={2} />} className="mt-4">{notice}</InlineNotice>
           )}
           {error && (
-            <p role="alert" className="mt-4 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-              {error}
-            </p>
+            <InlineNotice tone="error" className="mt-4">{error}</InlineNotice>
           )}
           {searching && (
             <div className="flex min-h-40 items-center justify-center text-sm text-on-surface-variant">

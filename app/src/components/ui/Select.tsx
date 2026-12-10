@@ -26,6 +26,8 @@ export interface SelectProps<T extends string = string> {
   disabled?: boolean;
   size?: 'default' | 'sm' | 'xs';
   placeholder?: string;
+  /** Shorter text for the closed control when the menu row needs more context. */
+  selectedLabel?: string;
   'aria-label'?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
@@ -44,6 +46,7 @@ export function Select<T extends string = string>({
   disabled,
   size = 'default',
   placeholder,
+  selectedLabel,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   'aria-describedby': ariaDescribedBy,
@@ -65,7 +68,7 @@ export function Select<T extends string = string>({
   // reconnect placement observers (including labels, badges, and group headings).
   const placementContentKey = JSON.stringify(items);
   const selectedOption = flatOptions.find((o) => o.value === value);
-  const displayLabel = selectedOption?.label ?? placeholder ?? '';
+  const displayLabel = (selectedOption && selectedLabel) || (selectedOption?.label ?? placeholder ?? '');
 
   function badge(option: SelectOption<T>) {
     if (!option.badge) return null;

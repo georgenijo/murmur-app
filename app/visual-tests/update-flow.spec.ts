@@ -2,22 +2,17 @@ import { expect, test } from '@playwright/test';
 
 // Update header placement and dialog styling are theme-independent; pure DOM
 // download/defer/restart transitions are covered by UpdateModal.test.tsx.
-test('Home update check sits immediately left of Settings across widths', async ({ page }) => {
+test('Home keeps the toolbar to Settings until there is an update to report', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=home-update-check&appearance=dark');
   for (const width of [640, 880]) {
     await page.setViewportSize({ width, height: 720 });
-    const check = page.getByRole('button', { name: 'Check for updates', exact: true });
     const settings = page.getByRole('button', { name: 'Open customization and settings', exact: true });
-    await expect(check).toBeVisible();
-    await expect(check).toBeEnabled();
-    await expect(check).toHaveAttribute('title', 'Check for updates');
-    const checkBounds = await check.boundingBox();
-    const settingsBounds = await settings.boundingBox();
-    expect(checkBounds).not.toBeNull();
-    expect(settingsBounds).not.toBeNull();
-    expect(settingsBounds!.x - (checkBounds!.x + checkBounds!.width)).toBeGreaterThanOrEqual(0);
-    expect(settingsBounds!.x - (checkBounds!.x + checkBounds!.width)).toBeLessThanOrEqual(16);
-    expect(checkBounds!.y).toBe(settingsBounds!.y);
+    await expect(settings).toBeVisible();
+    // Idle, the check lives in Settings, the palette and the menu-bar menu, not the toolbar.
+    await expect(page.getByRole('button', { name: 'Check for updates', exact: true })).toHaveCount(0);
+    const header = (await page.locator('.ui-window-header').boundingBox())!;
+    const bounds = (await settings.boundingBox())!;
+    expect(header.x + header.width - (bounds.x + bounds.width)).toBeLessThanOrEqual(16);
   }
 });
 

@@ -1,4 +1,5 @@
 import { SettingsRow } from './SettingsRow';
+import { InlineNotice } from '../ui/Notice';
 import { SettingsChevron } from './SettingsChevron';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -119,9 +120,10 @@ function MicrophonePicker({ microphone, devices, defaultInputId, disabled, smart
     manualOptions.find((option) => option.value === device.id)?.label ?? device.name
   );
   const selectedLabel = smartAutoActive
-    ? smartAutoSelection ? `Smart Auto · Available: ${smartAutoSelection.device.name}` : 'Smart Auto · No available microphone'
+    ? smartAutoSelection ? `Smart Auto · ${smartAutoSelection.device.name}` : 'Smart Auto · No available microphone'
     : microphone === 'system_default'
-      ? followSystemDefaultOptionLabel(manualDevices, defaultInputId)
+      // The closed control names the mic; the line below says it follows macOS.
+      ? manualOptions.find((option) => option.value === defaultInputId)?.label ?? followSystemDefaultOptionLabel(manualDevices, defaultInputId)
       : manualOptions.find((device) => device.value === microphone)?.label ?? 'Microphone unavailable';
 
   useEffect(() => {
@@ -231,7 +233,7 @@ function SmartAutoMicrophoneList({ devices, defaultInputId, disabled, smartAuto,
     <fieldset aria-label="Smart Auto microphone inclusion" className="settings-microphone-panel">
       {approvalDevices.map((device) => {
         const approved = smartAuto.smartAutoApprovedDeviceIds.includes(device.id);
-        const previewCandidate = smartAutoSelection?.device.id === device.id;
+        const inUse = smartAutoSelection?.device.id === device.id;
         const preferred = smartAuto.smartAutoPreferredDeviceIds[0] === device.id;
         return (
           <div key={`approved-${device.id}`} className="settings-microphone-choice">
@@ -240,7 +242,7 @@ function SmartAutoMicrophoneList({ devices, defaultInputId, disabled, smartAuto,
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{deviceLabel(device)}</span>
-                  {previewCandidate && <span className="settings-microphone-active-badge">Candidate</span>}
+                  {inUse && <span className="settings-microphone-active-badge">In use</span>}
                 </span>
                 <span className="settings-microphone-detail">{microphoneAvailabilityReason(device, defaultInputId, lidState, smartAuto.smartAutoAllowContinuity)}</span>
               </span>
@@ -718,8 +720,8 @@ export function MicrophoneInputTest({
           ? 'Waiting for the microphone worker to close…'
         : ownsPreview
           ? smartAutoActive && smartAutoSelection
-            ? `Live input from ${smartAutoSelection.device.name}. Speak normally and watch the level.`
-            : 'Speak normally and watch the live level.'
+            ? `Speak to test ${smartAutoSelection.device.name}.`
+            : 'Speak to test your microphone.'
           : 'Preview stays on this Mac and is never transcribed or saved.'
   );
   const selectorHelperText = !inventoryAvailable
@@ -743,7 +745,7 @@ export function MicrophoneInputTest({
     ? null
     : microphone === 'system_default' && inventoryAvailable
     ? defaultDevice
-      ? `Following macOS: ${defaultDevice.name}`
+      ? 'Follows your macOS input setting'
       : 'macOS does not currently report a default microphone. Murmur will follow one when it becomes available.'
     : null;
   const describedBy = selectorHelperText || automaticHelperText || smartAutoActive
@@ -776,6 +778,7 @@ export function MicrophoneInputTest({
           disabled={busy || !inventoryAvailable}
           aria-label="Microphone input"
           aria-describedby={describedBy}
+          selectedLabel={microphone === 'system_default' ? deviceOptions.find((option) => option.value === defaultInputId)?.label : undefined}
           items={[
             { value: 'system_default', label: followSystemDefaultOptionLabel(devices, defaultInputId) },
             ...audioDeviceSelectOptions(devices.filter((device) => device.hasInput)),
@@ -783,12 +786,7 @@ export function MicrophoneInputTest({
         />
       )}</div>}>
       {selectorHelperText && missingDevice && inventoryAvailable ? (
-        <p
-          id={selectorHelperId}
-          className="mt-0.5 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[length:var(--ui-font-caption)] text-on-surface"
-        >
-          {selectorHelperText}
-        </p>
+        <InlineNotice id={selectorHelperId} tone="warning" className="mt-0.5">{selectorHelperText}</InlineNotice>
       ) : smartAutoActive && showSmartAutoFeedback ? (
         <div id={selectorHelperId} className="mt-0.5 rounded-lg border border-outline-variant/25 bg-surface-container-low px-3 py-2 text-[length:var(--ui-font-caption)] text-on-surface-variant" aria-live="polite">
           {smartAutoStatus.kind === 'loading' ? (
