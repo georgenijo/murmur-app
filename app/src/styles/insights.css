@@ -101,10 +101,11 @@
 .insights-view .insights-bests-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view .insights-bests-hint { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .insights-view .insights-bests-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 6px 0 0; }
-.insights-view .insights-bests-grid > div { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 32px; }
+/* A label and value that do not fit side by side wrap onto two lines instead of truncating. */
+.insights-view .insights-bests-grid > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-width: 0; min-height: 32px; padding: 6px 0; }
 .insights-view .insights-bests-grid > div:nth-child(n + 3) { border-top: 1px solid var(--ui-hairline); }
-.insights-view .insights-bests-grid dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
-.insights-view .insights-bests-grid dd { display: flex; flex-shrink: 0; align-items: baseline; gap: 6px; margin: 0 0 0 auto; white-space: nowrap; }
+.insights-view .insights-bests-grid dt { flex-shrink: 0; white-space: nowrap; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
+.insights-view .insights-bests-grid dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 6px; min-width: 0; margin: 0 0 0 auto; white-space: nowrap; }
 .insights-view .insights-bests-grid strong { color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; font-variant-numeric: tabular-nums; }
 .insights-view .insights-bests-grid small { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 /* Opt-in "When you dictate" card: same card shape as personal bests, a 24-bar hour plot when on. */
