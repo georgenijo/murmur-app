@@ -98,7 +98,7 @@
   --sheet-gap: 16px;
   --ui-font-dialog-title: 16px;
   display: flex; flex-direction: column;
-  width: 100%; max-height: calc(100vh - 40px);
+  width: 100%; max-height: min(600px, calc(100vh - 40px));
   padding: var(--sheet-pad);
   overflow: hidden; outline: none;
   font-family: var(--ui-font-sans); font-size: var(--ui-font-label); line-height: 18px;

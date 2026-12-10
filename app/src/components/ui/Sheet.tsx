@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import { Gauge, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
+import { tidyReleaseNotes } from '../../lib/releaseNotes';
 
 /** The app mark a macOS alert or About panel leads with. */
 export function SheetMark({ size = 'small' }: { size?: 'small' | 'large' }) {
@@ -66,7 +67,7 @@ export function ReleaseNotes({ notes }: { notes: string }) {
         h4: ({ children }) => <NoteHeading level={section}>{children}</NoteHeading>,
         h5: ({ children }) => <NoteHeading level={section}>{children}</NoteHeading>,
         h6: ({ children }) => <NoteHeading level={section}>{children}</NoteHeading>,
-      }}>{notes.replace(/^#{1,6}[ \t]+What['’]s (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
+      }}>{tidyReleaseNotes(notes).replace(/^#{1,6}[ \t]+What['’]s (?:Changed|new)[ \t]*\r?$/gim, '')}</Markdown>
     </div>
   );
 }

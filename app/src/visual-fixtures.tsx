@@ -165,6 +165,39 @@ const longUpdateNotes = `## New Features
 - Settings use consistent row spacing and branch alignment.
 - Long-session echo-cancellation checks support thirty-minute captures.`;
 
+const generatedNotes = [
+  'feat(settings): add a quick filter that finds preferences across every settings section',
+  'fix(ui): use one compact notice shape for main-window banners and toasts',
+  'fix(settings): keep the selected destination visible while resizing the settings window',
+  'perf(home): make the first dashboard render faster when there is a large local history',
+  'fix(update): return focus to the update indicator after closing the download sheet',
+  'feat(history): add a keyboard shortcut to move between matching search results',
+  'fix(shortcuts): keep modifier key labels aligned when a shortcut uses more than one key',
+  'chore: update the desktop app dependencies',
+  'Settings: Label-first rows keep switches and descriptions aligned in narrow windows',
+  'fix(menu): keep the selected item in view when reopening a long command menu',
+  'perf(settings): reuse preference rows when switching between sections in the sidebar',
+  'fix(about): keep the version and build number on separate lines at larger text sizes',
+  'ci: reuse the browser cache across visual test jobs',
+  'fix(history): restore the scroll position when returning from an item to the list',
+  'feat(export): add a preview of the filename before writing a local export to disk',
+  'fix(window): restore the previous window size when leaving the compact layout',
+  'test: exercise the shortcut editor with duplicate key bindings',
+  'perf(search): shorten the delay before showing matches from a large local library',
+  'fix(appearance): refresh the command palette when the system appearance changes',
+  'Home: Use clearer labels for actions that open a new view from the dashboard',
+].map((title, index) => `* ${title} by @example-user in https://github.com/example-owner/murmur-app/pull/${1364 + index}`);
+const generatedUpdateNotes = [
+  `## What's Changed`,
+  '### Other Changes',
+  ...generatedNotes,
+  '',
+  '## New Contributors',
+  '* @example-user made their first contribution in https://github.com/example-owner/murmur-app/pull/1364',
+  '',
+  '**Full Changelog**: https://github.com/example-owner/murmur-app/compare/v0.73.0...v0.74.0',
+].join('\n');
+
 const olderNotes = `## What's Changed
 
 ### Other Changes
@@ -1044,6 +1077,7 @@ function VisualFixture() {
       <AboutModal isOpen={requestedState === 'about'} onClose={() => {}} />
       <WhatsNewModal
         update={requestedState === 'whats-new' ? { version: '0.44.2', notes: longUpdateNotes }
+          : requestedState === 'whats-new-generated' ? { version: '0.74.0', notes: generatedUpdateNotes }
           : requestedState === 'whats-new-short' ? { version: '0.44.2', notes: shortUpdateNotes } : null}
         onDismiss={() => {}}
       />
