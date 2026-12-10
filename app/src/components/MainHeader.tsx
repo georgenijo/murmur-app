@@ -85,6 +85,8 @@ export function MainHeader({
         : meetingPhase === 'processing'
           ? 'Meeting finishing'
           : statusLabel(status, initialized);
+  // A ready app says nothing: the chip appears only while something is happening or not yet possible.
+  const chipVisible = showStatusChip && (status !== 'idle' || !initialized || (meetingPhase !== 'idle' && meetingPhase !== 'failed'));
   const normalizedAudioLevel = Math.min(1, Math.max(0, audioLevel) * 16);
   const waveformEnvelope = [0.55, 0.8, 1, 0.8, 0.55];
 
@@ -103,7 +105,7 @@ export function MainHeader({
           {sidebar.collapsed ? <PanelLeftOpen aria-hidden="true" size={16} /> : <PanelLeftClose aria-hidden="true" size={16} />}
         </button>
       )}
-      {mode === 'main' && showStatusChip && (
+      {mode === 'main' && chipVisible && (
         <div
           data-testid="main-status-chip"
           className={`ui-status-chip ${
