@@ -964,3 +964,15 @@ test('cumulative update notes retain version and category hierarchy compactly', 
   expect(gaps.heading).toBeLessThanOrEqual(gaps.items + 5);
   expect(gaps.bullet).toBeLessThanOrEqual(gaps.items + 5);
 });
+
+test('a ready app keeps the title bar quiet; the status chip appears only while something happens', async ({ page }) => {
+  for (const state of ['insights', 'meetings-many'] as const) {
+    await page.goto(`/visual-fixtures.html?state=${state}&appearance=light`);
+    await expect(page.locator('.ui-window-header')).toBeVisible();
+    await expect(page.getByTestId('main-status-chip'), state).toHaveCount(0);
+    await expect(page.locator('.ui-window-header').getByText('Ready', { exact: true }), state).toHaveCount(0);
+  }
+  await page.goto('/visual-fixtures.html?state=recording&appearance=light');
+  await page.getByRole('button', { name: 'Insights', exact: true }).click();
+  await expect(page.getByTestId('main-status-chip')).toBeVisible();
+});

@@ -272,7 +272,7 @@ describe('Sonic Canvas component details', () => {
       });
       return {
         header: container.querySelector('header')!,
-        statusChip: container.querySelector('[data-testid="main-status-chip"]')!,
+        statusChip: container.querySelector('[data-testid="main-status-chip"]'),
         record: container.querySelector('[data-testid="record-pill"]')!,
       };
     };
@@ -283,7 +283,9 @@ describe('Sonic Canvas component details', () => {
       expect(elements.header.classList).not.toContain('border-b');
       expect(elements.header.querySelector(':scope > .ui-window-header-content')).not.toBeNull();
       expect(elements.header.querySelector('[data-tauri-drag-region]')).not.toBeNull();
-      expect(elements.statusChip.classList).toContain('ui-status-chip');
+      // Idle and ready, the title bar carries no status at all.
+      if (status === 'idle') expect(elements.statusChip).toBeNull();
+      else expect(elements.statusChip?.classList).toContain('ui-status-chip');
       expect(elements.record.classList).toContain('ui-record-pill');
       if (status === 'processing') {
         expect(elements.record.getAttribute('aria-label')).toBe('Processing');
