@@ -27,7 +27,7 @@ test('Notetaker state geometry across desktop and compact widths', async ({ page
       await expect(page.getByText('Meeting capture is idle')).toHaveCount(0);
       if (state === 'meetings-empty') {
         await expect(page.getByRole('button', { name: 'Start meeting', exact: true })).toHaveCount(1);
-        await expect(page.getByRole('heading', { name: 'Record your first meeting' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'No meetings yet' })).toBeVisible();
         await expect(page.locator('.meetings-split')).toHaveCount(0);
       } else {
         const actions = await page.locator('.meeting-header-actions').boundingBox();
@@ -188,4 +188,61 @@ test('Notetaker shares the app rhythm: title line, row columns, quiet status', a
   const status = page.locator('.meetings-row-status').first();
   await expect(status).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(status).toHaveCSS('font-size', '12px');
+});
+
+test('Notetaker transcript reads in paragraphs: one label per speaker turn', async ({ page }) => {
+  for (const width of [1100, 720]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+    const rows = page.locator('.meeting-transcript-row');
+    await expect(rows).toHaveCount(12);
+    // The fixture's speakers run me, them, them, me, me, them, me, me, them, them, me, them.
+    expect(await rows.evaluateAll((elements) => elements.map((row) => row.hasAttribute('data-continues'))))
+      .toEqual([false, false, true, false, true, false, false, true, false, true, false, false]);
+    const geometry = await rows.evaluateAll((elements) => elements.map((row) => {
+      const text = row.querySelector('p')!.getBoundingClientRect();
+      const speaker = row.querySelector<HTMLElement>('.meeting-transcript-speaker')!;
+      return { top: row.getBoundingClientRect().top, textTop: text.top, textBottom: text.bottom, textLeft: text.left,
+        border: getComputedStyle(row).borderTopWidth, speakerText: speaker.textContent,
+        speakerVisible: speaker.getBoundingClientRect().width > 0 && getComputedStyle(speaker).display !== 'none' };
+    }));
+    // Every line starts on one text edge, so a paragraph's lines stack cleanly.
+    expect(new Set(geometry.map((row) => Math.round(row.textLeft))).size).toBe(1);
+    geometry.forEach((row, index) => {
+      if (index === 0) return;
+      const continues = [2, 4, 7, 9].includes(index);
+      if (continues) {
+        // No divider and no label: the line sits right under the one before it.
+        expect(row.border).toBe('0px');
+        expect(row.speakerText).toBe('');
+        expect(row.textTop - geometry[index - 1].textBottom).toBeLessThanOrEqual(4);
+      } else {
+        expect(row.border).toBe('1px');
+        expect(row.speakerText).not.toBe('');
+        expect(row.textTop - geometry[index - 1].textBottom).toBeGreaterThanOrEqual(12);
+      }
+    });
+  }
+});
+
+test('Notetaker empty state says how to start in one calm block', async ({ page }) => {
+  for (const [width, height] of [[1100, 780], [840, 620]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/visual-fixtures.html?state=meetings-empty&appearance=${appearance}`);
+    const block = page.locator('.meetings-first-meeting > div');
+    await expect(block.getByRole('heading', { name: 'No meetings yet' })).toBeVisible();
+    await expect(page.locator('.meetings-statusbar')).toHaveCount(0);
+    const parts = await block.evaluate((element) => [...element.children].map((child) => {
+      const box = child.getBoundingClientRect();
+      return { tag: child.tagName.toLowerCase(), top: box.top, bottom: box.bottom, centre: box.left + box.width / 2 };
+    }));
+    const panel = (await page.locator('.meetings-first-meeting').boundingBox())!;
+    const blockBox = (await block.boundingBox())!;
+    // Glyph, title, one line of help and the action stack in order on one centre line.
+    for (let index = 1; index < parts.length; index += 1) expect(parts[index].top).toBeGreaterThanOrEqual(parts[index - 1].bottom - 0.5);
+    for (const part of parts) expect(part.centre).toBeCloseTo(blockBox.x + blockBox.width / 2, 0);
+    expect(blockBox.y).toBeGreaterThan(panel.y);
+    expect(blockBox.y + blockBox.height).toBeLessThan(panel.y + panel.height);
+    expect(blockBox.width).toBeLessThanOrEqual(360);
+  }
 });

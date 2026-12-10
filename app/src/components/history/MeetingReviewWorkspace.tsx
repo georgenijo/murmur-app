@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { useMeetings } from '../../lib/hooks/useMeetings';
 import { ChevronDown } from 'lucide-react';
 import { MeetingHeaderActions } from './MeetingHeaderActions';
 import { meetingCapturePresentation } from './meetingCapturePresentation';
 import { MeetingMetadataEditor } from './MeetingMetadataEditor';
+import { meetingTurnContinuations } from './meetingTranscriptTurns';
 import {
   formatBundleSize,
   formatMeetingTranscript,
@@ -34,8 +35,10 @@ interface WorkspaceActivation {
   readonly sessionId: string;
 }
 
-function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabled }: {
+function TranscriptRow({ segment, continues, labels, remoteSpeakers, onPlay, playbackDisabled }: {
   segment: MeetingSegment;
+  /** Same speaker as the row above: read as one paragraph under that row's label. */
+  continues: boolean;
   labels: { me: string; them: string };
   remoteSpeakers: RemoteSpeakerLabel[];
   onPlay?: () => void;
@@ -51,6 +54,7 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
       aria-label={`${canonical} channel, ${display}, at ${formatMeetingTimestamp(segment.startMs)}${echo ? ', speaker echo' : ''}`}
       className="meeting-transcript-row"
       data-echo={echo || undefined}
+      data-continues={continues || undefined}
     >
       {onPlay ? (
         <button
@@ -61,14 +65,16 @@ function TranscriptRow({ segment, labels, remoteSpeakers, onPlay, playbackDisabl
           className="meeting-transcript-time"
           data-playable="true"
         >
-          <span className="meeting-segment-play" aria-hidden="true">▶</span>{formatMeetingTimestamp(segment.startMs)}
+          <span className="meeting-segment-play" aria-hidden="true">▶</span><span className="meeting-transcript-time-text">{formatMeetingTimestamp(segment.startMs)}</span>
         </button>
       ) : (
-        <span className="meeting-transcript-time">{formatMeetingTimestamp(segment.startMs)}</span>
+        <span className="meeting-transcript-time" aria-hidden={continues || undefined}>{continues ? null : formatMeetingTimestamp(segment.startMs)}</span>
       )}
-      <span className="meeting-transcript-speaker" data-speaker={segment.speaker} title={`${display} (${canonical})`}>
-        {display}{display !== canonical && <span className="font-normal text-on-surface-variant"> ({canonical})</span>}
-      </span>
+      {continues ? <span className="meeting-transcript-speaker" data-speaker={segment.speaker} aria-hidden="true" /> : (
+        <span className="meeting-transcript-speaker" data-speaker={segment.speaker} title={`${display} (${canonical})`}>
+          {display}{display !== canonical && <span className="font-normal text-on-surface-variant"> ({canonical})</span>}
+        </span>
+      )}
       <div className="flex min-w-0 items-start gap-2">
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-on-surface">
           {echo && <span className="meeting-echo-tag" title="Your microphone picked up this remote line from the speakers.">Speaker echo</span>}
@@ -238,6 +244,7 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
       : `Meeting exported with ${includedSegments} audio segments.`);
   };
 
+  const continuations = useMemo(() => meetingTurnContinuations(segments), [segments]);
   const speakerSummary = [labels.me, labels.them, ...remoteSpeakers.map((speaker) => speaker.label)].filter(Boolean).join(', ');
   const speakerColumnWidth = Math.min(120, Math.max(48, ...segments.map((segment) => {
     const canonical = segment.speaker === 'me' ? 'Me' : 'Them';
@@ -356,7 +363,7 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
             </div>
           </details>
         </div>
-        {segments.length === 0 ? <p className="py-8 text-center text-xs text-on-surface-variant">{capture?.footer ?? 'No speech segments were saved.'}</p> : segments.map((segment) => <TranscriptRow key={segment.id} segment={segment} labels={labels} remoteSpeakers={remoteSpeakers} onPlay={detail.session.retainAudio && meetingAudio && segment.audioAvailable ? () => meetingAudio.playSegment({ speaker: segment.speaker, startMs: segment.startMs }) : undefined} playbackDisabled={captureBusy || meetingAudio?.status === 'loading' || meetingAudio?.status === 'buffering' || meetingAudio?.status === 'unavailable' || meetingAudio?.status === 'error'} />)}
+        {segments.length === 0 ? <p className="py-8 text-center text-xs text-on-surface-variant">{capture?.footer ?? 'No speech segments were saved.'}</p> : segments.map((segment, index) => <TranscriptRow key={segment.id} segment={segment} continues={continuations[index]} labels={labels} remoteSpeakers={remoteSpeakers} onPlay={detail.session.retainAudio && meetingAudio && segment.audioAvailable ? () => meetingAudio.playSegment({ speaker: segment.speaker, startMs: segment.startMs }) : undefined} playbackDisabled={captureBusy || meetingAudio?.status === 'loading' || meetingAudio?.status === 'buffering' || meetingAudio?.status === 'unavailable' || meetingAudio?.status === 'error'} />)}
         {segments.length > 0 && capture && <p className="meeting-listening" role="status">{capture.footer}</p>}
       </section>
     </div>

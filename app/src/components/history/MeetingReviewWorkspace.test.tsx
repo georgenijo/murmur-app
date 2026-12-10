@@ -476,6 +476,27 @@ describe('MeetingReviewWorkspace', () => {
     expect(transcript().textContent).not.toContain('Echoed evidence');
   });
 
+  it('reads one speaker\'s consecutive lines as a paragraph under one label', async () => {
+    const turn: MeetingSegment[] = [
+      { id: 31, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 0, startMs: 1_000, endMs: 5_000, status: 'final', text: 'First line.', audioAvailable: true, errorCode: null },
+      { id: 32, sessionId: 'meeting', speaker: 'me', remoteSpeakerId: null, sequence: 1, startMs: 6_000, endMs: 9_000, status: 'final', text: 'Second line.', audioAvailable: true, errorCode: null },
+      { id: 33, sessionId: 'meeting', speaker: 'them', remoteSpeakerId: null, sequence: 0, startMs: 10_000, endMs: 12_000, status: 'final', text: 'A reply.', audioAvailable: true, errorCode: null },
+    ];
+    await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={turn} captureBusy={false} onNotice={() => {}} />));
+    const [first, second, third] = ['#meeting-segment-31', '#meeting-segment-32', '#meeting-segment-33'].map((id) => container.querySelector(id)!);
+    expect(first.hasAttribute('data-continues')).toBe(false);
+    expect(second.getAttribute('data-continues')).toBe('true');
+    expect(third.hasAttribute('data-continues')).toBe(false);
+    // The continuation shows no label of its own but keeps its full accessible name.
+    expect(second.querySelector('.meeting-transcript-speaker')?.textContent).toBe('');
+    expect(second.querySelector('.meeting-transcript-speaker')?.getAttribute('aria-hidden')).toBe('true');
+    expect(second.getAttribute('aria-label')).toBe(first.getAttribute('aria-label')!.replace('0:01', '0:06'));
+    expect(first.querySelector('.meeting-transcript-speaker')?.textContent).not.toBe('');
+    expect(third.querySelector('.meeting-transcript-speaker')?.textContent).not.toBe('');
+    expect(first.querySelector('.meeting-transcript-time')?.textContent).toBe('0:01');
+    expect(second.querySelector('.meeting-transcript-time')?.textContent).toBe('');
+  });
+
   it('saves labels without turning the generated draft into a reviewed snapshot', async () => {
     const saveReview = vi.fn().mockResolvedValue(true);
     const generatedOnly = { ...detail, review: null, activeDocument: detail.generated!.document, activeOrigin: 'generated' as const };

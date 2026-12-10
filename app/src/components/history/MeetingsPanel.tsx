@@ -1,7 +1,7 @@
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { MEETING_SEARCH_FIELD_LABELS } from '../../lib/meetings';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { AudioLines, Search } from 'lucide-react';
 import { echoCancellationNotice, formatMeetingDuration, meetingErrorMessage, formatMeetingTimestamp } from '../../lib/meetings';
 import { formatDayTime, formatTime } from '../../lib/dates';
 import { historyDayKey, historyDayLabel } from '../../lib/history';
@@ -129,7 +129,8 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
   // Idle capture has nothing to report: the row only appears for live capture,
   // a denied permission, or an access check, like a Finder status bar.
   const quietIdle = !denied && meetings.status.phase === 'idle';
-  const showStatusbar = !quietIdle || showPermissionHint;
+  // With no meetings yet, the access note lives in the empty state instead of a lone status row.
+  const showStatusbar = !quietIdle || (showPermissionHint && !empty);
   useLayoutEffect(() => {
     const status = statusRef.current;
     const phase = phaseRef.current;
@@ -198,7 +199,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
             <span className="ui-visually-hidden">{CHANNEL_EXPLAINER}</span>
           </>}
           {showPermissionHint && <span className="meetings-permission-hint">
-            <span><span aria-hidden="true" className="meetings-source-dot" />Mac audio access not checked</span>
+            <span>Other speakers need Mac audio access</span>
             <Button size="xs" disabled={permissionBusy} onClick={() => void requestPermission()} className="meetings-check-access">{permissionBusy ? 'Waiting…' : 'Check access'}</Button>
           </span>}
         </div>}
@@ -213,10 +214,12 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
           )}
         </div>
       )}
-      {empty ? <section className="meetings-first-meeting"><div>
-        <h2>Record your first meeting</h2>
-        <p>Capture your microphone and Mac audio in a transcript saved on this Mac.</p>
+      {empty ? <section className="meetings-first-meeting" aria-labelledby="meetings-empty-title"><div>
+        <AudioLines aria-hidden="true" className="meetings-first-meeting-glyph" />
+        <h2 id="meetings-empty-title">No meetings yet</h2>
+        <p>Start one when a call begins. Both sides are transcribed on this Mac.</p>
         {startAction}
+        {showPermissionHint && <small>macOS asks for audio access the first time.</small>}
       </div></section> : <div className="meetings-split">
         <aside className="meetings-list-column" aria-label="Saved meetings">
           <div className="meetings-list-toolbar">
@@ -248,7 +251,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               <p className="p-3 text-xs leading-relaxed text-on-surface-variant">
                 {appliedQuery
                   ? 'No meetings match this search. Try another word or clear the search.'
-                  : 'No meeting transcripts yet. Start one to capture microphone and Mac playback as separate speakers.'}
+                  : 'No meetings yet.'}
               </p>
             )}
             {sessions.map((session, index) => {
