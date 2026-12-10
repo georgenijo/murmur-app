@@ -90,10 +90,10 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.textContent).toContain('No meetings match this search.');
-    expect(container.textContent).not.toContain('No meeting transcripts yet.');
+    expect(container.textContent).not.toContain('No meetings yet.');
     meetings.appliedQuery = '';
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.textContent).toContain('No meeting transcripts yet.');
+    expect(container.textContent).toContain('No meetings yet.');
   });
 
   it('shows one first-meeting action without an empty list or detail pane', async () => {
@@ -101,7 +101,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
     meetings.detail = null;
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.textContent).toContain('Record your first meeting');
+    expect(container.querySelector('#meetings-empty-title')?.textContent).toBe('No meetings yet');
     expect(container.querySelector('input[type="search"]')).toBeNull();
     expect(container.querySelector('.meetings-split')).toBeNull();
     const starts = [...container.querySelectorAll('button')].filter((button) => button.textContent === 'Start meeting');
@@ -111,6 +111,19 @@ describe('MeetingsPanel retained audio deletion', () => {
     // Idle capture with access granted has nothing to report, so no status row.
     expect(container.querySelector('.meetings-statusbar')).toBeNull();
     expect(container.textContent).not.toContain('Meeting capture is idle');
+  });
+
+  it('folds the unchecked access note into the empty state instead of a lone status row', async () => {
+    const meetings = meetingsController(vi.fn());
+    meetings.permission = 'unknown';
+    meetings.page = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
+    meetings.detail = null;
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-statusbar')).toBeNull();
+    expect(container.querySelector('.meetings-first-meeting small')?.textContent).toBe('macOS asks for audio access the first time.');
+    meetings.permission = 'granted';
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-first-meeting small')).toBeNull();
   });
 
   it('offers System Settings and an enabled retry when Mac audio access is denied', async () => {

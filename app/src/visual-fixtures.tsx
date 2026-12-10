@@ -233,6 +233,8 @@ const manyMeetingLines = [
   'Perfect. Anything else before we wrap?',
   'No, I think that covers it. Thanks everyone.',
 ];
+// Who says each line: people often speak two lines in a row, which the transcript reads as one paragraph.
+const manyMeetingSpeakers = ['me', 'them', 'them', 'me', 'me', 'them', 'me', 'me', 'them', 'them', 'me', 'them'] as const;
 const manyMeetingSessions: MeetingSession[] = Array.from({ length: 14 }, (_, index) => {
   const startedAtMs = Date.UTC(2026, 8, 4, 18, 0) - index * 19 * 60 * 60 * 1000;
   const titles: Record<number, string> = { 1: 'Launch checklist sync', 4: 'Design review', 9: 'Weekly planning' };
@@ -261,7 +263,7 @@ const manyMeetingDetail = (id: string) => {
   return {
     session,
     segments: (session.status === 'active' ? manyMeetingLines.slice(0, 3) : manyMeetingLines).map((text, index) => ({
-      id: 500 + index, sessionId: session.id, speaker: index % 2 === 0 ? 'me' : 'them', remoteSpeakerId: null,
+      id: 500 + index, sessionId: session.id, speaker: manyMeetingSpeakers[index], remoteSpeakerId: null,
       sequence: index, startMs: 4_000 + index * 21_000, endMs: 4_000 + index * 21_000 + 15_000,
       status: 'final', text, audioAvailable: session.retainAudio, errorCode: null,
     })),

@@ -28,8 +28,10 @@
 .meetings-first-meeting { display: grid; min-height: 0; flex: 1; place-items: center; text-align: center; }
 .meetings-first-meeting > div { max-width: 360px; }
 .meetings-first-meeting h2 { color: var(--murmur-on-surface); font-size: var(--ui-font-meeting-title); line-height: var(--ui-leading-meeting-title); font-weight: 600; }
-.meetings-first-meeting p { margin-top: 8px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-body); }
+.meetings-first-meeting p { margin-top: 8px; text-wrap: balance; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-body); }
 .meetings-first-meeting .meetings-start { margin-top: 20px; height: 32px; }
+.meetings-first-meeting-glyph { width: 28px; height: 28px; margin: 0 auto 12px; color: var(--murmur-on-surface-variant); stroke-width: 1.5; }
+.meetings-first-meeting small { display: block; margin-top: 10px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .meeting-detail-heading { min-width: 0; flex: 1; }
 .meeting-title-pencil { display: none; margin-left: 6px; vertical-align: -1px; }
 .meeting-detail-title:is(:hover, :focus-visible):not(:disabled) { background: var(--ui-dashboard-hover); }
@@ -57,6 +59,17 @@
 .meeting-echo-tag { margin-right: 6px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-weight: 600; }
 .meeting-segment-play { position: absolute; left: 0; top: 0.1875rem; visibility: hidden; color: var(--murmur-primary); }
 .meeting-transcript-row:is(:hover, :focus-within) .meeting-transcript-time:not(:disabled) .meeting-segment-play { visibility: visible; }
+/* A speaker's consecutive lines read as one paragraph under a single speaker and time label. */
+.meeting-transcript-row:has(+ .meeting-transcript-row[data-continues]) { padding-bottom: 2px; }
+.meeting-transcript-row + .meeting-transcript-row[data-continues] { border-top: 0; padding-top: 0; }
+.meeting-transcript-row:is([data-continues], :has(+ .meeting-transcript-row[data-continues])) > .meeting-transcript-time { min-height: var(--ui-leading-body); }
+.meeting-transcript-row[data-continues] .meeting-transcript-time-text { visibility: hidden; }
+.meeting-transcript-row[data-continues]:is(:hover, :focus-within) .meeting-transcript-time:not(:disabled) .meeting-transcript-time-text { visibility: visible; }
+@media (max-width: 760px) {
+  .meeting-transcript-row[data-continues] > .meeting-transcript-speaker,
+  .meeting-transcript-row[data-continues] > span.meeting-transcript-time { display: none; }
+  .meeting-transcript-row[data-continues] > button.meeting-transcript-time:not(:focus-visible) { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
 .meeting-listening { padding-top: 8px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
 .meetings-panel :is(button, summary, input, select):focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
 @media (max-width: 900px) {
