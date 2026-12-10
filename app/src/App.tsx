@@ -548,6 +548,7 @@ function App() {
         hintPrefix: recordingGesture,
         hint: recordingGesture ? dictationKeyLabel(liveTriggerKey) : undefined,
         section: 'Recording',
+        icon: 'mic',
         keywords: ['dictate', 'microphone', 'transcribe'],
         run: () => { void (isRecording ? handleStop() : handleStart()); },
       }] : []),
@@ -559,6 +560,7 @@ function App() {
             ? 'Stop meeting capture'
             : 'Start meeting capture',
         section: 'Meeting',
+        icon: 'meeting',
         keywords: ['system audio', 'call', 'me', 'them', 'record'],
         run: () => {
           closeSettings('programmatic');
@@ -571,14 +573,15 @@ function App() {
         id: 'app-disable-toggle',
         title: settings.disabled ? 'Enable Murmur' : 'Disable Murmur',
         section: 'Recording',
+        icon: 'power',
         keywords: ['pause', 'mute', 'hotkey'],
-        hint: settings.disabled ? 'currently off' : undefined,
         run: () => updateSettings({ disabled: !settings.disabled }),
       },
       {
         id: 'transcribe-file',
         title: 'Transcribe audio or video file…',
         section: 'Recording',
+        icon: 'file',
         keywords: ['file', 'import', 'audio', 'video', 'wav', 'mp3', 'm4a', 'mp4', 'mov'],
         run: () => { void pickMediaFiles(); },
       },
@@ -586,6 +589,7 @@ function App() {
         id: 'paste-last',
         title: 'Paste last or retry delivery',
         section: 'History',
+        icon: 'paste',
         keywords: ['clipboard', 'again', 'recover', 'retry', 'delivery'],
         hint: pasteLastShortcutLabel(livePasteLast.shortcut),
         run: () => { void retryLastDelivery(); },
@@ -594,6 +598,7 @@ function App() {
         id: 'history-search',
         title: 'Search transcripts',
         section: 'History',
+        icon: 'search',
         keywords: ['find', 'filter', 'history'],
         run: focusHistorySearch,
       },
@@ -602,6 +607,7 @@ function App() {
         id: 'history-copy-last',
         title: 'Copy last transcript',
         section: 'History',
+        icon: 'copy',
         keywords: ['clipboard', 'again'],
         run: async () => {
           await navigator.clipboard.writeText(lastEntry.text).catch(() => {});
@@ -610,6 +616,7 @@ function App() {
         id: 'history-export',
         title: 'Export history to a Markdown file…',
         section: 'History',
+        icon: 'export',
         keywords: ['save', 'download', 'markdown'],
         run: async () => {
           await saveHistoryExport(historyEntries, 'markdown').catch(() => {});
@@ -619,6 +626,7 @@ function App() {
         id: 'show-history',
         title: 'Show transcription history',
         section: 'Navigation',
+        icon: 'home',
         keywords: ['record', 'main'],
         run: () => { closeSettings('programmatic'); setMainDestination('home'); },
       },
@@ -626,27 +634,32 @@ function App() {
         id: 'show-meetings',
         title: 'Show meeting transcripts',
         section: 'Navigation',
+        icon: 'meeting',
         keywords: ['system audio', 'calls', 'me', 'them'],
         run: () => { closeSettings('programmatic'); setMainDestination('meetings'); },
       },
       {
         id: 'settings-shortcuts',
-        title: 'Settings: Keyboard shortcuts',
+        // The Settings heading names the place, so titles carry the page alone.
+        title: 'Keyboard shortcuts',
         section: 'Settings',
-        keywords: ['hotkeys', 'bindings', 'keys'],
+        icon: 'keyboard',
+        keywords: ['settings', 'hotkeys', 'bindings', 'keys'],
         run: () => openSettingsPage('shortcuts'),
       },
       ...SETTINGS_CATEGORIES.map((category) => ({
         id: `settings-${category.id}`,
-        title: `Settings: ${category.label}`,
+        title: category.label,
         section: 'Settings',
-        keywords: ['preferences', 'options'],
+        icon: category.icon,
+        keywords: ['settings', 'preferences', 'options'],
         run: () => openSettingsPage(category.id),
       })),
       ...SETTINGS_TOOLS.map((tool) => ({
         id: `settings-${tool.id}`,
         title: `Open ${tool.label}`,
         section: 'Tools',
+        icon: tool.icon,
         keywords: tool.id === 'diagnostics'
           ? ['events', 'debug', 'log', 'logs', 'runs', 'performance']
           : ['benchmark', 'models', 'speed', 'accuracy'],
@@ -656,6 +669,7 @@ function App() {
         id: 'check-updates',
         title: 'Check for updates',
         section: 'App',
+        icon: 'update',
         keywords: ['version', 'upgrade'],
         run: () => { void checkForUpdate(); },
       },
@@ -663,6 +677,7 @@ function App() {
         id: 'about',
         title: 'About Murmur',
         section: 'App',
+        icon: 'info',
         keywords: ['version', 'credits'],
         run: () => setShowAbout(true),
       },
@@ -670,6 +685,7 @@ function App() {
         id: 'rerun-setup',
         title: 'Re-run setup assistant',
         section: 'App',
+        icon: 'setup',
         keywords: ['onboarding', 'permissions', 'wizard'],
         run: rerunSetup,
       },

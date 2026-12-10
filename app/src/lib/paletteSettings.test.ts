@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { settingsPaletteCommands } from './paletteSettings';
+import { settingsPageIcon, settingsPaletteCommands } from './paletteSettings';
+import { paletteIconFor } from '../components/PaletteIcon';
 
 describe('settingsPaletteCommands', () => {
   it('finds an individual setting by a word in its description or keywords', () => {
@@ -25,5 +26,15 @@ describe('settingsPaletteCommands', () => {
     expect(settingsPaletteCommands('smart destination', false, vi.fn())).toEqual([]);
     expect(settingsPaletteCommands('smart destination', true, vi.fn())).toHaveLength(1);
     expect(settingsPaletteCommands('a', true, vi.fn()).length).toBeLessThanOrEqual(8);
+  });
+
+  it('gives each setting row the icon of the Settings page it lives on', () => {
+    expect(settingsPaletteCommands('silence', true, vi.fn()).find((row) => row.title === 'Stop on silence')?.icon).toBe('recording');
+    expect(paletteIconFor(settingsPageIcon('recording'), 'Settings')).toBe('mic');
+    expect(paletteIconFor(settingsPageIcon('shortcuts'), 'Settings')).toBe('keyboard');
+    expect(paletteIconFor(settingsPageIcon('ai-transcription'), 'Settings')).toBe('ai');
+    expect(paletteIconFor(settingsPageIcon('diagnostics'), 'Settings')).toBe('diagnostics');
+    expect(paletteIconFor(undefined, 'Transcripts')).toBe('transcript');
+    expect(paletteIconFor('unknown', 'Nowhere')).toBe('general');
   });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { moveSelection, paletteResults, type PaletteCommand } from '../lib/commandPalette';
 import { matchSegments } from '../lib/history';
-import { cn } from '../lib/sona-utils';
 import { NO_TEXT_ASSIST } from '../lib/textAssist';
+import { PaletteIcon, paletteIconFor } from './PaletteIcon';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -121,9 +121,9 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
         onKeyDown={onKeyDown}
       >
         <div className="palette-search-row">
-          <div className="palette-search flex items-center gap-3">
-            <svg className="h-4 w-4 shrink-0 text-on-surface-variant" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+          <div className="palette-search">
+            <svg className="palette-search-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="m20 20-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z" />
             </svg>
             <input
               ref={inputRef}
@@ -131,7 +131,7 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
               {...NO_TEXT_ASSIST}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={searchesTranscripts ? 'Type a command or search transcripts…' : 'Type a command…'}
+              placeholder={searchesTranscripts ? 'Search commands and transcripts' : 'Search commands'}
               aria-label="Command"
               role="combobox"
               aria-expanded="true"
@@ -140,7 +140,6 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
               aria-activedescendant={results[selected] ? `command-${results[selected].id}` : undefined}
               className="w-full bg-transparent text-on-surface placeholder:text-on-surface-variant focus:outline-none"
             />
-            <kbd className="dialog-kbd shrink-0 px-1.5 py-0.5 font-medium text-on-surface-variant">esc</kbd>
           </div>
         </div>
 
@@ -149,17 +148,15 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
           id="command-palette-results"
           role="listbox"
           aria-label="Commands"
-          className="max-h-[min(28rem,60vh)] overflow-y-auto px-3 pb-2"
+          className="max-h-[min(28rem,60vh)] overflow-y-auto"
         >
           {results.length === 0 && (
-            <li className="px-3.5 py-6 text-center text-on-surface-variant">{searchesTranscripts ? 'No matching command or transcript' : 'No matching command'}</li>
+            <li className="palette-empty">{searchesTranscripts ? 'No matching command or transcript' : 'No matching command'}</li>
           )}
           {results.map((command, index) => (
             <li key={command.id} role="none">
               {(index === 0 || results[index - 1]?.section !== command.section) && (
-                <p className="dialog-eyebrow px-2.5 pb-1 pt-2 text-on-surface-variant">
-                  {command.section}
-                </p>
+                <p className="palette-section">{command.section}</p>
               )}
               <button
                 id={`command-${command.id}`}
@@ -173,14 +170,10 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
                   onClose();
                   void command.run();
                 }}
-                className={cn(
-                  'flex w-full items-center gap-3 rounded-[var(--ui-radius-control)] px-3 py-2.5 text-left font-medium transition-colors',
-                  index === selected
-                    ? 'bg-surface-container-high text-on-surface shadow-[var(--ui-shadow-1)]'
-                    : 'text-on-surface hover:bg-surface-container',
-                )}
+                className="palette-row"
               >
-                <span className="min-w-0 flex-1 truncate">
+                <PaletteIcon name={paletteIconFor(command.icon, command.section)} />
+                <span className="palette-title">
                   {command.highlightMatches
                     ? matchSegments(command.title, query).map((segment, segmentIndex) => (segment.match
                       ? <mark key={segmentIndex} className="palette-match">{segment.text}</mark>
@@ -193,9 +186,11 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
             </li>
           ))}
         </ul>
-        <div className="palette-footer">
-          <kbd className="dialog-kbd">↑↓</kbd> navigate · <kbd className="dialog-kbd">↵</kbd> {results[selected]?.actionVerb ?? 'run'} · <kbd className="dialog-kbd">esc</kbd> close
-        </div>
+        {results.length > 0 && (
+          <div className="palette-footer">
+            {results[selected]?.actionVerb ?? 'Run'}<kbd className="dialog-kbd" aria-label="Return">↵</kbd>
+          </div>
+        )}
       </div>
     </div>
   );

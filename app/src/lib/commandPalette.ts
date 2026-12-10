@@ -11,17 +11,19 @@ export interface PaletteCommand {
   id: string;
   /** What the row reads as. Matched against with the highest weight. */
   title: string;
-  /** Group label shown on the right of the row. */
+  /** Section heading the row is listed under. */
   section: string;
+  /** Row icon name from `PaletteIcon`; the section's icon when unset. */
+  icon?: string;
   /** Extra spoken/typed synonyms that should find this command. */
   keywords?: string[];
-  /** Short right-hand hint, e.g. a keyboard shortcut or current state. */
+  /** Keyboard shortcut shown as a keycap on the right of the row. */
   hint?: string;
   /** Interaction verb outside the shortcut keycap (for example Hold). */
   hintPrefix?: string;
   /** Muted right-hand text that is not a keycap, e.g. when a transcript was saved. */
   meta?: string;
-  /** Footer verb for Enter while this row is selected; defaults to "run". */
+  /** Footer verb for Enter while this row is selected; defaults to "Run". */
   actionVerb?: string;
   /** Highlight the query's words in the title, as History search does. */
   highlightMatches?: boolean;
@@ -79,7 +81,7 @@ export function scoreCommand(command: PaletteCommand, query: string): number | n
     if (score === null) return null;
     total += score;
   }
-  // Shorter titles win ties: "Settings" should outrank "Settings: Transcription".
+  // Shorter titles win ties: "Recording" should outrank "Recording mode".
   return total - Math.min(command.title.length, 99) / 100;
 }
 

@@ -184,7 +184,7 @@ describe('App setup capture safety', () => {
     await shortcut('k');
     const command = container.querySelector('#command-recording-toggle');
     expect(command).not.toBeNull();
-    expect(command?.firstElementChild?.textContent).toBe(title);
+    expect(command?.querySelector('.palette-title')?.textContent).toBe(title);
     if (gesture) {
       expect(command?.querySelector('.palette-binding > span')?.textContent).toBe(gesture);
       expect(command?.querySelector('kbd')?.textContent).toBe('⇧ Left Shift');
@@ -396,7 +396,7 @@ describe('App palette transcript search (opt-in)', () => {
     await shortcut('k');
     await typeInPalette('budget');
     expect(container.querySelector('#command-transcript-h1')).toBeNull();
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Command"]')?.placeholder).toBe('Type a command…');
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Command"]')?.placeholder).toBe('Search commands');
   });
 
   it('lists a matching saved transcript and copies its full text when chosen', async () => {
