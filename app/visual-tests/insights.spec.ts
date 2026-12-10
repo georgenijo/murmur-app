@@ -169,7 +169,8 @@ const appearance = 'light' as const;
           const box = cell.getBoundingClientRect();
           const dt = cell.querySelector('dt')!.getBoundingClientRect();
           const dd = cell.querySelector('dd')!.getBoundingClientRect();
-          return { left: box.left, top: box.top, dtRight: dt.right, ddLeft: dd.left, ddRight: dd.right, right: box.right };
+          return { left: box.left, top: box.top, right: box.right, dtRight: dt.right, dtTop: dt.top, dtBottom: dt.bottom,
+            ddLeft: dd.left, ddRight: dd.right, ddTop: dd.top, ddBottom: dd.bottom };
         });
         return { headlineLeft: headline.left, headlineRight: headline.right, bestsLeft: bests.left, bestsRight: bests.right,
           bestsTop: bests.top, sectionsBottom: sections.bottom, cells,
@@ -185,8 +186,12 @@ const appearance = 'light' as const;
       expect(layout.cells[0].top).toBeCloseTo(layout.cells[1].top, 1);
       expect(layout.cells[1].left).toBeGreaterThan(layout.cells[0].right);
       expect(layout.cells[2].top).toBeGreaterThan(layout.cells[0].top);
+      // A value beside its label sits after it; a value that wrapped sits below it. Either way it stays in its cell.
       for (const cell of layout.cells) {
-        expect(cell.dtRight).toBeLessThanOrEqual(cell.ddLeft);
+        const sameLine = cell.ddTop < cell.dtBottom && cell.dtTop < cell.ddBottom;
+        if (sameLine) expect(cell.dtRight).toBeLessThanOrEqual(cell.ddLeft);
+        else expect(cell.ddTop).toBeGreaterThanOrEqual(cell.dtBottom);
+        expect(cell.ddLeft).toBeGreaterThanOrEqual(cell.left - 0.5);
         expect(cell.ddRight).toBeLessThanOrEqual(cell.right + 0.5);
       }
 

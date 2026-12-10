@@ -50,9 +50,21 @@ describe('PersonalBestsCard', () => {
     expect(card.getAttribute('data-bests-state')).toBe('on');
     const text = (best: string) => card.querySelector(`[data-best="${best}"] dd`)?.textContent;
     expect(text('words-day')).toBe(`900 words${formatBestDay('2026-11-02')}`);
-    expect(text('week')).toBe(`1,201 wordsWeek of ${formatBestDay('2026-11-01')}`);
+    expect(text('week')).toBe(`1,201 words${formatBestDay('2026-11-01')}`);
     expect(text('dictations-day')).toBe(`7 dictations${formatBestDay('2026-11-02')}`);
     expect(text('streak')).toBe(`3 days${formatBestRange('2026-11-01', '2026-11-03')}`);
+  });
+
+  it('writes the year only for dates outside the current year', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 10) });
+    try {
+      expect(formatBestDay('2026-11-02')).toBe(new Date(2026, 10, 2).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
+      expect(formatBestDay('2025-11-02')).toContain('2025');
+      expect(formatBestRange('2026-11-01', '2026-11-03')).not.toContain('2026');
+      expect(formatBestRange('2025-12-30', '2026-01-02')).toContain('2025');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses singular units and a single date for a one-day streak', async () => {

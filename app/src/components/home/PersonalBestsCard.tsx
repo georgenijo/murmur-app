@@ -9,23 +9,28 @@ interface PersonalBestsCardProps {
   onEnabledChange: (enabled: boolean) => void;
 }
 
-const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+// Dates in the current year drop the year so a value and its date fit beside the label.
+function dayFormat(dates: Date[], now = new Date()): Intl.DateTimeFormatOptions {
+  const sameYear = dates.every(date => date.getFullYear() === now.getFullYear());
+  return sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' };
+}
 
 function plural(value: number, one: string, many: string): string {
   return `${value.toLocaleString()} ${value === 1 ? one : many}`;
 }
 
 export function formatBestDay(key: string): string {
-  return dateForKey(key)?.toLocaleDateString(undefined, DAY_FORMAT) ?? key;
+  const date = dateForKey(key);
+  return date?.toLocaleDateString(undefined, dayFormat([date])) ?? key;
 }
 
 export function formatBestRange(startKey: string, endKey: string): string {
   if (startKey === endKey) return formatBestDay(startKey);
   const start = dateForKey(startKey);
   const end = dateForKey(endKey);
-  // "Dec 4 – 10, 2026": the shared month and year are written once.
+  // "Dec 4 – 10": the shared month, and the year unless it is this one, are written once.
   if (start && end) {
-    const format = new Intl.DateTimeFormat(undefined, DAY_FORMAT) as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string };
+    const format = new Intl.DateTimeFormat(undefined, dayFormat([start, end])) as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string };
     return format.formatRange(start, end);
   }
   return `${formatBestDay(startKey)} – ${formatBestDay(endKey)}`;
@@ -56,7 +61,7 @@ export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalB
           {bests.bestWeek && (
             <div data-best="week">
               <dt>Best week</dt>
-              <dd><strong>{plural(bests.bestWeek.words, 'word', 'words')}</strong><small>Week of {formatBestDay(bests.bestWeek.startKey)}</small></dd>
+              <dd><strong>{plural(bests.bestWeek.words, 'word', 'words')}</strong><small>{formatBestDay(bests.bestWeek.startKey)}</small></dd>
             </div>
           )}
           {bests.mostDictationsDay && (
