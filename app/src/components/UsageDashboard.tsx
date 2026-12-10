@@ -90,10 +90,9 @@ export function UsageDashboard({ statsVersion, displayMode = 'inline', initialMe
           <section className="usage-analytics-section insights-daily" data-analytics="daily">
             <div className="ui-dashboard-section-header insights-chart-header">
               <div className="insights-chart-titles">
-                <h2>Daily activity</h2>
-                <p className="insights-range">Last 7 days · {metric === 'words' ? 'words' : 'words per minute'}</p>
+                <h2>Last 7 days</h2>
               </div>
-              <div className="history-filter-track insights-chart-selector" role="group" aria-label="Daily activity metric">
+              <div className="history-filter-track insights-chart-selector" role="group" aria-label="Last 7 days metric">
                 <button type="button" className="ui-filter-chip" aria-pressed={metric === 'words'} onClick={() => setMetric('words')}>Words</button>
                 <button type="button" className="ui-filter-chip" aria-pressed={metric === 'wpm'} onClick={() => setMetric('wpm')}>Speed</button>
               </div>
@@ -106,7 +105,6 @@ export function UsageDashboard({ statsVersion, displayMode = 'inline', initialMe
             <div className="ui-dashboard-section-header insights-chart-header">
               <div className="insights-chart-titles">
                 <h2>Last 8 weeks</h2>
-                <p className="insights-range">{weeks[0]?.[0]?.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} – {weeks[weeks.length - 1]?.[6]?.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
               </div>
             </div>
             <DayChart kind="heatmap" metric="words" weeks={weeks} ariaLabel="Words per day heatmap" presentation="insights" />

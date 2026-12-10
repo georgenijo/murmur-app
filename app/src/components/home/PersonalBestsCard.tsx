@@ -21,6 +21,13 @@ export function formatBestDay(key: string): string {
 
 export function formatBestRange(startKey: string, endKey: string): string {
   if (startKey === endKey) return formatBestDay(startKey);
+  const start = dateForKey(startKey);
+  const end = dateForKey(endKey);
+  // "Dec 4 – 10, 2026": the shared month and year are written once.
+  if (start && end) {
+    const format = new Intl.DateTimeFormat(undefined, DAY_FORMAT) as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string };
+    return format.formatRange(start, end);
+  }
   return `${formatBestDay(startKey)} – ${formatBestDay(endKey)}`;
 }
 
@@ -30,14 +37,11 @@ export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalB
   const state = !enabled ? 'off' : hasPersonalBests(bests) ? 'on' : 'empty';
 
   return (
-    <section className="insights-bests" aria-labelledby={titleId} data-bests-state={state}>
+    <section className="insights-bests insights-optional" aria-labelledby={titleId} data-bests-state={state}>
       <div className="insights-bests-header">
         <h2 id={titleId}>Personal bests</h2>
         <AnimatedSwitch size="sm" aria-label="Show personal bests" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
-      {state === 'off' && (
-        <p className="insights-bests-hint">Turn on to see your best day, week and streak from local statistics. Dictation itself is unchanged.</p>
-      )}
       {state === 'empty' && (
         <p className="insights-bests-hint">Your bests appear here after your first dictation.</p>
       )}
@@ -45,7 +49,7 @@ export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalB
         <dl className="insights-bests-grid" aria-label="Personal bests">
           {bests.mostWordsDay && (
             <div data-best="words-day">
-              <dt>Most words in a day</dt>
+              <dt>Best day</dt>
               <dd><strong>{plural(bests.mostWordsDay.value, 'word', 'words')}</strong><small>{formatBestDay(bests.mostWordsDay.key)}</small></dd>
             </div>
           )}
@@ -57,7 +61,7 @@ export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalB
           )}
           {bests.mostDictationsDay && (
             <div data-best="dictations-day">
-              <dt>Most dictations in a day</dt>
+              <dt>Busiest day</dt>
               <dd><strong>{plural(bests.mostDictationsDay.value, 'dictation', 'dictations')}</strong><small>{formatBestDay(bests.mostDictationsDay.key)}</small></dd>
             </div>
           )}

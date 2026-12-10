@@ -353,3 +353,45 @@ const appearance = 'light' as const;
     });
   }
 }
+
+test('Insights headline leads with numbers in one row and groups switched-off cards into one list', async ({ page }) => {
+  await page.setViewportSize({ width: 880, height: 1500 });
+  await page.goto('/visual-fixtures.html?state=insights-bests&appearance=light');
+  const view = page.locator('.insights-view');
+  await expect(view.getByRole('button', { name: 'Back to Home' })).toHaveCount(0);
+  await expect(view.locator('.ui-workspace-page-copy p')).toHaveCount(0);
+
+  const stats = await view.locator('[data-stats="headline"] .ui-dashboard-stat').evaluateAll((items) => items.map((item) => {
+    const value = item.querySelector('.ui-dashboard-stat-value')!.getBoundingClientRect();
+    const label = item.querySelector('dt')!;
+    const labelBox = label.getBoundingClientRect();
+    return {
+      valueTop: value.top, valueBottom: value.bottom, labelTop: labelBox.top,
+      valueSize: parseFloat(getComputedStyle(item.querySelector('.ui-dashboard-stat-value')!).fontSize),
+      labelSize: parseFloat(getComputedStyle(label).fontSize),
+      labelClipped: label.scrollWidth > label.clientWidth,
+    };
+  }));
+  expect(stats).toHaveLength(4);
+  for (const stat of stats) {
+    expect(stat.labelTop).toBeGreaterThanOrEqual(stat.valueBottom - 1);
+    expect(stat.valueSize).toBeGreaterThanOrEqual(stat.labelSize * 2);
+    expect(stat.labelClipped).toBe(false);
+    expect(stat.valueTop).toBeCloseTo(stats[0].valueTop, 0);
+  }
+
+  const off = view.locator('.insights-optional[data-hours-state="off"], .insights-optional[data-pace-state="off"]');
+  await expect(off).toHaveCount(2);
+  for (let index = 0; index < 2; index += 1) await expect(off.nth(index).locator('p')).toHaveCount(0);
+  const [first, second] = await Promise.all([off.nth(0).boundingBox(), off.nth(1).boundingBox()]);
+  expect(Math.abs(second!.y - (first!.y + first!.height))).toBeLessThanOrEqual(1);
+  expect(second!.height).toBeLessThanOrEqual(48);
+  await expect(off.nth(0)).toHaveCSS('border-bottom-left-radius', '0px');
+  await expect(off.nth(1)).toHaveCSS('border-top-left-radius', '0px');
+
+  const clippedBests = await view.locator('.insights-bests-grid dt').evaluateAll((labels) => (
+    labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent)
+  ));
+  expect(clippedBests).toEqual([]);
+  await expect(view.locator('.insights-goal[data-goal-state="off"] p')).toHaveCount(0);
+});

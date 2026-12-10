@@ -35,12 +35,12 @@ afterEach(async () => {
 });
 
 describe('PersonalBestsCard', () => {
-  it('shows only the switch and an explanation while off', async () => {
+  it('shows only the title and switch while off', async () => {
     await render(<PersonalBestsCard stats={populated} enabled={false} onEnabledChange={() => {}} />);
     const card = container.querySelector('.insights-bests')!;
     expect(card.getAttribute('data-bests-state')).toBe('off');
     expect(card.querySelector('dl')).toBeNull();
-    expect(card.textContent).toContain('Dictation itself is unchanged.');
+    expect(card.textContent).toBe('Personal bests');
     expect(container.querySelector('[aria-label="Show personal bests"]')?.getAttribute('aria-checked')).toBe('false');
   });
 
@@ -88,9 +88,9 @@ describe('PersonalBestsCard', () => {
 
 describe('InsightsView personal bests', () => {
   it('omits the card without a change handler and shows it with one', async () => {
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} />);
+    await render(<InsightsView statsVersion={0} />);
     expect(container.querySelector('.insights-bests')).toBeNull();
-    await render(<InsightsView statsVersion={0} onShowPersonalBestsChange={() => {}} onBackToHome={() => {}} />);
+    await render(<InsightsView statsVersion={0} onShowPersonalBestsChange={() => {}} />);
     expect(container.querySelector('.insights-bests')?.getAttribute('data-bests-state')).toBe('off');
   });
 });

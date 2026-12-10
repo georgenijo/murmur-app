@@ -44,13 +44,13 @@ afterEach(async () => {
 });
 
 describe('PaceTrendCard', () => {
-  it('shows only the switch and an explanation while off', async () => {
+  it('shows only the title and switch while off', async () => {
     await render(<PaceTrendCard stats={populated} enabled={false} onEnabledChange={() => {}} now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
     expect(card.getAttribute('data-pace-state')).toBe('off');
     expect(card.querySelector('.insights-pace-plot')).toBeNull();
     expect(card.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
-    expect(card.textContent).toContain('Dictation itself is unchanged');
+    expect(card.textContent).toBe('Pace trend');
   });
 
   it('invites more dictation when no week has a minute of audio', async () => {
@@ -248,9 +248,9 @@ describe('PaceTrendCard edge states', () => {
 
 describe('InsightsView pace trend card', () => {
   it('renders the card only when a change handler is wired', async () => {
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} />);
+    await render(<InsightsView statsVersion={0} />);
     expect(container.querySelector('.insights-pace')).toBeNull();
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} showPaceTrend={false} onShowPaceTrendChange={() => {}} />);
+    await render(<InsightsView statsVersion={0} showPaceTrend={false} onShowPaceTrendChange={() => {}} />);
     expect(container.querySelector('.insights-pace')?.getAttribute('data-pace-state')).toBe('off');
   });
 });

@@ -205,14 +205,11 @@ export function PaceTrendCard({ stats, enabled, onEnabledChange, now }: PaceTren
   const change = trend ? describePaceChange(trend.change) : null;
 
   return (
-    <section className="insights-pace" aria-labelledby={titleId} data-pace-state={state}>
+    <section className="insights-pace insights-optional" aria-labelledby={titleId} data-pace-state={state}>
       <div className="insights-pace-header">
         <h2 id={titleId}>Pace trend</h2>
         <AnimatedSwitch size="sm" aria-label="Show pace trend" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
-      {state === 'off' && (
-        <p className="insights-pace-hint">Turn on to see your speaking pace week by week over the last 12 weeks, from local statistics. Dictation itself is unchanged.</p>
-      )}
       {state === 'empty' && (
         <p className="insights-pace-hint">Your pace trend appears after a minute of dictation in a week.</p>
       )}
