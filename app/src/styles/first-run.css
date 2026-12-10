@@ -5,17 +5,23 @@
 .onboarding-content { --ui-onboarding-step-offset: var(--ui-onboarding-step-distance); animation: onboarding-step-in var(--ui-onboarding-step-duration) ease-out both; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px 0 12px; }
 /* Setup steps scroll by trackpad or wheel without a visible scrollbar. */
 .onboarding-content { scrollbar-width: none; }
+/* One idea per step: centre short steps in the frame; tall ones (model list) still scroll from the top. */
+.onboarding-content { display: flex; flex-direction: column; }
+.onboarding-content > * { flex-shrink: 0; }
+.onboarding-content > :first-child { margin-top: auto; }
+.onboarding-content > :last-child { margin-bottom: auto; }
+/* The model step grows a download status below the list; keep it top-anchored so the heading never jumps. */
+.onboarding-flow[data-step='model'] .onboarding-content > :first-child { margin-top: 0; }
 .onboarding-content::-webkit-scrollbar { display: none; width: 0; height: 0; }
-.onboarding-heading { margin-bottom: 20px; text-align: center; }
+.onboarding-heading { margin-bottom: 24px; text-align: center; }
 .onboarding-icon { display: flex; align-items: center; justify-content: center; width: var(--ui-onboarding-hero-size); height: var(--ui-onboarding-hero-size); border-radius: var(--ui-onboarding-hero-radius); background: color-mix(in srgb, var(--murmur-primary) 12%, transparent); color: var(--murmur-primary); margin: 0 auto 16px; }
 .onboarding-icon svg { width: var(--ui-onboarding-icon-size); height: var(--ui-onboarding-icon-size); }
-.onboarding-heading h1 { font-size: var(--ui-font-onboarding-title); line-height: 28px; letter-spacing: -0.01em; font-weight: 600; color: var(--murmur-on-surface); margin: 0 0 12px; outline: none; }
+.onboarding-heading h1 { font-size: var(--ui-font-onboarding-title); line-height: 28px; letter-spacing: -0.01em; font-weight: 600; color: var(--murmur-on-surface); margin: 0; outline: none; }
 .onboarding-heading p, .onboarding-copy { font-size: var(--ui-font-label); line-height: 18px; color: var(--murmur-on-surface-variant); }
 .onboarding-heading p { max-width: var(--ui-onboarding-copy-width); margin: 8px auto 0; }
 .onboarding-copy { margin-top: 10px; text-align: center; }
 .onboarding-shortcut .onboarding-copy { text-align: left; }
-.onboarding-permission-card { display: flex; align-items: center; gap: 12px; min-height: var(--ui-onboarding-card-height); padding: 12px 16px; font-size: var(--ui-font-body); color: var(--murmur-on-surface-variant); }
-.onboarding-permission-label { flex: 1; color: var(--murmur-on-surface); font-weight: var(--ui-weight-label); }
+.onboarding-permission { display: flex; justify-content: center; margin-top: -8px; }
 .onboarding-permission-state { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--ui-radius-pill); background: var(--murmur-surface-container); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .onboarding-permission-state[data-tone='success'] { color: var(--murmur-success); background: color-mix(in srgb, var(--murmur-success) 10%, transparent); }
 .onboarding-permission-state[data-tone='error'] { color: var(--murmur-error); background: color-mix(in srgb, var(--murmur-error) 10%, transparent); }
@@ -53,9 +59,12 @@
 /* `.onboarding-flow button` sets a flat 8px radius; keep the shared concentric segment radius. */
 .onboarding-flow .onboarding-segmented .settings-segmented-btn { border-radius: calc(var(--ui-segmented-radius) - var(--ui-segmented-inset)); }
 .onboarding-summary { overflow: hidden; }
-.onboarding-summary-row { display: grid; grid-template-columns: 16px 100px 1fr; gap: 8px; padding: 8px 12px; font-size: var(--ui-font-caption); color: var(--murmur-on-surface-variant); }
+.onboarding-summary { width: min(360px, 100%); margin-inline: auto; }
+.onboarding-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 8px 14px; font-size: var(--ui-font-label); line-height: 18px; }
 .onboarding-summary-row + .onboarding-summary-row { border-top: 1px solid var(--ui-hairline); }
-.onboarding-summary-row strong { color: var(--murmur-on-surface); font-weight: 600; }
+.onboarding-summary-label { min-width: 0; color: var(--murmur-on-surface); }
+.onboarding-summary-value { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--murmur-on-surface-variant); }
+.onboarding-summary-row[data-ok='true'] .onboarding-summary-value { color: var(--murmur-success); }
 .onboarding-flow { position: relative; font-family: var(--ui-font-sans); }
 /* Welcome is centered against the full surface; keep native chrome above its wrapper. */
 .onboarding-flow > .ui-window-header { position: relative; z-index: 1; }
@@ -65,7 +74,7 @@
 .onboarding-flow[data-step='welcome'] .onboarding-frame { height: auto; max-height: 100%; }
 .onboarding-flow[data-step='welcome'] .onboarding-content { display: flex; flex: none; flex-direction: column; align-items: center; width: 100%; max-width: 440px; margin-inline: auto; padding: 0; overflow-y: auto; text-align: center; }
 .onboarding-flow[data-step='welcome'] .onboarding-heading { width: 100%; margin: 0; }
-.onboarding-flow[data-step='welcome'] .onboarding-heading p { margin: 0; }
+.onboarding-flow[data-step='welcome'] .onboarding-heading p { margin: 8px auto 0; }
 .onboarding-flow[data-step='welcome'] .onboarding-copy { margin: 12px 0 0; }
 .onboarding-flow[data-step='welcome'] .onboarding-icon { background: transparent; }
 .onboarding-flow[data-step='welcome'] .onboarding-nav { justify-content: center; margin: 32px 0 0; padding: 0; }
@@ -74,12 +83,12 @@
 .onboarding-flow[data-step='welcome'] .onboarding-actions { display: none; }
 .murmur-hero-mark { display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; }
 .murmur-hero-mark .home-brand-mark { flex: none; transform: scale(2.46153846); }
-.onboarding-stages { position: absolute; bottom: 32px; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 20px; margin: 0; padding: 0 24px; list-style: none; }
-.onboarding-stages li { display: flex; align-items: center; gap: 5px; position: relative; font-size: var(--ui-font-caption); line-height: 16px; white-space: nowrap; color: var(--murmur-on-surface-variant); }
-.onboarding-stages li:not(:last-child)::after { content: ''; position: absolute; height: 1px; width: 10px; right: -15px; background: var(--ui-hairline-strong); }
-.onboarding-stages li[aria-current] { color: var(--murmur-on-surface); font-weight: 600; }
-.onboarding-permission-allow { height: 28px; padding: 0 10px; white-space: nowrap; }
-.onboarding-permission-card:has(.onboarding-permission-allow) .onboarding-permission-state { padding-inline: 0; background: transparent; }
+/* Page-control progress: a dot per stage, the current one a short capsule. */
+.onboarding-stages { position: absolute; bottom: 36px; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; padding: 0 24px; list-style: none; }
+.onboarding-stages li { flex: none; width: 6px; height: 6px; border-radius: var(--ui-radius-pill); background: var(--ui-hairline-strong); transition: width var(--ui-onboarding-progress-duration) ease-out, background-color var(--ui-onboarding-progress-duration) ease-out; }
+.onboarding-stages li[data-complete] { background: color-mix(in srgb, var(--murmur-on-surface-variant) 55%, transparent); }
+.onboarding-stages li[aria-current] { width: 18px; background: var(--murmur-primary); }
+@media (prefers-reduced-motion: reduce) { .onboarding-stages li { transition: none; } }
 .onboarding-nav { margin-top: 20px; }
 .onboarding-flow button:focus-visible, .model-downloader button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
 .model-downloader { position: relative; padding: 32px; }
@@ -136,3 +145,11 @@
 
 .model-download-error { max-height: 56px; overflow-y: auto; }
 .onboarding-model-status .model-fallback-actions { position: static; margin-top: 8px; }
+/* Short windows: a smaller hero keeps each step's one idea on screen without scrolling. */
+@media (max-height: 620px) {
+  .onboarding-flow:not([data-step='welcome']) { --ui-onboarding-hero-size: 48px; --ui-onboarding-icon-size: 24px; }
+  .onboarding-flow:not([data-step='welcome']) .onboarding-icon { margin-bottom: 12px; }
+  .onboarding-flow:not([data-step='welcome']) .onboarding-content { padding-top: 8px; }
+  .onboarding-flow:not([data-step='welcome']) .onboarding-heading { margin-bottom: 16px; }
+  .onboarding-summary-row { min-height: 32px; padding-block: 6px; }
+}

@@ -35,7 +35,7 @@ test('first-run native chrome and model focus stay reachable at 1100x780 and 840
     await expectTitleBarHitTarget(page);
     // Raising the header must leave the approved Welcome composition intact.
     expect(await page.locator('.onboarding-content').boundingBox()).toEqual({
-      x: (size.width - 440) / 2, y: (size.height - 48 - 254) / 2, width: 440, height: 254,
+      x: (size.width - 440) / 2, y: (size.height - 48 - 202) / 2, width: 440, height: 202,
     });
   }
 

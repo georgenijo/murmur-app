@@ -496,7 +496,7 @@ describe('OnboardingFlow accessibility and permission recovery', () => {
     await click('Open System Settings…');
     expect(container.textContent).toContain('Turn on Murmur in System Settings');
     accessibilityOutcome = 'restarting';
-    await click('Murmur is listed but still not detected? Reset permission…');
+    await click('Still not detected? Reset permission…');
     expect(native.invoke).toHaveBeenCalledWith('reset_accessibility_permission');
     expect(container.textContent).toContain('Murmur is restarting to finish the reset');
   });
@@ -521,7 +521,7 @@ describe('OnboardingFlow accessibility and permission recovery', () => {
     expect(native.invoke).toHaveBeenCalledWith('reset_microphone_permission');
     await click('Skip for now');
     await click('Open System Settings…');
-    await click('Murmur is listed but still not detected? Reset permission…');
+    await click('Still not detected? Reset permission…');
     expect(native.invoke).toHaveBeenCalledWith('reset_accessibility_permission');
     await click('Skip for now');
     await click('Skip for now');
@@ -549,7 +549,7 @@ describe('OnboardingFlow accessibility and permission recovery', () => {
     expect(window.localStorage.getItem('murmur.onboarding.resume')).toBeNull();
     await click('Skip for now');
     await click('Open System Settings…');
-    await click('Murmur is listed but still not detected? Reset permission…');
+    await click('Still not detected? Reset permission…');
     expect(container.textContent).toContain(resetRefusal);
     expect(container.textContent).not.toContain('Murmur is restarting to finish the reset');
   });
