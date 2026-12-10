@@ -18,7 +18,7 @@ interface OverlayPillProps {
   barRefs: React.MutableRefObject<(HTMLDivElement | null)[]>;
   smartAutoSummary?: OverlaySmartAutoSummary | null;
   deliveryCue?: OverlayDeliveryCue | null;
-  /** The finish just landed (the floating pill shows a check for it). */
+  /** The finish just landed (both placements show a check for a paste). */
   finish?: OverlayFinish | null;
   /** The floating pill's live words while recording, shown on a word
    * wheel. `null` when Live Words is off (the pill is then just the dot and
@@ -44,7 +44,7 @@ export type OverlaySmartAutoSummary =
   | { kind: 'probing'; deviceName: string; phase: string }
   | { kind: 'blocked'; retryAfterMs: number | null };
 
-type IndicatorProps = Pick<OverlayPillProps, 'visual' | 'smartAutoSummary' | 'deliveryCue'>;
+type IndicatorProps = Pick<OverlayPillProps, 'visual' | 'smartAutoSummary' | 'deliveryCue' | 'finish'>;
 type RetryProps = Pick<OverlayPillProps, 'deliveryCue' | 'onRetryDelivery' | 'onPauseDeliveryTimer' | 'onResumeDeliveryTimer'>;
 
 /**
@@ -114,7 +114,7 @@ export function OverlayPill({
     );
   }
 
-  const indicator = <StatusIndicator visual={visual} smartAutoSummary={smartAutoSummary} deliveryCue={deliveryCue} />;
+  const indicator = <StatusIndicator visual={visual} smartAutoSummary={smartAutoSummary} deliveryCue={deliveryCue} finish={finish} />;
 
   return (
     // The native overlay is anchor-owned; this surface deliberately is not a
@@ -199,15 +199,19 @@ export function notchTone(
 /** The notch's left wing: the same single shape the floating pill shows, with
  * no word (the 28pt wing has room for the shape alone; hovering opens the
  * status line, and screen readers get the full sentence). */
-function StatusIndicator({ visual, smartAutoSummary = null, deliveryCue = null }: IndicatorProps) {
+function StatusIndicator({ visual, smartAutoSummary = null, deliveryCue = null, finish = null }: IndicatorProps) {
   const { indicator } = visual;
-  const cue = bezelCue(indicator, deliveryCue);
-  const a11y = indicator.kind === 'idle' ? smartAutoA11y(smartAutoSummary) : indicatorA11y(indicator, deliveryCue);
+  // A paste that landed plays the same check as the floating pill; the notch's
+  // other finishes stay quiet, as before.
+  const landed = indicator.kind === 'idle' && finish === 'done';
+  const cue = landed ? bezelCue(indicator, null, finish) : bezelCue(indicator, deliveryCue);
+  const a11y = landed ? { role: 'img' as const, 'aria-label': 'Pasted' }
+    : indicator.kind === 'idle' ? smartAutoA11y(smartAutoSummary) : indicatorA11y(indicator, deliveryCue);
   return (
-    <span className="notch-glyph" data-tone={notchTone(indicator, deliveryCue, smartAutoSummary)} data-glyph={cue.glyph}
-      data-probing={smartAutoSummary?.kind === 'probing' || undefined}
-      title={indicator.kind === 'idle' ? smartAutoTitle(smartAutoSummary) : undefined}
-      style={indicator.kind === 'idle' && indicator.dimmed ? { opacity: 0.15 } : undefined}
+    <span className="notch-glyph" data-tone={landed ? 'ink' : notchTone(indicator, deliveryCue, smartAutoSummary)} data-glyph={cue.glyph}
+      data-probing={(!landed && smartAutoSummary?.kind === 'probing') || undefined}
+      title={indicator.kind === 'idle' && !landed ? smartAutoTitle(smartAutoSummary) : undefined}
+      style={indicator.kind === 'idle' && indicator.dimmed && !landed ? { opacity: 0.15 } : undefined}
       {...a11y}>
       <Glyph glyph={cue.glyph} />
     </span>
