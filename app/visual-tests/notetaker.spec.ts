@@ -170,14 +170,28 @@ test('Notetaker shares the app rhythm: title line, row columns, quiet status', a
   // Untitled meetings keep their time in the same right-hand column as named ones.
   const titled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="false"]') }).first();
   const untitled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="true"]') }).first();
-  await expect(untitled.locator('.meetings-row-title-text')).toHaveText('Meeting');
   const titledTime = (await titled.locator('.meetings-row-time').boundingBox())!;
   const untitledTime = (await untitled.locator('.meetings-row-time').boundingBox())!;
   expect(Math.abs(titledTime.x + titledTime.width - (untitledTime.x + untitledTime.width))).toBeLessThanOrEqual(0.5);
-  // Time and length use the same caption size as the preview line beside them.
   for (const selector of ['.meetings-row-time', '.meetings-row-duration', '.meetings-row-preview']) {
-    await expect(untitled.locator(selector)).toHaveCSS('font-size', '12px');
+    await expect(titled.locator(selector)).toHaveCSS('font-size', '12px');
   }
+
+  // No column of identical "Meeting" titles: an untitled meeting leads with its opening line,
+  // once, at reading weight, and its length sits under its time on the right.
+  await expect(page.locator('.meetings-row-title-text').filter({ hasText: /^Meeting$/ })).toHaveCount(0);
+  const lead = untitled.locator('.meetings-row-title-text');
+  await expect(lead).toHaveText(/\S{4,}.*\S{4,}/);
+  await expect(untitled.locator('.meetings-row-preview')).toHaveCount(0);
+  await expect(untitled.locator('.meetings-row-title')).toHaveCSS('font-weight', '400');
+  await expect(lead).toHaveCSS('font-size', '13px');
+  const leadBox = (await lead.boundingBox())!;
+  const lineHeight = parseFloat(await lead.evaluate((element) => getComputedStyle(element).lineHeight));
+  expect(leadBox.height).toBeLessThanOrEqual(lineHeight * 2 + 0.5);
+  const untitledDuration = (await untitled.locator('.meetings-row-duration').boundingBox())!;
+  expect(Math.abs(untitledDuration.x + untitledDuration.width - (untitledTime.x + untitledTime.width))).toBeLessThanOrEqual(0.5);
+  expect(untitledDuration.y).toBeGreaterThanOrEqual(untitledTime.y + untitledTime.height - 0.5);
+  expect(leadBox.x + leadBox.width).toBeLessThanOrEqual(Math.min(untitledTime.x, untitledDuration.x));
 
   // A state word is quiet coloured text, not a tinted capsule.
   await page.evaluate(() => {

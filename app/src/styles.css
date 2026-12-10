@@ -1479,6 +1479,10 @@ textarea {
 .meetings-row-time,
 .meetings-row-duration { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .meetings-row-preview { overflow: hidden; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); text-overflow: ellipsis; white-space: nowrap; }
+/* An untitled meeting's opening line is its title: spoken text at reading weight, two lines at most, with time over length on the right. */
+.meetings-row-title[data-lead="true"] { grid-row: span 2; align-self: start; font-weight: normal; white-space: normal; }
+.meetings-row-title[data-lead="true"] .meetings-row-title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.meetings-row-title[data-lead="true"] ~ .meetings-row-duration { grid-column: 2; }
 .meetings-row-matches { grid-column: 1 / -1; color: var(--murmur-primary); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .meetings-detail-column { display: flex; min-height: 0; flex-direction: column; overflow: hidden; }
 
