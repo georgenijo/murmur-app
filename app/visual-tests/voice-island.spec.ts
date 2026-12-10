@@ -511,3 +511,20 @@ test('notch wings carry one centred shape per state and no words', async ({ page
   expect(retry!.x).toBeGreaterThanOrEqual(d!.x + d!.width - geometry.recordingNotched.wingW);
   expect(retry!.x + retry!.width).toBeLessThanOrEqual(d!.x + d!.width);
 });
+
+// Natively the notch never sees mouse-moved events, so :hover sticks to a tile
+// after a click. Only "on" may light a tile; hover must not.
+test('notch quick controls light only when on, never on hover', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.goto('/visual-fixtures.html?state=voice-island&variant=expanded&placement=notch&display=notched&controls-state=idle&appearance=dark');
+  const row = page.getByRole('group', { name: 'Quick settings' }).locator('[data-testid="overlay-controls-row"]');
+  await expect(row).toBeVisible();
+  const off = 'rgba(255, 255, 255, 0.08)';
+  const lit = 'rgba(255, 255, 255, 0.2)';
+  await expect(row.getByRole('switch', { name: 'Auto-paste' })).toHaveCSS('background-color', lit);
+  for (const name of ['Disable Murmur', 'Open settings']) {
+    const control = row.getByRole('button', { name });
+    await control.hover();
+    await expect(control).toHaveCSS('background-color', off);
+  }
+});

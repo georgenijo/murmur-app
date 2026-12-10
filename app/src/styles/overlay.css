@@ -98,7 +98,11 @@
   transition: background-color 120ms ease-out;
 }
 .notch-retry:hover { background: var(--notch-sel-strong); }
-/* Quick controls: icon tiles; a lit tile is the "on" state, never a hue. */
+/* Quick controls: icon tiles; a lit tile is the "on" state, never a hue.
+   Hover only brightens the ink and never lights the tile: the notch is a
+   non-key panel, so WebKit gets no mouse-moved events and keeps :hover on a
+   tile after a click. A lit hover would make a just-switched-off control
+   still read as on. */
 .notch-control {
   display: flex;
   flex-shrink: 0;
@@ -112,7 +116,7 @@
   cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-.notch-control:hover { background: var(--notch-sel-strong); color: var(--notch-ink); }
+.notch-control:hover { color: var(--notch-ink); }
 .notch-control[aria-checked="true"] { background: var(--notch-sel-strong); color: var(--notch-ink); }
 .notch-control[data-tone="attention"] { color: var(--notch-attention); }
 .notch-status { font-size: var(--ui-font-micro); line-height: 13px; color: var(--notch-ink-muted); }
