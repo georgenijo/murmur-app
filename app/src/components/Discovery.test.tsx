@@ -25,7 +25,7 @@ describe('discovery UI', () => {
       <DiscoveryHintToast hint="double_tap_timing" onAction={onAction} onDismiss={onDismiss} />,
     ));
     expect(container.querySelector('[aria-live="polite"]')).not.toBeNull();
-    await act(async () => (container.querySelector('[aria-label^="Dismiss A double-tap"]') as HTMLButtonElement).click());
+    await act(async () => (container.querySelector('[aria-label="Dismiss Double-tap was too slow"]') as HTMLButtonElement).click());
     expect(onDismiss).toHaveBeenCalledWith('double_tap_timing');
   });
 });
