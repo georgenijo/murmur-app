@@ -1348,6 +1348,9 @@ textarea {
 .home-history .transcript-duration { grid-column: 3; grid-row: 1; justify-self: end; padding: 0.1875rem var(--ui-space-3) 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-variant-numeric: tabular-nums; line-height: var(--ui-leading-caption); white-space: nowrap; transition: opacity var(--ui-motion-fast); }
 .home-history .transcript-card:is(:hover, :focus-within, [data-copied="true"]) .transcript-duration,
 .home-history .transcript-card:has(.transcript-actions [data-popup-open]) .transcript-duration { opacity: 0; }
+.home-history .transcript-duration { display: inline-flex; align-items: center; gap: var(--ui-space-2); }
+.home-history .transcript-pin { display: inline-flex; color: var(--murmur-warning); }
+.home-history .transcript-pin svg { width: 0.6875rem; height: 0.6875rem; fill: currentColor; }
 .home-history .transcript-file { display: inline-flex; min-width: 0; max-width: 16rem; align-items: center; gap: var(--ui-space-1); }
 .home-history .transcript-file-icon { width: 0.6875rem; height: 0.6875rem; flex-shrink: 0; }
 .home-history .transcript-interrupted { color: var(--murmur-error); font-weight: var(--ui-weight-label); }

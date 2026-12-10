@@ -652,7 +652,7 @@ function HistoryPanelComponent({
               </time>
               <div className="transcript-body">
                 <ClampedTranscript text={entry.text} query={query} />
-                {(entrySource(entry) === 'file' || entry.pinned || entry.interruption || profile !== null) && (
+                {(entrySource(entry) === 'file' || entry.interruption || profile !== null) && (
                   <div className="transcript-meta">
                     {entrySource(entry) === 'file' ? (
                       <span title={entry.sourceName} className="transcript-file">
@@ -664,12 +664,6 @@ function HistoryPanelComponent({
                       <span title={`App profile: ${profile}`} className="transcript-profile-tag">
                         <span className="ui-visually-hidden">App profile: </span>
                         <span className="truncate">{profile}</span>
-                      </span>
-                    )}
-                    {entry.pinned && (
-                      <span title="Pinned" className="inline-flex shrink-0 text-warning">
-                        <Star size={11} aria-hidden="true" className="fill-current" />
-                        <span className="ui-visually-hidden">Pinned</span>
                       </span>
                     )}
                     {entry.interruption && (
@@ -684,10 +678,18 @@ function HistoryPanelComponent({
                   <RecognitionComparison entry={entry} onCopyOriginal={() => void handleCopyOriginal(entry)} />
                 )}
               </div>
-              {entry.duration > 0 && !selecting && (
+              {(entry.duration > 0 || entry.pinned) && !selecting && (
                 <span className="transcript-duration">
-                  <span className="ui-visually-hidden">Length </span>
-                  {formatClockDuration(entry.duration)}
+                  {entry.pinned && (
+                    <span title="Pinned" className="transcript-pin">
+                      <Star aria-hidden="true" />
+                      <span className="ui-visually-hidden">Pinned</span>
+                    </span>
+                  )}
+                  {entry.duration > 0 && <>
+                    <span className="ui-visually-hidden">Length </span>
+                    {formatClockDuration(entry.duration)}
+                  </>}
                 </span>
               )}
               <span className="transcript-copy-feedback ui-visually-hidden" role="status" aria-live="polite">

@@ -60,6 +60,22 @@ test('keyboard focus also brings a row\'s actions in place of its length', async
   await expect(row.locator('.transcript-duration')).toHaveCSS('opacity', '0');
 });
 
+test('a pin rides beside the length instead of taking its own line', async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 620 });
+  await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
+  await page.goto('/visual-fixtures.html?state=home-history-profile&appearance=light');
+  const row = page.locator('.home-history .transcript-card').filter({ hasText: 'compact transcript' });
+  const [pin, time, slot] = await Promise.all([
+    row.locator('.transcript-pin').boundingBox(),
+    row.locator('.transcript-time').boundingBox(),
+    row.locator('.transcript-duration').boundingBox(),
+  ]);
+  expect(pin!.x).toBeGreaterThanOrEqual(slot!.x - 0.5);
+  expect(Math.abs((pin!.y + pin!.height / 2) - (time!.y + time!.height / 2))).toBeLessThanOrEqual(2);
+  await expect(row.locator('.transcript-duration')).toHaveText('PinnedLength 0:08');
+  await expect(row.locator('.transcript-meta [title="Pinned"]')).toHaveCount(0);
+});
+
 test('empty history says where dictations go without repeating its title', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=home-empty&appearance=light');
   const empty = page.locator('.home-history-empty');
