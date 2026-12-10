@@ -105,7 +105,9 @@ describe('UpdateModal', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close update dialog');
+    // Later is the only dismiss control; a redundant close glyph would double it.
+    expect(document.activeElement?.textContent).toBe('Later');
+    expect(container.querySelector('[aria-label="Close update dialog"]')).toBeNull();
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -166,7 +168,7 @@ describe('UpdateModal', () => {
     await act(async () => vi.advanceTimersByTime(60));
 
     expect(container.textContent).toContain('Ready to restart');
-    expect(container.textContent).toContain('Restart Murmur to install the downloaded update.');
+    expect(container.textContent).toContain('The update installs when Murmur restarts.');
     expect(actionLabels()).toEqual(['Later', 'Restart now']);
     expect(document.activeElement?.textContent).toBe('Restart now');
 
@@ -203,7 +205,7 @@ describe('UpdateModal', () => {
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
     expect(document.activeElement?.textContent).toBe('Later');
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close update dialog');
+    expect(document.activeElement?.textContent).toBe('Restart now');
     await render({ phase: 'idle' });
     expect(document.activeElement).toBe(opener);
     opener.remove();
@@ -230,7 +232,8 @@ describe('UpdateModal', () => {
     await render({ phase: 'restarting', version: '0.43.1' });
 
     expect(container.textContent).toContain('Restarting Murmur');
-    expect(container.textContent).toContain('Installing the update and restarting…');
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toBe('Restarting Murmur');
+    expect(container.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false);
     expect(container.querySelector('button')).toBeNull();
 
     await act(async () => {

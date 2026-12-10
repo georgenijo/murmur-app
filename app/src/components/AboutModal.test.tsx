@@ -37,8 +37,9 @@ describe('AboutModal lifecycle', () => {
       await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true })));
       expect(document.activeElement).toBe(close);
     }
-    expect(dialog.textContent).toContain('Private dictation and meeting transcription.');
-    expect(dialog.textContent).toContain('Audio and transcripts stay on this Mac');
+    expect(dialog.textContent).toContain('Private dictation and meeting transcription');
+    expect(dialog.textContent).toContain('kept on this Mac');
+    expect(close.textContent).toBe('OK');
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(opener);
