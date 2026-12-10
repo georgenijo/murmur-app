@@ -1011,7 +1011,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             />
             <SettingToggle
               targetId="mute-speakers" title="Mute speakers while dictating"
-              description="Keeps playback out of transcripts and quiets calls too; skipped for Bluetooth and the headphone jack"
+              description="Skipped for Bluetooth and the headphone jack"
+              hint="Keeps playback out of transcripts and quiets calls too; skipped for Bluetooth and the headphone jack"
               checked={settings.muteSpeakersWhileDictating} defaultChecked={DEFAULT_SETTINGS.muteSpeakersWhileDictating}
               onChange={() => onUpdateSettings({ muteSpeakersWhileDictating: !settings.muteSpeakersWhileDictating })}
             />
@@ -1042,7 +1043,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingToggle
               targetId="lid-closed-key"
               title="Different key when the lid is closed"
-              description="For a MacBook in clamshell mode, where its keyboard is out of reach"
+              hint="For a MacBook in clamshell mode, where its keyboard is out of reach"
               checked={settings.lidClosedKeyEnabled} defaultChecked={DEFAULT_SETTINGS.lidClosedKeyEnabled}
               disabled={isRecording}
               onChange={() => onUpdateSettings({ lidClosedKeyEnabled: !settings.lidClosedKeyEnabled })}
@@ -1051,6 +1052,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               title={settings.lidClosedKeyEnabled ? 'Lid open' : keyLabel}
               badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open'} />}
               targetId="trigger-key"
+              hint={keyHelp}
               disabled={isRecording}
               onReset={settings.doubleTapKey !== DEFAULT_SETTINGS.doubleTapKey ? () => onUpdateSettings({ doubleTapKey: DEFAULT_SETTINGS.doubleTapKey }) : undefined}
               control={<KeyRecorder
@@ -1061,7 +1063,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 aria-label={settings.lidClosedKeyEnabled ? `${keyLabel} with the lid open` : keyLabel}
               />}
             >
-              <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">{settings.lidClosedKeyEnabled ? 'MacBook keyboard' : keyHelp}</p>
+              {settings.lidClosedKeyEnabled && <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">MacBook keyboard</p>}
               <TriggerKeyNotes triggerKey={settings.doubleTapKey} />
             </SettingsRow>
             <SettingsBranch open={settings.lidClosedKeyEnabled}>
@@ -1088,9 +1090,10 @@ export const SettingsPanel = memo(function SettingsPanel({
                 </p>
               )}
             </SettingsBranch>
-            <SettingsBranch open={isDoubleTap || isBoth}><SettingToggle targetId="hotkey-feedback" title="Hotkey timing feedback" description="Flash the overlay when a tap misses the double-tap window" checked={settings.hotkeyMissFeedback} defaultChecked={DEFAULT_SETTINGS.hotkeyMissFeedback} onChange={() => onUpdateSettings({ hotkeyMissFeedback: !settings.hotkeyMissFeedback })} /></SettingsBranch>
+            <SettingsBranch open={isDoubleTap || isBoth}><SettingToggle targetId="hotkey-feedback" title="Hotkey timing feedback" hint="Flash the overlay when a tap misses the double-tap window" checked={settings.hotkeyMissFeedback} defaultChecked={DEFAULT_SETTINGS.hotkeyMissFeedback} onChange={() => onUpdateSettings({ hotkeyMissFeedback: !settings.hotkeyMissFeedback })} /></SettingsBranch>
             <SettingsRow
-              title={<label className="block text-[length:var(--ui-font-label)] font-medium text-on-surface">Stop on silence</label>}
+              title="Stop on silence"
+              hint="End hands-free recordings after a pause"
               targetId="stop-on-silence"
               disabled={isRecording}
               onReset={settings.autoStopSilenceMs !== DEFAULT_SETTINGS.autoStopSilenceMs ? () => onUpdateSettings({ autoStopSilenceMs: DEFAULT_SETTINGS.autoStopSilenceMs }) : undefined}
@@ -1112,17 +1115,14 @@ export const SettingsPanel = memo(function SettingsPanel({
                   </button>
                 ))}
               </div>}
-            >
-              <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">
-                End hands-free recordings after a pause
-              </p>
-            </SettingsRow>
+            />
             </SettingsGroup>
             <SettingsGroup>
             <SettingsDisclosure title="Advanced" layout="rows">
             <SettingToggle
               targetId="standby" title="Warm microphone standby"
-              description="Keep the mic ready between dictations; its indicator stays on. Only pre-roll joins the next recording."
+              description="The mic indicator stays on between dictations"
+              hint="Keep the mic ready between dictations; its indicator stays on. Only pre-roll joins the next recording."
               checked={settings.captureStandbyEnabled} defaultChecked={DEFAULT_SETTINGS.captureStandbyEnabled}
               onChange={() => onUpdateSettings({ captureStandbyEnabled: !settings.captureStandbyEnabled })}
               disabled={isRecording}
@@ -1138,7 +1138,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             <>
               <SettingToggle
                 targetId="sound-cues" title="Sound cues"
-                description="Play a sound when recording starts and stops"
+                hint="Play a sound when recording starts and stops"
                 checked={settings.soundCuesEnabled} defaultChecked={DEFAULT_SETTINGS.soundCuesEnabled}
                 onChange={() => onUpdateSettings({ soundCuesEnabled: !settings.soundCuesEnabled })}
               />
@@ -1158,7 +1158,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                     onChange={(event) => onUpdateSettings({ soundCueVolume: Number(event.target.value) })}
                   />}
                 />
-                <SettingsRow targetId="sound-preview" title="Preview" description="Play each local cue">
+                <SettingsRow targetId="sound-preview" title="Preview" hint="Play each local cue">
                   <div className="mt-2 flex flex-wrap gap-2" aria-label="Preview sound cues">
                     {(['start', 'stop', 'success', 'failure'] as const).map((cue: SoundCue) => (
                       <Button
@@ -1176,7 +1176,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 </SettingsRow>
                 <SettingToggle
                   targetId="meeting-cues" title="Meeting cues"
-                  description="Also play cues during meeting capture"
+                  hint="Also play cues during meeting capture"
                   checked={settings.meetingSoundCuesEnabled} defaultChecked={DEFAULT_SETTINGS.meetingSoundCuesEnabled}
                   onChange={() => onUpdateSettings({ meetingSoundCuesEnabled: !settings.meetingSoundCuesEnabled })}
                 />
@@ -1277,11 +1277,11 @@ export const SettingsPanel = memo(function SettingsPanel({
           </SettingsSection>
 
           <SettingsSection hideHeading pageId="text" activePage={activeCat} title="Text & vocabulary">
-            <SettingToggle targetId="punctuation" title="Automatic punctuation" label="Smart punctuation" description="Add periods, commas, and capitalization to transcriptions" checked={settings.smartPunctuation} defaultChecked={DEFAULT_SETTINGS.smartPunctuation} onChange={() => onUpdateSettings({ smartPunctuation: !settings.smartPunctuation })} />
-            <SettingToggle targetId="cleanup" title="Transcript cleanup" description="Remove filler and tidy spacing before delivery" checked={settings.cleanupEnabled} defaultChecked={DEFAULT_SETTINGS.cleanupEnabled} onChange={() => onUpdateSettings({ cleanupEnabled: !settings.cleanupEnabled })} />
+            <SettingToggle targetId="punctuation" title="Automatic punctuation" label="Smart punctuation" hint="Add periods, commas, and capitalization to transcriptions" checked={settings.smartPunctuation} defaultChecked={DEFAULT_SETTINGS.smartPunctuation} onChange={() => onUpdateSettings({ smartPunctuation: !settings.smartPunctuation })} />
+            <SettingToggle targetId="cleanup" title="Transcript cleanup" hint="Remove filler and tidy spacing before delivery" checked={settings.cleanupEnabled} defaultChecked={DEFAULT_SETTINGS.cleanupEnabled} onChange={() => onUpdateSettings({ cleanupEnabled: !settings.cleanupEnabled })} />
             <SettingsBranch open={settings.cleanupEnabled}>
-              <SettingToggle targetId="cleanup-filler" title="Remove filler words" description="Remove filler tokens such as um and uh" checked={settings.cleanupRemoveFiller} defaultChecked={DEFAULT_SETTINGS.cleanupRemoveFiller} onChange={() => onUpdateSettings({ cleanupRemoveFiller: !settings.cleanupRemoveFiller })} />
-              <SettingToggle targetId="cleanup-capitalize" title="Capitalize sentences" description="Capitalize detected sentence starts" checked={settings.cleanupCapitalize} defaultChecked={DEFAULT_SETTINGS.cleanupCapitalize} onChange={() => onUpdateSettings({ cleanupCapitalize: !settings.cleanupCapitalize })} />
+              <SettingToggle targetId="cleanup-filler" title="Remove filler words" hint="Remove filler tokens such as um and uh" checked={settings.cleanupRemoveFiller} defaultChecked={DEFAULT_SETTINGS.cleanupRemoveFiller} onChange={() => onUpdateSettings({ cleanupRemoveFiller: !settings.cleanupRemoveFiller })} />
+              <SettingToggle targetId="cleanup-capitalize" title="Capitalize sentences" hint="Capitalize detected sentence starts" checked={settings.cleanupCapitalize} defaultChecked={DEFAULT_SETTINGS.cleanupCapitalize} onChange={() => onUpdateSettings({ cleanupCapitalize: !settings.cleanupCapitalize })} />
             </SettingsBranch>
             {([
               ['vocabulary', 'Vocabulary', 'Review identifiers retained from project scans'],
@@ -1296,13 +1296,13 @@ export const SettingsPanel = memo(function SettingsPanel({
               >
                 <span className="settings-title-description">
                   <span className="block text-[length:var(--ui-font-label)] font-medium text-on-surface">{title}</span>
-                  <span className="mt-0.5 block text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">{detail}</span>
+                  <span className="sr-only">{detail}</span>
                 </span>
                 <SettingsChevron direction="right" />
               </button>
             ))}
             <SettingsDisclosure title="Advanced" layout="rows">
-              <SettingToggle targetId="developer-terms" title="Developer terms" description="Use developer vocabulary in code and technical apps and IDE contexts" checked={settings.codeVocabEnabled} defaultChecked={DEFAULT_SETTINGS.codeVocabEnabled} onChange={() => onUpdateSettings({ codeVocabEnabled: !settings.codeVocabEnabled })} />
+              <SettingToggle targetId="developer-terms" title="Developer terms" hint="Use developer vocabulary in code and technical apps and IDE contexts" checked={settings.codeVocabEnabled} defaultChecked={DEFAULT_SETTINGS.codeVocabEnabled} onChange={() => onUpdateSettings({ codeVocabEnabled: !settings.codeVocabEnabled })} />
               <SettingsBranch open={settings.codeVocabEnabled}>
                 <div data-setting-target="project-scan" className="settings-field">
                   <p className="flex min-w-0 rounded-lg border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-xs text-on-surface">{settings.codeVocabFolder ? <MiddleTruncate value={settings.codeVocabFolder} /> : 'No folder — built-in developer terms only'}</p>
@@ -1310,12 +1310,12 @@ export const SettingsPanel = memo(function SettingsPanel({
                   <p className="text-xs text-on-surface-variant">Scanned locally. Build and dependency folders are skipped.</p>
                 </div>
               </SettingsBranch>
-              <SettingToggle targetId="smart-correction" title="Apply preferred spellings" label="Smart correction" description="Fix words using your aliases and vocabulary" checked={settings.correctionEnabled} defaultChecked={DEFAULT_SETTINGS.correctionEnabled} onChange={() => onUpdateSettings({ correctionEnabled: !settings.correctionEnabled })} />
+              <SettingToggle targetId="smart-correction" title="Apply preferred spellings" label="Smart correction" hint="Fix words using your aliases and vocabulary" checked={settings.correctionEnabled} defaultChecked={DEFAULT_SETTINGS.correctionEnabled} onChange={() => onUpdateSettings({ correctionEnabled: !settings.correctionEnabled })} />
               <SettingsBranch open={settings.correctionEnabled}>
-                <SettingToggle targetId="fuzzy-correction" title="Correct close mishearings" label="Sounds-like matching" description="Fix near-misses of your vocabulary words" checked={settings.correctionFuzzy} defaultChecked={DEFAULT_SETTINGS.correctionFuzzy} onChange={() => onUpdateSettings({ correctionFuzzy: !settings.correctionFuzzy })} />
-                <SettingToggle targetId="homophone-context" title="Resolve homophones" label="On-device context (experimental)" description="Currently unavailable: on-device responses exceed the dictation time budget. Your preference is saved; deterministic spelling is used." checked={settings.homophoneContextEnabled} defaultChecked={DEFAULT_SETTINGS.homophoneContextEnabled} onChange={() => onUpdateSettings({ homophoneContextEnabled: !settings.homophoneContextEnabled })} />
+                <SettingToggle targetId="fuzzy-correction" title="Correct close mishearings" label="Sounds-like matching" hint="Fix near-misses of your vocabulary words" checked={settings.correctionFuzzy} defaultChecked={DEFAULT_SETTINGS.correctionFuzzy} onChange={() => onUpdateSettings({ correctionFuzzy: !settings.correctionFuzzy })} />
+                <SettingToggle targetId="homophone-context" title="Resolve homophones" label="On-device context (experimental)" description="Currently unavailable" hint="On-device responses exceed the dictation time budget. Your preference is saved; deterministic spelling is used." checked={settings.homophoneContextEnabled} defaultChecked={DEFAULT_SETTINGS.homophoneContextEnabled} onChange={() => onUpdateSettings({ homophoneContextEnabled: !settings.homophoneContextEnabled })} />
               </SettingsBranch>
-              <SettingToggle targetId="smart-formatting" title="Structured writing" label="Smart formatting" description="Format spoken lists, symbols, and corrections" checked={settings.smartFormattingEnabled} defaultChecked={DEFAULT_SETTINGS.smartFormattingEnabled} onChange={() => onUpdateSettings({ smartFormattingEnabled: !settings.smartFormattingEnabled })} />
+              <SettingToggle targetId="smart-formatting" title="Structured writing" label="Smart formatting" hint="Format spoken lists, symbols, and corrections" checked={settings.smartFormattingEnabled} defaultChecked={DEFAULT_SETTINGS.smartFormattingEnabled} onChange={() => onUpdateSettings({ smartFormattingEnabled: !settings.smartFormattingEnabled })} />
               <SettingToggle targetId="voice-commands" title="Spoken formatting" label="Spoken formatting" description="Say “new line,” “period,” or “scratch that”" checked={settings.voiceCommandsEnabled} defaultChecked={DEFAULT_SETTINGS.voiceCommandsEnabled} onChange={() => onUpdateSettings({ voiceCommandsEnabled: !settings.voiceCommandsEnabled })} />
             </SettingsDisclosure>
           </SettingsSection>
@@ -1323,7 +1323,7 @@ export const SettingsPanel = memo(function SettingsPanel({
           <SettingsSection hideHeading card={false} pageId="delivery" activePage={activeCat} title="Delivery">
             <div className="settings-groups">
             <SettingsGroup title="Pasting">
-            <SettingToggle targetId="auto-paste" title="Auto-paste" label="Auto paste" description={autoPasteDeliveryDescription(settings)} checked={autoPasteOn} defaultChecked={DEFAULT_SETTINGS.autoPaste} disabled={saveToFile} onChange={() => onUpdateSettings({ autoPaste: !settings.autoPaste })} />
+            <SettingToggle targetId="auto-paste" title="Auto-paste" label="Auto paste" description={saveToFile ? autoPasteDeliveryDescription(settings) : undefined} hint={saveToFile ? undefined : autoPasteDeliveryDescription(settings)} checked={autoPasteOn} defaultChecked={DEFAULT_SETTINGS.autoPaste} disabled={saveToFile} onChange={() => onUpdateSettings({ autoPaste: !settings.autoPaste })} />
             <SettingsBranch open={settings.autoPaste}>
               {saveToFile && <p role="status" data-tone="accent" className="settings-callout text-[length:var(--ui-font-caption)] text-on-surface">Auto-paste is paused; the stored preference remains on.</p>}
               {!saveToFile && accessibilityGranted === false && (
@@ -1345,7 +1345,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingToggle
                   targetId="smart-destination"
                   title="Smart destination"
-                  description="Keep your recent text field after media controls or switching to an app without one"
+                  hint="Keep your recent text field after media controls or switching to an app without one"
                   checked={settings.smartDestinationEnabled} defaultChecked={DEFAULT_SETTINGS.smartDestinationEnabled}
                   disabled={!autoPasteOn}
                   onChange={() => onUpdateSettings({ smartDestinationEnabled: !settings.smartDestinationEnabled })}
@@ -1356,6 +1356,9 @@ export const SettingsPanel = memo(function SettingsPanel({
               title="Paste last shortcut"
               badge={settings.lidClosedKeyEnabled && <KeyModeInUse active={liveSlot === 'open' || (liveSlot === 'closed' && settings.pasteLastShortcutLidClosed === null)} />}
               targetId="paste-last-shortcut"
+              hint={liveShortcut === null
+                ? 'Paste your latest dictation again from anywhere'
+                : `Press ${pasteLastShortcutLabel(liveShortcut)} to paste your latest dictation again`}
               disabled={pasteLastShortcutBusy}
               onReset={settings.pasteLastShortcut !== DEFAULT_SETTINGS.pasteLastShortcut ? () => { void updatePasteLastShortcut('open', DEFAULT_SETTINGS.pasteLastShortcut).catch(() => {}); } : undefined}
               control={<KeyRecorder
@@ -1367,11 +1370,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 clearLabel="Turn off the Paste last shortcut"
                 aria-label={settings.lidClosedKeyEnabled ? 'Paste last shortcut with the lid open' : 'Paste last shortcut'}
               />}
-            ><p className="text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">
-                {liveShortcut === null
-                  ? 'Paste your latest dictation again from anywhere'
-                  : `Press ${pasteLastShortcutLabel(liveShortcut)} to paste your latest dictation again`}
-              </p>
+            >
 {accessibilityGranted === false && settings.pasteLastShortcut !== null && (
                 <>
                   <div className="flex items-center gap-2 text-[length:var(--ui-font-caption)] text-primary">
@@ -1404,8 +1403,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             </SettingsBranch>
             </SettingsGroup>
             <SettingsGroup title="Files">
-              <SettingToggle targetId="file-output" title="Save transcript to file" description="Save live dictation text as a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
-              <SettingToggle targetId="save-audio" title="Save audio to file" description="Save live dictation audio as a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
+              <SettingToggle targetId="file-output" title="Save transcript to file" hint="Save live dictation text as a .txt file" checked={settings.saveTranscript} defaultChecked={DEFAULT_SETTINGS.saveTranscript} onChange={() => onUpdateSettings({ saveTranscript: !settings.saveTranscript })} />
+              <SettingToggle targetId="save-audio" title="Save audio to file" hint="Save live dictation audio as a .wav file" checked={settings.saveAudio} defaultChecked={DEFAULT_SETTINGS.saveAudio} onChange={() => onUpdateSettings({ saveAudio: !settings.saveAudio })} />
               <SettingsBranch open={saveToFile}>
                 <div className="settings-field">
                   <p className="text-[length:var(--ui-font-caption)] text-on-surface-variant">Shared output folder</p>
@@ -1419,7 +1418,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingToggle
               targetId="history"
               title="Save transcription history"
-              description="Save new transcripts on this Mac. Turning off keeps existing history. Dictation Trash is emptied."
+              description={settings.retainHistory ? undefined : 'Existing history is kept. Dictation Trash is emptied.'}
+              hint="Save new transcripts on this Mac. Turning off keeps existing history. Dictation Trash is emptied."
               checked={settings.retainHistory} defaultChecked={DEFAULT_SETTINGS.retainHistory}
               onChange={() => onUpdateSettings({ retainHistory: !settings.retainHistory })}
             />
@@ -1432,32 +1432,32 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingToggle
               targetId="history-changes"
               title="Show what Murmur changed"
-              description="Add a History action that compares what was heard with what was delivered. Delivered text is unchanged."
+              hint="Add a History action that compares what was heard with what was delivered"
               checked={settings.historyShowRecognition} defaultChecked={DEFAULT_SETTINGS.historyShowRecognition}
               onChange={() => onUpdateSettings({ historyShowRecognition: !settings.historyShowRecognition })}
             />
             <SettingToggle
               targetId="history-profile"
               title="Show app profile in History"
-              description="Tag each dictation with the app profile it used and add an App filter. Delivered text is unchanged."
+              hint="Tag each dictation with the app profile it used and add an App filter"
               checked={settings.historyShowProfile} defaultChecked={DEFAULT_SETTINGS.historyShowProfile}
               onChange={() => onUpdateSettings({ historyShowProfile: !settings.historyShowProfile })}
             />
             <SettingToggle
               targetId="history-palette"
               title="Find transcripts in the command palette"
-              description="Typing in ⌘K also lists matching saved transcripts; Enter copies one. Delivered text is unchanged."
+              hint="Typing in ⌘K also lists matching saved transcripts; Enter copies one"
               checked={settings.paletteTranscriptSearch} defaultChecked={DEFAULT_SETTINGS.paletteTranscriptSearch}
               onChange={() => onUpdateSettings({ paletteTranscriptSearch: !settings.paletteTranscriptSearch })}
             />
-            {notchPillInstalled && <SettingToggle targetId="notchpill-mirror" title="Mirror captions to NotchPill" description="Show your latest dictation in NotchPill" checked={settings.mirrorToNotchPill} defaultChecked={DEFAULT_SETTINGS.mirrorToNotchPill} onChange={() => onUpdateSettings({ mirrorToNotchPill: !settings.mirrorToNotchPill })} />}
+            {notchPillInstalled && <SettingToggle targetId="notchpill-mirror" title="Mirror captions to NotchPill" hint="Show your latest dictation in NotchPill" checked={settings.mirrorToNotchPill} defaultChecked={DEFAULT_SETTINGS.mirrorToNotchPill} onChange={() => onUpdateSettings({ mirrorToNotchPill: !settings.mirrorToNotchPill })} />}
             </SettingsGroup>
             <SettingsGroup>
             <SettingsDisclosure title="Advanced" description="Per-app delivery and writing" layout="rows" targetId="app-overrides">
               <button type="button" aria-label="Manage app overrides" data-setting-target="app-overrides" onClick={(event) => openEditor('app-overrides', event.currentTarget)} className="settings-setting-row flex w-full items-center justify-between gap-6 rounded-lg text-left transition-colors hover:bg-surface-container-low focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
                 <span className="settings-title-description">
                   <span className="block text-[length:var(--ui-font-label)] font-medium text-on-surface">Manage app overrides</span>
-                  <span className="mt-0.5 block text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">Set delivery and writing preferences for specific apps</span>
+                  <span className="sr-only">Set delivery and writing preferences for specific apps</span>
                 </span>
                 <SettingsChevron direction="right" />
               </button>
@@ -1472,7 +1472,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               <SettingToggle
                 targetId="meeting-suggestions"
                 title="Suggest Notetaker for Calendar meetings"
-                description="Use your Calendar to offer a prompt for supported calls"
+                hint="Use your Calendar to offer a prompt for supported calls"
                 checked={settings.meetingSuggestionsEnabled} defaultChecked={DEFAULT_SETTINGS.meetingSuggestionsEnabled}
                 onChange={() => onUpdateSettings({ meetingSuggestionsEnabled: !settings.meetingSuggestionsEnabled })}
               />
@@ -1571,7 +1571,7 @@ export const SettingsPanel = memo(function SettingsPanel({
           <SettingsSection hideHeading card={false} pageId="general" activePage={activeCat} title="General">
             <div className="settings-groups">
               <SettingsGroup title="Startup">
-                {!INTERNAL_BENCHMARK_BUILD && <SettingToggle targetId="launch-login" title="Launch at login" description="Start Murmur automatically when you log in" checked={settings.launchAtLogin} defaultChecked={DEFAULT_SETTINGS.launchAtLogin} onChange={() => onUpdateSettings({ launchAtLogin: !settings.launchAtLogin })} />}
+                {!INTERNAL_BENCHMARK_BUILD && <SettingToggle targetId="launch-login" title="Launch at login" hint="Start Murmur automatically when you log in" checked={settings.launchAtLogin} defaultChecked={DEFAULT_SETTINGS.launchAtLogin} onChange={() => onUpdateSettings({ launchAtLogin: !settings.launchAtLogin })} />}
                 <button
                   ref={generalShortcutsButtonRef}
                   type="button"
@@ -1581,21 +1581,21 @@ export const SettingsPanel = memo(function SettingsPanel({
                 >
                   <span className="settings-title-description">
                     <span className="block text-[length:var(--ui-font-label)] font-medium text-on-surface">Keyboard shortcuts</span>
-                    <span className="mt-0.5 block text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">See global and main-window shortcuts in one place</span>
+                    <span className="sr-only">See global and main-window shortcuts in one place</span>
                   </span>
                   <SettingsChevron direction="right" />
                 </button>
               </SettingsGroup>
               <SettingsGroup title="Dictation">
-                <SettingsRow targetId="overlay-placement" title="Recording overlay" description="The floating pill hides when idle"
+                <SettingsRow targetId="overlay-placement" title="Recording overlay" hint="The floating pill hides when idle"
                   onReset={settings.overlayPlacement !== DEFAULT_SETTINGS.overlayPlacement ? () => onUpdateSettings({ overlayPlacement: DEFAULT_SETTINGS.overlayPlacement }) : undefined}
                   control={<Select aria-label="Recording overlay placement" value={settings.overlayPlacement}
                     onChange={(overlayPlacement) => onUpdateSettings({ overlayPlacement })}
                     items={[{ value: 'notch', label: 'Notch island' }, { value: 'floating_pill', label: 'Floating pill' }]} />} />
-                <SettingToggle targetId="overlay-live-words" title="Live words" description="Preview words as you speak on supported models" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
+                <SettingToggle targetId="overlay-live-words" title="Live words" hint="Preview words as you speak on supported models" checked={settings.overlayLiveWords} defaultChecked={DEFAULT_SETTINGS.overlayLiveWords} onChange={() => onUpdateSettings({ overlayLiveWords: !settings.overlayLiveWords })} />
               </SettingsGroup>
               <SettingsGroup title="Maintenance">
-                <SettingsRow targetId="setup" title="Setup assistant" description="Re-check permissions and models"
+                <SettingsRow targetId="setup" title="Setup assistant" hint="Re-check permissions and models"
                   control={<Button size="sm" aria-label="Open setup assistant" onClick={onRerunSetup}>Open…</Button>} />
                 {!INTERNAL_BENCHMARK_BUILD && <SettingsRow targetId="updates" title="Updates" description={version ? `Murmur v${version}` : undefined}
                   control={<UpdateIndicator variant="settings" status={updateStatus}

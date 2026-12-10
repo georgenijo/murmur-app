@@ -236,7 +236,6 @@ describe('MicrophoneInputTest', () => {
     expect(selector.textContent).toContain('Follow macOS default — USB Microphone');
     const helper = document.getElementById(selector.getAttribute('aria-describedby') ?? '');
     expect(helper?.textContent).toContain('Following macOS: USB Microphone');
-    expect(helper?.textContent).toContain('next recording');
 
     defaultInputId = 'built-in';
     await render();

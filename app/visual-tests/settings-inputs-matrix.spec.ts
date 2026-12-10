@@ -28,16 +28,23 @@ test('Auto-paste stays a standard-height row in every file-saving state', async 
   await page.goto('/visual-fixtures.html?state=settings-copy&page=delivery&appearance=light');
   const autoPaste = page.locator('[data-setting-target="auto-paste"]');
   const description = autoPaste.locator('.settings-row-description');
-  const assertRow = async (copy: string) => {
-    await expect(description).toHaveText(copy);
-    await expect(description).toHaveCSS('height', '16px');
+  const hint = autoPaste.locator('.sr-only');
+  // The everyday copy is a hover hint; only the paused state earns a visible line.
+  const assertRow = async (copy: string, visible = true) => {
+    if (visible) {
+      await expect(description).toHaveText(copy);
+      await expect(description).toHaveCSS('height', '16px');
+    } else {
+      await expect(description).toHaveCount(0);
+      await expect(hint).toHaveText(copy);
+    }
     await expect(autoPaste).toHaveCSS('min-height', '52px');
     expect((await autoPaste.boundingBox())!.height).toBe(52);
   };
 
-  await assertRow('Always copied to clipboard. Also paste into active app.');
+  await assertRow('Always copied to clipboard. Also paste into active app.', false);
   await page.getByRole('switch', { name: 'Auto paste', exact: true }).check();
-  await assertRow('Always copied to clipboard. Also paste into active app.');
+  await assertRow('Always copied to clipboard. Also paste into active app.', false);
 
   const transcriptFile = page.getByRole('switch', { name: 'Save transcript to file', exact: true });
   const audioFile = page.getByRole('switch', { name: 'Save audio to file', exact: true });

@@ -744,7 +744,7 @@ export function MicrophoneInputTest({
     ? null
     : microphone === 'system_default' && inventoryAvailable
     ? defaultDevice
-      ? `Following macOS: ${defaultDevice.name}. Docking, undocking, or changing the system input applies automatically to the next recording.`
+      ? `Following macOS: ${defaultDevice.name}`
       : 'macOS does not currently report a default microphone. Murmur will follow one when it becomes available.'
     : null;
   const describedBy = selectorHelperText || automaticHelperText || smartAutoActive
