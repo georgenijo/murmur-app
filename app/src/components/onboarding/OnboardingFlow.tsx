@@ -31,6 +31,7 @@ import {
 } from '../../lib/permissionOutcome';
 import {
   isFunctionDictationKey,
+  recordingShortcutHint,
   GLOBE_DICTATION_KEY,
   type DictationKey,
   type ModelOption,
@@ -545,48 +546,48 @@ export function OnboardingFlow({ initialModel, recordingMode, triggerKey, onComp
           <ActionTarget.Provider value={actionTarget}>
           <div className="onboarding-content" data-direction={direction} key={step}>
             {step === 'welcome' && <>
-              <StepHeading icon={Sparkles} brand title="Welcome to Murmur" subtitle="Turn speech into text on your Mac. Audio and transcripts stay local." />
-              <p className="onboarding-copy">Setup covers permissions, an offline transcription model, and your recording shortcut.</p>
+              <StepHeading icon={Sparkles} brand title="Welcome to Murmur" subtitle="Dictate into any app. Audio and text never leave this Mac." />
               <WizardNavigationRow inline onBack={goBack} hideBack onNext={goNext} nextEnabled defaultAction nextLabel="Get started" />
             </>}
             {step === 'microphone' && <>
-              <StepHeading icon={Mic} title="Microphone access" subtitle="Murmur records your speech for local transcription. Audio is discarded after transcription." />
-              <PermissionCard icon={Mic} label="Microphone" state={micGranted ? 'granted' : micDenied ? 'denied' : 'notSet'} waiting={micBusy || micWaiting} fresh={freshGrant === step} />
+              <StepHeading icon={Mic} title="Microphone access" subtitle="Murmur hears you only while you dictate." />
+              <PermissionStatus state={micGranted ? 'granted' : micDenied ? 'denied' : 'notSet'} waiting={micBusy || micWaiting} fresh={freshGrant === step} />
               {micWaiting && <p className="onboarding-copy">Waiting for your answer in the macOS dialog…</p>}
               {micResetOutcome && <p className="onboarding-copy">{microphoneResetMessage(micResetOutcome)}</p>}
-              {micDenied && <><p className="onboarding-copy">Enable {permissionOwner} under Privacy &amp; Security → Microphone, then come back. This screen updates automatically.</p>{isDev ? <DevPermissionHelp /> : <button className="onboarding-link" onClick={handleResetMic}>Reset permission…</button>}</>}
+              {micDenied && <><p className="onboarding-copy">Turn on {permissionOwner} in Privacy &amp; Security → Microphone. This page updates when you return.</p>{isDev ? <DevPermissionHelp /> : <button className="onboarding-link" onClick={handleResetMic}>Reset permission…</button>}</>}
               {micError && <ErrorMessage message={micError} />}
               <WizardNavigationRow onBack={goBack} onNext={micGranted ? goNext : micDenied ? handleOpenMicSettings : handleAllowMic} onSkip={goNext} nextEnabled={!micBusy && !micWaiting} defaultAction={micGranted} nextLabel={micDenied ? 'Open System Settings…' : 'Continue'} skippable={!micGranted && !micWaiting && !micBusy} skipLabel="Skip for now" />
             </>}
             {step === 'accessibility' && <>
-              <StepHeading icon={Accessibility} title="Accessibility access" subtitle="Use the global recording key and auto-paste while Murmur is in the background." />
-              <PermissionCard icon={Accessibility} label="Accessibility" state={axGranted ? 'granted' : 'notSet'} waiting={axBusy || axGranted === null} fresh={freshGrant === step} />
-              {!axGranted && <><p className="onboarding-copy">{accessibilityOutcomeMessage(axOutcome, permissionOwner) ?? `Turn on ${permissionOwner} in System Settings, then come back. This screen updates automatically.`}</p>{axRequested && (isDev ? <DevPermissionHelp /> : <button className="onboarding-link" onClick={handleResetAx}>Murmur is listed but still not detected? Reset permission…</button>)}</>}
+              <StepHeading icon={Accessibility} title="Accessibility access" subtitle="Lets your shortcut work in any app and paste where you type." />
+              <PermissionStatus state={axGranted ? 'granted' : 'notSet'} waiting={axBusy || axGranted === null} fresh={freshGrant === step} />
+              {!axGranted && <><p className="onboarding-copy">{accessibilityOutcomeMessage(axOutcome, permissionOwner) ?? `Turn on ${permissionOwner} in System Settings. This page updates when you return.`}</p>{axRequested && (isDev ? <DevPermissionHelp /> : <button className="onboarding-link" onClick={handleResetAx}>Still not detected? Reset permission…</button>)}</>}
               {axError && <ErrorMessage message={axError} />}
               <WizardNavigationRow onBack={goBack} onNext={axGranted ? goNext : handleGrantAx} onSkip={goNext} nextEnabled={!axBusy} defaultAction={axGranted === true} nextLabel={axGranted ? 'Continue' : 'Open System Settings…'} skippable={!axGranted} skipLabel="Skip for now" />
             </>}
             {step === 'systemAudio' && <>
-              <StepHeading icon={AudioLines} title="System audio access" subtitle="Optional for meetings. Capture audio from your Mac alongside your microphone." />
-              <PermissionCard icon={AudioLines} label="System audio" state={systemAudioStatus} waiting={systemAudioBusy} fresh={freshGrant === step} />
-              <p className="onboarding-copy">{systemAudioStatus === 'unsupported' ? 'Meeting capture requires macOS 14.2 or newer. Dictation is still available.' : 'macOS may list Murmur under Privacy & Security → Screen & System Audio Recording.'}</p>
-              {(systemAudioStatus === 'denied' || systemAudioStatus === 'granted') && <button className="onboarding-link" disabled={systemAudioBusy} onClick={() => void handleRequestSystemAudio()}>{systemAudioStatus === 'denied' ? 'Check again' : 'Re-check system audio access'}</button>}
+              <StepHeading icon={AudioLines} title="System audio access" subtitle="Optional. Records the other side of your meetings." />
+              <PermissionStatus state={systemAudioStatus} waiting={systemAudioBusy} fresh={freshGrant === step} />
+              {systemAudioStatus === 'unsupported' && <p className="onboarding-copy">Needs macOS 14.2 or newer. Dictation still works.</p>}
+              {systemAudioStatus === 'denied' && <p className="onboarding-copy">Turn on {permissionOwner} in Privacy &amp; Security → Screen &amp; System Audio Recording.</p>}
+              {(systemAudioStatus === 'denied' || systemAudioStatus === 'granted') && <button className="onboarding-link" disabled={systemAudioBusy} onClick={() => void handleRequestSystemAudio()}>Check again</button>}
               {systemAudioError && <ErrorMessage message={systemAudioError} />}
               <WizardNavigationRow onBack={goBack} onNext={systemAudioStatus === 'denied' ? () => void openSystemAudioPreferences() : systemAudioStatus === 'unknown' ? handleRequestSystemAudio : goNext} onSkip={goNext} nextEnabled={!systemAudioBusy} defaultAction={systemAudioStatus !== 'denied' && systemAudioStatus !== 'unknown'} nextLabel={systemAudioStatus === 'denied' ? 'Open System Settings…' : 'Continue'} skippable={systemAudioStatus !== 'granted'} skipLabel="Skip for now" />
             </>}
             {step === 'calendar' && <>
-              <StepHeading icon={CalendarDays} title="Calendar access" subtitle="Optional for meetings. Offer event names and attendees for you to confirm, without changing your calendar." />
-              <PermissionCard icon={CalendarDays} label="Calendar" state={calendarStatus} waiting={calendarBusy} fresh={freshGrant === step} />
-              <p className="onboarding-copy">{calendarStatus === 'denied' ? `Enable ${permissionOwner} under Privacy & Security → Calendars, or name meetings manually.` : calendarStatus === 'restricted' || calendarStatus === 'unsupported' ? 'You can still name meetings manually.' : 'Calendar details stay on this Mac.'}</p>
+              <StepHeading icon={CalendarDays} title="Calendar access" subtitle="Optional. Suggests meeting names from your events, read-only." />
+              <PermissionStatus state={calendarStatus} waiting={calendarBusy} fresh={freshGrant === step} />
+              {calendarStatus === 'denied' ? <p className="onboarding-copy">Turn on {permissionOwner} in Privacy &amp; Security → Calendars, or name meetings manually.</p> : (calendarStatus === 'restricted' || calendarStatus === 'unsupported') && <p className="onboarding-copy">You can still name meetings manually.</p>}
               {calendarStatus === 'denied' && (isDev ? <DevPermissionHelp /> : <button className="onboarding-link" disabled={calendarBusy} onClick={handleResetCalendar}>Reset Calendar permission…</button>)}
               {calendarError && <ErrorMessage message={calendarError} />}
               <WizardNavigationRow onBack={goBack} onNext={calendarStatus === 'denied' ? handleOpenCalendarSettings : calendarStatus === 'notDetermined' ? handleRequestCalendar : goNext} onSkip={goNext} nextEnabled={!calendarBusy} defaultAction={calendarStatus !== 'denied' && calendarStatus !== 'notDetermined'} nextLabel={calendarStatus === 'denied' ? 'Open System Settings…' : 'Continue'} skippable={calendarStatus !== 'granted'} skipLabel="Skip for now" />
             </>}
             {step === 'model' && <>
-              <StepHeading icon={Cpu} title="Speech model" subtitle="Download a local model once, then transcribe offline." />
+              <StepHeading icon={Cpu} title="Speech model" subtitle="Runs on this Mac, so dictation works offline." />
               {modelCatalogError ? <><ErrorMessage message="Could not check installed models. Retry to continue setup." /><WizardNavigationRow onBack={goBack} onNext={retryModelCatalog} nextEnabled nextLabel="Retry" /></> : installedModels === null ? <WizardNavigationRow onBack={goBack} onNext={() => {}} nextEnabled={false} nextLabel="Loading…" /> : <ModelDownloadPanel initialModel={preferredModel} installedModels={installedModels} statusPortalTarget={modelStatusTarget} onDownloadingChange={setModelDownloading} renderPrimaryAction={({ label, disabled, onActivate, isNavigation, isCancellation }) => <WizardNavigationRow primaryClassName="onboarding-model-primary-action" secondary={isCancellation} onBack={goBack} backDisabled={modelDownloading || disabled} onNext={onActivate} nextEnabled={!disabled} defaultAction={isNavigation} nextLabel={label} />} onComplete={(model) => { setInstalledModel(model); setModelInstalled(true); setModelDownloading(false); goNext(); }} />}
             </>}
             {step === 'hotkey' && <>
-              <StepHeading icon={Keyboard} title="Recording shortcut" subtitle="Choose how Murmur listens. You can change both options later in Recording settings." />
+              <StepHeading icon={Keyboard} title="Recording shortcut" subtitle="Choose how you start dictating." />
               <div className="dialog-card onboarding-shortcut">
                 <p className="onboarding-label">Recording trigger</p>
                 <div role="group" aria-label="Recording trigger" className="settings-segmented onboarding-segmented">
@@ -594,21 +595,22 @@ export function OnboardingFlow({ initialModel, recordingMode, triggerKey, onComp
                 </div>
                 <p id="onboarding-trigger-key-label" className="onboarding-label">Trigger key</p>
                 <KeyRecorder kind="trigger" size="large" aria-label="Trigger key" value={selectedTriggerKey} onChange={(key) => { if (key) setSelectedTriggerKey(key); }} />
-                <p className="onboarding-copy">Click the field, then press the key you want: a modifier like ⇧ or ⌥, 🌐, or an F-key.</p>
+                <p className="onboarding-copy">Click the field, then press a modifier like ⇧ or ⌥, 🌐, or an F-key.</p>
                 {selectedTriggerKey === GLOBE_DICTATION_KEY && <p className="onboarding-copy" data-testid="globe-key-hint">The mic opens while Fn is held so the first word isn't lost; audio from presses that don't start a dictation is discarded. If Fn also opens the emoji picker or switches input source, set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”.</p>}
                 {isFunctionDictationKey(selectedTriggerKey) && <p className="onboarding-copy">On Apple keyboards, F1–F12 may require Fn or the macOS setting that uses function keys as standard keys. Murmur does not suppress the key's normal system or app action.</p>}
               </div>
               <WizardNavigationRow onBack={goBack} onNext={goNext} nextEnabled defaultAction nextLabel="Continue" />
             </>}
             {step === 'done' && <>
-              <StepHeading icon={Check} title="You're all set" subtitle="Here's how everything looks." />
-              <div className="dialog-card onboarding-summary">
-                <SummaryRow ok={micGranted} label="Microphone" okText="Granted" missingText="Not granted — enable later in Settings" />
-                <SummaryRow ok={axGranted === true} label="Accessibility" okText="Granted" missingText="Not granted — shortcut unavailable outside Murmur" />
-                <SummaryRow ok={systemAudioStatus === 'granted'} label="System audio" okText="Granted" missingText="Optional — enable later in Meetings" />
-                <SummaryRow ok={calendarStatus === 'granted'} label="Calendar" okText="Granted" missingText="Optional — name meetings manually" />
-                <SummaryRow ok={modelInstalled} label="Model" okText="Installed" missingText="Not verified" />
+              <StepHeading icon={Check} title="You're all set" subtitle={`${recordingShortcutHint(selectedRecordingMode, selectedTriggerKey)} to dictate.`} />
+              <div className="dialog-card onboarding-summary" role="list" aria-label="Setup summary">
+                <SummaryRow ok={micGranted} label="Microphone" okText="Allowed" missingText="Not allowed" />
+                <SummaryRow ok={axGranted === true} label="Accessibility" okText="Allowed" missingText="Not allowed" />
+                <SummaryRow ok={systemAudioStatus === 'granted'} label="System audio" okText="Allowed" missingText="Skipped" />
+                <SummaryRow ok={calendarStatus === 'granted'} label="Calendar" okText="Allowed" missingText="Skipped" />
+                <SummaryRow ok={modelInstalled} label="Speech model" okText="Installed" missingText="Not verified" />
               </div>
+              {(!micGranted || axGranted !== true) && <p className="onboarding-copy">You can allow access later in Settings.</p>}
               {completionError && <ErrorMessage message="Could not verify or configure the selected transcription model. Your setup choices are kept. Retry, or go Back to review the model." />}
               <WizardNavigationRow onBack={goBack} backDisabled={completing} onNext={() => void finishSetup()} nextEnabled={!completing} defaultAction nextLabel={completing ? 'Configuring model…' : completionError ? 'Retry' : 'Start using Murmur'} />
             </>}
@@ -618,10 +620,11 @@ export function OnboardingFlow({ initialModel, recordingMode, triggerKey, onComp
           <div className="onboarding-actions" ref={setActionTarget} />
         </div>
       </div>
+      {/* Quiet page-control progress: dots on screen, stage names for assistive tech. */}
       <ol className="onboarding-stages" aria-label="Setup stages">
         {['Welcome', 'Permissions', 'Speech model', 'Shortcut', 'Ready'].map((label, index) => {
           const current = stepIndex === 0 ? 0 : stepIndex <= 4 ? 1 : stepIndex - 3;
-          return <li key={label} aria-current={index === current ? 'step' : undefined} data-complete={index < current || undefined}>{index < current && <span aria-hidden="true">✓</span>}{label}</li>;
+          return <li key={label} aria-current={index === current ? 'step' : undefined} data-complete={index < current || undefined}><span className="sr-only">{label}</span></li>;
         })}
       </ol>
     </AppSurface>
@@ -634,14 +637,13 @@ function DevPermissionHelp() {
   return <p className="onboarding-copy">In this development session, grant access to the terminal app that launched Murmur, then restart the dev server. If access stays stale, turn that terminal's permission off and on in System Settings.</p>;
 }
 
-function PermissionCard({ icon: Icon, label, state, waiting = false, fresh = false }: { icon: typeof Mic; label: string; state: string; waiting?: boolean; fresh?: boolean }) {
+/** One quiet status line under the step title; the heading already names the permission. */
+function PermissionStatus({ state, waiting = false, fresh = false }: { state: string; waiting?: boolean; fresh?: boolean }) {
   const granted = state === 'granted';
   const denied = state === 'denied';
   const StatusIcon = granted ? Check : waiting ? LoaderCircle : denied || state === 'restricted' ? CircleAlert : Minus;
   const text = granted ? 'Allowed' : waiting ? 'Waiting for macOS…' : denied ? 'Denied' : state === 'restricted' ? 'Restricted' : state === 'unsupported' ? 'Unavailable' : 'Not set';
-  return <div className="dialog-card onboarding-permission-card">
-    <Icon aria-hidden="true" size={20} />
-    <span className="onboarding-permission-label">{label}</span>
+  return <div className="onboarding-permission">
     <span className="onboarding-permission-state" data-tone={granted ? 'success' : denied ? 'error' : 'neutral'} data-fresh={granted && fresh}>
       <StatusIcon aria-hidden="true" size={16} className={waiting && !granted ? 'onboarding-spinner' : undefined} />{text}
     </span>
@@ -653,7 +655,7 @@ function ErrorMessage({ message }: { message: string }) {
 }
 
 function SummaryRow({ ok, label, okText, missingText }: { ok: boolean; label: string; okText: string; missingText: string }) {
-  return <div className="onboarding-summary-row"><span aria-hidden="true" className={ok ? 'text-success' : 'text-on-surface-variant'}>{ok ? <Check size={16} /> : <Minus size={16} />}</span><strong>{label}</strong><span>{ok ? okText : missingText}</span></div>;
+  return <div role="listitem" className="onboarding-summary-row" data-ok={ok}><span className="onboarding-summary-label">{label}</span><span className="onboarding-summary-value">{ok ? <Check aria-hidden="true" size={14} /> : null}{ok ? okText : missingText}</span></div>;
 }
 
 function WizardNavigationRow({ onBack, backDisabled = false, hideBack = false, onNext, onSkip, nextEnabled, nextLabel, defaultAction = false, skippable = false, skipLabel = 'Skip', inline = false, secondary = false, primaryClassName }: { inline?: boolean; secondary?: boolean; primaryClassName?: string; onBack: () => void; backDisabled?: boolean; hideBack?: boolean; onNext: () => void; onSkip?: () => void; nextEnabled: boolean; nextLabel: string; defaultAction?: boolean; skippable?: boolean; skipLabel?: string }) {

@@ -121,7 +121,7 @@ describe('System Audio native permission contract', () => {
     await enterSystemAudio();
     expect(container.textContent).toContain('System audio access granted');
     probeResult = { permission: 'denied', captureReady: false, audioFlowing: false, needsRelaunch: true };
-    await click('Re-check system audio access');
+    await click('Check again');
     expect(native.invoke).toHaveBeenCalledWith('request_system_audio_permission');
     expect(container.textContent).not.toContain('System audio access granted');
     expect(container.textContent).toContain('Quit and reopen Murmur');

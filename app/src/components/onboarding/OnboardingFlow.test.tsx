@@ -195,8 +195,8 @@ describe('OnboardingFlow', () => {
   it('describes local dictation and meeting storage', async () => {
     await renderFlow();
     const copy = container.textContent?.replace(/\s+/g, ' ');
-    expect(copy).toContain('Turn speech into text on your Mac');
-    expect(copy).toContain('Audio and transcripts stay local');
+    expect(copy).toContain('Dictate into any app');
+    expect(copy).toContain('Audio and text never leave this Mac');
     expect(copy).not.toContain('No cloud, no accounts');
   });
 
@@ -431,7 +431,7 @@ describe('OnboardingFlow', () => {
     expect(expectNavigation('Downloading…').back.disabled).toBe(true);
     await clickButton('Complete model download');
     expect(container.querySelector('h1')?.textContent).toContain('Recording shortcut');
-    expect(container.textContent).toContain('You can change both options later in Recording settings.');
+    expect(container.textContent).toContain('Choose how you start dictating.');
     expect(container.textContent).not.toContain('Dictation settings');
   });
 
