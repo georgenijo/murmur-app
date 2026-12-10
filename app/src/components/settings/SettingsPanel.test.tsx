@@ -200,7 +200,7 @@ describe('SettingsPanel information architecture', () => {
 
   it('opens on General and falls back to it for unknown pages', () => {
     expect(SETTINGS_CATEGORIES.map((category) => category.label)).toEqual([
-      'General', 'Recording', 'Customize', 'Delivery', 'Meetings', 'Text & vocabulary', 'AI & models', 'Appearance',
+      'General', 'Recording', 'Delivery', 'Meetings', 'Text & vocabulary', 'AI & models', 'Appearance',
     ]);
     const nav = container.querySelector('nav[aria-label="Settings pages"]') as HTMLElement;
     expect(Array.from(nav.querySelectorAll('button')).map((button) => button.textContent)).toEqual(SETTINGS_CATEGORIES.map((category) => category.label));
@@ -210,46 +210,11 @@ describe('SettingsPanel information architecture', () => {
     expect(resolvePage('not-a-page')).toBe('general');
   });
 
-  it('returns from every customization destination and restores focus to its row', async () => {
-    const customize = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Settings pages"] button'))
-      .find((button) => button.textContent === 'Customize')!;
-    await act(async () => customize.click());
-    expect(Array.from(container.querySelectorAll('[aria-label="Customization destinations"] button')).map((button) => button.textContent)).toEqual([
-      expect.stringContaining('Text & vocabulary'),
-      expect.stringContaining('App overrides'),
-    ]);
-    const hubButton = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Customization destinations"] button'))
-      .find((button) => button.textContent?.includes(label)) as HTMLButtonElement;
-
-    for (const [label, heading] of [
-      ['Text & vocabulary', 'Text & vocabulary'],
-      ['App overrides', 'Delivery'],
-    ] as const) {
-      const row = hubButton(label);
-      await act(async () => row.click());
-      expect((container.querySelector('[role="dialog"] h2') ?? container.querySelector('h1'))?.textContent).toBe(heading);
-      const returnControl = container.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Close editor"]')
-        ?? Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-          (button) => button.classList.contains('settings-back-btn') && button.textContent?.includes('Customize'),
-        );
-      expect(returnControl).toBeDefined();
-      expect(returnControl?.getAttribute('aria-label') ?? returnControl?.textContent).toContain(
-        container.querySelector('[role="dialog"]') ? 'Close editor' : 'Customize',
-      );
-      await act(async () => returnControl!.click());
-      expect(container.querySelector('h1')?.textContent).toBe('Customize');
-      expect(document.activeElement).toBe(hubButton(label));
-    }
-  });
-
-  it('presents Customize as independent named destinations rather than numbered steps', async () => {
+  it('sends the retired Customize page to Text & vocabulary without a back button', async () => {
     await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'customize', token: 1 }));
-    const list = container.querySelector('[aria-label="Customization destinations"]')!;
-    expect(list.tagName).toBe('UL');
-    expect(list.children).toHaveLength(2);
-    expect(Array.from(list.children).every(element => element.tagName === 'LI')).toBe(true);
-    expect(Array.from(list.children).every(element => element.firstElementChild?.tagName === 'BUTTON')).toBe(true);
-    expect(list.textContent).not.toMatch(/0[1-5]/);
+    expect(container.querySelector('h1')?.textContent).toBe('Text & vocabulary');
+    expect(container.querySelector('nav[aria-label="Settings pages"] [aria-current="page"]')?.textContent).toBe('Text & vocabulary');
+    expect(container.querySelector('.settings-back-btn')).toBeNull();
   });
 
   const coreml = (extra: Record<string, unknown> = {}) => ({
@@ -312,7 +277,7 @@ describe('SettingsPanel information architecture', () => {
       { ...revealed, recordingMode: 'both' },
       { ...revealed, lidClosedKeyEnabled: true },
     ];
-    const pages = ['general', 'shortcuts', 'recording', 'customize', 'delivery', 'meetings', 'text', 'ai', 'ai-transcription', 'appearance'];
+    const pages = ['general', 'shortcuts', 'recording', 'delivery', 'meetings', 'text', 'ai', 'ai-transcription', 'appearance'];
     const rows = new Map<string, { page: string; target: string | undefined; label: string }>();
     let token = 100;
     for (const settings of variants) {
@@ -353,27 +318,6 @@ describe('SettingsPanel information architecture', () => {
       if (paletteResult !== expected) misses.push(`⌘K "${label}": ${paletteResult}, expected ${expected}`);
     }
     expect(misses).toEqual([]);
-  });
-
-  it('shows the Customize back button only after arriving from Customize', async () => {
-    const customizeBack = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-back-btn'))
-      .find((button) => button.textContent?.includes('Customize'));
-    // ⌘K, settings search and deep links send page requests; none came from the hub.
-    for (const request of [
-      { page: 'text' },
-      { page: 'text', target: 'voice-commands' },
-      { page: 'delivery', target: 'app-overrides' },
-    ]) {
-      await act(async () => renderPanel(true, DEFAULT_SETTINGS, { ...request, token: Math.random() }));
-      expect(container.querySelector('h1')?.textContent).toBe(request.page === 'text' ? 'Text & vocabulary' : 'Delivery');
-      expect(customizeBack()).toBeUndefined();
-    }
-
-    await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'customize', token: 2000 }));
-    const textDestination = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Customization destinations"] button'))
-      .find((button) => button.textContent?.includes('Text & vocabulary'))!;
-    await act(async () => textDestination.click());
-    expect(customizeBack()).toBeDefined();
   });
 
   it('labels back buttons with their parent page names', async () => {
@@ -1299,13 +1243,10 @@ describe('SettingsPanel information architecture', () => {
   });
 
   it('keeps the App overrides destination centered after its highlight expires', async () => {
-    await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'customize', token: 1 }));
-    const row = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Customization destinations"] button'))
-      .find(button => button.textContent?.includes('App overrides'))!;
     vi.useFakeTimers();
     try {
+      await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'delivery', target: 'app-overrides', token: 1 }));
       scrollTo.mockClear();
-      await act(async () => row.click());
       const target = container.querySelector('[data-setting-target="app-overrides"]')!;
       expect(target.closest('.settings-advanced')?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
       expect(scrollIntoView.mock.instances).toContain(target);

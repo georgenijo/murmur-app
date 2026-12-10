@@ -81,7 +81,6 @@ import { OverlayCalibrationControl } from './OverlayCalibrationControl';
 import { SettingsSection } from './SettingsSection';
 import { SettingsBranch } from './SettingsBranch';
 import { SettingsEditorsWindow, type SettingsEditorTab } from './SettingsEditorsWindow';
-import { CustomizationHub, type CustomizationDestination } from './CustomizationHub';
 import { useSettingsSurfaceActive } from './SettingsSurfaceContext';
 import {
   AI_DETAIL_PAGES,
@@ -262,17 +261,6 @@ function settingTargetRequest(id: string | undefined): SettingTargetRequest | nu
   return id === undefined ? null : { id };
 }
 
-function customizationRoute(destination: CustomizationDestination): {
-  page: string;
-  editorTab?: SettingsEditorTab;
-  target?: string;
-} {
-  switch (destination) {
-    case 'text': return { page: 'text' };
-    case 'styles': return { page: 'delivery', target: 'app-overrides' };
-  }
-}
-
 export { isMacOSSettingsPlatform };
 
 /** Marks the key that works right now, when lid-closed keys are on. */
@@ -302,7 +290,6 @@ function TriggerKeyNotes({ triggerKey, lidClosed = false }: { triggerKey: Dictat
 
 function SettingsNavIcon({ icon }: { icon: string }) {
   const paths: Record<string, React.ReactNode> = {
-    customize: <><path d="m14.8 4.2 5 5M4 20l3.8-1 10.9-10.9a2.1 2.1 0 0 0-3-3L4.8 16z" /><path d="m13.2 5.8 5 5" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z" /></>,
     recording: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" /></>,
     delivery: <><rect x="5" y="4" width="14" height="16" rx="2" /><path d="m9 12 2 2 4-5" /></>,
@@ -399,10 +386,6 @@ export const SettingsPanel = memo(function SettingsPanel({
   const [targetRequest, setTargetRequest] = useState<SettingTargetRequest | null>(() => (
     settingTargetRequest(pageRequest?.target)
   ));
-  // Only the Customize hub sets these. A page request (⌘K, settings search, a
-  // deep link) never came from the hub, so it opens without a back button.
-  const [customizationDetail, setCustomizationDetail] = useState<CustomizationDestination | null>(null);
-  const [customizationReturnFocus, setCustomizationReturnFocus] = useState<CustomizationDestination | null>(null);
   const [shortcutReturnFocus, setShortcutReturnFocus] = useState<GlobalShortcutId | null>(null);
   const latencyView = editorTab
     ? `settings.${activeCat}.editor.${editorTab}`
@@ -423,8 +406,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(pageRequest.editorTab ?? null);
     setSearchQuery('');
     setTargetRequest(settingTargetRequest(pageRequest.target));
-    setCustomizationDetail(null);
-    setCustomizationReturnFocus(null);
     setShortcutReturnFocus(null);
   }, [pageRequest, appliedRequestToken]);
   const [version, setVersion] = useState('');
@@ -573,29 +554,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(null);
   }, [activeCat]);
 
-  const openCustomizationDestination = useCallback((destination: CustomizationDestination, opener: HTMLElement) => {
-    const route = customizationRoute(destination);
-    beginCurrentUiTransition(route.editorTab
-      ? `settings.customize.editor.${route.editorTab}`
-      : `settings.${route.page}`, 'pointer');
-    editorOpenerRef.current = opener;
-    setActiveCat(route.editorTab ? 'customize' : route.page);
-    setEditorTab(route.editorTab ?? null);
-    setTargetRequest(settingTargetRequest(route.target));
-    setSearchQuery('');
-    setCustomizationDetail(route.editorTab ? null : destination);
-    setCustomizationReturnFocus(destination);
-  }, []);
-
-  const returnToCustomization = useCallback(() => {
-    beginCurrentUiTransition('settings.customize', 'programmatic');
-    setCustomizationReturnFocus(customizationDetail);
-    setCustomizationDetail(null);
-    setActiveCat('customize');
-    setEditorTab(null);
-    setTargetRequest(null);
-    setSearchQuery('');
-  }, [customizationDetail]);
   const popOutDiagnostics = useCallback(async (tab: DiagnosticsTab) => {
     setDiagnosticsWindowError(null);
     try {
@@ -748,8 +706,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(null);
     setSearchQuery('');
     setTargetRequest(null);
-    setCustomizationDetail(null);
-    setCustomizationReturnFocus(null);
     setShortcutReturnFocus(null);
   };
 
@@ -759,8 +715,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(null);
     setSearchQuery('');
     setTargetRequest(settingTargetRequest(destination.target));
-    setCustomizationDetail(null);
-    setCustomizationReturnFocus(null);
     setShortcutReturnFocus(destination.shortcutId);
   };
 
@@ -770,8 +724,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setEditorTab(null);
     setSearchQuery('');
     setTargetRequest(null);
-    setCustomizationDetail(null);
-    setCustomizationReturnFocus(null);
   };
 
   const returnToGeneral = () => {
@@ -787,8 +739,6 @@ export const SettingsPanel = memo(function SettingsPanel({
     setTargetRequest(settingTargetRequest(result.target));
     setSearchQuery('');
     setCompactSearchOpen(false);
-    setCustomizationDetail(null);
-    setCustomizationReturnFocus(null);
     setShortcutReturnFocus(null);
   };
 
@@ -798,7 +748,7 @@ export const SettingsPanel = memo(function SettingsPanel({
       : page === 'general' ? activeCat === 'general' || activeCat === 'shortcuts' : activeCat === page
   );
 
-  const pageTitle = searchQuery ? 'Search' : ({ customize: 'Customize', 'ai-transcription': 'Speech-to-text',
+  const pageTitle = searchQuery ? 'Search' : ({ 'ai-transcription': 'Speech-to-text',
       shortcuts: 'Keyboard shortcuts' } as Record<string, string>)[activeCat]
       ?? searchPageLabel(activeCat);
   return (
@@ -925,15 +875,6 @@ export const SettingsPanel = memo(function SettingsPanel({
             </section>
           ) : (
           <div className="settings-page">
-          {customizationDetail && !editorTab && (
-            <Button
-              type="button"
-              onClick={returnToCustomization}
-              className="settings-back-btn mb-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <span aria-hidden="true">‹</span> Customize
-            </Button>
-          )}
           {activeCat === 'shortcuts' && (
             <Button
               type="button"
@@ -952,7 +893,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               <span aria-hidden="true">‹</span> Keyboard shortcuts
             </Button>
           )}
-          {(AI_DETAIL_PAGES as readonly string[]).includes(activeCat) && !customizationDetail && shortcutReturnFocus === null && (
+          {(AI_DETAIL_PAGES as readonly string[]).includes(activeCat) && shortcutReturnFocus === null && (
             <Button
               type="button"
               onClick={() => openPage('ai', 'programmatic')}
@@ -960,12 +901,6 @@ export const SettingsPanel = memo(function SettingsPanel({
             >
               <span aria-hidden="true">‹</span> AI &amp; models
             </Button>
-          )}
-          {activeCat === 'customize' && (
-            <CustomizationHub
-              focusDestination={customizationReturnFocus}
-              onOpen={openCustomizationDestination}
-            />
           )}
           <KeyboardShortcutsSettings
             settings={settings}

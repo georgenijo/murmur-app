@@ -36,7 +36,8 @@ describe('KeyboardShortcutsSettings', () => {
   it('shows retained shortcuts without removed rewrite or correction controls', async () => {
     await render(DEFAULT_SETTINGS);
     expect(container.textContent).not.toContain('Voice Query');
-    expect(container.textContent).toContain('Paste last or retry delivery');
+    expect(container.querySelector('[data-shortcut-id="paste-last"] .settings-shortcut-label')?.textContent).toBe('Paste last');
+    expect(container.querySelector('[data-shortcut-id="paste-last"] .settings-shortcut-label')?.getAttribute('title')).toMatch(/retry/);
     expect(container.textContent).not.toMatch(/Selected-text|Correct last dictation/i);
   });
 
@@ -70,7 +71,21 @@ describe('KeyboardShortcutsSettings', () => {
     expect(container.querySelector('[data-shortcut-id="paste-last"] kbd')).toBeNull();
     expect(container.querySelector('[data-shortcut-id="recording"] button')?.getAttribute('aria-label')).toBe('Configure in Recording');
     expect(container.querySelector('[data-shortcut-id="paste-last"] button')?.getAttribute('aria-label')).toBe('Configure in Delivery');
-    expect(container.querySelectorAll('ul[aria-label="Main-window shortcuts"] kbd')).toHaveLength(4);
+    expect(container.querySelectorAll('ul[aria-labelledby="window-shortcuts-title"] kbd')).toHaveLength(4);
   });
 
+  it('names each group with one short heading and no restating captions', async () => {
+    await render(DEFAULT_SETTINGS);
+    const headings = Array.from(container.querySelectorAll('h2')).map((heading) => heading.textContent);
+    expect(headings).toEqual(['Anywhere', 'In Murmur']);
+    for (const list of container.querySelectorAll('ul')) {
+      expect(container.querySelector(`#${list.getAttribute('aria-labelledby')}`)?.tagName).toBe('H2');
+    }
+    expect(container.textContent).not.toMatch(/Configure…|Available while/);
+    // Each row that opens its owner page carries exactly one chevron action.
+    for (const row of container.querySelectorAll('[data-shortcut-id]')) {
+      expect(row.querySelectorAll('button')).toHaveLength(1);
+      expect(row.querySelector('button svg.settings-chevron')).not.toBeNull();
+    }
+  });
 });
