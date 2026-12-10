@@ -7,6 +7,7 @@ import {
   type LidState,
   type Settings,
 } from '../../lib/settings';
+import { SettingsChevron } from './SettingsChevron';
 import { SettingsSection } from './SettingsSection';
 
 export type GlobalShortcutId =
@@ -36,6 +37,8 @@ interface LidBindings {
 interface GlobalShortcutRow {
   destination: ShortcutOwnerDestination;
   label: string;
+  /** What the shortcut does, shown on hover when the label is short. */
+  hint?: string;
   /** Gesture words drawn beside the keycap, e.g. "Hold or double-tap". */
   gesture?: string;
   binding:
@@ -68,7 +71,8 @@ function globalShortcutRows(settings: Settings, lid: LidState): readonly GlobalS
     },
     {
       destination: { shortcutId: 'paste-last', page: 'delivery', target: 'paste-last-shortcut' },
-      label: 'Paste last or retry delivery',
+      label: 'Paste last',
+      hint: 'Paste your last dictation again, or retry one that failed to deliver',
       binding: pasteLast === undefined
         ? { kind: 'off', label: null }
         : configuredBinding(pasteLast, false),
@@ -125,19 +129,19 @@ export function KeyboardShortcutsSettings({
       <div data-setting-target="shortcuts" className="settings-stack">
         {settings.disabled && (
           <p role="status" className="settings-callout text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface" data-tone="accent">
-            Murmur is disabled, so recording shortcuts are paused. Paste last remains available, and every saved binding is shown below.
+            Murmur is off, so the recording trigger is paused. Paste last still works.
           </p>
         )}
         <section aria-labelledby="global-shortcuts-title">
-          <h2 id="global-shortcuts-title" className="settings-group-heading">Global shortcuts</h2>
-          <ul className="settings-card overflow-hidden" aria-label="Global shortcuts">
+          <h2 id="global-shortcuts-title" className="settings-group-heading">Anywhere</h2>
+          <ul className="settings-card overflow-hidden" aria-labelledby="global-shortcuts-title">
             {globalRows.map((row) => (
               <li
                 key={row.destination.shortcutId}
                 data-shortcut-id={row.destination.shortcutId}
                 className="settings-shortcut-row"
               >
-                <span className="settings-shortcut-label">
+                <span className="settings-shortcut-label" title={row.hint}>
                   {row.label}
                   {row.modes && row.gesture && <span className="settings-shortcut-gesture settings-shortcut-label-gesture">{row.gesture}</span>}
                 </span>
@@ -147,10 +151,11 @@ export function KeyboardShortcutsSettings({
                 <button
                   type="button"
                   aria-label={`Configure in ${row.ownerLabel}`}
+                  title={`Change in ${row.ownerLabel}`}
                   onClick={() => onOpenOwner(row.destination)}
-                  className="settings-quiet-btn settings-shortcut-configure"
+                  className="settings-shortcut-configure"
                 >
-                  Configure…
+                  <SettingsChevron direction="right" />
                 </button>
               </li>
             ))}
@@ -158,9 +163,8 @@ export function KeyboardShortcutsSettings({
         </section>
 
         <section aria-labelledby="window-shortcuts-title">
-          <h2 id="window-shortcuts-title" className="settings-group-heading">Main-window shortcuts</h2>
-          <p className="settings-shortcuts-context">Available while the main window is active</p>
-          <ul className="settings-card overflow-hidden" aria-label="Main-window shortcuts">
+          <h2 id="window-shortcuts-title" className="settings-group-heading">In Murmur</h2>
+          <ul className="settings-card overflow-hidden" aria-labelledby="window-shortcuts-title">
             {MAIN_WINDOW_SHORTCUTS.map((shortcut) => (
               <li
                 key={shortcut.action}
@@ -171,7 +175,7 @@ export function KeyboardShortcutsSettings({
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[length:var(--ui-font-caption)] leading-relaxed text-on-surface-variant">
+          <p className="settings-shortcuts-footnote">
             Control works in place of Command outside text fields.
           </p>
         </section>

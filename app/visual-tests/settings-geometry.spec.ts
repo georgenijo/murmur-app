@@ -1,22 +1,16 @@
 import { expect, test } from '@playwright/test';
 
-// Geometry checks for Customize rows, Performance Lab two-line segmented controls,
+// Geometry checks for Performance Lab two-line segmented controls
 // and Appearance theme card presence (theme-independent; the other 13 panes had
 // no assertions beyond rendering without crashing and are already rendered by
 // settings-rhythm, copy-interaction, and typography-overflow).
-test('Customize, Performance Lab, and Appearance settings panes keep their geometry', async ({ page }) => {
+test('Performance Lab and Appearance settings panes keep their geometry', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 
   await page.goto('/visual-fixtures.html?state=settings&appearance=light');
   await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
-
-  await page.locator('.settings-sidebar').getByRole('button', { name: 'Customize', exact: true }).click();
-  await page.evaluate(() => document.fonts.ready);
-  const rows = page.locator('[aria-label="Customization destinations"] > li > .settings-setting-row');
-  await expect(rows).toHaveCount(2);
-  for (const row of await rows.all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(52);
 
   await page.locator('.settings-sidebar').getByRole('button', { name: 'Performance Lab', exact: true }).click();
   await page.evaluate(() => document.fonts.ready);

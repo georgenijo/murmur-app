@@ -31,7 +31,7 @@ for (const width of [840, 1100]) {
           wordsLineHeight: Number.parseFloat(style.lineHeight),
         };
       });
-      // The keycap sits wholly inside its row and left of Configure…
+      // The keycap sits wholly inside its row and left of the chevron…
       expect(geometry.key.left).toBeGreaterThanOrEqual(geometry.row.left);
       expect(geometry.key.right).toBeLessThanOrEqual(geometry.configure.left);
       expect(geometry.key.top).toBeGreaterThanOrEqual(geometry.row.top);
@@ -49,4 +49,54 @@ for (const width of [840, 1100]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     });
   }
+}
+
+// Rows that open their owner page carry one chevron in a shared trailing
+// column; its hit area is the whole row. Read-only rows keep the same column
+// empty so keycaps line up across both groups.
+for (const width of [720, 880]) {
+  test(`shortcut rows share one chevron column and a whole-row target at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await page.goto('/visual-fixtures.html?state=settings-general&trigger=both&key=fn&appearance=light');
+    await page.getByRole('button', { name: /Keyboard shortcuts/ }).click();
+    await expect(page.getByRole('heading', { name: 'Anywhere', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'In Murmur', level: 2 })).toBeVisible();
+
+    const geometry = await page.locator('.settings-shortcut-row').evaluateAll((rows) => rows.map((row) => {
+      const rowBox = row.getBoundingClientRect();
+      const button = row.querySelector('button');
+      const chevron = button?.querySelector('svg')?.getBoundingClientRect();
+      const label = row.querySelector('.settings-shortcut-label')!;
+      const key = row.querySelector('kbd')?.getBoundingClientRect();
+      // The element at the row's left padding, under the label, must be the row's action.
+      const probe = document.elementFromPoint(rowBox.left + 8, rowBox.top + rowBox.height / 2);
+      return {
+        row: rowBox.toJSON() as DOMRect,
+        chevron: chevron?.toJSON() as DOMRect | undefined,
+        keyRight: key?.right ?? null,
+        labelOverflow: label.scrollWidth - label.clientWidth,
+        labelHeight: label.getBoundingClientRect().height,
+        labelLine: Number.parseFloat(getComputedStyle(label).lineHeight),
+        hitIsAction: button ? probe === button : null,
+      };
+    }));
+    const actionable = geometry.filter((row) => row.chevron);
+    expect(actionable).toHaveLength(2);
+    for (const row of actionable) {
+      expect(row.hitIsAction).toBe(true);
+      expect(row.chevron!.right).toBeLessThanOrEqual(row.row.right - 15);
+      expect(row.chevron!.width).toBeLessThanOrEqual(16);
+    }
+    const chevronRights = actionable.map((row) => row.chevron!.right);
+    expect(Math.max(...chevronRights) - Math.min(...chevronRights)).toBeLessThan(1);
+    for (const row of geometry) {
+      // Labels stay whole and on one line.
+      expect(row.labelOverflow).toBeLessThanOrEqual(0);
+      expect(row.labelHeight).toBeLessThan(row.labelLine * 1.5);
+    }
+    const keyRights = geometry.map((row) => row.keyRight).filter((right): right is number => right !== null);
+    expect(Math.max(...keyRights) - Math.min(...keyRights)).toBeLessThan(1);
+    expect(Math.min(...chevronRights) - Math.max(...keyRights)).toBeGreaterThanOrEqual(12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
 }

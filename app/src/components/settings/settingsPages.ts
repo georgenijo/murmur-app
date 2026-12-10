@@ -13,7 +13,6 @@ export interface SettingsPageRequest {
 export const SETTINGS_CATEGORIES = [
   { id: 'general', label: 'General', icon: 'general' },
   { id: 'recording', label: 'Recording', icon: 'recording' },
-  { id: 'customize', label: 'Customize', icon: 'customize' },
   { id: 'delivery', label: 'Delivery', icon: 'delivery' },
   { id: 'meetings', label: 'Meetings', icon: 'meetings' },
   { id: 'text', label: 'Text & vocabulary', icon: 'text' },
@@ -41,7 +40,7 @@ export function resolvePage(page: string | undefined): string {
   if (page === 'dictation') return 'recording';
   if (page === 'model' || page === 'transcription') return 'ai-transcription';
   if (page === 'benchmark') return 'performance';
-  if (page === 'text-vocabulary') return 'text';
+  if (page === 'text-vocabulary' || page === 'customize') return 'text';
   if (page === 'app') return 'general';
   return DEFAULT_SETTINGS_PAGE;
 }

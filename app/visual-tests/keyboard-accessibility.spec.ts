@@ -94,7 +94,7 @@ test('Insights gives each chart one tab stop and allows arrow navigation within 
 });
 
 const settingsNav = [
-  'General', 'Recording', 'Customize', 'Delivery', 'Meetings', 'Text & vocabulary',
+  'General', 'Recording', 'Delivery', 'Meetings', 'Text & vocabulary',
   'AI & models', 'Appearance', 'Performance Lab', 'Diagnostics',
 ];
 

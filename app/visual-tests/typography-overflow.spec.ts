@@ -1,12 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const destinations = [
-  ['General'], ['General', 'Keyboard shortcuts'], ['Recording'], ['Customize'], ['Delivery'], ['Meetings'],
+  ['General'], ['General', 'Keyboard shortcuts'], ['Recording'], ['Delivery'], ['Meetings'],
   ['Text & vocabulary'], ['AI & models'], ['Appearance'],
   ['Performance Lab'], ['Diagnostics'],
   ['AI & models', 'Speech-to-text'],
-
-  ['Customize', 'App overrides'],
 ] as const;
 
 async function audit(page: Page) {

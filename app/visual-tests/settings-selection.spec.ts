@@ -3,7 +3,6 @@ import { expect, test } from '@playwright/test';
 const navigationLabels = [
   'General',
   'Recording',
-  'Customize',
   'Delivery',
   'Meetings',
   'Text & vocabulary',
@@ -30,10 +29,10 @@ for (const { appearance, ...viewport } of cases) {
 
       await expect(navigation.getByRole('button', { name: 'General', exact: true })).toHaveAttribute('aria-current', 'page');
       await expect(page.getByRole('heading', { name: 'General', exact: true, level: 1 })).toBeVisible();
-      const customize = navigation.getByRole('button', { name: 'Customize', exact: true });
+      const customize = navigation.getByRole('button', { name: 'Text & vocabulary', exact: true });
       await customize.click();
       await expect(customize).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByRole('heading', { name: 'Customize', exact: true, level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Text & vocabulary', exact: true, level: 1 })).toBeVisible();
 
       const customizeIcon = customize.locator('svg').evaluate((svg) => svg.innerHTML);
       const appearanceIcon = navigation.getByRole('button', { name: 'Appearance', exact: true }).locator('svg').evaluate((svg) => svg.innerHTML);
