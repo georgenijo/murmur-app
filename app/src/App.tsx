@@ -176,7 +176,6 @@ function App() {
   const { initialized, error: initError } = useInitialization(getConfirmedSettings, getCurrentSettings);
   const [mainDestination, setMainDestination] = useState<MainDestination>('home');
   const homeNavigationRef = useRef<HTMLButtonElement>(null);
-  const restoreHomeNavigationFocusRef = useRef(false);
   // First-launch gate: is the currently-selected model present? Checked once on
   // mount (not reactively) so changing models in Settings uses the inline
   // download flow there rather than re-showing this full-screen downloader.
@@ -425,17 +424,6 @@ function App() {
     beginCurrentUiTransition(`main.${destination}`, trigger);
     setMainDestination(destination);
   }, [closeSettings]);
-
-  const backToHome = useCallback(() => {
-    restoreHomeNavigationFocusRef.current = true;
-    navigateMain('home', 'programmatic');
-  }, [navigateMain]);
-
-  useLayoutEffect(() => {
-    if (mainDestination !== 'home' || !restoreHomeNavigationFocusRef.current) return;
-    restoreHomeNavigationFocusRef.current = false;
-    homeNavigationRef.current?.focus();
-  }, [mainDestination]);
 
   // Bumped to move focus into the history search box (command palette action).
   const [historySearchToken, setHistorySearchToken] = useState<number | undefined>(undefined);
@@ -895,7 +883,6 @@ function App() {
                   onShowDictationHoursChange={(showDictationHours) => updateSettings({ showDictationHours })}
                   showPaceTrend={settings.showPaceTrend}
                   onShowPaceTrendChange={(showPaceTrend) => updateSettings({ showPaceTrend })}
-                  onBackToHome={backToHome}
                 />
               )}
               </div>

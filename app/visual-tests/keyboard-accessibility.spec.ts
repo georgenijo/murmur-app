@@ -29,7 +29,7 @@ test('Home and History tab through the recording card, toolbar, and transcript a
   const first = page.getByRole('article', { name: /^Transcription from / }).first();
   const toolbar = button(page, 'More history actions');
   await tabThrough(page, [
-    ...mainNavigation(page), button(page, /^Click to start dictating/), button(page, 'View insights'),
+    ...mainNavigation(page), button(page, /^Click to start dictating/), button(page, /this month\. View insights$/),
     toolbar, page.getByRole('searchbox', { name: 'Search transcripts' }),
     button(page, 'Filter transcripts'), first, button(first, 'Copy transcript'), button(first, 'More transcript actions'),
   ]);
@@ -75,7 +75,7 @@ test('Insights gives each chart one tab stop and allows arrow navigation within 
   const bars = page.locator('[data-plot="bars"] button');
   const calendar = page.getByRole('group', { name: 'Words per day heatmap' }).getByRole('button');
   await tabThrough(page, [
-    ...mainNavigation(page), button(page, 'Back to Home'), page.getByRole('combobox', { name: 'Daily word goal' }),
+    ...mainNavigation(page), page.getByRole('combobox', { name: 'Daily word goal' }),
     button(page, 'Words'), button(page, 'Speed'), bars.first(),
   ]);
   await page.keyboard.press('ArrowRight');

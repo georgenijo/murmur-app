@@ -7,18 +7,26 @@ interface HomeInsightsRailProps {
   onOpenInsights: () => void;
 }
 
-/** Month summary rendered in the recording composer's footer strip. */
+/** Month summary in the recording composer's footer; the numbers themselves open Insights. */
 export function HomeInsightsRail({ stats, onOpenInsights }: HomeInsightsRailProps) {
   const usage = getUsageOverview(stats);
+  const words = usage.wordsThisMonth.toLocaleString();
+  const dictations = usage.recordingsThisMonth.toLocaleString();
+  const noun = usage.recordingsThisMonth === 1 ? 'dictation' : 'dictations';
 
   return (
     <aside className="home-month-stat" aria-label="Usage summary">
-      <p className="home-month-stat-value">
-        <span className="home-month-stat-label">This month</span>
-        <strong>{usage.wordsThisMonth.toLocaleString()}</strong> words · <strong>{usage.recordingsThisMonth.toLocaleString()}</strong> {usage.recordingsThisMonth === 1 ? 'dictation' : 'dictations'}
-      </p>
-      <DashboardAction variant="quiet" icon="forward" onActivate={onOpenInsights}>
-        View insights
+      <DashboardAction
+        variant="quiet"
+        icon="forward"
+        testId="home-month-insights"
+        ariaLabel={`${words} words · ${dictations} ${noun} this month. View insights`}
+        onActivate={onOpenInsights}
+      >
+        <span className="home-month-stat-value">
+          <strong>{words}</strong> words · <strong>{dictations}</strong> {noun}
+          <span className="home-month-stat-label"> this month</span>
+        </span>
       </DashboardAction>
     </aside>
   );

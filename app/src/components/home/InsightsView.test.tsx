@@ -5,7 +5,7 @@ import { loadStats } from '../../lib/stats';
 
 function render() {
   const container = document.createElement('div');
-  container.innerHTML = renderToStaticMarkup(<InsightsView statsVersion={0} onBackToHome={() => {}} />);
+  container.innerHTML = renderToStaticMarkup(<InsightsView statsVersion={0} />);
   return container;
 }
 
@@ -34,10 +34,11 @@ describe('InsightsView', () => {
     localStorage.setItem('dictation-stats', JSON.stringify({ ...loadStats(), totalRecordings: 220,
       totalWords: 5168, totalDurationSeconds: 1640, wpmSamples: [184, 192, -1, null, 189, 191] }));
     const container = render();
-    expect(container.textContent).toContain('Last 4 dictations');
+    expect(container.querySelector('[data-stats="headline"] [title^="Average of your last 4 dictations"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('All time');
     expect(container.textContent).toContain('102min');
     expect(container.querySelectorAll('[data-stats="details"] dt')).toHaveLength(1);
-    expect(container.textContent).toContain('Total dictation time');
+    expect(container.textContent).toContain('Time dictating');
     for (const label of ['Paste last', 'Most-used mode', 'Meetings this month', 'Corrections taught']) {
       expect(container.textContent).not.toContain(label);
     }

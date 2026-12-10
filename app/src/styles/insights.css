@@ -2,7 +2,7 @@
 .insights-view {
   --ui-hairline: color-mix(in srgb, var(--murmur-on-surface-variant) 17%, transparent);
   --ui-hairline-strong: color-mix(in srgb, var(--murmur-on-surface-variant) 30%, transparent);
-  --ui-font-insights-value: 22px;
+  --ui-font-insights-value: 30px;
   --ui-font-insights-title: 18px;
   --ui-font-insights-axis: 11px;
   /* Calendar: 279px tracks + 24px padding + 2px border; keep details aligned. */
@@ -11,29 +11,25 @@
   overflow-x: hidden;
   overflow-y: auto;
 }
-.insights-view > .ui-workspace-page-header { gap: 12px; margin-bottom: 16px; }
+.insights-view > .ui-workspace-page-header { gap: 12px; margin-bottom: 20px; }
 .insights-view .ui-workspace-page-copy h1 { font-size: var(--ui-font-insights-title); line-height: 24px; }
 .insights-view .ui-workspace-page-copy p { margin-top: 2px; font-size: var(--ui-font-caption); line-height: 18px; }
-/* Keep the app's Back action available even though the rendering omitted it. */
-.insights-view .ui-workspace-page-header > .ui-dashboard-action { order: 1; }
 .insights-view .ui-dashboard-stats[data-stats="headline"] {
   display: grid;
   flex-shrink: 0;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0;
-  padding: 12px 0;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-tint-raised);
+  gap: 16px;
+  padding: 0 0 4px;
 }
-.insights-view [data-stats="headline"] .ui-dashboard-stat { min-width: 0; padding: 0 10px; }
-.insights-view [data-stats="headline"] .ui-dashboard-stat + .ui-dashboard-stat { border-left: 1px solid var(--ui-hairline); }
-.insights-view [data-stats="headline"] dt,
-.insights-view [data-stats="headline"] small { font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
-.insights-view [data-stats="headline"] dd { margin-top: 8px; }
-.insights-view [data-stats="headline"] .ui-dashboard-stat-value { display: block; font-family: var(--ui-font-sans); font-size: var(--ui-font-insights-value); line-height: 26px; font-weight: 600; white-space: nowrap; }
-.insights-view [data-stats="headline"] small { margin-top: 4px; white-space: nowrap; }
-.insights-view .insights-stat-unit { margin-left: 5px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 400; }
+/* The number leads; its label sits under it (label stays first in the DOM for screen readers). */
+.insights-view [data-stats="headline"] .ui-dashboard-stat { display: flex; flex-direction: column; min-width: 0; }
+.insights-view [data-stats="headline"] dd { display: contents; }
+.insights-view [data-stats="headline"] .ui-dashboard-stat-value { order: 0; }
+.insights-view [data-stats="headline"] small { order: 2; }
+.insights-view [data-stats="headline"] dt { order: 1; margin-top: 2px; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insights-view [data-stats="headline"] .ui-dashboard-stat-value { display: block; font-family: var(--ui-font-sans); font-size: var(--ui-font-insights-value); line-height: 36px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+.insights-view [data-stats="headline"] small { margin-top: 2px; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); white-space: nowrap; }
+.insights-view .insights-stat-unit { margin-left: 4px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 500; letter-spacing: 0; }
 .insights-view > .ui-dashboard-surface[data-surface] { flex-shrink: 0; margin-top: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .insights-view .usage-dashboard-content[data-display-mode="page"] .usage-dashboard-sections { display: grid; grid-template-columns: var(--insights-chart-columns); align-items: stretch; gap: 16px; padding: 0; }
 .insights-view .usage-dashboard-content[data-display-mode="page"] .usage-analytics-section { min-width: 0; padding: 12px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius-card); background: var(--ui-tint-raised); }
@@ -105,10 +101,11 @@
 .insights-view .insights-bests-header h2 { margin: 0; min-width: 0; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; }
 .insights-view .insights-bests-hint { margin: 4px 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .insights-view .insights-bests-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 6px 0 0; }
-.insights-view .insights-bests-grid > div { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 32px; }
+/* A label and value that do not fit side by side wrap onto two lines instead of truncating. */
+.insights-view .insights-bests-grid > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-width: 0; min-height: 32px; padding: 6px 0; }
 .insights-view .insights-bests-grid > div:nth-child(n + 3) { border-top: 1px solid var(--ui-hairline); }
-.insights-view .insights-bests-grid dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
-.insights-view .insights-bests-grid dd { display: flex; flex-shrink: 0; align-items: baseline; gap: 6px; margin: 0 0 0 auto; white-space: nowrap; }
+.insights-view .insights-bests-grid dt { flex-shrink: 0; white-space: nowrap; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
+.insights-view .insights-bests-grid dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 6px; min-width: 0; margin: 0 0 0 auto; white-space: nowrap; }
 .insights-view .insights-bests-grid strong { color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 600; font-variant-numeric: tabular-nums; }
 .insights-view .insights-bests-grid small { color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 /* Opt-in "When you dictate" card: same card shape as personal bests, a 24-bar hour plot when on. */
@@ -169,11 +166,26 @@
 }
 @media (max-width: 950px) {
   .insights-view { --insights-chart-columns: minmax(0, 1fr); --insights-daily-width: 100%; }
-  .insights-view .ui-dashboard-stats[data-stats="headline"] { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
-  .insights-view [data-stats="headline"] .ui-dashboard-stat:nth-child(3) { border-left: 0; }
   .insights-view .usage-dashboard-content[data-display-mode="page"] .usage-dashboard-sections { align-items: start; }
   .insights-view .usage-analytics-section[data-analytics="activity"] { width: 100%; }
   .insights-view .insights-daily > figure { flex: none; }
   .insights-view .insights-daily .ui-day-chart-plot { flex: none; min-height: 180px; height: 180px; }
   .insights-view .insights-heatmap-legend { width: 279px; }
 }
+@media (max-width: 640px) {
+  .insights-view .ui-dashboard-stats[data-stats="headline"] { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+}
+/* Opt-in cards that are switched off read as one grouped list: a title and a switch per row. */
+.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) { padding-block: 8px; }
+.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"])
+  + .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) {
+  margin-top: -1px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]):has(
+  + .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"])) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.insights-view .insights-optional:is([data-bests-state="off"], [data-hours-state="off"], [data-pace-state="off"]) h2 { font-weight: 500; }

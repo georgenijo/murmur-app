@@ -214,6 +214,8 @@ export interface DashboardStatItem {
   label: string;
   value: ReactNode;
   detail?: ReactNode;
+  /** Context that would otherwise be a visible caption, shown on hover. */
+  title?: string;
 }
 
 interface DashboardStatGroupProps {
@@ -226,7 +228,7 @@ export function DashboardStatGroup({ kind, items, ariaLabel }: DashboardStatGrou
   return (
     <dl className="ui-dashboard-stats" data-stats={kind} aria-label={ariaLabel}>
       {items.map((item) => (
-        <div key={item.id} className="ui-dashboard-stat">
+        <div key={item.id} className="ui-dashboard-stat" title={item.title}>
           <dt>{item.label}</dt>
           <dd>
             <span className="ui-dashboard-stat-value">{item.value}</span>

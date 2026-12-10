@@ -23,14 +23,11 @@ export function DictationHoursCard({ entries, enabled, onEnabledChange }: Dictat
   const peak = hours?.peakHour ?? null;
 
   return (
-    <section className="insights-hours" aria-labelledby={titleId} data-hours-state={state}>
+    <section className="insights-hours insights-optional" aria-labelledby={titleId} data-hours-state={state}>
       <div className="insights-hours-header">
         <h2 id={titleId}>When you dictate</h2>
         <AnimatedSwitch size="sm" aria-label="Show when you dictate" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
-      {state === 'off' && (
-        <p className="insights-hours-hint">Turn on to see the hours you dictate most, from the transcripts saved in History. Dictation itself is unchanged.</p>
-      )}
       {state === 'empty' && (
         <p className="insights-hours-hint">Appears after your first spoken dictation is saved in History.</p>
       )}

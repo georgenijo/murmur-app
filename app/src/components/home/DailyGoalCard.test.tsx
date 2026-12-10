@@ -38,12 +38,12 @@ afterEach(async () => {
 });
 
 describe('DailyGoalCard', () => {
-  it('shows only the picker and an explanation while off', async () => {
+  it('shows only the title and picker while off', async () => {
     await render(<DailyGoalCard stats={stats(300)} goal={0} onGoalChange={() => {}} now={NOW} />);
     const card = container.querySelector('.insights-goal')!;
     expect(card.getAttribute('data-goal-state')).toBe('off');
     expect(card.querySelector('[role="progressbar"]')).toBeNull();
-    expect(card.textContent).toContain('Dictation itself is unchanged.');
+    expect(card.textContent).toBe('Daily goalOff');
     expect(container.querySelector('[aria-label="Daily word goal"]')?.textContent).toContain('Off');
   });
 
@@ -84,9 +84,9 @@ describe('DailyGoalCard', () => {
 
 describe('InsightsView daily goal', () => {
   it('omits the card without a change handler and shows it with one', async () => {
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} />);
+    await render(<InsightsView statsVersion={0} />);
     expect(container.querySelector('.insights-goal')).toBeNull();
-    await render(<InsightsView statsVersion={0} dailyWordGoal={0} onDailyWordGoalChange={() => {}} onBackToHome={() => {}} />);
+    await render(<InsightsView statsVersion={0} dailyWordGoal={0} onDailyWordGoalChange={() => {}} />);
     expect(container.querySelector('.insights-goal')?.getAttribute('data-goal-state')).toBe('off');
   });
 });

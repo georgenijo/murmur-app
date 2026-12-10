@@ -29,12 +29,11 @@ interface InsightsViewProps {
   /** Opt-in weekly pace trend (off by default). The card renders only with a change handler. */
   showPaceTrend?: boolean;
   onShowPaceTrendChange?: (enabled: boolean) => void;
-  onBackToHome: () => void;
 }
 
 const NO_ENTRIES: readonly HistoryEntry[] = [];
 
-export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange }: InsightsViewProps) {
+export function InsightsView({ statsVersion, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange }: InsightsViewProps) {
   const stats = useMemo(() => loadStats(), [statsVersion]);
   const usage = useMemo(() => getUsageOverview(stats), [stats]);
   const activity = useMemo(() => getActivityInsights(stats), [stats]);
@@ -42,25 +41,20 @@ export function InsightsView({ statsVersion, onBackToHome, initialMetric = 'word
   const unit = (value: string | number, suffix: string) => <>{value}<span className="insights-stat-unit">{suffix}</span></>;
   const samples = stats.wpmSamples.length;
   const details: DashboardStatItem[] = [];
-  if (Math.round(activity.dictationMinutes * 10) > 0) details.push({ id: 'dictation-time', label: 'Total dictation time', value: `${minutes(activity.dictationMinutes)} min`, detail: '· All time' });
-  if (activity.month.meetings > 0) details.push({ id: 'meetings', label: 'Meetings this month', value: activity.month.meetings.toLocaleString(), detail: `· ${minutes(activity.month.meetingMinutes)} minutes` });
+  if (Math.round(activity.dictationMinutes * 10) > 0) details.push({ id: 'dictation-time', label: 'Time dictating', value: `${minutes(activity.dictationMinutes)} min` });
+  if (activity.month.meetings > 0) details.push({ id: 'meetings', label: 'Meetings this month', value: activity.month.meetings.toLocaleString(), detail: `${minutes(activity.month.meetingMinutes)} min` });
 
   return (
     <div className="insights-view">
-      <WorkspacePageHeader
-        title="Insights"
-        titleId="insights-view-title"
-        description="Your usage patterns, computed on this Mac and never uploaded"
-        back={{ label: 'Back to Home', onActivate: onBackToHome }}
-      />
+      <WorkspacePageHeader title="Insights" titleId="insights-view-title" />
       <DashboardStatGroup
         kind="headline"
         ariaLabel="Headline usage statistics"
         items={[
-          { id: 'words', label: 'Total words', value: usage.totalWords.toLocaleString(), detail: 'All time' },
-          { id: 'wpm', label: 'Average speed', value: samples ? unit(usage.averageWpm, 'wpm') : '–', detail: samples === 0 ? usage.totalRecordings > 0 ? 'No speed samples yet' : 'No dictations yet' : samples === 1 ? 'Last dictation' : `Last ${samples} dictations` },
-          { id: 'recordings', label: 'Dictations', value: usage.totalRecordings.toLocaleString(), detail: 'All time' },
-          { id: 'typing-time', label: 'Estimated typing time saved', value: usage.totalRecordings ? unit(Math.round(activity.typingMinutesSaved).toLocaleString(), 'min') : '–', detail: `All time · vs typing at ${ASSUMED_TYPING_WPM} wpm` },
+          { id: 'words', label: 'Words', value: usage.totalWords.toLocaleString() },
+          { id: 'wpm', label: 'Average pace', value: samples ? unit(usage.averageWpm, 'wpm') : '–', detail: samples === 0 ? usage.totalRecordings > 0 ? 'No speed samples yet' : 'No dictations yet' : undefined, title: samples ? `Average of your last ${samples === 1 ? 'dictation' : `${samples} dictations`}` : undefined },
+          { id: 'recordings', label: 'Dictations', value: usage.totalRecordings.toLocaleString() },
+          { id: 'typing-time', label: 'Time saved', value: usage.totalRecordings ? unit(Math.round(activity.typingMinutesSaved).toLocaleString(), 'min') : '–', title: `Estimated against typing at ${ASSUMED_TYPING_WPM} wpm` },
         ]}
       />
       {onDailyWordGoalChange && <DailyGoalCard stats={stats} goal={dailyWordGoal} onGoalChange={onDailyWordGoalChange} />}

@@ -32,13 +32,13 @@ afterEach(async () => {
 });
 
 describe('DictationHoursCard', () => {
-  it('shows only the switch and an explanation while off', async () => {
+  it('shows only the title and switch while off', async () => {
     await render(<DictationHoursCard entries={entries} enabled={false} onEnabledChange={() => {}} />);
     const card = container.querySelector('.insights-hours')!;
     expect(card.getAttribute('data-hours-state')).toBe('off');
     expect(card.querySelector('.insights-hours-bars')).toBeNull();
     expect(card.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
-    expect(card.textContent).toContain('Dictation itself is unchanged');
+    expect(card.textContent).toBe('When you dictate');
   });
 
   it('invites a first dictation when History has no spoken entries', async () => {
@@ -78,9 +78,9 @@ describe('DictationHoursCard', () => {
 
 describe('InsightsView time-of-day card', () => {
   it('renders the card only when a change handler is wired', async () => {
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} historyEntries={entries} />);
+    await render(<InsightsView statsVersion={0} historyEntries={entries} />);
     expect(container.querySelector('.insights-hours')).toBeNull();
-    await render(<InsightsView statsVersion={0} onBackToHome={() => {}} historyEntries={entries} showDictationHours onShowDictationHoursChange={() => {}} />);
+    await render(<InsightsView statsVersion={0} historyEntries={entries} showDictationHours onShowDictationHoursChange={() => {}} />);
     expect(container.querySelector('.insights-hours')?.getAttribute('data-hours-state')).toBe('on');
   });
 });

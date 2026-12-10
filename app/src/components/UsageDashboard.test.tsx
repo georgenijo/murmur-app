@@ -28,7 +28,8 @@ describe('UsageDashboard', () => {
     expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
     await act(async () => (buttons[1] as HTMLButtonElement).click());
     expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
-    expect(container.querySelector('.insights-range')?.textContent).toContain('words per minute');
+    expect(container.querySelector('.insights-range')).toBeNull();
+    expect(container.querySelector('figure')?.getAttribute('aria-label')).toMatch(/^Words-per-minute trend line/);
     expect(container.querySelector('figure')?.getAttribute('aria-label')).toContain('no dictations yet');
   });
 });

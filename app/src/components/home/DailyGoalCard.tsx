@@ -40,7 +40,7 @@ export function DailyGoalCard({ stats, goal: goalSetting, onGoalChange, now }: D
   return (
     <section className="insights-goal" aria-labelledby={titleId} data-goal-state={state}>
       <div className="insights-goal-header">
-        <h2 id={titleId}>Daily word goal</h2>
+        <h2 id={titleId}>Daily goal</h2>
         <Select
           size="sm"
           value={String(goal)}
@@ -49,9 +49,7 @@ export function DailyGoalCard({ stats, goal: goalSetting, onGoalChange, now }: D
           aria-label="Daily word goal"
         />
       </div>
-      {progress === null ? (
-        <p className="insights-goal-hint">Pick a target to track today's dictated words here. Dictation itself is unchanged.</p>
-      ) : (
+      {progress !== null && (
         <>
           <div
             className="insights-goal-bar"

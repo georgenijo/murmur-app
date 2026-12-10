@@ -30,7 +30,7 @@ function emit(name: string, payload: unknown) {
 
 function Harness() {
   const statsVersion = useLocalStats();
-  return <InsightsView statsVersion={statsVersion} onBackToHome={() => {}} />;
+  return <InsightsView statsVersion={statsVersion} />;
 }
 
 describe('main local stats completion ownership', () => {
@@ -68,7 +68,7 @@ describe('main local stats completion ownership', () => {
       emit('meeting-status-changed', { ...IDLE_MEETING_STATUS, generation: 1 });
     });
     expect(loadStats().activity.meetings).toEqual({ count: 1, totalMinutes: 1.5, summariesGenerated: 0 });
-    expect(container.textContent).toContain('1.5 minutes');
+    expect(container.textContent).toContain('1.5 min');
     expect(JSON.stringify(loadStats())).not.toContain('private-session');
   });
 
@@ -87,7 +87,7 @@ describe('main local stats completion ownership', () => {
       updateStats('one two three four', 2);
       emit('delivery-retry-feedback', { kind: 'auto_pasted' });
     });
-    expect(container.querySelector('[data-stats="headline"]')?.textContent).toContain('Last dictation');
+    expect(container.querySelector('[data-stats="headline"] [title="Average of your last dictation"]')).not.toBeNull();
     expect(loadStats().totalRecordings).toBe(1);
     await act(async () => resetStats());
     await act(async () => {

@@ -130,7 +130,8 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
   expect(monthBox!.y + monthBox!.height).toBeLessThanOrEqual(talkBox!.y + talkBox!.height);
   expect(talkBox?.width).toBe(mainBox?.width);
   expect(historyBox?.width).toBe(mainBox?.width);
-  await expect(page.getByText('This month', { exact: true })).toBeVisible();
+  await expect(page.locator('.home-month-stat-value')).toHaveText(/^[\d,]+ words · [\d,]+ dictations? this month$/);
+  await expect(page.getByRole('button', { name: 'View insights', exact: true })).toHaveCount(0);
   await expect(page.getByText('Voice profile', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('main-status-chip')).toHaveCount(0);
   await expect(page.locator('.home-history .history-date-label')).toHaveCount(14);
@@ -200,7 +201,8 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
     page.locator('.usage-dashboard-content').boundingBox(),
   ]);
   expect(analyticsBox!.width).toBeGreaterThan(workspaceBox!.width * 0.9);
-  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Back to Home' })).toHaveCount(0);
+  await home.click();
   await expect(home).toHaveAttribute('aria-current', 'page');
   await expect(home).toBeFocused();
 });
@@ -785,7 +787,7 @@ test('populated Insights tiles, charts, compact stacking, and calendar bounds ac
   const heatmap = page.getByRole('figure', { name: 'Words per day heatmap', exact: true });
   const grid = heatmap.locator('.ui-day-chart-heatmap');
   await grid.scrollIntoViewIfNeeded();
-  await expect(page.locator('[data-analytics="activity"] .insights-range')).toContainText(/\d{4}/);
+  await expect(page.locator('.insights-range')).toHaveCount(0);
   await expect(heatmap.locator('.ui-day-chart-weekdays span')).toHaveCount(7);
   await expect(grid.getByRole('button')).toHaveCount(56);
   for (const { width, height } of [{ width: 720, height: 560 }, { width: 880, height: 820 }, { width: 1120, height: 820 }]) {
@@ -906,7 +908,7 @@ test('meeting captions explain segment timing only while the export menu is open
 
 test('dashboard actions keep hover, focus, active, and disabled states in an imported theme', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=idle&appearance=dark&theme=open-vsx-high-saturation');
-  const action = page.getByRole('button', { name: 'View insights', exact: true });
+  const action = page.getByTestId('home-month-insights');
   const initialBackground = await action.evaluate((element) => getComputedStyle(element).backgroundColor);
   await action.hover();
   await expect.poll(() => action.evaluate((element) => getComputedStyle(element).backgroundColor))

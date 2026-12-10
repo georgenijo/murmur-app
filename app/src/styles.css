@@ -1403,11 +1403,11 @@ textarea {
   min-width: 0;
   flex: 1;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--ui-space-4);
 }
 .home-month-stat-value { min-width: 0; color: var(--murmur-on-surface-variant); font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); overflow-wrap: anywhere; }
-.home-month-stat-label { margin-right: var(--ui-space-5); }
+.home-month-stat-label { color: var(--murmur-on-surface-variant); }
 .home-history .history-search kbd { border-radius: var(--home-radius-key); }
 .home-history .transcript-meta .rounded-full { border-radius: var(--ui-radius-control); }
 /* Opt-in app-profile tag: neutral so it never competes with the file tag or pin. */
@@ -1426,7 +1426,7 @@ textarea {
 }
 .home-dashboard .dashboard-eyebrow { font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; font-size: 0.6875rem; line-height: var(--ui-leading-micro); font-weight: 500; letter-spacing: 0; text-transform: none; }
 .home-month-stat-value strong { color: var(--murmur-on-surface); font-weight: 600; font-variant-numeric: tabular-nums; }
-.home-month-stat .ui-dashboard-action { flex-shrink: 0; min-height: var(--ui-control-compact); padding-block: 0; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
+.home-month-stat .ui-dashboard-action { min-width: 0; flex-shrink: 1; font-weight: 400; min-height: var(--ui-control-compact); padding-block: 0; font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .personalization-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ui-space-5); }
 .dashboard-eyebrow { color: var(--murmur-on-surface-variant); font-size: 0.625rem; font-weight: var(--ui-weight-title); letter-spacing: var(--ui-track-caps); text-transform: uppercase; }
 

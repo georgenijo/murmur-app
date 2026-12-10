@@ -793,18 +793,6 @@ function VisualFixture() {
     requestedState.startsWith('insights') ? 'insights' : requestedState.startsWith('meetings-') ? 'meetings' : 'home',
   );
   const homeNavigationRef = React.useRef<HTMLButtonElement>(null);
-  const restoreHomeNavigationFocusRef = React.useRef(false);
-
-  const backToHome = () => {
-    restoreHomeNavigationFocusRef.current = true;
-    setDestination('home');
-  };
-
-  React.useLayoutEffect(() => {
-    if (destination !== 'home' || !restoreHomeNavigationFocusRef.current) return;
-    restoreHomeNavigationFocusRef.current = false;
-    homeNavigationRef.current?.focus();
-  }, [destination]);
 
   React.useEffect(() => {
     if (requestedState.startsWith('meetings-review')) void meetings.select('meeting-fixture');
@@ -932,7 +920,6 @@ function VisualFixture() {
                 onShowDictationHoursChange={(showDictationHours) => setSettings((current) => ({ ...current, showDictationHours }))}
                 showPaceTrend={settings.showPaceTrend}
                 onShowPaceTrendChange={(showPaceTrend) => setSettings((current) => ({ ...current, showPaceTrend }))}
-                onBackToHome={backToHome}
               />
             ) : destination === 'meetings' ? (
               <section className="main-secondary-view" aria-labelledby="meetings-view-title">
