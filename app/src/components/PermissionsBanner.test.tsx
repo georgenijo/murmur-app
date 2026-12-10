@@ -180,7 +180,7 @@ describe('PermissionsBanner', () => {
     grantedExceptRestart();
     mocks.checkAccessibilityRestartNeeded.mockResolvedValue(true);
     await renderBanner();
-    expect(bannerText()).toContain("Accessibility is on, but this running copy of Murmur can't use it yet");
+    expect(bannerText()).toContain('Restart Murmur to finish turning on Accessibility');
     // Nothing happens by itself, however long the notice stays up.
     await settle();
     expect(mocks.restartMurmurForPermission).not.toHaveBeenCalled();
@@ -228,7 +228,7 @@ describe('PermissionsBanner', () => {
     // Microphone access is revoked meanwhile: its warning must not stay hidden.
     mocks.checkMicrophonePermissionStatus.mockResolvedValue('denied');
     await refocus();
-    expect(bannerText()).toContain('Microphone and Accessibility access are needed');
+    expect(bannerText()).toContain('Murmur needs Microphone and Accessibility access');
     expect(bannerText()).not.toContain('Turn on Murmur in System Settings');
   });
 

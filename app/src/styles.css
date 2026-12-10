@@ -7,6 +7,7 @@
 @import "./styles/buttons.css";
 @import "./styles/meetings.css";
 @import "./styles/key-recorder.css";
+@import "./styles/notices.css";
 
 @custom-variant dark (&:where([data-appearance="dark"], [data-appearance="dark"] *));
 
@@ -1147,36 +1148,19 @@ textarea {
   bottom: var(--ui-dashboard-inset);
   left: calc(var(--home-sidebar-width, var(--ui-sidebar-width)) + var(--ui-dashboard-inset));
   z-index: 20;
-  display: flex;
   width: fit-content;
-  min-width: 0;
   max-width: min(
     30rem,
     calc(100% - var(--home-sidebar-width, var(--ui-sidebar-width)) - var(--ui-dashboard-inset) - var(--ui-dashboard-inset))
   );
-  align-items: flex-start;
-  gap: var(--ui-space-3);
-  border: 1px solid color-mix(in srgb, var(--murmur-error) 30%, transparent);
-  border-radius: var(--ui-radius-popover);
-  background: var(--murmur-surface-container-lowest);
-  padding: var(--ui-space-3) var(--ui-space-3) var(--ui-space-3) var(--ui-space-4);
-  box-shadow: var(--ui-card-shadow);
 }
 
 /* Undo reserves space in the workspace; it never overlaps the scrolling rows. */
 .trash-undo-notice {
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: space-between;
   align-self: start;
-  gap: var(--ui-space-3);
+  max-width: calc(100% - 2 * var(--ui-dashboard-inset));
   margin: 0 var(--ui-dashboard-inset) var(--ui-dashboard-inset);
-  border: 1px solid var(--ui-dashboard-border-subtle);
-  border-radius: var(--ui-radius-popover);
-  background: var(--murmur-surface-container-lowest);
-  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-2) var(--ui-space-4);
-  box-shadow: var(--ui-card-shadow);
 }
 
 .home-dashboard,
@@ -1319,7 +1303,7 @@ textarea {
    Its children keep their natural height so short windows cannot clip content. */
 .home-history { display: flex; min-height: 18rem; flex: 1 0 auto; flex-direction: column; margin-top: var(--ui-space-6); }
 .home-history > div { flex: 1 0 auto; overflow: visible; }
-.discovery-hint { position: fixed; right: var(--ui-dashboard-inset); bottom: var(--ui-dashboard-inset); z-index: 45; display: flex; width: min(24rem, calc(100vw - 2 * var(--ui-dashboard-inset))); gap: var(--ui-space-4); padding: var(--ui-space-5); }
+.discovery-hint { position: fixed; right: var(--ui-dashboard-inset); bottom: var(--ui-dashboard-inset); z-index: 45; width: fit-content; max-width: min(26rem, calc(100vw - 2 * var(--ui-dashboard-inset))); }
 /* Search wraps at its 7rem floor and then grows into free space, so the row stays whole when it fits and wraps rather than clipping when it doesn't. */
 .home-history .history-toolbar { padding-inline: 0; }
 .home-history .history-filter-trigger { height: var(--ui-control-standard); }

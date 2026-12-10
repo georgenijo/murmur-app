@@ -1,9 +1,11 @@
+import { Timer } from 'lucide-react';
 import type { DiscoveryHintId } from '../lib/discovery';
+import { NoticeDismiss, NoticeGlyph } from './ui/Notice';
 
-const HINTS: Record<DiscoveryHintId, { title: string; detail: string; action: string }> = {
+// One line: what happened, then where to fix it.
+const HINTS: Record<DiscoveryHintId, { title: string; action: string }> = {
   double_tap_timing: {
-    title: 'A double-tap arrived too slowly',
-    detail: 'The two taps need to land close together. You can turn on visual timing feedback in Recording settings.',
+    title: 'Double-tap was too slow',
     action: 'Timing settings',
   },
 };
@@ -17,15 +19,11 @@ interface DiscoveryHintToastProps {
 export function DiscoveryHintToast({ hint, onAction, onDismiss }: DiscoveryHintToastProps) {
   const content = HINTS[hint];
   return (
-    <aside className="discovery-hint dialog-toast" aria-labelledby="discovery-hint-title" aria-live="polite">
-      <div className="min-w-0 flex-1">
-        <p id="discovery-hint-title" className="text-sm font-semibold text-on-surface">{content.title}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-on-surface-variant">{content.detail}</p>
-        <button type="button" onClick={() => onAction(hint)} className="mt-2 text-xs font-semibold text-primary hover:underline">
-          {content.action}
-        </button>
-      </div>
-      <button type="button" onClick={() => onDismiss(hint)} aria-label={`Dismiss ${content.title}`} className="ui-icon-button shrink-0">×</button>
+    <aside className="discovery-hint ui-notice" data-tone="neutral" aria-labelledby="discovery-hint-title" aria-live="polite">
+      <NoticeGlyph><Timer strokeWidth={1.8} /></NoticeGlyph>
+      <p id="discovery-hint-title" className="ui-notice-text">{content.title}</p>
+      <button type="button" onClick={() => onAction(hint)} className="ui-notice-action">{content.action}</button>
+      <NoticeDismiss label={`Dismiss ${content.title}`} onClick={() => onDismiss(hint)} />
     </aside>
   );
 }

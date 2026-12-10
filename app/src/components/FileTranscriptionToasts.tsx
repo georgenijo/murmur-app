@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
+import { Check, CircleAlert, Clock, LoaderCircle } from 'lucide-react';
 import type { QueueItem } from '../lib/fileQueue';
+import { NoticeDismiss, NoticeGlyph } from './ui/Notice';
 
 interface FileTranscriptionToastsProps {
   queue: QueueItem[];
@@ -10,9 +12,16 @@ interface FileTranscriptionToastsProps {
 
 function statusText(item: QueueItem): string {
   if (item.status === 'transcribing') return 'Transcribing…';
-  if (item.status === 'done') return 'Done';
-  if (item.status === 'error') return item.error || 'Could not transcribe';
+  if (item.status === 'done') return 'Transcribed';
+  if (item.status === 'error') return item.error || 'Couldn’t transcribe';
   return 'Queued';
+}
+
+function StatusGlyph({ status }: { status: QueueItem['status'] }) {
+  if (status === 'transcribing') return <LoaderCircle strokeWidth={2} className="motion-safe:animate-spin" />;
+  if (status === 'done') return <Check strokeWidth={2} />;
+  if (status === 'error') return <CircleAlert strokeWidth={2} />;
+  return <Clock strokeWidth={1.8} />;
 }
 
 export function FileTranscriptionToasts({
@@ -33,44 +42,33 @@ export function FileTranscriptionToasts({
   if (visible.length === 0 && !error) return null;
 
   return (
-    <div className="pointer-events-none absolute bottom-4 right-4 z-30 flex w-[min(340px,calc(100vw-32px))] flex-col gap-2" aria-live="polite">
+    <div data-testid="file-toasts" className="ui-notice-stack" aria-live="polite">
       {error && (
-        <div className="dialog-toast pointer-events-auto border-error/30 p-3 text-xs text-error">
-          {error}
+        <div className="ui-notice" data-tone="error">
+          <NoticeGlyph><CircleAlert strokeWidth={2} /></NoticeGlyph>
+          <p className="ui-notice-text" data-wrap="">{error}</p>
         </div>
       )}
-      {visible.map((item) => (
-        <div key={item.id} className="dialog-toast pointer-events-auto overflow-hidden">
-          <div className="flex items-start gap-3 p-3">
-            <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-[var(--ui-radius-control)] ${
-              item.status === 'done' ? 'bg-success/10 text-success' : item.status === 'error' ? 'bg-error/10 text-error' : 'bg-surface-container-high text-on-surface'
-            }`}>
-              {item.status === 'transcribing' ? (
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
-              ) : item.status === 'done' ? '✓' : item.status === 'error' ? '!' : '♪'}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-xs font-semibold text-on-surface" title={item.name}>{item.name}</span>
-              <span className={`mt-0.5 block text-[11px] ${
-                item.status === 'error' ? 'text-error' : item.status === 'done' ? 'text-success' : 'text-on-surface-variant'
-              }`}>{statusText(item)}</span>
-            </span>
+      {visible.map((item) => {
+        const failed = item.status === 'error';
+        return (
+          <div key={item.id} className="ui-notice" data-tone={failed ? 'error' : 'neutral'} data-status={item.status}>
+            <NoticeGlyph><StatusGlyph status={item.status} /></NoticeGlyph>
+            {/* The name truncates; the state stays whole beside it. A failure wraps to show its reason. */}
+            <p className={`ui-notice-text ${failed ? '' : 'flex items-baseline gap-2'}`} data-wrap={failed ? '' : undefined}>
+              <span className={failed ? 'ui-notice-title' : 'ui-notice-title min-w-0 truncate'} title={item.name}>{item.name}</span>
+              {failed ? ' ' : null}
+              <span className={failed ? 'ui-notice-detail' : 'ui-notice-detail shrink-0'}>{statusText(item)}</span>
+            </p>
             {item.status === 'transcribing' && (
-              <button type="button" onClick={() => onCancel(item.id)} className="rounded-[var(--ui-radius-control)] px-1.5 py-0.5 text-[11px] font-semibold text-on-surface-variant hover:bg-surface-container hover:text-on-surface">
-                Cancel
-              </button>
+              <button type="button" onClick={() => onCancel(item.id)} className="ui-notice-action">Cancel</button>
             )}
-            {(item.status === 'done' || item.status === 'error') && (
-              <button type="button" onClick={() => onDismiss(item.id)} aria-label={`Dismiss ${item.name}`} className="rounded-[var(--ui-radius-control)] p-0.5 text-on-surface-variant hover:bg-surface-container hover:text-on-surface">×</button>
+            {(item.status === 'done' || failed) && (
+              <NoticeDismiss label={`Dismiss ${item.name}`} onClick={() => onDismiss(item.id)} />
             )}
           </div>
-          {item.status === 'transcribing' && (
-            <div className="h-0.5 overflow-hidden bg-surface-container-high">
-              <div className="model-download-indeterminate h-full bg-[linear-gradient(140deg,var(--murmur-primary),var(--murmur-primary-dim))]" />
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
