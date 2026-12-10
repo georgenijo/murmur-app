@@ -4,7 +4,9 @@
 .meetings-notice { flex-shrink: 0; align-self: center; max-width: min(32rem, calc(100% - 32px)); margin: var(--ui-space-2) 0 var(--ui-space-5); border: 1px solid color-mix(in srgb, var(--murmur-success) 30%, transparent); border-radius: var(--ui-radius-control); background: var(--murmur-surface-container-lowest); padding: 6px 12px; color: var(--murmur-success); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); box-shadow: var(--ui-shadow-3); }
 
 /* Notetaker owns its title and capture action so empty and denied states share one source of state. */
-.meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; }
+/* The title sits on the same line as Insights' title; actions centre on it
+   without pushing it down. */
+.meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: var(--ui-leading-notetaker-title); margin-bottom: 14px; }
 .meetings-page-header h1 { flex: 1; color: var(--murmur-on-surface); font-size: var(--ui-font-notetaker-title); line-height: var(--ui-leading-notetaker-title); font-weight: 600; }
 .meetings-page-header > .ui-dashboard-action, .meetings-panel .meetings-start { min-height: 28px; border-radius: var(--ui-radius-control); }
 .meetings-phase { display: flex; align-items: center; gap: 8px; min-height: 24px; }
@@ -53,12 +55,14 @@
 .meeting-echo-toggle:hover { color: var(--murmur-on-surface); }
 .meeting-transcript-row[data-echo] { opacity: 0.6; }
 .meeting-echo-tag { margin-right: 6px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-weight: 600; }
-.meeting-segment-play { position: absolute; left: 0; top: 0; visibility: hidden; color: var(--murmur-primary); }
+.meeting-segment-play { position: absolute; left: 0; top: 0.1875rem; visibility: hidden; color: var(--murmur-primary); }
 .meeting-transcript-row:is(:hover, :focus-within) .meeting-transcript-time:not(:disabled) .meeting-segment-play { visibility: visible; }
 .meeting-listening { padding-top: 8px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
 .meetings-panel :is(button, summary, input, select):focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 2px; }
 @media (max-width: 900px) {
   .meetings-panel .meetings-statusbar { height: 56px; min-height: 56px; gap: 4px 8px; }
+  /* An access check alone is one line at any width. */
+  .meetings-panel .meetings-statusbar[data-quiet="true"] { height: 40px; min-height: 40px; }
   .meetings-panel .meetings-split { grid-template-columns: 208px minmax(0, 1fr); }
   .meetings-panel .meeting-workspace { padding-left: 12px; }
   .meeting-detail-heading { flex-basis: 100%; }

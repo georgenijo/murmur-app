@@ -53,7 +53,7 @@ test('Notetaker tabs from saved meetings to review controls and dismisses the sp
   await page.keyboard.press('Space');
   await expect(meeting).toHaveAttribute('aria-current', 'true');
   const review = page.getByRole('region', { name: 'Meeting detail', exact: true });
-  const name = button(review, /^Name Meeting ·/);
+  const name = button(review, 'Name this meeting');
   const speakers = review.locator('summary').filter({ hasText: /^Speakers:/ });
   await tabThrough(page, [
     name, button(review, 'Copy transcript'), button(review, 'Export'), button(review, 'More meeting actions'), speakers,

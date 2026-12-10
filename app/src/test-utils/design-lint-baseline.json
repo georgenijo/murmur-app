@@ -737,9 +737,6 @@
   {"file":"styles.css","rule":"font-size","pattern":".personalization-milestones small | font-size: 0.6875rem","context":".personalization-milestones small","occurrence":1},
   {"file":"styles.css","rule":"font-size","pattern":".personalization-next | font-size: 0.6875rem","context":".personalization-next","occurrence":1},
   {"file":"styles.css","rule":"font-size","pattern":".personalization-privacy | font-size: 0.6875rem","context":".personalization-privacy","occurrence":1},
-  {"file":"styles.css","rule":"font-size","pattern":".meetings-row-status | font-size: 0.625rem","context":".meetings-row-status","occurrence":1},
-  {"file":"styles.css","rule":"font-size","pattern":".meetings-row-time, .meetings-row-duration | font-size: 0.6875rem","context":".meetings-row-time, .meetings-row-duration","occurrence":1},
-  {"file":"styles.css","rule":"font-size","pattern":".meetings-row-matches | font-size: 0.6875rem","context":".meetings-row-matches","occurrence":1},
   {"file":"styles.css","rule":"font-size","pattern":".meeting-audio-note | font-size: 0.6875rem","context":".meeting-audio-note","occurrence":1},
   {"file":"styles.css","rule":"font-size","pattern":".meeting-review-origin | font-size: 0.625rem","context":".meeting-review-origin","occurrence":1}
 ]

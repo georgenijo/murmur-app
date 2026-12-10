@@ -79,7 +79,7 @@ describe('MeetingReviewWorkspace', () => {
     const saveMetadata = vi.fn().mockResolvedValue(true);
     const saveReview = vi.fn();
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata, saveReview })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Name this meeting"]')?.click());
     const title = container.querySelector<HTMLInputElement>('form[aria-label="Name meeting"] input');
     const attendees = container.querySelector<HTMLTextAreaElement>('form[aria-label="Name meeting"] textarea');
     if (!title || !attendees) throw new Error('Missing meeting metadata fields');
@@ -97,7 +97,7 @@ describe('MeetingReviewWorkspace', () => {
   it('keeps naming input after a failed save and clears it when selecting another meeting', async () => {
     const saveMetadata = vi.fn().mockResolvedValue(false);
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ saveMetadata })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Name Meeting ·"]')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Name this meeting"]')?.click());
     await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save details')?.click());
     expect(container.querySelector('form[aria-label="Name meeting"]')).not.toBeNull();
     const other: MeetingDetail = { ...detail, session: { ...detail.session, id: 'other', title: 'Other meeting', titleSource: 'manual' } };
@@ -257,7 +257,7 @@ describe('MeetingReviewWorkspace', () => {
 
   it('hides the with-audio export when audio was not retained', async () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).toContain('Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.');
+    expect(container.textContent).toContain("Audio wasn't kept for this meeting. Keep meeting audio is in Settings › Meetings.");
     await openExport();
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Export with audio…');
   });
@@ -318,16 +318,16 @@ describe('MeetingReviewWorkspace', () => {
   it('does not talk about audio retention for a failed meeting that captured nothing', async () => {
     const failed: MeetingDetail = { ...detail, session: { ...detail.session, status: 'failed', errorCode: 'capture_failed' }, segments: [] };
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={[]} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).not.toContain('Audio was not retained');
+    expect(container.textContent).not.toContain("Audio wasn't kept");
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller({ detail: failed })} segments={segments} captureBusy={false} onNotice={() => {}} />));
-    expect(container.textContent).toContain('Audio was not retained');
+    expect(container.textContent).toContain("Audio wasn't kept");
   });
 
   it('omits playback controls and explains audio retention for transcript-only meetings', async () => {
     await act(async () => root.render(<MeetingReviewWorkspace meetings={controller()} segments={segments} captureBusy={false} onNotice={() => {}} />));
 
     expect(container.querySelector('[aria-label="Meeting audio playback"]')).toBeNull();
-    expect(container.textContent).toContain('Audio was not retained. Turn on Keep meeting audio in Meetings to retain future sessions.');
+    expect(container.textContent).toContain("Audio wasn't kept for this meeting. Keep meeting audio is in Settings › Meetings.");
     expect(container.querySelector('[aria-label^="Play segment at"]')).toBeNull();
   });
 
@@ -459,13 +459,13 @@ describe('MeetingReviewWorkspace', () => {
     const transcript = () => container.querySelector('.meeting-transcript')!;
     expect(transcript().textContent).not.toContain('Echoed evidence');
     expect(transcript().textContent).toContain('Overlapping reply');
-    expect(transcript().textContent).toContain('4 segments');
+    expect(transcript().querySelectorAll('.meeting-transcript-row')).toHaveLength(4);
     const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Show 1 speaker echo')!;
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
 
     await act(async () => toggle.click());
     expect(transcript().textContent).toContain('Echoed evidence');
-    expect(transcript().textContent).toContain('5 segments');
+    expect(transcript().querySelectorAll('.meeting-transcript-row')).toHaveLength(5);
     const echoRow = container.querySelector('#meeting-segment-14')!;
     expect(echoRow.getAttribute('data-echo')).toBe('true');
     expect(echoRow.getAttribute('aria-label')).toContain('speaker echo');

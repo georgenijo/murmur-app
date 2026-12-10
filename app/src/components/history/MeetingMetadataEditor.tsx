@@ -61,7 +61,8 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
     }
   };
 
-  const fallbackTitle = `Meeting · ${new Date(session.startedAtMs).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${new Date(session.startedAtMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  // The date and time sit in the meta line below, so an untitled meeting is just "Meeting".
+  const fallbackTitle = 'Meeting';
   const titleSource = session.titleSource === 'calendar'
     ? 'Named from calendar'
     : session.titleSource === 'generated'
@@ -98,7 +99,7 @@ export function MeetingMetadataEditor({ session, disabled, onSave, onApplyCalend
           <div className="meeting-detail-heading">
           <h2><button ref={titleButton} type="button" disabled={disabled || applyingCalendar} onClick={beginEdit}
             className="meeting-detail-title" data-untitled={!session.title} title={session.title || fallbackTitle}
-            aria-label={session.title ? `Rename ${session.title}` : `Name ${fallbackTitle}`}>
+            aria-label={session.title ? `Rename ${session.title}` : `Name this meeting`}>
             {session.title || fallbackTitle}<Pencil aria-hidden="true" className="meeting-title-pencil h-3 w-3" />
           </button></h2>
           {(meta || session.attendees.length > 0 || titleSource) && (

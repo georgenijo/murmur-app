@@ -125,6 +125,10 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
 
   const denied = meetings.permission === 'denied' && !active && !processing;
   const empty = !meetings.loading && sessions.length === 0 && !appliedQuery && !detail && !active && !processing;
+  // Idle capture has nothing to report: the row only appears for live capture,
+  // a denied permission, or an access check, like a Finder status bar.
+  const quietIdle = !denied && meetings.status.phase === 'idle';
+  const showStatusbar = !quietIdle || showPermissionHint;
   useLayoutEffect(() => {
     const status = statusRef.current;
     const phase = phaseRef.current;
@@ -138,7 +142,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
     observer.observe(phase);
     observer.observe(sources);
     return () => observer.disconnect();
-  }, [denied]);
+  }, [denied, quietIdle, showStatusbar]);
 
   const startAction = denied ? (
     <Button size="sm" onClick={() => void meetings.start()} className="meetings-start">Start meeting</Button>
@@ -180,22 +184,24 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
         {listMenu}
         {denied && <button type="button" className="ui-dashboard-action" data-action="primary" onClick={() => void meetings.openSystemAudioPreferences()}>Open System Settings…</button>}
       </header>
-      <div ref={statusRef} className="meetings-statusbar" data-denied={denied} data-wrapped={statusWrapped}>
-        <div ref={phaseRef} className="meetings-phase">
+      {showStatusbar && <div ref={statusRef} className="meetings-statusbar" data-denied={denied} data-quiet={quietIdle} data-wrapped={statusWrapped}>
+        {!quietIdle && <div ref={phaseRef} className="meetings-phase">
           <span aria-hidden="true" className="meetings-phase-dot" data-phase={denied ? 'denied' : meetings.status.phase} />
           <p>{denied ? "Screen & System Audio Recording is off. Murmur can't capture what other people say until you allow it." : phaseLabel(meetings.status.phase, meetings.status.elapsedMs)}</p>
           {!denied && meetings.status.elapsedMs > 0 && <span className="meetings-elapsed">{formatMeetingTimestamp(meetings.status.elapsedMs)}</span>}
-        </div>
-        {!denied && <div ref={sourcesRef} className="meetings-statusbar-detail" title={CHANNEL_EXPLAINER}>
-          <span className="meetings-source" data-channel="me" data-active={meetings.status.microphoneActive}><span aria-hidden="true" className="meetings-source-dot" />Microphone</span>
-          <span className="meetings-source" data-channel="them" data-active={meetings.status.systemAudioActive}><span aria-hidden="true" className="meetings-source-dot" />System audio</span>
-          <span className="ui-visually-hidden">{CHANNEL_EXPLAINER}</span>
+        </div>}
+        {!denied && <div ref={sourcesRef} className="meetings-statusbar-detail" title={quietIdle ? undefined : CHANNEL_EXPLAINER}>
+          {!quietIdle && <>
+            <span className="meetings-source" data-channel="me" data-active={meetings.status.microphoneActive}><span aria-hidden="true" className="meetings-source-dot" />Microphone</span>
+            <span className="meetings-source" data-channel="them" data-active={meetings.status.systemAudioActive}><span aria-hidden="true" className="meetings-source-dot" />System audio</span>
+            <span className="ui-visually-hidden">{CHANNEL_EXPLAINER}</span>
+          </>}
           {showPermissionHint && <span className="meetings-permission-hint">
             <span><span aria-hidden="true" className="meetings-source-dot" />Mac audio access not checked</span>
             <Button size="xs" disabled={permissionBusy} onClick={() => void requestPermission()} className="meetings-check-access">{permissionBusy ? 'Waiting…' : 'Check access'}</Button>
           </span>}
         </div>}
-      </div>
+      </div>}
       {(failure || meetings.error || echoCancellationStatus) && (
         <div className="meetings-alerts">
           {(failure || meetings.error) && (
@@ -263,12 +269,12 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
                     className="meetings-row" data-live={capture !== null}
                   >
                     <span className="meetings-row-title" data-untitled={!session.title}>
-                      <span className="meetings-row-title-text" title={session.title || `Meeting · ${meetingTime(session.startedAtMs)}`}>{session.title || `Meeting · ${meetingTime(session.startedAtMs)}`}</span>
+                      <span className="meetings-row-title-text" title={session.title || undefined}>{session.title || 'Meeting'}</span>
                       {session.status !== 'complete' && session.status !== 'active' && (
-                        <span className="meetings-row-status" data-status={session.status}>{session.status}</span>
+                        <span className="meetings-row-status" data-status={session.status}>{session.status === 'failed' ? 'Failed' : 'Interrupted'}</span>
                       )}
                     </span>
-                    {session.title && <span className="meetings-row-time">{meetingTime(session.startedAtMs)}</span>}
+                    <span className="meetings-row-time">{meetingTime(session.startedAtMs)}</span>
                     <span className="meetings-row-preview">
                       {capture ? <>{capture.phase === 'recording' && <span className="meetings-live-dot" aria-hidden="true" />}{capture.summary}</> : session.preview || `${session.segmentCount} transcript ${session.segmentCount === 1 ? 'segment' : 'segments'}`}
                     </span>
@@ -311,7 +317,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               onNotice={showNotice}
               headerMeta={detailCapture
                 ? detailCapture.summary
-                : [detail.session.title ? formatDayTime(detail.session.startedAtMs) : null,
+                : [formatDayTime(detail.session.startedAtMs),
                   formatMeetingDuration(detail.session.durationMs),
                   !detail.session.retainAudio
                     ? 'Transcript only'
@@ -325,7 +331,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
               <div>
                 <p className="text-sm font-semibold text-on-surface">Select a meeting</p>
                 <p className="mt-1 max-w-xs text-xs leading-relaxed text-on-surface-variant">
-                  Durable Me/Them transcripts are searchable and stay local to this Mac.
+                  Pick one on the left to read its transcript.
                 </p>
               </div>
             </div>

@@ -10,13 +10,21 @@ test('Notetaker state geometry across desktop and compact widths', async ({ page
     for (const [width, height] of [[1100, 780], [840, 620]] as const) {
       await page.setViewportSize({ width, height });
       await expect(page.getByRole('heading', { name: 'Notetaker', exact: true })).toBeVisible();
-      await expect(page.locator('.meetings-statusbar')).toHaveCSS('height', width === 840 ? '56px' : '40px');
       const overflow = await page.locator('.meetings-panel').evaluate((panel) => [...panel.querySelectorAll('.meetings-list,.meeting-workspace'), panel].some((element) => element.scrollWidth > element.clientWidth + 1));
       expect(overflow, `${state} ${width}`).toBe(false);
-      const status = await page.locator('.meetings-statusbar').boundingBox();
-      const phase = await page.locator('.meetings-phase').boundingBox();
-      expect(phase!.y).toBeGreaterThanOrEqual(status!.y);
-      expect(phase!.y + phase!.height).toBeLessThanOrEqual(status!.y + status!.height);
+      // Idle capture says nothing; the bar only carries live capture, a denial or an access check.
+      const statusbar = page.locator('.meetings-statusbar');
+      if (await statusbar.count()) {
+        const live = await page.locator('.meetings-phase').count() > 0;
+        await expect(statusbar).toHaveCSS('height', live && width === 840 ? '56px' : '40px');
+        const status = (await statusbar.boundingBox())!;
+        for (const part of await statusbar.locator('.meetings-phase, .meetings-statusbar-detail').all()) {
+          const box = (await part.boundingBox())!;
+          expect(box.y).toBeGreaterThanOrEqual(status.y);
+          expect(box.y + box.height).toBeLessThanOrEqual(status.y + status.height);
+        }
+      }
+      await expect(page.getByText('Meeting capture is idle')).toHaveCount(0);
       if (state === 'meetings-empty') {
         await expect(page.getByRole('button', { name: 'Start meeting', exact: true })).toHaveCount(1);
         await expect(page.getByRole('heading', { name: 'Record your first meeting' })).toBeVisible();
@@ -88,7 +96,7 @@ test(`Notetaker transcript hints never start with a separator ${appearance}`, as
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
   await page.locator('.meetings-row').nth(1).click();
   const hint = page.locator('.meeting-transcript-hint');
-  await expect(hint).toContainText('Audio was not retained');
+  await expect(hint).toContainText("Audio wasn't kept");
   // A real echo toggle exists only with echo data; give the stylesheet a stand-in to inspect.
   await page.evaluate(() => {
     const header = document.querySelector('.meeting-transcript-header')!;
@@ -147,4 +155,37 @@ test('Notetaker play affordance and keyboard menus', async ({ page }) => {
   const detail = await page.locator('.meetings-detail-column').boundingBox();
   expect(panel!.x).toBeGreaterThanOrEqual(detail!.x);
   expect(panel!.x + panel!.width).toBeLessThanOrEqual(detail!.x + detail!.width);
+});
+
+test('Notetaker shares the app rhythm: title line, row columns, quiet status', async ({ page }) => {
+  await page.setViewportSize({ width: 880, height: 720 });
+  await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
+  const insightsTitle = (await page.getByRole('heading', { level: 1, name: 'Insights' }).boundingBox())!;
+  await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+  const title = (await page.getByRole('heading', { level: 1, name: 'Notetaker' }).boundingBox())!;
+  // Page titles start on the same line on every main-window page.
+  expect(Math.abs(title.y - insightsTitle.y)).toBeLessThanOrEqual(0.5);
+  expect(title.height).toBeCloseTo(insightsTitle.height, 0);
+
+  // Untitled meetings keep their time in the same right-hand column as named ones.
+  const titled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="false"]') }).first();
+  const untitled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="true"]') }).first();
+  await expect(untitled.locator('.meetings-row-title-text')).toHaveText('Meeting');
+  const titledTime = (await titled.locator('.meetings-row-time').boundingBox())!;
+  const untitledTime = (await untitled.locator('.meetings-row-time').boundingBox())!;
+  expect(Math.abs(titledTime.x + titledTime.width - (untitledTime.x + untitledTime.width))).toBeLessThanOrEqual(0.5);
+  // Time and length use the same caption size as the preview line beside them.
+  for (const selector of ['.meetings-row-time', '.meetings-row-duration', '.meetings-row-preview']) {
+    await expect(untitled.locator(selector)).toHaveCSS('font-size', '12px');
+  }
+
+  // A state word is quiet coloured text, not a tinted capsule.
+  await page.evaluate(() => {
+    const status = Object.assign(document.createElement('span'), { className: 'meetings-row-status', textContent: 'Interrupted' });
+    status.dataset.status = 'interrupted';
+    document.querySelector('.meetings-row-title')!.append(status);
+  });
+  const status = page.locator('.meetings-row-status').first();
+  await expect(status).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(status).toHaveCSS('font-size', '12px');
 });
