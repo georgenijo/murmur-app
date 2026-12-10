@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-10
+
+<!-- Release notes generated using configuration in .github/release.yml at c10860b8c3d6f55c828f881698969734281b0f08 -->
+
+## What's Changed
+### Other Changes
+* ci: stabilize release Rust cache key, add cache hygiene, and trim release overhead by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1353
+* ci: align release partial-cache restore paths with swatinem/rust-cache by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1354
+* perf: cut cold release build time and cache size by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1355
+* feat: lid-closed keyboard mode and press-to-set keys by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1356
+* Settings: label-first rows, explanations move to hover hints by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1358
+* feat(ui): make Insights glanceable and cut usage over-labeling by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1357
+* fix(settings): retire the Customize hub and quiet the Shortcuts page by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1359
+* fix(settings): put the back chevron beside the detail-page title by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1360
+* fix(palette): single-line rows with icons and a clear selection by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1361
+* fix(settings): single-line search results that match the sidebar and palette by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1362
+* fix(overlay): give the notch one quiet glyph per state by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1363
+* fix(ui): one compact notice shape for main-window banners and toasts by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1364
+* feat(dialogs): one macOS sheet shell for About, Update and What's New by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1365
+* fix(ui): one idea per onboarding step, quiet dot progress by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1366
+* fix(ui): history rows lead with the text, metadata trails quietly by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1367
+* fix(ui): one date voice, one "more" action, quiet row state, steady palette scan by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1368
+* fix(notetaker): quiet idle status, consistent rows and transcript rhythm by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1369
+* fix(ui): one toolbar shape, flat notices, and fewer words that say nothing by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1370
+* fix(notetaker): transcript reads in paragraphs; a calm empty state that says how to start by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1371
+* feat(ui): Insights opens with one sentence about your week; palette names read like a Mac menu by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1372
+* feat(ui): one physical voice meter and a check that lands by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1373
+* fix(ui): a ready app keeps the title bar quiet by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1374
+* fix(notetaker): untitled meetings lead with their opening line by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1375
+* fix(notetaker): say a meeting is transcript-only once by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1376
+* fix(insights): move the goal and section switches into a view menu by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1379
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.73.1...v0.74.0
+
 ## [0.73.1] - 2026-12-08
 
 <!-- Release notes generated using configuration in .github/release.yml at 11d79225736d294ac012b450c3910c6b1d30ee56 -->
