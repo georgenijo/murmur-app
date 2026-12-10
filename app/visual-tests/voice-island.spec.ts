@@ -468,3 +468,63 @@ for (const geometry of ['notched', 'pill'] as const) {
     }
   });
 }
+
+// The notch speaks the pill's vocabulary with the shape alone: every collapsed
+// state is one glyph centred in its 28pt wing, with no words beside it; only
+// the recording dot is red, anything to act on is the one attention amber,
+// and idle nearly disappears.
+test('notch wings carry one centred shape per state and no words', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 680, height: 900 });
+  await page.goto('/visual-fixtures.html?state=voice-island&placement=notch');
+  const fixture = page.locator('[data-fixture-synthetic="voice-island"]');
+  await expect(fixture).toBeVisible();
+  const expected = {
+    idle: ['mic', 'idle'], recording: ['dot', 'ink'], processing: ['spinner', 'ink'], cancelled: ['cross', 'ink'],
+    miss: ['warn', 'attention'], microphone: ['micOff', 'attention'], delivery: ['clipboard', 'ink'],
+  } as const;
+  const tones = { ink: 'rgba(255, 255, 255, 0.92)', attention: 'rgb(255, 159, 10)', idle: 'rgba(255, 255, 255, 0.3)' };
+  for (const [variant, [glyph, tone]] of Object.entries(expected)) {
+    const island = fixture.locator(`[data-variant="${variant}"] .overlay-island`);
+    const mark = island.locator('.notch-glyph');
+    await expect(mark).toHaveAttribute('data-glyph', glyph);
+    await expect(mark).toHaveCSS('color', tones[tone]);
+    // No words in the collapsed notch (they belonged to 8px labels before).
+    // The top bar is the glyph's wing's parent row (the dropdown stays mounted, inert).
+    await expect(mark.locator('xpath=../..')).toHaveText('');
+    await expect(island).toHaveCSS('box-shadow', 'none');
+    const [islandBox, markBox] = await Promise.all([island.boundingBox(), mark.boundingBox()]);
+    const wingCentre = islandBox!.x + geometry.recordingNotched.wingW / 2;
+    expect(Math.abs(markBox!.x + markBox!.width / 2 - wingCentre)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(markBox!.y + markBox!.height / 2 - (islandBox!.y + geometry.recordingNotched.collapsedH / 2))).toBeLessThanOrEqual(0.5);
+    expect(markBox!.width).toBeLessThanOrEqual(14);
+  }
+  // Red is the recording dot's alone.
+  const reds = await fixture.evaluate(root => [...root.querySelectorAll('.overlay-island *')].filter(el => {
+    const { color, backgroundColor } = getComputedStyle(el);
+    return [color, backgroundColor].some(c => /^rgb\(2[2-5]\d, (?:[0-9]|[1-8]\d), (?:[0-9]|[1-8]\d)\)$/.test(c));
+  }).map(el => el.className));
+  expect(reds.every(name => name === 'bezel-dot')).toBe(true);
+  // The retry sits wholly inside the right wing.
+  const delivery = fixture.locator('[data-variant="delivery"] .overlay-island');
+  const [d, retry] = await Promise.all([delivery.boundingBox(), delivery.getByRole('button', { name: 'Try delivery again' }).boundingBox()]);
+  expect(retry!.x).toBeGreaterThanOrEqual(d!.x + d!.width - geometry.recordingNotched.wingW);
+  expect(retry!.x + retry!.width).toBeLessThanOrEqual(d!.x + d!.width);
+});
+
+// Natively the notch never sees mouse-moved events, so :hover sticks to a tile
+// after a click. Only "on" may light a tile; hover must not.
+test('notch quick controls light only when on, never on hover', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.goto('/visual-fixtures.html?state=voice-island&variant=expanded&placement=notch&display=notched&controls-state=idle&appearance=dark');
+  const row = page.getByRole('group', { name: 'Quick settings' }).locator('[data-testid="overlay-controls-row"]');
+  await expect(row).toBeVisible();
+  const off = 'rgba(255, 255, 255, 0.08)';
+  const lit = 'rgba(255, 255, 255, 0.2)';
+  await expect(row.getByRole('switch', { name: 'Auto-paste' })).toHaveCSS('background-color', lit);
+  for (const name of ['Disable Murmur', 'Open settings']) {
+    const control = row.getByRole('button', { name });
+    await control.hover();
+    await expect(control).toHaveCSS('background-color', off);
+  }
+});

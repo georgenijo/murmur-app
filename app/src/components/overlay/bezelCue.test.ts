@@ -10,8 +10,8 @@ describe('bezelCue', () => {
     const cases: [OverlayIndicator, string, string][] = [
       [{ kind: 'calibrating' }, 'arrows', 'Calibrating'],
       [{ kind: 'cancelled' }, 'cross', 'Cancelled'],
-      [{ kind: 'microphoneFailure', failure: 'chooseMicrophone' }, 'warn', 'No mic'],
-      [{ kind: 'microphoneFailure', failure: 'openMicrophoneSettings' }, 'warn', 'Mic denied'],
+      [{ kind: 'microphoneFailure', failure: 'chooseMicrophone' }, 'micOff', 'No mic'],
+      [{ kind: 'microphoneFailure', failure: 'openMicrophoneSettings' }, 'micOff', 'Mic denied'],
       [{ kind: 'microphoneFailure', failure: 'waitForPartialTranscription' }, 'warn', 'Mic lost'],
       [{ kind: 'microphoneFailure', failure: 'retry' }, 'warn', 'Mic failed'],
       [{ kind: 'hotkeyMiss' }, 'warn', 'Tap missed'],
@@ -64,9 +64,9 @@ describe('bezelCue', () => {
     expect(result('clipboard_only')).toEqual({ glyph: 'warn', word: 'Not pasted', retry: true });
     expect(result('clipboard_only', false)).toEqual({ glyph: 'warn', word: 'Not pasted' });
     expect(delivery({ kind: 'confirmed_clipboard', message: 'Synthetic.', retryable: true }))
-      .toEqual({ glyph: 'check', word: 'Paste', retry: true });
+      .toEqual({ glyph: 'clipboard', word: 'Paste', retry: true });
     // The target app was never identified: a retry could never paste.
     expect(delivery({ kind: 'confirmed_clipboard', message: 'Synthetic.', retryable: false }))
-      .toEqual({ glyph: 'check', word: 'Copied' });
+      .toEqual({ glyph: 'clipboard', word: 'Copied' });
   });
 });

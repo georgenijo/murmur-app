@@ -3,10 +3,12 @@ import type { OverlayFinish } from '../../lib/hooks/useOverlayFinish';
 import type { OverlayIndicator } from './deriveVisual';
 import { modelUnavailablePhrase } from '../../lib/modelUnavailable';
 
-/** The floating pill pairs every state with one shape and one word: dot =
- * recording, ring = connecting, spinner = working, check = done, cross =
- * cancelled or nothing, triangle = needs attention. */
-export type BezelGlyph = 'dot' | 'ring' | 'spinner' | 'check' | 'cross' | 'warn' | 'arrows' | 'mic';
+/** One shape per state, shared by both placements: dot = recording, ring =
+ * connecting, spinner = working, check = done, clipboard = copied (paste it
+ * yourself), cross = cancelled or nothing, struck mic = no usable microphone,
+ * triangle = needs attention. The floating pill adds a word; the notch wing
+ * has room for the shape alone. */
+export type BezelGlyph = 'dot' | 'ring' | 'spinner' | 'check' | 'clipboard' | 'cross' | 'warn' | 'micOff' | 'arrows' | 'mic';
 
 export interface BezelCue {
   glyph: BezelGlyph;
@@ -36,7 +38,7 @@ export function bezelCue(
     case 'cancelled': return { glyph: 'cross', word: 'Cancelled' };
     case 'microphoneFailure':
       return {
-        glyph: 'warn',
+        glyph: indicator.failure === 'chooseMicrophone' || indicator.failure === 'openMicrophoneSettings' ? 'micOff' : 'warn',
         word: indicator.failure in MICROPHONE_WORDS
           ? MICROPHONE_WORDS[indicator.failure as keyof typeof MICROPHONE_WORDS]
           : 'Mic failed',
@@ -69,8 +71,8 @@ export function bezelCue(
         // Copied: the retry pastes it, unless it could never reach the app.
         default:
           return deliveryCue && !canRetryOverlayDelivery(deliveryCue)
-            ? { glyph: 'check', word: 'Copied' }
-            : { glyph: 'check', word: 'Paste', retry: true };
+            ? { glyph: 'clipboard', word: 'Copied' }
+            : { glyph: 'clipboard', word: 'Paste', retry: true };
       }
     case 'idle':
       switch (finish) {

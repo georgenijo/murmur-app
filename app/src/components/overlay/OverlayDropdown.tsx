@@ -127,16 +127,6 @@ export function OverlayDropdown({
     : effectiveAutoPaste
       ? 'Disable auto-paste'
       : 'Enable auto-paste';
-  const autoPasteColor = effectiveAutoPaste
-    ? '#10b981'
-    : autoPastePaused
-      ? '#f59e0b'
-      : 'rgba(255,255,255,0.85)';
-  const autoPasteBackground = effectiveAutoPaste
-    ? 'rgba(16,185,129,0.16)'
-    : autoPastePaused
-      ? 'rgba(245,158,11,0.14)'
-      : 'rgba(255,255,255,0.06)';
   const destinationLabel = (status === 'recording' || status === 'processing')
     && smartDestinationStatus
     ? smartDestinationLabel(smartDestinationStatus, smartDestinationAppName)
@@ -209,79 +199,39 @@ export function OverlayDropdown({
       style={{ ...reveal, padding: '4px 8px 6px' }}
     >
       <div className="flex w-full items-center justify-center gap-3" data-testid="overlay-controls-row">
-      {/* Global disable */}
-      <button
-        type="button"
-        aria-label={disabled ? 'Enable Murmur' : 'Disable Murmur'}
-        onClick={onToggleDisabled}
-        className="shrink-0 flex items-center justify-center cursor-pointer rounded-[9px] transition-colors"
-        style={{ width: 26, height: 26, background: disabled ? 'rgba(239,68,68,0.12)' : 'rgba(255,255,255,0.06)' }}
-      >
-        <PowerIcon stroke={disabled ? '#ef4444' : 'rgba(255,255,255,0.85)'} />
-      </button>
-
-      {/* Auto-paste */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={effectiveAutoPaste}
-        aria-label={autoPasteName}
-        title={autoPasteLabel}
-        onClick={onToggleAutoPaste}
-        className="shrink-0 flex items-center justify-center cursor-pointer rounded-[9px] transition-colors"
-        style={{ width: 26, height: 26, opacity: disabled ? 0.35 : 1, background: autoPasteBackground }}
-      >
-        <ClipboardPasteIcon stroke={autoPasteColor} />
-      </button>
-
-      {/* Open settings */}
-      <button
-        type="button"
-        aria-label="Open settings"
-        onClick={onOpenSettings}
-        className="shrink-0 flex items-center justify-center cursor-pointer rounded-[9px] transition-colors"
-        style={{ width: 26, height: 26, background: 'rgba(255,255,255,0.06)' }}
-      >
-        <SlidersIcon stroke="rgba(255,255,255,0.85)" />
-      </button>
+        <button type="button" aria-label={disabled ? 'Enable Murmur' : 'Disable Murmur'} title={disabled ? 'Murmur is off' : 'Turn Murmur off'}
+          onClick={onToggleDisabled} className="notch-control" data-tone={disabled ? 'attention' : undefined}>
+          <PowerIcon stroke="currentColor" />
+        </button>
+        <button type="button" role="switch" aria-checked={effectiveAutoPaste} aria-label={autoPasteName} title={autoPasteLabel}
+          onClick={onToggleAutoPaste} className="notch-control" data-tone={autoPastePaused ? 'attention' : undefined}
+          style={{ opacity: disabled ? 0.35 : 1 }}>
+          <ClipboardPasteIcon stroke="currentColor" />
+        </button>
+        <button type="button" aria-label="Open settings" title="Settings" onClick={onOpenSettings} className="notch-control">
+          <SlidersIcon stroke="currentColor" />
+        </button>
       </div>
 
       {showStatus && (
+        // Priority mirrors deriveVisual's indicator: hotkey-miss beats recording.
         <span
           role={statusQuiet ? undefined : 'status'}
           aria-live={statusQuiet ? undefined : 'polite'}
-          className="max-w-full truncate text-center leading-none pointer-events-none"
+          className="notch-status max-w-full truncate text-center pointer-events-none"
+          data-tone={modelLabel || showTapMissed || startRefused || status === 'recovering'
+            || (status === 'starting' && stillConnecting) ? 'attention' : undefined}
         >
-          {/* Priority mirrors deriveVisual's indicator: hotkey-miss beats recording. */}
-          {modelLabel || showTapMissed || startRefused ? (
-            <span className="text-amber-300 font-medium" style={{ fontSize: 11 }}>
-              {modelLabel ?? (showTapMissed ? 'Tap missed' : CLEANUP_REFUSED_LABEL)}
-            </span>
-          ) : status === 'recording' ? (
-            <span className="text-white/60" style={{ fontSize: 11 }}>
-              {destinationLabel ? (
-                <>
-                  <span className="tabular-nums">{formatElapsed(elapsed)}</span>
-                  <span aria-hidden="true"> · </span>
-                  <span className="font-medium text-sky-200">{destinationLabel}</span>
-                </>
-              ) : (
+          {modelLabel ?? (showTapMissed ? 'Tap missed'
+            : startRefused ? CLEANUP_REFUSED_LABEL
+            : status === 'recording' ? (
+              <>
                 <span className="tabular-nums">{formatElapsed(elapsed)}</span>
-              )}
-            </span>
-          ) : status === 'processing' ? (
-            <span className="font-medium text-sky-200" style={{ fontSize: 11 }}>
-              {destinationLabel}
-            </span>
-          ) : status === 'starting' ? (
-            <span className={stillConnecting ? 'text-amber-300 font-medium' : 'text-sky-300 font-medium'} style={{ fontSize: 11 }}>
-              {stillConnecting ? 'Still connecting' : 'Connecting'}
-            </span>
-          ) : (
-            <span className="text-amber-300 font-medium" style={{ fontSize: 11 }}>
-              Audio recovering
-            </span>
-          )}
+                {destinationLabel && <><span aria-hidden="true"> · </span>{destinationLabel}</>}
+              </>
+            ) : status === 'processing' ? destinationLabel
+              : status === 'starting' ? (stillConnecting ? 'Still connecting' : 'Connecting')
+                : 'Audio recovering')}
         </span>
       )}
     </div>

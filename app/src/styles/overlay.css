@@ -59,6 +59,72 @@
 }
 .live-words-tentative { opacity: 0.7; }
 
+/* Notch: always dark, like the hardware it hangs beside. It speaks the same
+   one-shape-per-state vocabulary as the floating pill (bezelCue), shape only:
+   ink for ordinary states, the recording dot's red for recording, one amber
+   for anything to act on or wait out, and an idle glyph that nearly
+   disappears. No other hues. */
+.overlay-notch {
+  --notch-surface: rgb(20, 20, 20);
+  --notch-ink: rgba(255, 255, 255, 0.92);
+  --notch-ink-muted: rgba(255, 255, 255, 0.62);
+  --notch-idle: rgba(255, 255, 255, 0.3);
+  /* macOS systemOrange (dark), 8.2:1 on the island. */
+  --notch-attention: #ff9f0a;
+  --notch-sel: rgba(255, 255, 255, 0.08);
+  --notch-sel-strong: rgba(255, 255, 255, 0.2);
+  color: var(--notch-ink);
+}
+.notch-glyph {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--notch-ink);
+}
+.notch-glyph[data-tone="attention"] { color: var(--notch-attention); }
+.notch-glyph[data-tone="idle"] { color: var(--notch-idle); }
+.notch-glyph[data-probing] { animation: pulse 2s ease-in-out infinite; }
+.notch-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  color: var(--notch-ink);
+  transition: background-color 120ms ease-out;
+}
+.notch-retry:hover { background: var(--notch-sel-strong); }
+/* Quick controls: icon tiles; a lit tile is the "on" state, never a hue.
+   Hover only brightens the ink and never lights the tile: the notch is a
+   non-key panel, so WebKit gets no mouse-moved events and keeps :hover on a
+   tile after a click. A lit hover would make a just-switched-off control
+   still read as on. */
+.notch-control {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  background: var(--notch-sel);
+  color: var(--notch-ink-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.notch-control:hover { color: var(--notch-ink); }
+.notch-control[aria-checked="true"] { background: var(--notch-sel-strong); color: var(--notch-ink); }
+.notch-control[data-tone="attention"] { color: var(--notch-attention); }
+.notch-status { font-size: var(--ui-font-micro); line-height: 13px; color: var(--notch-ink-muted); }
+.notch-status[data-tone="attention"] { color: var(--notch-attention); font-weight: 500; }
+.notch-meeting-accept { background: var(--notch-ink); color: var(--notch-surface); }
+.notch-meeting-dismiss { background: var(--notch-sel); color: var(--notch-ink); transition: background-color 150ms ease; }
+.notch-meeting-dismiss:hover:not(:disabled) { background: var(--notch-sel-strong); }
+
 /* Bezel: a macOS HUD in system light/dark. Monochrome ink; the recording dot
    is the only colour. With the native material ([data-material="native"]) the
    webview draws no surface: Rust clips a behind-window blur, a 74-76% tint and
@@ -295,7 +361,8 @@
 @media (prefers-reduced-motion: reduce) {
   .overlay-island { transition: opacity 160ms ease-out !important; }
   .live-words-card { transition: none !important; }
-  .bezel-segment, .bezel-meeting-dismiss { transition: none; }
+  .bezel-segment, .bezel-meeting-dismiss, .notch-control, .notch-retry, .notch-meeting-dismiss { transition: none; }
+  .notch-glyph[data-probing] { animation: none; opacity: 0.6; }
   .bezel-wheel-word-in { animation: none; }
   .bezel-transcript-line { animation: none; }
   /* The crossfade is the Reduce Motion substitute for the roll; keep it past

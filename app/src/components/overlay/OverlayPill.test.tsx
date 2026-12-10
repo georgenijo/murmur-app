@@ -112,7 +112,9 @@ describe('OverlayPill transient cues', () => {
     ));
 
     const status = container.querySelector<HTMLElement>('[role="status"]');
-    expect(status?.textContent).toBe('⌘V');
+    // The notch wing shows one shape and no words; the sentence is the label.
+    expect(status?.textContent).toBe('');
+    expect(status?.dataset.glyph).toBe('clipboard');
     expect(status?.getAttribute('aria-live')).toBe('polite');
     expect(status?.getAttribute('aria-label')).toBe('Text copied. Try again.');
     const action = container.querySelector<HTMLButtonElement>('[aria-label="Try delivery again"]')!;
@@ -120,10 +122,7 @@ describe('OverlayPill transient cues', () => {
     expect(action.textContent).toBe('');
     expect(action.querySelector('svg')).not.toBeNull();
     expect(action.tabIndex).toBe(-1);
-    expect(action.style.fontSize).toBe('8px');
-    expect(action.style.fontWeight).toBe('600');
-    expect(action.style.lineHeight).toBe('1');
-    expect(action.style.letterSpacing).toBe('-0.03em');
+    expect(action.className).toBe('notch-retry');
     const pointerDown = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
     action.dispatchEvent(pointerDown);
     expect(pointerDown.defaultPrevented).toBe(true);
@@ -139,18 +138,21 @@ describe('OverlayPill transient cues', () => {
   });
 
   it.each([
-    [{ kind: 'auto_pasted', message: 'Pasted.' } as const, '✓', 'Pasted', false],
-    [{ kind: 'retrying', message: 'Trying.' } as const, '…', 'Trying…', false],
-    [{ kind: 'clipboard_only', message: 'Clipboard changed.' } as const, '↻', '', true],
-    [{ kind: 'empty', message: 'Nothing.' } as const, '—', 'Nothing', false],
-    [{ kind: 'busy', message: 'Busy.' } as const, '…', '', true],
-    [{ kind: 'failed', message: 'Failed.' } as const, '!', '', true],
-  ])('renders a sensible %s delivery result', async (deliveryCue, icon, label, retryable) => {
+    [{ kind: 'auto_pasted', message: 'Pasted.' } as const, 'check', 'ink', false],
+    [{ kind: 'retrying', message: 'Trying.' } as const, 'spinner', 'ink', false],
+    [{ kind: 'clipboard_only', message: 'Clipboard changed.' } as const, 'warn', 'attention', true],
+    [{ kind: 'empty', message: 'Nothing.' } as const, 'cross', 'ink', false],
+    [{ kind: 'busy', message: 'Busy.' } as const, 'warn', 'attention', true],
+    [{ kind: 'failed', message: 'Failed.' } as const, 'warn', 'attention', true],
+  ])('renders a %s delivery result in the notch as one shape and no words', async (deliveryCue, glyph, tone, retryable) => {
     await act(async () => root.render(
       <CuePill indicator={{ kind: 'clipboardOnly' }} deliveryCue={deliveryCue} />,
     ));
-    expect(container.querySelector<HTMLElement>('[role="status"]')?.textContent).toBe(icon);
-    expect(container.textContent).toContain(label);
+    const status = container.querySelector<HTMLElement>('[role="status"]')!;
+    expect(status.dataset.glyph).toBe(glyph);
+    expect(status.dataset.tone).toBe(tone);
+    expect(status.getAttribute('aria-label')).toBe(deliveryCue.message);
+    expect(container.textContent).toBe('');
     expect(Boolean(container.querySelector('[aria-label="Try delivery again"]'))).toBe(retryable);
   });
 
@@ -196,14 +198,14 @@ describe('OverlayPill transient cues', () => {
 
   it.each([
     ['floating', geometryFixture.pillProcessing, 'Copied'],
-    ['notch', geometry, 'Copied'],
+    ['notch', geometry, ''],
   ] as const)('offers no retry in the %s overlay when the target app was never identified', async (_name, shape, word) => {
     const onRetryDelivery = vi.fn();
     await act(async () => root.render(<OverlayPill geometry={shape} barRefs={barRefs} onRetryDelivery={onRetryDelivery}
       visual={{ indicator: { kind: 'clipboardOnly' }, showTapMissedLabel: false, waveformVisible: false }} status="idle"
       deliveryCue={{ kind: 'confirmed_clipboard', message: 'Press Cmd+V.', retryable: false }} />));
     expect(container.querySelector('[aria-label="Try delivery again"]')).toBeNull();
-    expect(container.textContent).toContain(word);
+    expect(container.textContent).toBe(word);
     expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Press Cmd+V.');
   });
 
@@ -235,7 +237,8 @@ describe('OverlayPill transient cues', () => {
     ));
 
     const status = container.querySelector<HTMLElement>('[role="status"]');
-    expect(status?.textContent).toBe('!');
+    expect(status?.dataset.glyph).toBe('warn');
+    expect(status?.dataset.tone).toBe('attention');
     expect(status?.getAttribute('aria-label')).toBe(
       'Microphone capture failed. Try recording again.',
     );

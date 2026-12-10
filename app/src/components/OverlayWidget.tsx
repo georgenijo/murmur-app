@@ -260,7 +260,6 @@ export function OverlayWidget() {
         geometry={geometry}
         expanded={expanded}
         active={activity !== 'idle'}
-        tapMissed={visual.showTapMissedLabel || modelCueActive || startRefused}
         material={material}
         fitW={fitW}
         onDoubleClick={calibrating || meetingBusy || showMeetingSuggestion || modelCueActive ? undefined : recordingControls.handleDoubleClick}
