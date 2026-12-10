@@ -315,8 +315,8 @@ function Glyph({ glyph }: { glyph: BezelGlyph }) {
   if (glyph === 'spinner') return <span className="bezel-spinner" />;
   const stroke = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" strokeWidth={glyph === 'mic' || glyph === 'micOff' || glyph === 'arrows' || glyph === 'clipboard' ? 2 : 2.6} {...stroke} aria-hidden="true">
-      {glyph === 'check' ? <path d="M5 12.5l4.5 4.5L19 7.5" />
+    <svg className={glyph === 'check' ? 'glyph-check' : undefined} width="12" height="12" viewBox="0 0 24 24" strokeWidth={glyph === 'mic' || glyph === 'micOff' || glyph === 'arrows' || glyph === 'clipboard' ? 2 : 2.6} {...stroke} aria-hidden="true">
+      {glyph === 'check' ? <path className="glyph-check-path" pathLength={1} d="M5 12.5l4.5 4.5L19 7.5" />
         : glyph === 'cross' ? <path d="M6 6l12 12M18 6L6 18" />
           : glyph === 'warn' ? <><path d="M12 3.5L22 20.5H2z" /><path d="M12 10v4.5" /><path d="M12 17.6v.1" /></>
             : glyph === 'clipboard' ? <><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></>

@@ -64,6 +64,10 @@ export function HomeDashboard({
   onOpenInsights,
 }: HomeDashboardProps) {
   const stats = useMemo(() => loadStats(), [statsVersion]);
+  // Pinned rows can lead the list, so find the newest by time.
+  const latestDictationId = useMemo(() => historyEntries.reduce<HistoryEntry | null>(
+    (latest, entry) => (latest === null || entry.timestamp > latest.timestamp ? entry : latest), null)?.id ?? null,
+  [historyEntries]);
 
   return (
     <div onKeyDown={defaultButtonKeyDown} className="home-dashboard">
@@ -82,6 +86,7 @@ export function HomeDashboard({
             meetingPhase={meetings.status.phase}
             onRecord={onRecord}
             onStop={onStop}
+            latestDictationId={latestDictationId}
             footer={historyEntries.length > 0 ? <HomeInsightsRail stats={stats} onOpenInsights={onOpenInsights} /> : undefined}
           />
         </div>

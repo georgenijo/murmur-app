@@ -194,6 +194,8 @@
   --ui-motion-fast: 120ms;
   --ui-motion-standard: 200ms;
   --ui-ease-out: cubic-bezier(.2, .86, .24, 1);
+  /* One overshoot for things that arrive: the overlay island, a landed check. */
+  --ui-spring: cubic-bezier(.34, 1.56, .64, 1);
   --ui-sidebar-width: 200px;
   --ui-history-day-space: 20px;
   --ui-history-time-width: 64px;
@@ -1215,8 +1217,8 @@ textarea {
 .home-talk:not(:has(.home-talk-footer)) > .home-talk-action { border-radius: var(--ui-radius-card); }
 .home-talk > .home-talk-action:hover:not(:disabled) { background: var(--ui-dashboard-hover); }
 .home-talk > .home-talk-action:active:not(:disabled) { background: var(--ui-dashboard-pressed); }
-.home-talk[data-state="capturing"] > .home-talk-action { background: var(--ui-dashboard-error-subtle); }
-.home-talk[data-state="capturing"] > .home-talk-action:hover { background: var(--ui-dashboard-error-hover); }
+/* While listening the red button is the whole signal; the row stays calm. */
+.home-talk[data-state="capturing"] > .home-talk-action:hover { background: var(--ui-dashboard-error-subtle); }
 
 /* The one accent on Home: a flat, square-shouldered send-style key. */
 .home-talk-button {
@@ -1231,6 +1233,7 @@ textarea {
   color: var(--murmur-on-primary);
   transition: transform 120ms var(--ui-ease-out), background-color var(--ui-motion-standard);
 }
+.home-talk-button > * { grid-area: 1 / 1; }
 .home-talk-action:active:not(:disabled) .home-talk-button { transform: scale(var(--ui-button-press-scale)); }
 .home-talk[data-state="capturing"] .home-talk-button { background: var(--murmur-error); }
 .home-talk-action:disabled .home-talk-button {
@@ -1270,8 +1273,26 @@ textarea {
   line-height: var(--ui-leading-micro);
   font-weight: 500;
 }
-.home-record-waveform { display: flex; height: 1rem; align-items: center; gap: 2px; }
-.home-record-waveform span { width: 2px; border-radius: 999px; background: var(--murmur-error); transition: height 50ms ease-out; }
+.home-record-waveform { display: flex; height: 0.875rem; align-items: center; gap: 2px; transition: opacity 140ms var(--ui-ease-out); }
+.home-record-waveform span {
+  width: 2px;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform: scaleY(0.18);
+  will-change: transform;
+}
+/* Hover or keyboard focus trades the meter for the stop it performs. */
+.home-talk-stop { opacity: 0; transform: scale(0.6); transition: opacity 140ms var(--ui-ease-out), transform 220ms var(--ui-spring); }
+.home-talk-action:hover .home-talk-stop,
+.home-talk-action:focus-visible .home-talk-stop { opacity: 1; transform: none; }
+.home-talk-action:hover .home-record-waveform,
+.home-talk-action:focus-visible .home-record-waveform { opacity: 0; }
+/* The dictation landed: the button settles with a check that draws itself. */
+.home-talk[data-done] .home-talk-button { animation: home-talk-settle 460ms var(--ui-spring); }
+.home-talk-check path { stroke-dasharray: 1; animation: home-talk-check-draw 320ms var(--ui-ease-out) 60ms both; }
+@keyframes home-talk-settle { 0% { transform: scale(0.9); } 100% { transform: none; } }
+@keyframes home-talk-check-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
 /* Passive month summary stays neutral while the talk row responds to input. */
 .home-talk-footer {

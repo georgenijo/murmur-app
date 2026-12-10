@@ -816,6 +816,17 @@ function VisualFixture() {
   }, [homeSidebar.collapsed]);
   const meetings = useMeetings(fixtureSettings);
   const [historyEntries, setHistoryEntries] = React.useState(entries);
+  // `home-done`: transcribing, then a new (synthetic) dictation lands and the
+  // record button plays its check. `?land=<ms>` sets when it lands.
+  const [homeStatus, setHomeStatus] = React.useState<DictationStatus>(requestedState === 'home-done' ? 'processing' : status);
+  React.useEffect(() => {
+    if (requestedState !== 'home-done') return;
+    const timer = window.setTimeout(() => {
+      setHistoryEntries((current) => [{ ...current[0], id: 'synthetic-landed', timestamp: Math.max(...current.map((entry) => entry.timestamp)) + 60_000 }, ...current]);
+      setHomeStatus('idle');
+    }, Number(query.get('land')) || 400);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [settings, setSettings] = React.useState<Settings>(fixtureSettings);
   const [copyRequestReady, setCopyRequestReady] = React.useState(false);
   React.useEffect(() => { if (copyFixture) setCopyRequestReady(true); }, []);
@@ -973,7 +984,7 @@ function VisualFixture() {
                 onToggleHistoryPinned={(entry) => setHistoryEntries((current) => toggleHistoryEntryPinned(current, entry).entries)}
                 onTranscribeFile={() => {}}
                 microphonePermission={homeFixture === 'home-mic-denied' ? 'denied' : 'granted'}
-                status={status}
+                status={homeStatus}
                 initialized
                 recordingDuration={12}
                 audioLevel={status === 'recording' ? 0.045 : 0}

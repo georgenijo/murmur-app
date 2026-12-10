@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { openMicrophoneSettings, type MicPermissionStatus } from '../../lib/dictation';
 import { DashboardAction } from '../ui/DashboardPrimitives';
 import { Mic, Square } from 'lucide-react';
@@ -9,6 +9,7 @@ import {
 } from '../../lib/settings';
 import type { MeetingRuntimePhase } from '../../lib/meetings';
 import type { DictationStatus } from '../../lib/types';
+import { useVoiceBars } from '../../lib/voiceMeter';
 import {
   smartDestinationLabel,
   type SmartDestinationStatus,
@@ -26,6 +27,9 @@ interface HomeRecordingBarProps {
   meetingPhase: MeetingRuntimePhase;
   onRecord: () => void;
   onStop: () => void;
+  /** Identifies the newest dictation; a change right after transcribing
+   * plays the button's brief check (it never shows the text). */
+  latestDictationId?: string | null;
   /** Status strip under the prompt row, like a composer's model/agent bar. */
   footer?: ReactNode;
   microphonePermission?: MicPermissionStatus;
@@ -34,6 +38,46 @@ interface HomeRecordingBarProps {
 function timer(seconds: number): string {
   const wholeSeconds = Math.max(0, Math.floor(seconds));
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`;
+}
+
+/** Bars in the record button while listening: the notch's meter, in small. */
+const BUTTON_BARS = 5;
+const BUTTON_BAR_REST = 0.18;
+/** How long the check stays in the button after a dictation lands. */
+export const HOME_DONE_MS = 1400;
+/** How long after transcribing ends a new dictation still counts as its result. */
+const LANDING_GRACE_MS = 1500;
+
+/** The button's check after a dictation lands: drawn once, then the mic returns. */
+function useDoneCheck(status: DictationStatus, latestDictationId: string | null): boolean {
+  const [done, setDone] = useState(false);
+  // Until when a newest-dictation change is this recording's result: open while
+  // transcribing, then briefly after (the history entry can trail the status).
+  const armedUntilRef = useRef(0);
+  const latestRef = useRef(latestDictationId);
+  useEffect(() => {
+    if (status === 'processing') armedUntilRef.current = Number.POSITIVE_INFINITY;
+    else if (status === 'starting' || status === 'recording') {
+      // A new recording owns the button: drop any check from the last one.
+      armedUntilRef.current = 0;
+      setDone(false);
+    } else if (armedUntilRef.current === Number.POSITIVE_INFINITY) {
+      armedUntilRef.current = Date.now() + LANDING_GRACE_MS;
+    }
+  }, [status]);
+  useEffect(() => {
+    const changed = latestRef.current !== latestDictationId;
+    latestRef.current = latestDictationId;
+    if (!changed || !latestDictationId || Date.now() > armedUntilRef.current) return;
+    armedUntilRef.current = 0;
+    setDone(true);
+  }, [latestDictationId]);
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), HOME_DONE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return done;
 }
 
 function Shortcut({ triggerKey }: { triggerKey: DictationKey }) {
@@ -54,14 +98,19 @@ export function HomeRecordingBar({
   onStop,
   footer,
   microphonePermission = 'unknown',
+  latestDictationId = null,
 }: HomeRecordingBarProps) {
   const [recoveryError, setRecoveryError] = useState(false);
   const micDenied = microphonePermission === 'denied';
   const isCapturing = status === 'starting' || status === 'recording';
   const busy = status === 'processing' || status === 'recovering';
   const meetingBusy = meetingPhase !== 'idle' && meetingPhase !== 'failed';
-  const normalized = Math.min(1, Math.max(0, audioLevel) * 16);
-  const envelopes = [0.52, 0.78, 1, 0.78, 0.52];
+  // The level arrives as a prop; the bars read it per frame from a ref.
+  const levelRef = useRef(0);
+  levelRef.current = status === 'recording' ? audioLevel : 0;
+  const barsRef = useRef<(HTMLElement | null)[]>([]);
+  useVoiceBars(barsRef, levelRef, status === 'recording', { count: BUTTON_BARS, rest: BUTTON_BAR_REST });
+  const done = useDoneCheck(status, latestDictationId) && !isCapturing && !busy;
   const destinationLabel = (status === 'recording' || status === 'processing')
     && smartDestinationStatus
     ? smartDestinationLabel(smartDestinationStatus, smartDestinationAppName)
@@ -97,7 +146,7 @@ export function HomeRecordingBar({
   const showMicRecovery = micDenied && !isCapturing && !busy;
 
   return (
-    <section className="home-talk" aria-label="Dictation controls" data-state={isCapturing ? 'capturing' : showMicRecovery || waiting ? 'waiting' : 'ready'}>
+    <section className="home-talk" aria-label="Dictation controls" data-state={isCapturing ? 'capturing' : showMicRecovery || waiting ? 'waiting' : 'ready'} data-done={done || undefined}>
       {showMicRecovery ? (
         <div className="home-mic-recovery">
           <button type="button" className="home-talk-action" disabled aria-disabled="true" aria-label="Start dictation — microphone access required">
@@ -121,23 +170,30 @@ export function HomeRecordingBar({
       >
         <span className="home-talk-button" aria-hidden="true">
           {isCapturing
-            ? <Square aria-hidden="true" className="home-talk-icon" fill="currentColor" strokeWidth={0} />
+            ? <>
+              {/* The button is the meter; hover or focus shows what a click does. */}
+              <span className="home-record-waveform">
+                {Array.from({ length: BUTTON_BARS }, (_, index) => (
+                  <span key={index} ref={(el) => { barsRef.current[index] = el; }} />
+                ))}
+              </span>
+              <Square aria-hidden="true" className="home-talk-icon home-talk-stop" fill="currentColor" strokeWidth={0} />
+            </>
             : busy || !initialized
               ? <span aria-hidden="true" className="home-talk-spinner" />
-              : <Mic aria-hidden="true" className="home-talk-icon" strokeWidth={2.2} />}
+              : done
+                ? <svg className="home-talk-icon home-talk-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path pathLength={1} d="M5 12.5l4.5 4.5L19 7.5" />
+                </svg>
+                : <Mic aria-hidden="true" className="home-talk-icon" strokeWidth={2.2} />}
         </span>
 
         <span className="home-talk-text" aria-live="polite">
           <span className="home-talk-title">
             <strong>{title}{status === 'recording' && <span aria-hidden="true"> · {timer(recordingDuration)}</span>}</strong>
-            {status === 'recording' && (
-              <span className="home-record-waveform" aria-hidden="true">
-                {envelopes.map((envelope, index) => (
-                  <span key={index} style={{ height: `${Math.max(3, Math.round((0.15 + normalized * envelope) * 16))}px` }} />
-                ))}
-              </span>
-            )}
           </span>
+          {done && <span className="sr-only">Dictation saved</span>}
           <span className="home-talk-hint">
             {destinationLabel ? <>
               <span

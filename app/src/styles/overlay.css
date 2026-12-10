@@ -225,6 +225,12 @@
   animation: bezel-spin 1s linear infinite;
 }
 @keyframes bezel-spin { to { transform: rotate(360deg); } }
+/* Done, in both placements: the check springs in and draws itself, the same
+   moment the Home record button plays. */
+.glyph-check { animation: glyph-check-in 420ms var(--ui-spring) both; }
+.glyph-check-path { stroke-dasharray: 1; animation: glyph-check-draw 300ms var(--ui-ease-out) 50ms both; }
+@keyframes glyph-check-in { from { opacity: 0; transform: scale(0.55); } }
+@keyframes glyph-check-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .bezel-retry {
   padding: 3px 7px;
   border-radius: 7px;

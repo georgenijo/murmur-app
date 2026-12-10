@@ -24,7 +24,7 @@ import { overlayPillFitWidth } from '../lib/overlayPillFit';
 import type { OverlayContent } from '../lib/overlayGeometry';
 import { useDictationPartialState } from '../lib/hooks/useDictationPartial';
 import { useApplySavedOverlayOffset } from '../lib/hooks/useApplySavedOverlayOffset';
-import { useWaveform } from '../lib/hooks/useWaveform';
+import { NOTCH_BAR_COUNT, PILL_BAR_COUNT, useWaveform } from '../lib/hooks/useWaveform';
 import { useLiveWordsLift } from '../lib/hooks/useLiveWordsLift';
 import { useOverlayMaterial } from '../lib/hooks/useOverlayMaterial';
 import { MODEL_SETTINGS_TARGET, modelUnavailableWord } from '../lib/modelUnavailable';
@@ -130,7 +130,7 @@ export function OverlayWidget() {
   const { phase, expanded, expandedRef, islandRef, onHoverStart, onHoverEnd } =
     useOverlayExpansion({ forcedOpen: showMeetingSuggestion, content: overlayContent,
       activity, placement: settingsMirror.overlayPlacement, pillSize, hoverEnabled: !pillHidden });
-  const waveform = useWaveform(status);
+  const waveform = useWaveform(status, floatingPill ? PILL_BAR_COUNT : NOTCH_BAR_COUNT);
   useLiveWordsLift(geometry, expanded);
   // With Live Words the collapsed capsule hugs the front line; the window
   // keeps its size, so this moves only the drawn capsule and its material.
