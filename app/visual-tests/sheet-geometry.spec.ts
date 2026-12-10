@@ -84,6 +84,14 @@ test('release notes align items under their group title and keep glyphs neutral'
   }
 });
 
+test('notes without a group title start flush with the body, not under a missing glyph', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=whats-new-short&appearance=light');
+  const dialog = page.getByRole('dialog', { name: 'What’s new in Murmur', exact: true });
+  await expect(dialog.locator('.release-section')).toHaveCount(0);
+  const [body, item] = await Promise.all([box(dialog.locator('.sheet-body')), box(dialog.locator('li').first())]);
+  expect(Math.abs(item.x - body.x)).toBeLessThanOrEqual(1);
+});
+
 test('long What’s New keeps title and Continue in view while only the notes scroll', async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 400 });
   await page.goto('/visual-fixtures.html?state=whats-new&appearance=dark');

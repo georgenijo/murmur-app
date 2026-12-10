@@ -149,7 +149,9 @@
 .release-glyph { width: 16px; height: 16px; flex: none; color: var(--murmur-on-surface-variant); }
 .release-glyph-dot { display: inline-flex; align-items: center; justify-content: center; }
 .release-glyph-dot::before { content: ''; width: 5px; height: 5px; border-radius: 999px; background: currentColor; }
-.release-notes :is(ul, ol) { margin: 0; padding-left: var(--release-indent); list-style: none; }
+.release-notes :is(ul, ol) { margin: 0; padding-left: 0; list-style: none; }
+/* Items indent under a glyph-led group title; a bare list starts flush. */
+.release-notes .release-section + :is(ul, ol) { padding-left: var(--release-indent); }
 .release-notes li { margin: 0; line-height: 18px; }
 .release-notes li + li { margin-top: 6px; }
 .release-notes p { margin: 6px 0; }
