@@ -102,6 +102,32 @@ test('long What’s New keeps title and Continue in view while only the notes sc
   expect(scrolls).toBe(true);
 });
 
+for (const [width, height] of [[2560, 1440], [3840, 2160], [420, 340]]) {
+  test(`generated What’s New notes fit and scroll at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/visual-fixtures.html?state=whats-new-generated&appearance=light');
+    const dialog = page.getByRole('dialog', { name: 'What’s new in Murmur', exact: true });
+    const bounds = await box(dialog);
+    expect(bounds.height).toBeLessThanOrEqual(Math.min(600, height - 40));
+    expect(bounds.width).toBeLessThanOrEqual(width);
+    expect(Math.abs(bounds.x + bounds.width / 2 - width / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(bounds.y + bounds.height / 2 - height / 2)).toBeLessThanOrEqual(1);
+
+    const button = dialog.getByRole('button', { name: 'Continue', exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    const notes = dialog.locator('.sheet-body');
+    await expect(notes.getByRole('heading')).toHaveText(['New Features', 'Fixes', 'Performance', 'Improvements']);
+    await expect(notes).not.toContainText(/@example-user|Full Changelog|New Contributors/);
+    const scrollTop = await notes.evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    });
+    expect(scrollTop).toBeGreaterThan(0);
+    await expect(dialog.getByRole('heading', { level: 2 })).toBeInViewport({ ratio: 1 });
+    await expect(button).toBeInViewport({ ratio: 1 });
+  });
+}
+
 test('download progress is one bar with its number on the same row', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=update-downloading&appearance=light');
   const dialog = page.getByRole('dialog', { name: 'Downloading update', exact: true });
