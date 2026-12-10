@@ -314,36 +314,6 @@ test('every model-problem phrase and its action fit unclipped inside the widened
   }
 });
 
-test('settings search results keep their row layout instead of control-button chrome', async ({ page }) => {
-  await page.goto('/visual-fixtures.html?state=settings&appearance=light');
-  await page.locator('input[type=search]').fill('microphone');
-
-  const results = page.getByRole('region', { name: 'Settings search results' });
-  const rows = results.getByRole('button');
-  await expect(rows.first()).toBeVisible();
-  // The token is in rem; resolve it to pixels through a probe element.
-  const controlHeight = await page.evaluate(() => {
-    const probe = document.createElement('div');
-    probe.style.height = 'var(--ui-control-standard)';
-    document.body.appendChild(probe);
-    const height = probe.getBoundingClientRect().height;
-    probe.remove();
-    return height;
-  });
-  expect(controlHeight).toBeGreaterThan(0);
-  for (const row of await rows.all()) {
-    const box = await row.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      const copy = el.querySelector('span')!.getBoundingClientRect();
-      return { height: rect.height, top: rect.top, bottom: rect.bottom, copyTop: copy.top, copyBottom: copy.bottom, radius: getComputedStyle(el).borderTopLeftRadius };
-    });
-    expect(box.height).toBeGreaterThan(controlHeight);
-    expect(box.copyTop).toBeGreaterThanOrEqual(box.top);
-    expect(box.copyBottom).toBeLessThanOrEqual(box.bottom);
-    expect(box.radius).toBe('0px');
-  }
-});
-
 test('settings rows keep the shared spacing contract and aligned controls', async ({ page }) => {
   // Page-wide gaps are measured by settings-rhythm.spec.ts; this pins the row
   // geometry that rhythm relies on: one row padding, one inset, and switches

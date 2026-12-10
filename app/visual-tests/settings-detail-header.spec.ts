@@ -133,11 +133,11 @@ test('search results open with a count, not a second Search heading', async ({ p
   await expect(results.getByRole('heading', { name: 'Search', exact: true })).toHaveCount(0);
   const count = results.getByRole('heading', { level: 2 });
   await expect(count).toHaveText(/^\d+ results?$/);
-  // The count sits on the same inset as every other group heading.
-  const [countLeft, cardLeft] = await Promise.all([
+  // The count starts on the same edge as the result icons beneath it.
+  const [countLeft, iconLeft] = await Promise.all([
     count.evaluate((el) => el.getBoundingClientRect().left),
-    results.locator('.settings-card').evaluate((el) => el.getBoundingClientRect().left),
+    results.locator('.settings-search-result svg').first().evaluate((el) => el.getBoundingClientRect().left),
   ]);
-  expect(countLeft - cardLeft).toBe(16);
+  expect(countLeft).toBe(iconLeft);
   await expect(results.getByRole('button', { name: /^Keyboard shortcuts/ })).toContainText('General');
 });

@@ -134,6 +134,15 @@ export function searchPageLabel(page: string): string {
     ?? page;
 }
 
+/** The sidebar icon of the page a result opens, so a result looks like its page. */
+export function searchPageIcon(page: string): string {
+  if (page.startsWith('ai-')) return 'ai';
+  if ((GENERAL_DETAIL_PAGES as readonly string[]).includes(page)) return 'general';
+  return SETTINGS_CATEGORIES.find((category) => category.id === page)?.icon
+    ?? SETTINGS_TOOLS.find((tool) => tool.id === page)?.icon
+    ?? 'general';
+}
+
 const normalizeSearch = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 type SettingsSearchItem = (typeof SETTINGS_SEARCH_ITEMS)[number];

@@ -1,5 +1,5 @@
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
-import { ChevronLeft, Download, Search, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, Download, Search, TriangleAlert, X } from 'lucide-react';
 import { useSettingsAdvanced } from '../../lib/hooks/useSettingsAdvanced';
 import { ADVANCED_TARGETS, visibleSettingsTarget } from './settingsDisclosureRouting';
 import { SettingsChevron } from './SettingsChevron';
@@ -89,6 +89,7 @@ import {
   SETTINGS_TOOLS,
   isMacOSSettingsPlatform,
   resolvePage,
+  searchPageIcon,
   searchPageLabel,
   searchSettingsItems,
   settingsSearchTokens,
@@ -400,6 +401,7 @@ export const SettingsPanel = memo(function SettingsPanel({
     () => searchSettingsItems(searchQuery, macOSSettingsPlatform, notchPillInstalled),
     [macOSSettingsPlatform, notchPillInstalled, searchQuery],
   );
+  const searchSpansPages = new Set(searchResults.map((result) => searchPageLabel(result.page))).size > 1;
   useEffect(() => {
     if (!pageRequest || pageRequest.token === appliedRequestToken) return;
     setAppliedRequestToken(pageRequest.token);
@@ -772,7 +774,8 @@ export const SettingsPanel = memo(function SettingsPanel({
     setShortcutReturnFocus(null);
   };
 
-  const navPageIsActive = (page: string) => (
+  // While searching, no page is current: the results own the content pane.
+  const navPageIsActive = (page: string) => !searchQuery && (
     page === 'ai'
       ? activeCat === 'ai' || (activeCat.startsWith('ai-'))
       : page === 'general' ? activeCat === 'general' || activeCat === 'shortcuts' : activeCat === page
@@ -797,9 +800,7 @@ export const SettingsPanel = memo(function SettingsPanel({
         <button ref={railSearchRef} type="button" className="settings-rail-search" aria-label="Search settings" onClick={() => { setCompactSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); }}><Search aria-hidden="true" /></button>
         <div className="settings-search relative mb-3 block w-full min-w-0 shrink-0">
           <label htmlFor={searchId} className="sr-only">Search all settings</label>
-          <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
-          </svg>
+          <Search className="settings-search-icon" aria-hidden="true" />
           <input
             ref={searchRef}
             id={searchId}
@@ -821,10 +822,10 @@ export const SettingsPanel = memo(function SettingsPanel({
               setSearchQuery(event.target.value);
             }}
             placeholder="Search"
-            className="h-9 w-full pl-9 pr-8 text-[13px] text-on-surface outline-none placeholder:text-on-surface-variant"
+            className="w-full text-on-surface outline-none placeholder:text-on-surface-variant"
           />
           {searchQuery && (
-            <button type="button" onClick={() => { setSearchQuery(''); searchRef.current?.focus(); }} aria-label="Clear settings search" className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-on-surface-variant hover:bg-surface-container">×</button>
+            <button type="button" onClick={() => { setSearchQuery(''); searchRef.current?.focus(); }} aria-label="Clear settings search" className="settings-search-clear"><X aria-hidden="true" /></button>
           )}
         </div>
         <nav aria-label="Settings pages" className="min-h-0 space-y-0.5 overflow-y-auto">
@@ -849,7 +850,7 @@ export const SettingsPanel = memo(function SettingsPanel({
         <div className="settings-nav-tools">
           <p className="settings-tools-eyebrow mb-1 px-3">Tools</p>
           {SETTINGS_TOOLS.map((tool) => {
-            const selected = activeCat === tool.id;
+            const selected = !searchQuery && activeCat === tool.id;
             return (
               <button
                 key={tool.id}
@@ -892,34 +893,39 @@ export const SettingsPanel = memo(function SettingsPanel({
           <div className="settings-content-container">
           {configureError && <p role="alert" className="mb-4 rounded-lg bg-error/10 px-3 py-2 text-xs text-error">{configureError}</p>}
           {searchQuery ? (
-            <section aria-label="Settings search results">
-              <h2 className="settings-group-heading">
-                {searchResults.length} {searchResults.length === 1 ? 'result' : 'results'}
-              </h2>
+            <section aria-label="Settings search results" className="settings-search-results">
               {searchResults.length === 0 ? (
-                <div className="settings-card px-4 py-10 text-center text-sm text-on-surface-variant">
-                  No settings match “{searchQuery}”.
-                </div>
+                <p className="settings-search-empty">No results</p>
               ) : (
-                <div className="settings-card overflow-hidden">
-                  {searchResults.map((result) => (
-                    <button
-                      key={`${result.page}-${result.title}`}
-                      type="button"
-                      onClick={(event) => openSearchResult(result, event.detail === 0 ? 'keyboard' : 'pointer')}
-                      className="settings-search-result flex w-full items-center gap-4 border-b border-outline-variant/15 px-4 py-3 text-left last:border-b-0 hover:bg-surface-container-low"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-on-surface">{highlightSettingsMatch(result.title, searchQuery)}</span>
-                        <span className="mt-0.5 block text-xs text-on-surface-variant">{highlightSettingsMatch(result.detail, searchQuery)}</span>
-                      </span>
-                      <span className="rounded-full bg-surface-container-high px-2.5 py-1 text-[length:var(--ui-font-micro)] font-medium text-on-surface-variant">
-                        {searchPageLabel(result.page)}
-                      </span>
-                      <SettingsChevron direction="right" />
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <h2 className="settings-group-heading">
+                    {searchResults.length} {searchResults.length === 1 ? 'result' : 'results'}
+                  </h2>
+                  <div className="settings-search-list">
+                    {searchResults.map((result) => {
+                      const pageLabel = searchPageLabel(result.page);
+                      // A page name earns its place only when results span pages and the title doesn't already say it.
+                      const showPage = searchSpansPages && result.title !== pageLabel;
+                      const detailId = `${searchId}-${result.page}-${result.target}`;
+                      return (
+                        <button
+                          key={`${result.page}-${result.title}`}
+                          type="button"
+                          title={result.detail}
+                          aria-label={result.title === pageLabel ? result.title : `${result.title}, ${pageLabel}`}
+                          aria-describedby={detailId}
+                          onClick={(event) => openSearchResult(result, event.detail === 0 ? 'keyboard' : 'pointer')}
+                          className="settings-search-result"
+                        >
+                          <SettingsNavIcon icon={searchPageIcon(result.page)} />
+                          <span className="settings-search-result-title">{highlightSettingsMatch(result.title, searchQuery)}</span>
+                          {showPage && <span className="settings-search-result-page">{pageLabel}</span>}
+                          <span id={detailId} hidden>{result.detail}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </section>
           ) : (
