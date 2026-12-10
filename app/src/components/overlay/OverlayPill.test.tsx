@@ -156,6 +156,22 @@ describe('OverlayPill transient cues', () => {
     expect(Boolean(container.querySelector('[aria-label="Try delivery again"]'))).toBe(retryable);
   });
 
+  it('plays the landed check in the notch for a paste and only for a paste', async () => {
+    const idle = { indicator: { kind: 'idle', dimmed: true } as const, showTapMissedLabel: false, waveformVisible: false };
+    await act(async () => root.render(<OverlayPill geometry={geometry} visual={idle} status="idle" barRefs={barRefs} finish="done" />));
+    const glyph = container.querySelector<HTMLElement>('.notch-glyph')!;
+    expect(glyph.dataset.glyph).toBe('check');
+    expect(glyph.dataset.tone).toBe('ink');
+    expect(glyph.style.opacity).toBe('');
+    expect(glyph.getAttribute('aria-label')).toBe('Pasted');
+    expect(glyph.querySelector('.glyph-check .glyph-check-path')).not.toBeNull();
+    expect(container.textContent).toBe('');
+    for (const finish of ['nothing', 'notPasted', 'unconfirmed', null] as const) {
+      await act(async () => root.render(<OverlayPill geometry={geometry} visual={idle} status="idle" barRefs={barRefs} finish={finish} />));
+      expect(container.querySelector<HTMLElement>('.notch-glyph')!.dataset.glyph).toBe('mic');
+    }
+  });
+
   it('pairs a monochrome shape with a word in the floating pill', async () => {
     await act(async () => root.render(<OverlayPill geometry={geometryFixture.pillProcessing} barRefs={barRefs}
       visual={{ indicator: { kind: 'processing' }, showTapMissedLabel: false, waveformVisible: false }} status="processing" />));

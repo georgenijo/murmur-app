@@ -651,10 +651,10 @@ test('the main recording waveform reacts to audio without pulse animation', asyn
 
   await expect(waveform.locator('span')).toHaveCount(5);
   await expect(waveform.locator('.animate-pulse')).toHaveCount(0);
-  const heights = await waveform.locator('span').evaluateAll((bars) => (
-    bars.map((bar) => getComputedStyle(bar).height)
-  ));
-  expect(new Set(heights).size).toBeGreaterThan(1);
+  // The bars keep one layout box and move by scale, centre highest.
+  await expect.poll(() => waveform.locator('span').evaluateAll((bars) => (
+    new Set(bars.map((bar) => bar.getBoundingClientRect().height.toFixed(1))).size
+  ))).toBeGreaterThan(1);
 });
 
 test('populated Insights tiles, charts, compact stacking, and calendar bounds across widths', async ({ page }) => {

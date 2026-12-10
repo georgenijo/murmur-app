@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const native = vi.hoisted(() => ({ openSettings: vi.fn() }));
 vi.mock('../../lib/dictation', () => ({ openMicrophoneSettings: native.openSettings }));
 
-import { HomeRecordingBar } from './HomeRecordingBar';
+import { HOME_DONE_MS, HomeRecordingBar } from './HomeRecordingBar';
 import { HomeSidebar as ControlledHomeSidebar } from './HomeSidebar';
 import { useHomeSidebar } from '../../lib/hooks/useHomeSidebar';
 
@@ -77,6 +77,55 @@ describe('home dashboard interactions', () => {
     await renderBar('recovering');
     expect(container.textContent).toContain('Reconnecting your microphone…');
     expect((container.querySelector('[data-testid="home-record-button"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('plays a brief check only when a transcribed dictation lands', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const renderBar = (status: 'idle' | 'recording' | 'processing', latest: string | null) => act(async () => root.render(
+        <HomeRecordingBar status={status} initialized recordingDuration={3} audioLevel={0} triggerKey="shift_l"
+          recordingMode="hold_down" meetingPhase="idle" onRecord={() => {}} onStop={() => {}} latestDictationId={latest} />,
+      ));
+      const done = () => container.querySelector('.home-talk')?.hasAttribute('data-done') ?? false;
+      // History loading (or an import) changes the newest id without a dictation: no check.
+      await renderBar('idle', null);
+      await renderBar('idle', 'a');
+      expect(done()).toBe(false);
+
+      await renderBar('recording', 'a');
+      await renderBar('processing', 'a');
+      await renderBar('idle', 'b');
+      expect(done()).toBe(true);
+      expect(container.querySelector('.home-talk-check')).not.toBeNull();
+      expect(container.querySelector('.lucide-mic')).toBeNull();
+      // Never the text: only a check and a short screen-reader note.
+      expect(container.querySelector('.home-talk-text')?.textContent).toContain('Dictation saved');
+      await act(async () => { vi.advanceTimersByTime(HOME_DONE_MS); });
+      expect(done()).toBe(false);
+      expect(container.querySelector('.lucide-mic')).not.toBeNull();
+
+      // A new recording takes the button back at once.
+      await renderBar('processing', 'b');
+      await renderBar('idle', 'c');
+      expect(done()).toBe(true);
+      await renderBar('recording', 'c');
+      expect(done()).toBe(false);
+      // The entry may trail the status by a moment and still counts...
+      await renderBar('processing', 'c');
+      await renderBar('idle', 'c');
+      await act(async () => { vi.advanceTimersByTime(500); });
+      await renderBar('idle', 'd');
+      expect(done()).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(HOME_DONE_MS); });
+      // ...but a transcription that produced nothing leaves no armed check behind.
+      await renderBar('processing', 'd');
+      await renderBar('idle', 'd');
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      await renderBar('idle', 'e');
+      expect(done()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses confirmed denial for inline recovery and calls the native Settings route', async () => {
