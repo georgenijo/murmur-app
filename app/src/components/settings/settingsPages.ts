@@ -128,6 +128,7 @@ export const SETTINGS_SEARCH_ITEMS = [
 /** The name a result shows for the page it lives on. */
 export function searchPageLabel(page: string): string {
   if (page.startsWith('ai-')) return 'AI & models';
+  if ((GENERAL_DETAIL_PAGES as readonly string[]).includes(page)) return 'General';
   return SETTINGS_CATEGORIES.find((category) => category.id === page)?.label
     ?? SETTINGS_TOOLS.find((tool) => tool.id === page)?.label
     ?? page;

@@ -14,7 +14,7 @@ import {
   isMacOSSettingsPlatform,
   resolvePage,
 } from './SettingsPanel';
-import { searchSettingsItems } from './settingsPages';
+import { searchPageLabel, searchSettingsItems } from './settingsPages';
 import { keyboardEvent, keyFieldName, recordShortcut, recordTriggerKey, startKeyRecording } from '../../test-utils/keyRecorder';
 import { settingsPaletteCommands } from '../../lib/paletteSettings';
 
@@ -320,14 +320,56 @@ describe('SettingsPanel information architecture', () => {
     expect(misses).toEqual([]);
   });
 
-  it('labels back buttons with their parent page names', async () => {
+  it('puts one back chevron beside a detail title, named for its parent page', async () => {
+    const back = () => container.querySelector<HTMLButtonElement>('.settings-back-btn');
+    expect(back()).toBeNull();
     const shortcuts = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent?.includes('Keyboard shortcuts'))!;
     await act(async () => shortcuts.click());
-    expect(container.querySelector<HTMLButtonElement>('.settings-back-btn')?.textContent).toContain('General');
+    expect(back()?.getAttribute('aria-label')).toBe('Back to General');
+    // The chevron lives in the title bar beside the h1, not in the scrolling content.
+    expect(back()?.parentElement?.querySelector('h1')?.textContent).toBe('Keyboard shortcuts');
+    expect(container.querySelector('[data-testid="settings-content"] .settings-back-btn')).toBeNull();
+    expect(container.querySelectorAll('.settings-back-btn')).toHaveLength(1);
 
     await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'ai-transcription', token: 2 }));
-    expect(container.querySelector<HTMLButtonElement>('.settings-back-btn')?.textContent).toContain('AI & models');
+    expect(back()?.getAttribute('aria-label')).toBe('Back to AI & models');
+  });
+
+  it('goes back with the chevron or ⌘[ and returns focus to the row that opened the detail page', async () => {
+    const h1 = () => container.querySelector('h1')?.textContent;
+    const press = (target: Element, init: KeyboardEventInit) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    });
+    const aiNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Settings pages"] button'))
+      .find((button) => button.textContent === 'AI & models')!;
+    await act(async () => aiNav.click());
+    const sttRow = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button.settings-setting-row'))
+      .find((button) => button.textContent?.startsWith('Speech-to-text'));
+    await act(async () => sttRow()!.click());
+    expect(h1()).toBe('Speech-to-text');
+    await act(async () => container.querySelector<HTMLButtonElement>('.settings-back-btn')!.click());
+    expect(h1()).toBe('AI & models');
+    expect(document.activeElement).toBe(sttRow());
+
+    await act(async () => sttRow()!.click());
+    // ⌘[ in a text field stays with the field.
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await press(search, { key: '[', metaKey: true });
+    expect(h1()).toBe('Speech-to-text');
+    await press(container.querySelector('.settings-back-btn')!, { key: '[', metaKey: true, shiftKey: true });
+    expect(h1()).toBe('Speech-to-text');
+    await press(container.querySelector('.settings-back-btn')!, { key: '[', metaKey: true });
+    expect(h1()).toBe('AI & models');
+    expect(document.activeElement).toBe(sttRow());
+    // A top-level page has nowhere to go back to.
+    await press(sttRow()!, { key: '[', metaKey: true });
+    expect(h1()).toBe('AI & models');
+  });
+
+  it('labels a search result on a detail page with the page people reach it from', () => {
+    expect(searchPageLabel('shortcuts')).toBe('General');
+    expect(searchPageLabel('ai-transcription')).toBe('AI & models');
   });
 
   it('uses full-width rows with individual text-editor search targets and keeps clipboard delivery copy with Auto-paste', async () => {
