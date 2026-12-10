@@ -36,6 +36,10 @@ import { DashboardAction } from './components/ui/DashboardPrimitives';
 import { AnimatedDropdown, AnimatedDropdownTrigger, AnimatedDropdownContent, AnimatedDropdownItem, AnimatedDropdownSeparator } from './components/ui/animated-dropdown/animated-dropdown';
 import { FluidTooltip } from './components/ui/fluid-tooltip/fluid-tooltip';
 import { DiscoveryHintToast } from './components/DiscoveryHintToast';
+import { MainErrorBanner } from './components/MainErrorBanner';
+import { PermissionsBanner } from './components/PermissionsBanner';
+import { FileTranscriptionToasts } from './components/FileTranscriptionToasts';
+import type { QueueItem } from './lib/fileQueue';
 import { OverlayIsland } from './components/overlay/OverlayIsland';
 import { OverlayPill } from './components/overlay/OverlayPill';
 import overlayGeometryFixture from './components/overlay/overlay-geometry.fixture.json';
@@ -276,7 +280,29 @@ let fixtureMeetingTrashEmpty = false;
 let fixtureMeetingActive = true;
 let fixtureMeetingDeletedAt: number | null = null;
 
+// Every banner and toast in the main window, one state per `banner` value.
+const bannerFixture = requestedState === 'banners' ? (query.get('banner') ?? 'error') : null;
+const bannerPermission = bannerFixture?.startsWith('permission-') || bannerFixture === 'restart-pending'
+  ? bannerFixture : null;
+const fixtureFileQueues: Record<string, QueueItem[]> = {
+  'file-transcribing': [{ id: 'f1', path: '/tmp/Weekly sync.m4a', name: 'Weekly sync.m4a', status: 'transcribing' }],
+  'file-stack': [
+    { id: 'f1', path: '/tmp/Interview.mp3', name: 'Interview.mp3', status: 'error', error: 'This file has no audio track.' },
+    { id: 'f2', path: '/tmp/Lecture notes.wav', name: 'Lecture notes.wav', status: 'done' },
+    { id: 'f3', path: '/tmp/Weekly sync.m4a', name: 'Weekly sync.m4a', status: 'transcribing' },
+    { id: 'f4', path: '/tmp/Standup.mov', name: 'Standup.mov', status: 'queued' },
+  ],
+};
+
+if (bannerPermission === 'restart-pending') window.setTimeout(() => void emit('permission-relaunch-scheduled', null), 200);
+
 mockIPC((command, payload) => {
+  if (bannerPermission) {
+    if (command === 'check_microphone_permission_status') return bannerPermission === 'permission-microphone' || bannerPermission === 'permission-both' ? 'denied' : 'granted';
+    if (command === 'check_accessibility_permission') return !(bannerPermission === 'permission-accessibility' || bannerPermission === 'permission-both');
+    if (command === 'check_accessibility_restart_needed') return bannerPermission === 'permission-restart';
+    if (command === 'get_system_audio_permission_status') return bannerPermission === 'permission-system-audio' ? 'denied' : 'granted';
+  }
   // #850 regression states use synthetic captures and record only invoked IDs.
   if (requestedState === 'copy-diagnostics') {
     const replacement = document.documentElement.hasAttribute('data-copy-replace-captures');
@@ -863,8 +889,17 @@ function VisualFixture() {
             onOpen={() => {}}
             onRetryCheck={() => {}}
           />
+        ) : bannerFixture?.startsWith('update-') ? (
+          <UpdateIndicator
+            status={bannerFixture === 'update-ready' ? { phase: 'ready', version: '0.44.2', isForced: false }
+              : bannerFixture === 'update-downloading' ? { phase: 'downloading', version: '0.44.2', progress: 65 }
+              : bannerFixture === 'update-error' ? { phase: 'error', stage: 'check', message: 'offline', isForced: false }
+              : { phase: 'available', version: '0.44.2', notes: '', isForced: false }}
+            onOpen={() => {}} onDownload={() => {}} onRestart={() => {}} onRetryCheck={() => {}}
+          />
         ) : undefined}
       />
+      {bannerPermission && <PermissionsBanner />}
       {settingsOpen ? (
         <SettingsPanel
           settings={settings}
@@ -896,7 +931,7 @@ function VisualFixture() {
                         : undefined}
         />
       ) : (
-        <main className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 flex-1 overflow-hidden">
           <HomeSidebar
             sidebar={homeSidebar}
             navId={homeNavId}
@@ -905,7 +940,8 @@ function VisualFixture() {
             homeButtonRef={homeNavigationRef}
             onNavigate={setDestination}
           />
-          <div className="main-dashboard-workspace">
+          <div className={bannerFixture ? 'main-dashboard-workspace flex flex-col' : 'main-dashboard-workspace'}>
+            <div className={bannerFixture ? 'min-h-0 flex-1' : 'contents'}>
             {destination === 'insights' ? (
               <InsightsView
                 initialMetric={['insights-speed', 'insights-gap', 'insights-no-speed'].includes(requestedState) ? 'wpm' : 'words'}
@@ -945,7 +981,28 @@ function VisualFixture() {
                 onOpenInsights={() => setDestination('insights')}
               />
             )}
+            </div>
+            {bannerFixture === 'undo' && (
+              <MainErrorBanner tone="notice" message="Dictation moved to Trash" actionLabel="Undo" onAction={() => {}} />
+            )}
           </div>
+          {(bannerFixture === 'error' || bannerFixture === 'error-long') && (
+            <MainErrorBanner
+              message={bannerFixture === 'error' ? 'Couldn’t paste into the app.'
+                : 'Murmur couldn’t start the microphone. Another app may be using it, or the input device was disconnected while recording.'}
+              onDismiss={() => {}}
+              actionLabel={bannerFixture === 'error' ? 'Try again' : undefined}
+              onAction={bannerFixture === 'error' ? () => {} : undefined}
+            />
+          )}
+          {bannerFixture?.startsWith('file-') && (
+            <FileTranscriptionToasts
+              queue={fixtureFileQueues[bannerFixture] ?? []}
+              error={bannerFixture === 'file-error' ? 'Couldn’t open “Notes.pdf”. Choose an audio or video file.' : ''}
+              onCancel={() => {}}
+              onDismiss={() => {}}
+            />
+          )}
         </main>
       )}
       <CommandPalette
@@ -964,7 +1021,7 @@ function VisualFixture() {
           { id: 'logs', title: 'Open Performance Lab', section: 'Navigate', icon: 'performance', hint: '⌘L', run: () => {} },
         ]}
       />
-      {requestedState === 'discovery-hint' && (
+      {(requestedState === 'discovery-hint' || bannerFixture === 'discovery') && (
         <DiscoveryHintToast hint="double_tap_timing" onAction={() => {}} onDismiss={() => {}} />
       )}
       <AboutModal isOpen={requestedState === 'about'} onClose={() => {}} />

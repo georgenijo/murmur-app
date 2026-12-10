@@ -1,4 +1,6 @@
 import type { HTMLAttributes } from 'react';
+import { CircleAlert, Trash2 } from 'lucide-react';
+import { NoticeDismiss, NoticeGlyph } from './ui/Notice';
 
 interface MainErrorBannerProps {
   message: string;
@@ -19,37 +21,24 @@ export function MainErrorBanner({
   actionBusy = false,
   onAction,
 }: MainErrorBannerProps) {
+  const error = tone === 'error';
   return (
     <div
-      role={tone === 'error' ? 'alert' : 'status'}
+      role={error ? 'alert' : 'status'}
       {...interaction}
       aria-atomic="true"
-      data-testid={tone === 'error' ? 'main-error-banner' : 'trash-undo-notice'}
-      className={tone === 'error' ? 'main-error-banner' : 'trash-undo-notice'}
+      data-testid={error ? 'main-error-banner' : 'trash-undo-notice'}
+      data-tone={error ? 'error' : 'neutral'}
+      className={`ui-notice ${error ? 'main-error-banner' : 'trash-undo-notice'}`}
     >
-      <p className={`min-w-0 flex-1 break-words text-[length:var(--ui-font-caption)] leading-5 ${tone === 'error' ? 'text-error' : 'text-on-surface'}`}>
-        {message}
-      </p>
+      <NoticeGlyph>{error ? <CircleAlert strokeWidth={2} /> : <Trash2 strokeWidth={1.8} />}</NoticeGlyph>
+      <p className="ui-notice-text min-w-0 break-words" data-wrap={error ? '' : undefined}>{message}</p>
       {actionLabel && onAction && (
-        <button
-          type="button"
-          onClick={onAction}
-          disabled={actionBusy}
-          className="ui-dashboard-action h-7 shrink-0 px-2.5 text-[length:var(--ui-font-caption)] disabled:cursor-wait disabled:opacity-60"
-        >
+        <button type="button" onClick={onAction} disabled={actionBusy} className="ui-notice-action shrink-0">
           {actionBusy ? 'Trying…' : actionLabel}
         </button>
       )}
-      {onDismiss && <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss error"
-        className="ui-icon-button -mr-1 -mt-1 h-7 w-7 shrink-0 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-      >
-        <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
-          <path d="M5 5l10 10M15 5L5 15" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      </button>}
+      {onDismiss && <NoticeDismiss label="Dismiss error" onClick={onDismiss} />}
     </div>
   );
 }

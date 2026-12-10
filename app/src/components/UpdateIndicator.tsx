@@ -71,7 +71,7 @@ export function UpdateIndicator({ status, onOpen, onRetryCheck, onDownload, onRe
       </button>
       {compact && <span className="ui-visually-hidden" role="status">{busy ? label : status.phase === 'up-to-date' ? 'You’re up to date.' : failed ? detail : ''}</span>}
       {!compact && busy && <span className="ui-visually-hidden" role="status">{label}</span>}
-      {!compact && detail && <p role="status" className={cn('text-xs', failed ? 'text-error' : status.phase === 'up-to-date' ? 'text-success' : 'text-on-surface-variant')}>{detail}</p>}
+      {!compact && detail && <p role="status" className={cn('text-xs', failed ? 'text-error' : 'text-on-surface-variant')}>{detail}</p>}
     </div>
   );
 }

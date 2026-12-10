@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Ellipsis, RotateCw, TriangleAlert } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -19,6 +20,7 @@ import {
   permissionErrorMessage,
 } from '../lib/permissionOutcome';
 import { openSystemAudioPreferences, type SystemAudioAccess, type SystemAudioPermissionState } from '../lib/meetings';
+import { NoticeDismiss, NoticeGlyph } from './ui/Notice';
 
 interface PermissionStatus {
   microphone: MicPermissionStatus;
@@ -217,14 +219,11 @@ function PermissionsBanner({ microphoneInHome = false }: { microphoneInHome?: bo
   const restartNotice = permissions.accessibilityRestartNeeded && micOk && !systemAudioDenied;
 
   if (restartPending) {
+    // Informational, not a request: neutral, and never dismissible.
     return (
-      <div
-        role="status"
-        aria-label="Restart pending"
-        className="dialog-banner relative mx-3.5 mb-1.5 flex shrink-0 items-center gap-2 border-warning/25 bg-[color-mix(in_srgb,var(--murmur-warning)_10%,transparent)] px-3 py-2 text-[length:var(--ui-font-caption)] text-warning"
-      >
-        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
-        <span className="min-w-0 flex-1 truncate" title={restartPending}>{restartPending}</span>
+      <div role="status" aria-label="Restart pending" data-tone="neutral" className="permissions-banner ui-notice">
+        <NoticeGlyph><RotateCw strokeWidth={2} /></NoticeGlyph>
+        <span className="ui-notice-text" title={restartPending}>{restartPending}</span>
       </div>
     );
   }
@@ -237,23 +236,19 @@ function PermissionsBanner({ microphoneInHome = false }: { microphoneInHome?: bo
   const message = restartNotice
     ? ACCESSIBILITY_RESTART_NOTICE
     : systemAudioDenied
-    ? 'System Audio access was denied; Meeting capture cannot start.'
+    ? 'Meetings need System Audio access'
     : micDenied && needsAccessibility
-    ? 'Microphone and Accessibility access are needed.'
+    ? 'Murmur needs Microphone and Accessibility access'
     : micDenied
-      ? 'Microphone access was revoked.'
-      : 'Accessibility access is needed for auto-paste.';
+      ? 'Microphone access is off'
+      : 'Auto-paste needs Accessibility access';
 
   const shownMessage = actionNote ?? message;
 
   return (
-    <div
-      role="region"
-      aria-label="Permission warning"
-      className="dialog-banner relative mx-3.5 mb-1.5 flex shrink-0 items-center gap-2 border-warning/25 bg-[color-mix(in_srgb,var(--murmur-warning)_10%,transparent)] px-3 py-2 text-xs text-warning"
-    >
-      <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
-      <span className="min-w-0 flex-1 truncate" title={shownMessage}>{shownMessage}</span>
+    <div role="region" aria-label="Permission warning" data-tone="warning" className="permissions-banner ui-notice">
+      <NoticeGlyph><TriangleAlert strokeWidth={2} /></NoticeGlyph>
+      <span className="ui-notice-text" title={shownMessage}>{shownMessage}</span>
       <button
         type="button"
         onClick={() => void (restartNotice
@@ -263,7 +258,7 @@ function PermissionsBanner({ microphoneInHome = false }: { microphoneInHome?: bo
             : micDenied
               ? handleOpenMicrophone()
               : handleOpenAccessibility())}
-        className="shrink-0 rounded-[var(--ui-radius-pill)] px-2.5 py-1 font-semibold transition-colors hover:bg-warning/10"
+        className="ui-notice-action"
       >
         {restartNotice ? 'Restart Murmur' : 'Open System Settings…'}
       </button>
@@ -272,77 +267,34 @@ function PermissionsBanner({ microphoneInHome = false }: { microphoneInHome?: bo
         onToggle={(event) => setMoreOpen(event.currentTarget.open)}
         className="relative shrink-0"
       >
-        <summary className="cursor-pointer list-none rounded-[var(--ui-radius-control)] px-1.5 py-0.5 font-semibold hover:bg-warning/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-warning">
-          More
+        <summary aria-label="More permission options" title="More" className="ui-icon-button cursor-pointer list-none">
+          <Ellipsis aria-hidden="true" strokeWidth={2} />
         </summary>
-        <div className="dialog-popover absolute right-0 top-6 z-40 w-72 space-y-2 p-3 text-on-surface">
-          <button
-            type="button"
-            onClick={checkPermissions}
-            className="text-xs font-semibold hover:underline"
-          >
+        <div className="permissions-banner-menu dialog-popover">
+          <button type="button" onClick={checkPermissions} className="permissions-banner-menu-item">
             Re-check permissions
           </button>
           {micDenied && (
-            <div className="space-y-1 border-t border-[var(--ui-hairline)] pt-2">
-              <button
-                type="button"
-                onClick={handleResetMicrophone}
-                className="text-xs font-semibold underline hover:no-underline"
-              >
+            <div className="permissions-banner-menu-group">
+              <button type="button" onClick={handleResetMicrophone} className="permissions-banner-menu-item">
                 Reset microphone permission…
               </button>
-              <p className="text-[10px] leading-relaxed text-on-surface-variant">
-                Clears Murmur's stale Microphone entry and restarts Murmur, so it
-                is unavailable while you record or are in a meeting. macOS asks
-                again the next time you record.
-              </p>
-              {micResetError && (
-                <p
-                  role="alert"
-                  className="rounded-[var(--ui-radius-control)] border border-error bg-surface-container-lowest px-2 py-1 text-xs text-error"
-                >
-                  {micResetError}
-                </p>
-              )}
+              <p>Clears the stale entry and restarts Murmur. macOS asks again when you next record.</p>
+              {micResetError && <p role="alert" className="permissions-banner-menu-error">{micResetError}</p>}
             </div>
           )}
           {needsAccessibility && (
-            <div className="space-y-1 border-t border-[var(--ui-hairline)] pt-2">
-              <button
-                type="button"
-                onClick={handleResetAccessibility}
-                className="text-xs font-semibold underline hover:no-underline"
-              >
+            <div className="permissions-banner-menu-group">
+              <button type="button" onClick={handleResetAccessibility} className="permissions-banner-menu-item">
                 Reset Accessibility permission…
               </button>
-              <p className="text-[10px] leading-relaxed text-on-surface-variant">
-                Clears Murmur's stale Accessibility entry and restarts Murmur, so
-                it is unavailable while you record or are in a meeting. When it is
-                back, macOS asks again; turn it on then.
-              </p>
-              {resetError && (
-                <p
-                  role="alert"
-                  className="rounded-[var(--ui-radius-control)] border border-error bg-surface-container-lowest px-2 py-1 text-xs text-error"
-                >
-                  {resetError}
-                </p>
-              )}
+              <p>Clears the stale entry and restarts Murmur. Turn it on when macOS asks.</p>
+              {resetError && <p role="alert" className="permissions-banner-menu-error">{resetError}</p>}
             </div>
           )}
         </div>
       </details>
-      <button
-        type="button"
-        onClick={() => setDismissed(true)}
-        className="grid h-5 w-5 shrink-0 place-items-center rounded-[var(--ui-radius-control)] text-warning transition-colors hover:bg-warning/10"
-        aria-label="Dismiss"
-      >
-        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
+      <NoticeDismiss label="Dismiss" onClick={() => setDismissed(true)} />
     </div>
   );
 }

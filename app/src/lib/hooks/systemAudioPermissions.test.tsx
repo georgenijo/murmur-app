@@ -79,11 +79,11 @@ describe('System Audio native permission contract', () => {
     await act(async () => root.render(<PermissionsBanner />));
     expect(container.textContent).toBe('');
     await emit(deniedAccess);
-    expect(container.textContent).toContain('System Audio access was denied');
+    expect(container.textContent).toContain('Meetings need System Audio access');
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click());
     expect(container.textContent).toBe('');
     await emit(deniedAccess);
-    expect(container.textContent).toContain('System Audio access was denied');
+    expect(container.textContent).toContain('Meetings need System Audio access');
     await emit(grantedAccess);
     expect(container.textContent).toBe('');
   });
@@ -94,7 +94,7 @@ describe('System Audio native permission contract', () => {
     await act(async () => root.render(<PermissionsBanner />));
     await emit(deniedAccess);
     await act(async () => pending.resolve('granted'));
-    expect(container.textContent).toContain('System Audio access was denied');
+    expect(container.textContent).toContain('Meetings need System Audio access');
   });
 
   it('updates the real Meetings hook from permission events and ignores late cached initialization', async () => {

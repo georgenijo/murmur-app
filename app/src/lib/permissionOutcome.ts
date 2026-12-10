@@ -34,7 +34,7 @@ export function microphoneResetMessage(outcome: 'restarting' | 'restart_pending'
 
 /** Shown when Accessibility is on but this running copy still cannot use it. */
 export const ACCESSIBILITY_RESTART_NOTICE =
-  "Accessibility is on, but this running copy of Murmur can't use it yet. Restart Murmur to finish.";
+  'Restart Murmur to finish turning on Accessibility';
 
 /** Failure text for a rejected permission command (Rust sends plain strings). */
 export function permissionErrorMessage(error: unknown, fallback: string): string {
