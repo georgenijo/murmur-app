@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.74.1] - 2026-12-10
+
+<!-- Release notes generated using configuration in .github/release.yml at aac05134f7519a3ef155eaf8e072b03d220007ea -->
+
+## What's Changed
+### Other Changes
+* fix(ui): cap update sheets and tidy generated release notes by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1380
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.74.0...v0.74.1
+
 ## [0.74.0] - 2026-12-10
 
 <!-- Release notes generated using configuration in .github/release.yml at c10860b8c3d6f55c828f881698969734281b0f08 -->
