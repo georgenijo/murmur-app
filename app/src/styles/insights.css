@@ -5,6 +5,8 @@
   --ui-font-insights-value: 30px;
   --ui-font-insights-title: 18px;
   --ui-font-insights-axis: 11px;
+  --ui-font-insights-story: 15px;
+  --ui-leading-insights-story: 22px;
   /* Calendar: 279px tracks + 24px padding + 2px border; keep details aligned. */
   --insights-chart-columns: minmax(0, 1.6fr) minmax(305px, 1fr);
   --insights-daily-width: min(calc((100% - 16px) * 1.6 / 2.6), calc(100% - 321px));
@@ -13,6 +15,11 @@
 }
 .insights-view > .ui-workspace-page-header { gap: 12px; margin-bottom: 20px; }
 .insights-view .ui-workspace-page-copy h1 { font-size: var(--ui-font-insights-title); line-height: 24px; }
+/* One sentence about the week sits between the title and the all-time numbers. */
+.insights-view > .ui-workspace-page-header:has(+ .insights-story) { margin-bottom: 6px; }
+.insights-view .insights-story { flex-shrink: 0; max-width: 72ch; margin: 0 0 20px; font-size: var(--ui-font-insights-story); line-height: var(--ui-leading-insights-story); text-wrap: pretty; }
+.insights-view .insights-story-lead { color: var(--murmur-on-surface); font-weight: 500; }
+.insights-view .insights-story-support { display: block; color: var(--murmur-on-surface-variant); }
 .insights-view .ui-workspace-page-copy p { margin-top: 2px; font-size: var(--ui-font-caption); line-height: 18px; }
 .insights-view .ui-dashboard-stats[data-stats="headline"] {
   display: grid;

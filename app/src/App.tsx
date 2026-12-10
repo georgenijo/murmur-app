@@ -537,11 +537,13 @@ function App() {
         ? settings.recordingMode === 'double_tap' ? 'Tap'
           : settings.recordingMode === 'hold_down' ? 'Release' : undefined
         : settings.recordingMode === 'double_tap' ? 'Double-tap' : 'Hold';
+    // Like a Mac menu, actions read as short verb phrases ("Paste last") and
+    // places as bare names ("Insights") whose Enter verb is Open.
     const items: PaletteCommand[] = [
       ...(!meetingBusy ? [{
         id: 'recording-toggle',
         title: status === 'starting'
-          ? 'Cancel microphone connection'
+          ? 'Cancel dictation'
           : isRecording
             ? 'Stop recording'
             : 'Start dictation',
@@ -555,7 +557,7 @@ function App() {
       {
         id: 'meeting-toggle',
         title: meetings.status.phase === 'processing' || meetings.status.phase === 'stopping'
-          ? 'Show meeting transcript progress'
+          ? 'Show meeting progress'
           : meetingCanStop
             ? 'Stop meeting'
             : 'Start meeting',
@@ -579,7 +581,7 @@ function App() {
       },
       {
         id: 'transcribe-file',
-        title: 'Transcribe audio or video file…',
+        title: 'Transcribe file…',
         section: 'Recording',
         icon: 'file',
         keywords: ['file', 'import', 'audio', 'video', 'wav', 'mp3', 'm4a', 'mp4', 'mov'],
@@ -587,7 +589,7 @@ function App() {
       },
       {
         id: 'paste-last',
-        title: 'Paste last or retry delivery',
+        title: 'Paste last',
         section: 'History',
         icon: 'paste',
         keywords: ['clipboard', 'again', 'recover', 'retry', 'delivery'],
@@ -605,16 +607,16 @@ function App() {
       // Offered only when there is something to act on, so no row is a dead end.
       ...(lastEntry ? [{
         id: 'history-copy-last',
-        title: 'Copy last transcript',
+        title: 'Copy last',
         section: 'History',
         icon: 'copy',
-        keywords: ['clipboard', 'again'],
+        keywords: ['clipboard', 'again', 'transcript'],
         run: async () => {
           await navigator.clipboard.writeText(lastEntry.text).catch(() => {});
         },
       }, {
         id: 'history-export',
-        title: 'Export history to a Markdown file…',
+        title: 'Export history…',
         section: 'History',
         icon: 'export',
         keywords: ['save', 'download', 'markdown'],
@@ -627,6 +629,7 @@ function App() {
         id: 'show-history',
         title: 'Home',
         section: 'Navigation',
+        actionVerb: 'Open',
         icon: 'home',
         keywords: ['record', 'main', 'history', 'dictations', 'transcription history'],
         run: () => { closeSettings('programmatic'); setMainDestination('home'); },
@@ -635,6 +638,7 @@ function App() {
         id: 'show-meetings',
         title: 'Notetaker',
         section: 'Navigation',
+        actionVerb: 'Open',
         icon: 'meeting',
         keywords: ['meetings', 'meeting transcripts', 'system audio', 'calls', 'me', 'them'],
         run: () => { closeSettings('programmatic'); setMainDestination('meetings'); },
@@ -643,6 +647,7 @@ function App() {
         id: 'show-insights',
         title: 'Insights',
         section: 'Navigation',
+        actionVerb: 'Open',
         icon: 'insights',
         keywords: ['stats', 'statistics', 'usage', 'words', 'streak', 'pace'],
         run: () => { closeSettings('programmatic'); setMainDestination('insights'); },
@@ -652,6 +657,7 @@ function App() {
         // The Settings heading names the place, so titles carry the page alone.
         title: 'Keyboard shortcuts',
         section: 'Settings',
+        actionVerb: 'Open',
         icon: 'keyboard',
         keywords: ['settings', 'hotkeys', 'bindings', 'keys'],
         run: () => openSettingsPage('shortcuts'),
@@ -660,14 +666,16 @@ function App() {
         id: `settings-${category.id}`,
         title: category.label,
         section: 'Settings',
+        actionVerb: 'Open',
         icon: category.icon,
         keywords: ['settings', 'preferences', 'options'],
         run: () => openSettingsPage(category.id),
       })),
       ...SETTINGS_TOOLS.map((tool) => ({
         id: `settings-${tool.id}`,
-        title: `Open ${tool.label}`,
+        title: tool.label,
         section: 'Tools',
+        actionVerb: 'Open',
         icon: tool.icon,
         keywords: tool.id === 'diagnostics'
           ? ['events', 'debug', 'log', 'logs', 'runs', 'performance']
@@ -692,10 +700,10 @@ function App() {
       },
       {
         id: 'rerun-setup',
-        title: 'Re-run setup assistant',
+        title: 'Run setup again',
         section: 'App',
         icon: 'setup',
-        keywords: ['onboarding', 'permissions', 'wizard'],
+        keywords: ['onboarding', 'permissions', 'wizard', 'assistant', 're-run'],
         run: rerunSetup,
       },
     ];
