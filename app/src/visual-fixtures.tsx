@@ -956,12 +956,12 @@ function VisualFixture() {
           ? (paletteQuery) => transcriptPaletteCommands(entries, paletteQuery, () => {})
           : undefined}
         commands={[
-          { id: 'record', title: 'Start dictation', section: 'Dictation', hintPrefix: 'Hold', hint: '⇧ Left Shift', run: () => {} },
-          { id: 'transcribe', title: 'Transcribe audio or video file…', section: 'Dictation', run: () => {} },
-          { id: 'history', title: 'Search transcripts', section: 'History', hint: '⌘F', run: () => {} },
-          { id: 'insights', title: 'Open Insights', section: 'Navigate', run: () => {} },
-          { id: 'settings', title: 'Open settings', section: 'Navigate', hint: '⌘,', run: () => {} },
-          { id: 'logs', title: 'Open Performance Lab', section: 'Navigate', hint: '⌘L', run: () => {} },
+          { id: 'record', title: 'Start dictation', section: 'Dictation', icon: 'mic', hintPrefix: 'Hold', hint: '⇧ Left Shift', run: () => {} },
+          { id: 'transcribe', title: 'Transcribe audio or video file…', section: 'Dictation', icon: 'file', run: () => {} },
+          { id: 'history', title: 'Search transcripts', section: 'History', icon: 'search', hint: '⌘F', run: () => {} },
+          { id: 'insights', title: 'Open Insights', section: 'Navigate', icon: 'insights', run: () => {} },
+          { id: 'settings', title: 'Open settings', section: 'Navigate', icon: 'general', hint: '⌘,', run: () => {} },
+          { id: 'logs', title: 'Open Performance Lab', section: 'Navigate', icon: 'performance', hint: '⌘L', run: () => {} },
         ]}
       />
       {requestedState === 'discovery-hint' && (

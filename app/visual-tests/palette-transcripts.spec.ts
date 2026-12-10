@@ -14,8 +14,8 @@ for (const size of [{ width: 840, height: 620 }]) {
       const dialog = page.getByRole('dialog', { name: 'Command palette' });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('combobox')).toHaveValue('transcript');
-      await expect(dialog.getByRole('combobox')).toHaveAttribute('placeholder', 'Type a command or search transcripts…');
-      await expect(dialog.locator('.dialog-eyebrow', { hasText: 'Transcripts' })).toHaveCount(1);
+      await expect(dialog.getByRole('combobox')).toHaveAttribute('placeholder', 'Search commands and transcripts');
+      await expect(dialog.locator('.palette-section', { hasText: 'Transcripts' })).toHaveCount(1);
 
       const rows = dialog.locator('[id^="command-transcript-"]');
       await expect(rows).toHaveCount(5);
@@ -23,7 +23,7 @@ for (const size of [{ width: 840, height: 620 }]) {
       expect(dialogBox).toBeTruthy();
       for (const row of await rows.all()) {
         const box = await row.boundingBox();
-        const title = await row.locator('span.truncate').boundingBox();
+        const title = await row.locator('.palette-title').boundingBox();
         const meta = await row.locator('.palette-meta').boundingBox();
         expect(box && title && meta).toBeTruthy();
         expect(box!.x).toBeGreaterThanOrEqual(dialogBox!.x - 0.5);
@@ -37,7 +37,7 @@ for (const size of [{ width: 840, height: 620 }]) {
       expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 
       const footer = dialog.locator('.palette-footer');
-      await expect(footer).toContainText('run');
+      await expect(footer).toContainText('Run');
       const input = dialog.getByRole('combobox');
       const firstTranscript = await rows.first().getAttribute('id');
       // Step down past any matching commands to the first transcript row.
@@ -46,6 +46,6 @@ for (const size of [{ width: 840, height: 620 }]) {
         await input.press('ArrowDown');
       }
       await expect(input).toHaveAttribute('aria-activedescendant', firstTranscript!);
-      await expect(footer).toContainText('copy');
+      await expect(footer).toContainText('Copy');
     });
 }

@@ -90,7 +90,7 @@ describe('CommandPalette', () => {
     await act(async () => {
       root.render(<CommandPalette isOpen onClose={onClose} commands={commands} extraResults={() => []} searchesTranscripts={false} />);
     });
-    expect(input().placeholder).toBe('Type a command…');
+    expect(input().placeholder).toBe('Search commands');
     await type('zzzz');
     expect(container.textContent).toContain('No matching command');
     expect(container.textContent).not.toContain('transcript');
@@ -117,7 +117,7 @@ describe('CommandPalette', () => {
       { id: 'disable', title: 'Disable Murmur', section: 'Recording', run: disable },
     );
     await render();
-    const headings = [...container.querySelectorAll('.dialog-eyebrow')].map((heading) => heading.textContent);
+    const headings = [...container.querySelectorAll('.palette-section')].map((heading) => heading.textContent);
     expect(headings).toEqual(['Recording', 'Meeting', 'Diagnostics', 'Settings']);
     expect(rows().map((row) => row.id)).toEqual(['command-record', 'command-disable', 'command-meeting', 'command-logs', 'command-delivery']);
     await press('ArrowDown');
@@ -278,7 +278,7 @@ describe('CommandPalette', () => {
         title: 'Ship the delivery notes today',
         section: 'Transcripts',
         meta: 'Today · 3:26 PM',
-        actionVerb: 'copy',
+        actionVerb: 'Copy',
         run: () => copy('Ship the delivery notes today, full text'),
       }]
     );
@@ -299,10 +299,10 @@ describe('CommandPalette', () => {
       await render(true, extra);
       await type('delivery');
       const footer = () => container.querySelector('.palette-footer')?.textContent ?? '';
-      expect(footer()).toContain('run');
+      expect(footer()).toContain('Run');
       await press('ArrowDown');
       expect(selectedRow()?.id).toBe('command-transcript-a');
-      expect(footer()).toContain('copy');
+      expect(footer()).toContain('Copy');
       expect(input().getAttribute('aria-activedescendant')).toBe('command-transcript-a');
       await press('Enter');
       expect(copy).toHaveBeenCalledWith('Ship the delivery notes today, full text');
@@ -312,13 +312,13 @@ describe('CommandPalette', () => {
 
     it('names transcripts in the placeholder and empty state only when enabled', async () => {
       await render();
-      expect(input().placeholder).toBe('Type a command…');
+      expect(input().placeholder).toBe('Search commands');
       await type('zzzz');
       expect(container.textContent).toContain('No matching command');
       expect(container.textContent).not.toContain('transcript');
 
       await render(true, () => []);
-      expect(input().placeholder).toBe('Type a command or search transcripts…');
+      expect(input().placeholder).toBe('Search commands and transcripts');
       expect(container.textContent).toContain('No matching command or transcript');
     });
 
@@ -328,7 +328,7 @@ describe('CommandPalette', () => {
       await type('delivery');
       const marks = (index: number) => Array.from(rows()[index].querySelectorAll('mark')).map((mark) => mark.textContent);
       expect(marks(1)).toEqual(['delivery']);
-      expect(rows()[1].querySelector('span.truncate')?.textContent).toBe('Ship the delivery notes today');
+      expect(rows()[1].querySelector('.palette-title')?.textContent).toBe('Ship the delivery notes today');
       expect(marks(0)).toEqual([]);
     });
 

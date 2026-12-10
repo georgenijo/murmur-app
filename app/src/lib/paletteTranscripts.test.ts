@@ -117,7 +117,7 @@ describe('transcriptPaletteCommands', () => {
     expect(rest).toEqual([]);
     expect(row.id).toBe('transcript-a1');
     expect(row.section).toBe(TRANSCRIPT_SECTION);
-    expect(row.actionVerb).toBe('copy');
+    expect(row.actionVerb).toBe('Copy');
     expect(row.meta).toMatch(/^Today · /);
     expect(row.title.length).toBeLessThanOrEqual(TRANSCRIPT_SNIPPET_LENGTH);
     await row.run();

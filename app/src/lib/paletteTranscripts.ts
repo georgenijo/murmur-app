@@ -89,8 +89,9 @@ export function transcriptPaletteCommands(
     id: `transcript-${entry.id}`,
     title: transcriptSnippet(entry.text, query),
     section: TRANSCRIPT_SECTION,
+    icon: 'transcript',
     meta: `${historyDayLabel(entry.timestamp)} · ${formatTimestamp(entry.timestamp)}`,
-    actionVerb: 'copy',
+    actionVerb: 'Copy',
     highlightMatches: true,
     run: () => copy(entry.text),
   }));
