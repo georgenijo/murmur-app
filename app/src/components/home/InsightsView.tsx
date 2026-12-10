@@ -9,6 +9,7 @@ import { DailyGoalCard } from './DailyGoalCard';
 import { PersonalBestsCard } from './PersonalBestsCard';
 import { DictationHoursCard } from './DictationHoursCard';
 import { PaceTrendCard } from './PaceTrendCard';
+import { InsightsViewMenu, type InsightsSectionToggle } from './InsightsViewMenu';
 import type { HistoryEntry } from '../../lib/history';
 import { DashboardStatGroup, WorkspacePageHeader, type DashboardStatItem } from '../ui/DashboardPrimitives';
 import '../../styles/insights.css';
@@ -17,17 +18,18 @@ interface InsightsViewProps {
   statsVersion: number;
   initialMetric?: 'words' | 'wpm';
   defaultMoreOpen?: boolean;
-  /** Opt-in daily word goal (0 = off). The card renders only with a change handler. */
+  /** Opt-in daily word goal (0 = off). Progress shows only while a goal is set;
+   *  the goal and the optional sections are chosen from the header's view menu. */
   dailyWordGoal?: number;
   onDailyWordGoalChange?: (goal: number) => void;
-  /** Opt-in personal bests (off by default). The card renders only with a change handler. */
+  /** Opt-in personal bests (off by default). The menu item needs a change handler. */
   showPersonalBests?: boolean;
   onShowPersonalBestsChange?: (enabled: boolean) => void;
   /** Opt-in time-of-day card (off by default), read from retained History. */
   historyEntries?: readonly HistoryEntry[];
   showDictationHours?: boolean;
   onShowDictationHoursChange?: (enabled: boolean) => void;
-  /** Opt-in weekly pace trend (off by default). The card renders only with a change handler. */
+  /** Opt-in weekly pace trend (off by default). */
   showPaceTrend?: boolean;
   onShowPaceTrendChange?: (enabled: boolean) => void;
 }
@@ -46,15 +48,25 @@ export function InsightsView({ statsVersion, initialMetric = 'words', defaultMor
   if (Math.round(activity.dictationMinutes * 10) > 0) details.push({ id: 'dictation-time', label: 'Time dictating', value: `${minutes(activity.dictationMinutes)} min` });
   if (activity.month.meetings > 0) details.push({ id: 'meetings', label: 'Meetings this month', value: activity.month.meetings.toLocaleString(), detail: `${minutes(activity.month.meetingMinutes)} min` });
 
+  const sections: InsightsSectionToggle[] = [];
+  if (onShowPersonalBestsChange) sections.push({ id: 'bests', label: 'Personal bests', checked: showPersonalBests, onCheckedChange: onShowPersonalBestsChange });
+  if (onShowDictationHoursChange) sections.push({ id: 'hours', label: 'When you dictate', checked: showDictationHours, onCheckedChange: onShowDictationHoursChange });
+  if (onShowPaceTrendChange) sections.push({ id: 'pace', label: 'Pace trend', checked: showPaceTrend, onCheckedChange: onShowPaceTrendChange });
+
   return (
     <div className="insights-view">
-      <WorkspacePageHeader title="Insights" titleId="insights-view-title" />
+      <WorkspacePageHeader
+        title="Insights"
+        titleId="insights-view-title"
+        trailing={<InsightsViewMenu dailyWordGoal={dailyWordGoal} onDailyWordGoalChange={onDailyWordGoalChange} sections={sections} />}
+      />
       {story && (
         <p className="insights-story" data-insights-story>
           <span className="insights-story-lead">{story.lead}</span>
           {story.support && <> <span className="insights-story-support">{story.support}</span></>}
         </p>
       )}
+      <DailyGoalCard stats={stats} goal={dailyWordGoal} />
       <DashboardStatGroup
         kind="headline"
         ariaLabel="Headline usage statistics"
@@ -65,11 +77,10 @@ export function InsightsView({ statsVersion, initialMetric = 'words', defaultMor
           { id: 'typing-time', label: 'Time saved', value: usage.totalRecordings ? unit(Math.round(activity.typingMinutesSaved).toLocaleString(), 'min') : '–', title: `Estimated against typing at ${ASSUMED_TYPING_WPM} wpm` },
         ]}
       />
-      {onDailyWordGoalChange && <DailyGoalCard stats={stats} goal={dailyWordGoal} onGoalChange={onDailyWordGoalChange} />}
       <UsageDashboard statsVersion={statsVersion} displayMode="page" initialMetric={initialMetric} />
-      {onShowPersonalBestsChange && <PersonalBestsCard stats={stats} enabled={showPersonalBests} onEnabledChange={onShowPersonalBestsChange} />}
-      {onShowDictationHoursChange && <DictationHoursCard entries={historyEntries} enabled={showDictationHours} onEnabledChange={onShowDictationHoursChange} />}
-      {onShowPaceTrendChange && <PaceTrendCard stats={stats} enabled={showPaceTrend} onEnabledChange={onShowPaceTrendChange} />}
+      {showPersonalBests && <PersonalBestsCard stats={stats} enabled />}
+      {showDictationHours && <DictationHoursCard entries={historyEntries} enabled />}
+      {showPaceTrend && <PaceTrendCard stats={stats} enabled />}
       {details.length > 0 && (
         <details className="insights-more-statistics" open={defaultMoreOpen || undefined}>
           <summary><ChevronRight aria-hidden="true" />More statistics</summary>

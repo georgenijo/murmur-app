@@ -40,15 +40,11 @@ const appearance = 'light' as const;
       expect(layout.overflow).toBe(0);
       await view.locator('[data-analytics="activity"]').scrollIntoViewIfNeeded();
       await expect(view.locator('.ui-day-chart-heatmap')).toBeInViewport();
-      // Opt-in cards default to off on the standard Insights page.
-      await expect(view.locator('.insights-goal')).toHaveAttribute('data-goal-state', 'off');
-      await expect(view.locator('.insights-goal').getByRole('progressbar')).toHaveCount(0);
-      await expect(view.locator('.insights-bests')).toHaveAttribute('data-bests-state', 'off');
-      await expect(view.locator('.insights-bests dl')).toHaveCount(0);
-      await expect(view.locator('.insights-hours')).toHaveAttribute('data-hours-state', 'off');
-      await expect(view.locator('.insights-hours .insights-hours-bars')).toHaveCount(0);
-      await expect(view.locator('.insights-pace')).toHaveAttribute('data-pace-state', 'off');
-      await expect(view.locator('.insights-pace .insights-pace-plot')).toHaveCount(0);
+      // Opt-in sections are off by default and leave no trace on the page: no
+      // off-state cards, switches or pickers. Their controls live in the view menu.
+      await expect(view.locator('.insights-goal, .insights-bests, .insights-hours, .insights-pace')).toHaveCount(0);
+      await expect(view.getByRole('switch')).toHaveCount(0);
+      await expect(view.getByRole('combobox')).toHaveCount(0);
 
       await page.goto(`/visual-fixtures.html?state=insights-gap&appearance=${appearance}`);
       await expect(view.locator('.ui-day-chart-line-targets button')).toHaveCount(7);
@@ -113,34 +109,39 @@ const appearance = 'light' as const;
       const view = page.locator('.insights-view');
       const card = view.locator('.insights-goal');
       await page.goto(`/visual-fixtures.html?state=insights-goal&appearance=${appearance}`);
-      const bar = card.getByRole('progressbar');
-      await expect(bar).toHaveAttribute('aria-valuetext', '760 of 1,000 words today');
-      await expect(card.locator('.insights-goal-today')).toHaveText('760 of 1,000 words today · 240 to go');
+      const ring = card.getByRole('progressbar', { name: 'Daily goal' });
+      await expect(ring).toHaveAttribute('aria-valuetext', '760 of 1,000 words today');
+      await expect(card.locator('.insights-goal-today')).toHaveText('760 of 1,000 words today');
+      await expect(view.getByRole('combobox')).toHaveCount(0);
       const layout = await view.evaluate(element => {
-        const headline = element.querySelector('[data-stats="headline"]')!.getBoundingClientRect();
-        const goal = element.querySelector('.insights-goal')!.getBoundingClientRect();
-        const fill = element.querySelector('.insights-goal-bar > span')!.getBoundingClientRect();
-        const track = element.querySelector('.insights-goal-bar')!.getBoundingClientRect();
-        const sections = element.querySelector('.usage-dashboard-sections')!.getBoundingClientRect();
-        return { headlineLeft: headline.left, headlineRight: headline.right, goalLeft: goal.left, goalRight: goal.right,
-          goalBottom: goal.bottom, headlineBottom: headline.bottom, sectionsTop: sections.top,
-          titleRight: element.querySelector('.insights-goal-header h2')!.getBoundingClientRect().right,
-          pickerLeft: element.querySelector('.insights-goal-header .ui-select')!.getBoundingClientRect().left,
-          pickerWidth: element.querySelector('.insights-goal-header .ui-select')!.getBoundingClientRect().width,
-          fillRatio: fill.width / track.width, overflow: element.scrollWidth - element.clientWidth };
+        const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+        const story = rect('[data-insights-story]');
+        const goal = rect('.insights-goal');
+        const ring = rect('.insights-goal-ring');
+        const today = rect('.insights-goal-today');
+        const headline = rect('[data-stats="headline"]');
+        const arc = element.querySelectorAll('.insights-goal-ring circle')[1];
+        return { storyLeft: story.left, storyBottom: story.bottom, goalLeft: goal.left, goalTop: goal.top, goalBottom: goal.bottom,
+          goalHeight: goal.height, ringWidth: ring.width, ringHeight: ring.height, ringRight: ring.right, todayLeft: today.left,
+          ringMid: ring.top + ring.height / 2, todayMid: today.top + today.height / 2, headlineTop: headline.top,
+          dash: Number(arc.getAttribute('stroke-dashoffset')) / Number(arc.getAttribute('stroke-dasharray')),
+          overflow: element.scrollWidth - element.clientWidth };
       });
-      expect(layout.goalLeft).toBeCloseTo(layout.headlineLeft, 1);
-      expect(layout.goalRight).toBeCloseTo(layout.headlineRight, 1);
-      expect(layout.goalBottom).toBeLessThanOrEqual(layout.sectionsTop);
-      expect(layout.headlineBottom).toBeLessThanOrEqual(layout.goalBottom);
-      expect(layout.fillRatio).toBeCloseTo(0.76, 2);
+      // One quiet line between the week's sentence and the numbers, not a card.
+      expect(layout.goalLeft).toBeCloseTo(layout.storyLeft, 1);
+      expect(layout.goalTop).toBeGreaterThanOrEqual(layout.storyBottom);
+      expect(layout.goalBottom).toBeLessThanOrEqual(layout.headlineTop);
+      expect(layout.ringWidth).toBe(18);
+      expect(layout.ringHeight).toBe(18);
+      expect(layout.ringRight).toBeLessThanOrEqual(layout.todayLeft);
+      expect(Math.abs(layout.ringMid - layout.todayMid)).toBeLessThanOrEqual(1.5);
+      expect(layout.dash).toBeCloseTo(0.24, 2);
       expect(layout.overflow).toBe(0);
-      expect(layout.titleRight).toBeLessThanOrEqual(layout.pickerLeft);
-      expect(layout.pickerWidth).toBe(148);
 
-      // Lowering the goal below today's words marks it met without a reload.
-      await card.getByRole('combobox', { name: 'Daily word goal' }).click();
-      await page.getByRole('option', { name: '500 words' }).click();
+      // Lowering the goal below today's words from the view menu marks it met without a reload.
+      await view.getByRole('button', { name: 'Insights view options' }).click();
+      await page.getByRole('menuitem', { name: /Daily goal/ }).click();
+      await page.getByRole('menuitemradio', { name: '500 words' }).click();
       await expect(card).toHaveAttribute('data-goal-state', 'met');
       await expect(card.locator('.insights-goal-today')).toHaveText('Goal met · 760 words today');
     });
@@ -195,9 +196,10 @@ const appearance = 'light' as const;
         expect(cell.ddRight).toBeLessThanOrEqual(cell.right + 0.5);
       }
 
-      // Turning it off without a reload hides the figures again.
-      await card.getByRole('switch', { name: 'Show personal bests' }).click();
-      await expect(card).toHaveAttribute('data-bests-state', 'off');
+      // Turning it off from the view menu removes the section without a reload.
+      await view.getByRole('button', { name: 'Insights view options' }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Personal bests' }).click();
+      await expect(card).toHaveCount(0);
     });
   }
 }
@@ -257,8 +259,9 @@ const appearance = 'light' as const;
         expect(cell.ddLeft).toBeLessThanOrEqual(cell.right);
       }
 
-      await card.getByRole('switch', { name: 'Show when you dictate' }).click();
-      await expect(card).toHaveAttribute('data-hours-state', 'off');
+      await view.getByRole('button', { name: 'Insights view options' }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'When you dictate' }).click();
+      await expect(card).toHaveCount(0);
     });
   }
 }
@@ -282,7 +285,8 @@ const appearance = 'light' as const;
         const headline = rect('[data-stats="headline"]');
         const pace = rect('.insights-pace');
         const sections = rect('.usage-dashboard-sections');
-        const hours = rect('.insights-hours');
+        // Only the turned-on section renders: nothing sits between the charts and it.
+        const hours = element.querySelector('.insights-hours');
         const plot = rect('.insights-pace-plot');
         const lines = Array.from(element.querySelectorAll('.insights-pace-plot polyline')).map(line => line.getBoundingClientRect());
         const slots = Array.from(element.querySelectorAll('.insights-pace-points > button')).map(slot => slot.getBoundingClientRect());
@@ -294,7 +298,7 @@ const appearance = 'light' as const;
           return { left: box.left, right: box.right, dtRight: cell.querySelector('dt')!.getBoundingClientRect().right, ddLeft: cell.querySelector('dd')!.getBoundingClientRect().left, ddRight: cell.querySelector('dd')!.getBoundingClientRect().right };
         });
         const box = (r: DOMRect) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
-        return { headline: box(headline), pace: box(pace), sectionsBottom: sections.bottom, hoursBottom: hours.bottom, plot: box(plot),
+        return { headline: box(headline), pace: box(pace), sectionsBottom: sections.bottom, hasHours: hours !== null, plot: box(plot),
           lines: lines.map(box), slots: slots.map(box), dots: dots.map(box), values: values.map(box), axis: axis.map(box), facts,
           overflow: element.scrollWidth - element.clientWidth };
       });
@@ -302,7 +306,7 @@ const appearance = 'light' as const;
       expect(layout.pace.left).toBeCloseTo(layout.headline.left, 1);
       expect(layout.pace.right).toBeCloseTo(layout.headline.right, 1);
       expect(layout.sectionsBottom).toBeLessThanOrEqual(layout.pace.top);
-      expect(layout.hoursBottom).toBeLessThanOrEqual(layout.pace.top);
+      expect(layout.hasHours).toBe(false);
       expect(layout.overflow).toBe(0);
       // Twelve equal week slots across the plot, in order.
       expect(layout.slots).toHaveLength(12);
@@ -353,13 +357,14 @@ const appearance = 'light' as const;
       await page.keyboard.press('Escape');
       await expect(readout).toHaveAttribute('data-pace-readout', 'hint');
 
-      await card.getByRole('switch', { name: 'Show pace trend' }).click();
-      await expect(card).toHaveAttribute('data-pace-state', 'off');
+      await view.getByRole('button', { name: 'Insights view options' }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Pace trend' }).click();
+      await expect(card).toHaveCount(0);
     });
   }
 }
 
-test('Insights headline leads with numbers in one row and groups switched-off cards into one list', async ({ page }) => {
+test('Insights headline leads with numbers in one row and switched-off sections leave no trace', async ({ page }) => {
   await page.setViewportSize({ width: 880, height: 1500 });
   await page.goto('/visual-fixtures.html?state=insights-bests&appearance=light');
   const view = page.locator('.insights-view');
@@ -385,20 +390,59 @@ test('Insights headline leads with numbers in one row and groups switched-off ca
     expect(stat.valueTop).toBeCloseTo(stats[0].valueTop, 0);
   }
 
-  const off = view.locator('.insights-optional[data-hours-state="off"], .insights-optional[data-pace-state="off"]');
-  await expect(off).toHaveCount(2);
-  for (let index = 0; index < 2; index += 1) await expect(off.nth(index).locator('p')).toHaveCount(0);
-  const [first, second] = await Promise.all([off.nth(0).boundingBox(), off.nth(1).boundingBox()]);
-  expect(Math.abs(second!.y - (first!.y + first!.height))).toBeLessThanOrEqual(1);
-  expect(second!.height).toBeLessThanOrEqual(48);
-  await expect(off.nth(0)).toHaveCSS('border-bottom-left-radius', '0px');
-  await expect(off.nth(1)).toHaveCSS('border-top-left-radius', '0px');
+  await expect(view.locator('.insights-optional')).toHaveCount(1);
+  await expect(view.locator('.insights-hours, .insights-pace')).toHaveCount(0);
 
   const clippedBests = await view.locator('.insights-bests-grid dt').evaluateAll((labels) => (
     labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent)
   ));
   expect(clippedBests).toEqual([]);
-  await expect(view.locator('.insights-goal[data-goal-state="off"] p')).toHaveCount(0);
+  await expect(view.locator('.insights-goal')).toHaveCount(0);
+});
+
+test('Insights view menu sits on the title line and lists the page options with checkmarks', async ({ page }) => {
+  for (const width of [1100, 720]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/visual-fixtures.html?state=insights-bests&appearance=light');
+    const view = page.locator('.insights-view');
+    const trigger = view.getByRole('button', { name: 'Insights view options' });
+    const geometry = await view.evaluate((element) => {
+      const title = element.querySelector('.ui-workspace-page-header h1')!.getBoundingClientRect();
+      const button = element.querySelector('[aria-label="Insights view options"]')!.getBoundingClientRect();
+      const headline = element.querySelector('[data-stats="headline"]')!.getBoundingClientRect();
+      return { titleMid: title.top + title.height / 2, buttonMid: button.top + button.height / 2, buttonRight: button.right,
+        buttonWidth: button.width, headlineRight: headline.right, titleRight: title.right, buttonLeft: button.left };
+    });
+    expect(Math.abs(geometry.titleMid - geometry.buttonMid)).toBeLessThanOrEqual(2);
+    expect(geometry.buttonRight).toBeCloseTo(geometry.headlineRight, 0);
+    expect(geometry.buttonWidth).toBeGreaterThanOrEqual(24);
+    expect(geometry.titleRight).toBeLessThan(geometry.buttonLeft);
+
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Personal bests' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Pace trend' })).toHaveAttribute('aria-checked', 'false');
+    const rows = await menu.evaluate((element) => Array.from(element.querySelectorAll('[role^="menuitem"]')).map((item) => {
+      const box = item.getBoundingClientRect();
+      const text = Array.from(item.childNodes).find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return { left: range.getBoundingClientRect().left, right: box.right, clipped: (item as HTMLElement).scrollWidth > (item as HTMLElement).clientWidth };
+    }));
+    expect(rows).toHaveLength(4);
+    // Labels share one left edge whether or not they carry a checkmark.
+    for (const row of rows) {
+      expect(row.left).toBeCloseTo(rows[0].left, 0);
+      expect(row.clipped).toBe(false);
+    }
+    const box = await menu.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
 });
 
 test('Insights opens with one sentence about the week between the title and the numbers', async ({ page }) => {

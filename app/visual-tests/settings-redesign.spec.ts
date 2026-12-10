@@ -6,7 +6,7 @@ test('approved Settings groups and binding axis at 1100 and 840', async ({ page 
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1100, height: 780 });
   await page.goto('/visual-fixtures.html?state=settings-general&appearance=light');
-  await expect(page.locator('.settings-group-heading')).toHaveText(['Startup', 'Dictation', 'Maintenance']);
+  await expect(page.locator('.settings-group-heading')).toHaveText(['Startup', 'Dictation', 'Insights', 'Maintenance']);
   await expect(page.locator('.settings-sidebar')).toHaveCSS('width', '208px');
   for (const [width, height, expectedCard] of [[1100, 780, 680], [840, 620, 584]] as const) {
     await page.setViewportSize({ width, height });

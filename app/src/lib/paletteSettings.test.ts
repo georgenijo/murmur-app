@@ -11,6 +11,15 @@ describe('settingsPaletteCommands', () => {
     expect(open).toHaveBeenCalledWith({ page: 'recording', target: 'stop-on-silence' });
   });
 
+  it('reaches the Insights daily goal from the palette', () => {
+    const open = vi.fn();
+    const row = settingsPaletteCommands('daily goal', true, open)[0];
+    expect(row.title).toBe('Daily goal');
+    expect(row.meta).toBe('General');
+    row.run();
+    expect(open).toHaveBeenCalledWith({ page: 'general', target: 'daily-goal' });
+  });
+
   it('opens the editor tab a setting lives in', () => {
     const open = vi.fn();
     settingsPaletteCommands('bundle id', true, open).find((row) => row.title === 'App bundle ID')!.run();

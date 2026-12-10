@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   DAILY_GOAL_WINDOW_DAYS,
   DAILY_WORD_GOAL_OFF,
@@ -7,16 +7,15 @@ import {
   sanitizeDailyWordGoal,
 } from '../../lib/dailyGoal';
 import type { DictationStats } from '../../lib/stats';
-import { Select, type SelectOption } from '../ui/Select';
+import type { SelectOption } from '../ui/Select';
 
 interface DailyGoalCardProps {
   stats: DictationStats;
   goal: number;
-  onGoalChange: (goal: number) => void;
   now?: Date;
 }
 
-function words(value: number): string {
+export function goalWords(value: number): string {
   return `${value.toLocaleString()} ${value === 1 ? 'word' : 'words'}`;
 }
 
@@ -27,52 +26,47 @@ export function goalOptions(goal: number): SelectOption[] {
   values.sort((a, b) => a - b);
   return [
     { value: String(DAILY_WORD_GOAL_OFF), label: 'Off' },
-    ...values.map((value) => ({ value: String(value), label: words(value) })),
+    ...values.map((value) => ({ value: String(value), label: goalWords(value) })),
   ];
 }
 
-export function DailyGoalCard({ stats, goal: goalSetting, onGoalChange, now }: DailyGoalCardProps) {
-  const titleId = useId();
+const RING_RADIUS = 7;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/**
+ * Today's progress toward the opt-in daily goal: one quiet line with a small
+ * ring, like the Activity rings it borrows from. Nothing renders while the
+ * goal is off; it is set from the Insights view menu or Settings › General.
+ */
+export function DailyGoalCard({ stats, goal: goalSetting, now }: DailyGoalCardProps) {
   const goal = sanitizeDailyWordGoal(goalSetting);
   const progress = useMemo(() => getDailyGoalProgress(stats, goal, now), [stats, goal, now]);
-  const state = progress === null ? 'off' : progress.met ? 'met' : 'active';
+  if (progress === null) return null;
+  // A week with no met days says nothing worth reading, so it stays quiet.
+  const history = `Met on ${progress.metDaysInWindow} of the last ${DAILY_GOAL_WINDOW_DAYS} days${progress.goalStreak > 1 ? ` · ${progress.goalStreak}-day goal streak` : ''}`;
 
   return (
-    <section className="insights-goal" aria-labelledby={titleId} data-goal-state={state}>
-      <div className="insights-goal-header">
-        <h2 id={titleId}>Daily goal</h2>
-        <Select
-          size="sm"
-          value={String(goal)}
-          items={goalOptions(goal)}
-          onChange={(value) => onGoalChange(sanitizeDailyWordGoal(Number(value)))}
-          aria-label="Daily word goal"
-        />
-      </div>
-      {progress !== null && (
-        <>
-          <div
-            className="insights-goal-bar"
-            role="progressbar"
-            aria-labelledby={titleId}
-            aria-valuemin={0}
-            aria-valuemax={progress.goal}
-            aria-valuenow={Math.min(progress.todayWords, progress.goal)}
-            aria-valuetext={`${progress.todayWords.toLocaleString()} of ${words(progress.goal)} today`}
-          >
-            <span style={{ width: `${progress.percent}%` }} />
-          </div>
-          <p className="insights-goal-today">
-            {progress.met
-              ? <>Goal met · {words(progress.todayWords)} today</>
-              : <>{progress.todayWords.toLocaleString()} of {words(progress.goal)} today · {progress.remaining.toLocaleString()} to go</>}
-          </p>
-          <p className="insights-goal-history">
-            Met on {progress.metDaysInWindow} of the last {DAILY_GOAL_WINDOW_DAYS} days
-            {progress.goalStreak > 1 && <> · {progress.goalStreak}-day goal streak</>}
-          </p>
-        </>
-      )}
-    </section>
+    <p className="insights-goal" data-goal-state={progress.met ? 'met' : 'active'}>
+      <span
+        className="insights-goal-ring"
+        role="progressbar"
+        aria-label="Daily goal"
+        aria-valuemin={0}
+        aria-valuemax={progress.goal}
+        aria-valuenow={Math.min(progress.todayWords, progress.goal)}
+        aria-valuetext={`${progress.todayWords.toLocaleString()} of ${goalWords(progress.goal)} today`}
+      >
+        <svg viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r={RING_RADIUS} />
+          <circle cx="9" cy="9" r={RING_RADIUS} strokeDasharray={RING_LENGTH} strokeDashoffset={RING_LENGTH * (1 - progress.percent / 100)} />
+        </svg>
+      </span>
+      <span className="insights-goal-today">
+        {progress.met
+          ? <>Goal met · {goalWords(progress.todayWords)} today</>
+          : <>{progress.todayWords.toLocaleString()} of {goalWords(progress.goal)} today</>}
+      </span>
+      {progress.metDaysInWindow > 0 && <span className="insights-goal-history">{history}</span>}
+    </p>
   );
 }

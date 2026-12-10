@@ -2,12 +2,10 @@ import { useId, useMemo } from 'react';
 import { dateForKey, getPersonalBests, hasPersonalBests } from '../../lib/personalBests';
 import { formatDay, formatDayRange } from '../../lib/dates';
 import type { DictationStats } from '../../lib/stats';
-import AnimatedSwitch from '../ui/animated-switch/animated-switch';
 
 interface PersonalBestsCardProps {
   stats: DictationStats;
   enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
 }
 
 function plural(value: number, one: string, many: string): string {
@@ -27,7 +25,7 @@ export function formatBestRange(startKey: string, endKey: string): string {
   return `${formatBestDay(startKey)} – ${formatBestDay(endKey)}`;
 }
 
-export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalBestsCardProps) {
+export function PersonalBestsCard({ stats, enabled }: PersonalBestsCardProps) {
   const titleId = useId();
   const bests = useMemo(() => getPersonalBests(stats), [stats]);
   const state = !enabled ? 'off' : hasPersonalBests(bests) ? 'on' : 'empty';
@@ -36,7 +34,6 @@ export function PersonalBestsCard({ stats, enabled, onEnabledChange }: PersonalB
     <section className="insights-bests insights-optional" aria-labelledby={titleId} data-bests-state={state}>
       <div className="insights-bests-header">
         <h2 id={titleId}>Personal bests</h2>
-        <AnimatedSwitch size="sm" aria-label="Show personal bests" checked={enabled} onCheckedChange={onEnabledChange} />
       </div>
       {state === 'empty' && (
         <p className="insights-bests-hint">Your bests appear here after your first dictation.</p>
