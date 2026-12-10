@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { formatDay } from '../../lib/dates';
 import { AudioLines, Mic, Trash2 } from 'lucide-react';
 import { Button } from '../ui/FormControls';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -69,7 +70,7 @@ export function TrashView({ items, loading, error, onRestore, onDelete, onEmpty,
               return <li key={`${item.kind}:${item.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
                 <div className="min-w-40 flex-1">
                   <p className="flex items-center gap-1.5 text-[length:var(--ui-font-caption)] text-on-surface-variant">
-                    <Icon aria-hidden="true" className="h-3 w-3" /> {kind} · {new Date(item.originalDateMs).toLocaleDateString()} · {days} {days === 1 ? 'day' : 'days'} left
+                    <Icon aria-hidden="true" className="h-3 w-3" /> {kind} · {formatDay(item.originalDateMs)} · {days} {days === 1 ? 'day' : 'days'} left
                   </p>
                   <p className="mt-1 line-clamp-2 break-words text-[length:var(--ui-font-body)] text-on-surface">{item.preview}</p>
                 </div>

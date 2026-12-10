@@ -1,5 +1,6 @@
 /** Where a history entry's text came from. */
 import { clearDurableBlob, HISTORY_STORE, saveDurableBlob } from './durableUserData';
+import { formatDay, formatTime } from './dates';
 
 export type HistorySource = 'recording' | 'file';
 
@@ -510,9 +511,7 @@ export function historyDayLabel(timestamp: number): string {
   const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
   if (daysAgo > 1 && daysAgo < 7) return date.toLocaleDateString(undefined, { weekday: 'long' });
-  return date.toLocaleDateString(undefined, date.getFullYear() === today.getFullYear()
-    ? { month: 'short', day: 'numeric' }
-    : { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatDay(date, today);
 }
 
 /** Clock-style length, like Voice Memos: `0:08`, `1:02`, `1:02:03`. */
@@ -525,8 +524,7 @@ export function formatClockDuration(seconds: number): string {
 }
 
 export function formatTimestamp(timestamp: number): string {
-  const date = new Date(timestamp);
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return formatTime(timestamp);
 }
 
 /** Local `YYYY-MM-DD HH:MM:SS`, used in exports so they read the same on every

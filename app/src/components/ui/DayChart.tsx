@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import type { DaySummary } from '../../lib/stats';
 import { dayChartScale, hasSpeed, heatmapIntensity, speedPoints, speedSegments, type ChartScale } from '../../lib/dayChartScale';
+import { formatDay, formatDayRange } from '../../lib/dates';
 
 type DayMetric = 'words' | 'recordings' | 'wpm';
 
@@ -44,11 +45,7 @@ function metricValue(day: DaySummary, metric: DayMetric): number {
 }
 
 function dayLabel(day: DaySummary): string {
-  return day.date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  return formatDay(day.date);
 }
 
 function valueLabel(day: DaySummary, metric: DayMetric): string {
@@ -348,7 +345,7 @@ export function DayChart(props: DayChartProps) {
         <div className="ui-day-chart-calendar">
           {!insights && flatDays.length > 0 && (
             <p className="ui-day-chart-date-range">
-              {dayLabel(flatDays[0])} – {dayLabel(flatDays[flatDays.length - 1])}
+              {formatDayRange(flatDays[0].date, flatDays[flatDays.length - 1].date)}
             </p>
           )}
           <div className="ui-day-chart-months" aria-hidden="true">

@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DaySummary } from '../../lib/stats';
 import { DayChart } from './DayChart';
 
@@ -23,12 +23,16 @@ describe('DayChart', () => {
   const days = Array.from({ length: 7 }, (_, index) => day(index));
 
   beforeEach(() => {
+    // Dates drop the year only in the current year, so pin "now" to the fixtures' year.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 8, 10));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
   });
@@ -153,20 +157,21 @@ describe('DayChart', () => {
 
     const cells = container.querySelectorAll('.ui-day-chart-heatmap button');
     expect(cells).toHaveLength(56);
-    expect(container.querySelector('.ui-day-chart-date-range')?.textContent).toContain('2026');
+    expect(container.querySelector('.ui-day-chart-date-range')?.textContent).toMatch(/^Jul 5\s.\s(Aug )?29$/);
     expect([...container.querySelectorAll('.ui-day-chart-months span')].map((label) => label.textContent))
       .toEqual(['Jul', '', '', '', 'Aug', '', '', '']);
     expect([...container.querySelectorAll('.ui-day-chart-weekdays span')].map((label) => label.textContent))
       .toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-    expect(cells[10].getAttribute('aria-label')).toBe('Jul 15, 2026, 1,000 words, 10 recordings');
+    expect(cells[10].getAttribute('aria-label')).toBe('Jul 15, 1,000 words, 10 recordings');
     const table = container.querySelector('.ui-day-chart-values table');
     expect(table?.querySelectorAll('tbody tr')).toHaveLength(56);
-    expect(table?.querySelectorAll('tbody tr')[10].textContent).toBe('Jul 15, 20261,00010');
+    expect(table?.querySelectorAll('tbody tr')[10].textContent).toBe('Jul 151,00010');
     expect(container.querySelector('.ui-day-chart-values summary')?.textContent).toBe('Daily values');
     expect(Array.from(cells).every((cell) => /^[0-4]$/.test((cell as HTMLElement).dataset.intensity ?? ''))).toBe(true);
     await act(async () => (cells[10] as HTMLButtonElement).click());
     const tooltip = container.querySelector('.ui-day-chart-tooltip')?.textContent ?? '';
-    expect(tooltip).toContain('Jul 15, 2026');
+    expect(tooltip).toContain('Jul 15');
+    expect(tooltip).not.toContain('2026');
     expect(tooltip).toContain('1,000 words');
     expect(tooltip).toContain('10 recordings');
     await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));

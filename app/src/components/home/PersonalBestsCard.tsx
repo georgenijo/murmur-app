@@ -1,5 +1,6 @@
 import { useId, useMemo } from 'react';
 import { dateForKey, getPersonalBests, hasPersonalBests } from '../../lib/personalBests';
+import { formatDay, formatDayRange } from '../../lib/dates';
 import type { DictationStats } from '../../lib/stats';
 import AnimatedSwitch from '../ui/animated-switch/animated-switch';
 
@@ -9,30 +10,20 @@ interface PersonalBestsCardProps {
   onEnabledChange: (enabled: boolean) => void;
 }
 
-// Dates in the current year drop the year so a value and its date fit beside the label.
-function dayFormat(dates: Date[], now = new Date()): Intl.DateTimeFormatOptions {
-  const sameYear = dates.every(date => date.getFullYear() === now.getFullYear());
-  return sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' };
-}
-
 function plural(value: number, one: string, many: string): string {
   return `${value.toLocaleString()} ${value === 1 ? one : many}`;
 }
 
 export function formatBestDay(key: string): string {
   const date = dateForKey(key);
-  return date?.toLocaleDateString(undefined, dayFormat([date])) ?? key;
+  return date ? formatDay(date) : key;
 }
 
 export function formatBestRange(startKey: string, endKey: string): string {
   if (startKey === endKey) return formatBestDay(startKey);
   const start = dateForKey(startKey);
   const end = dateForKey(endKey);
-  // "Dec 4 – 10": the shared month, and the year unless it is this one, are written once.
-  if (start && end) {
-    const format = new Intl.DateTimeFormat(undefined, dayFormat([start, end])) as Intl.DateTimeFormat & { formatRange(a: Date, b: Date): string };
-    return format.formatRange(start, end);
-  }
+  if (start && end) return formatDayRange(start, end);
   return `${formatBestDay(startKey)} – ${formatBestDay(endKey)}`;
 }
 

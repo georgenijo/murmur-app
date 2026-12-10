@@ -110,7 +110,7 @@ function ClampedTranscript({ text, query }: { text: string; query: string }) {
             event.stopPropagation();
             setExpanded((value) => !value);
           }}
-          className="transcript-expand"
+          className="ui-text-button transcript-expand"
         >
           {expanded ? 'Show less' : 'Show more'}
         </button>
@@ -153,7 +153,7 @@ function RecognitionComparison({ entry, onCopyOriginal }: { entry: HistoryEntry;
         </p>
       )}
       {changes !== 0 && (
-        <button type="button" className="transcript-expand" onClick={onCopyOriginal}>
+        <button type="button" className="ui-text-button transcript-expand" onClick={onCopyOriginal}>
           Copy what was heard
         </button>
       )}
@@ -582,7 +582,7 @@ function HistoryPanelComponent({
         {narrowed && entries.length > 0 && (
           <p className="history-filtered-note">
             Showing {visible.length} of {entries.length}
-            <button type="button" onClick={showAll}>Show all</button>
+            <button type="button" className="ui-text-button" onClick={showAll}>Show all</button>
           </p>
         )}
 
@@ -600,7 +600,7 @@ function HistoryPanelComponent({
         ) : visible.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-on-surface-variant">
             <p className="text-sm">No matching transcripts</p>
-            <button type="button" onClick={showAll} className="mt-2 rounded-md px-2 py-1 text-xs font-medium text-on-surface hover:bg-surface-container">Show all</button>
+            <button type="button" onClick={showAll} className="ui-text-button mt-2">Show all</button>
           </div>
         ) : rendered.map((entry, index) => {
           const isNewest = entry.id === newestId;
@@ -756,7 +756,8 @@ function HistoryPanelComponent({
           <button
             type="button"
             onClick={() => setRenderLimit((limit) => limit + HISTORY_RENDER_BATCH)}
-            className="mx-auto my-3 rounded-lg bg-surface-container px-3 py-2 text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="ui-text-button"
+            data-placement="list-end"
           >
             Show {Math.min(HISTORY_RENDER_BATCH, visible.length - rendered.length)} older
           </button>

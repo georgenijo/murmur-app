@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { formatDayTime, formatTime } from '../../lib/dates';
 import {
   getCalendarPermissionStatus,
   getMeetingCalendarEvents,
@@ -25,13 +26,10 @@ interface MeetingCalendarNamingProps {
   renderTrigger?: (lookup: () => void, disabled: boolean) => ReactNode;
 }
 
-const calendarEventDateTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-
 function formatEventTimeRange(event: CalendarEventCandidate): string {
-  return `${calendarEventDateTime.format(event.startMs)} – ${calendarEventDateTime.format(event.endMs)}`;
+  // Same-day events name the day once: `Aug 31, 2:30 PM – 3:00 PM`.
+  const sameDay = new Date(event.startMs).toDateString() === new Date(event.endMs).toDateString();
+  return `${formatDayTime(event.startMs)} – ${sameDay ? formatTime(event.endMs) : formatDayTime(event.endMs)}`;
 }
 
 export function MeetingCalendarNaming({ sessionId, disabled, onApply, onManualNaming, onNotice, renderTrigger }: MeetingCalendarNamingProps) {
