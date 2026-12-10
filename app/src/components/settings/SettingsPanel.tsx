@@ -1,5 +1,5 @@
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
-import { Download, Search, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, Download, Search, TriangleAlert } from 'lucide-react';
 import { useSettingsAdvanced } from '../../lib/hooks/useSettingsAdvanced';
 import { ADVANCED_TARGETS, visibleSettingsTarget } from './settingsDisclosureRouting';
 import { SettingsChevron } from './SettingsChevron';
@@ -9,6 +9,7 @@ import { Button } from '../ui/FormControls';
 import { NumberField } from '../ui/NumberField';
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
+import { isEditableTarget } from '../../lib/keyboardShortcuts';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
@@ -416,6 +417,10 @@ export const SettingsPanel = memo(function SettingsPanel({
   const railSearchRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const generalShortcutsButtonRef = useRef<HTMLButtonElement>(null);
+  const aiTranscriptionButtonRef = useRef<HTMLButtonElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreAiFocusRef = useRef(false);
+  const detailBackRef = useRef<{ label: string; onBack: () => void } | null>(null);
   const restoreGeneralShortcutsFocusRef = useRef(false);
   const confirmResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -495,6 +500,26 @@ export const SettingsPanel = memo(function SettingsPanel({
     if (activeCat !== 'general' || !restoreGeneralShortcutsFocusRef.current) return;
     restoreGeneralShortcutsFocusRef.current = false;
     generalShortcutsButtonRef.current?.focus();
+  }, [activeCat]);
+  // ⌘[ goes back from a detail page, as in System Settings and Finder. Focus
+  // often sits on <body> after a pointer navigation, so listen on the window.
+  useEffect(() => {
+    if (!settingsSurfaceActive) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const back = detailBackRef.current;
+      if (!back || event.defaultPrevented || event.key !== '[' || !event.metaKey
+        || event.shiftKey || event.altKey || event.ctrlKey || isEditableTarget(event.target)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+      event.preventDefault();
+      back.onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsSurfaceActive]);
+  useEffect(() => {
+    if (activeCat !== 'ai' || !restoreAiFocusRef.current) return;
+    restoreAiFocusRef.current = false;
+    aiTranscriptionButtonRef.current?.focus();
   }, [activeCat]);
   useEffect(() => () => {
     if (confirmResetTimeoutRef.current) clearTimeout(confirmResetTimeoutRef.current);
@@ -731,6 +756,11 @@ export const SettingsPanel = memo(function SettingsPanel({
     openPage('general', 'programmatic');
   };
 
+  const returnToAi = () => {
+    restoreAiFocusRef.current = true;
+    openPage('ai', 'programmatic');
+  };
+
   const openSearchResult = (result: (typeof searchResults)[number], trigger: 'pointer' | 'keyboard') => {
     beginCurrentUiTransition(`settings.${result.page}`, trigger);
     setActiveCat(result.page);
@@ -751,6 +781,14 @@ export const SettingsPanel = memo(function SettingsPanel({
   const pageTitle = searchQuery ? 'Search' : ({ 'ai-transcription': 'Speech-to-text',
       shortcuts: 'Keyboard shortcuts' } as Record<string, string>)[activeCat]
       ?? searchPageLabel(activeCat);
+  // A detail page names its parent with one chevron beside the title, the way
+  // System Settings does. The order matches the old stacked buttons' guards.
+  const detailBack: { label: string; onBack: () => void } | null = searchQuery ? null
+    : activeCat === 'shortcuts' ? { label: 'General', onBack: returnToGeneral }
+    : shortcutReturnFocus !== null ? { label: 'Keyboard shortcuts', onBack: returnToShortcuts }
+    : (AI_DETAIL_PAGES as readonly string[]).includes(activeCat) ? { label: 'AI & models', onBack: returnToAi }
+    : null;
+  useLayoutEffect(() => { detailBackRef.current = editorTab ? null : detailBack; });
   return (
     <SettingsDisclosureContext.Provider value={{ open: advancedOpen, setOpen: setAdvancedOpen }}>
     <div onKeyDown={defaultButtonKeyDown} className="settings-workspace flex min-h-0 flex-1 overflow-hidden bg-background text-on-surface">
@@ -831,7 +869,19 @@ export const SettingsPanel = memo(function SettingsPanel({
       </aside>
 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="settings-content-topbar">
+        <header className="settings-content-topbar" data-detail={detailBack ? 'true' : undefined}>
+          {detailBack && (
+            <button
+              ref={backButtonRef}
+              type="button"
+              onClick={detailBack.onBack}
+              aria-label={`Back to ${detailBack.label}`}
+              title={`Back to ${detailBack.label} (⌘[)`}
+              className="settings-back-btn"
+            >
+              <ChevronLeft aria-hidden="true" />
+            </button>
+          )}
           <h1 className="settings-page-title">{pageTitle}</h1>
         </header>
         <div
@@ -843,10 +893,9 @@ export const SettingsPanel = memo(function SettingsPanel({
           {configureError && <p role="alert" className="mb-4 rounded-lg bg-error/10 px-3 py-2 text-xs text-error">{configureError}</p>}
           {searchQuery ? (
             <section aria-label="Settings search results">
-              <h2 className="settings-section-title">Search</h2>
-              <p className="mb-3 text-[length:var(--ui-font-micro)] font-medium text-on-surface-variant">
+              <h2 className="settings-group-heading">
                 {searchResults.length} {searchResults.length === 1 ? 'result' : 'results'}
-              </p>
+              </h2>
               {searchResults.length === 0 ? (
                 <div className="settings-card px-4 py-10 text-center text-sm text-on-surface-variant">
                   No settings match “{searchQuery}”.
@@ -875,33 +924,6 @@ export const SettingsPanel = memo(function SettingsPanel({
             </section>
           ) : (
           <div className="settings-page">
-          {activeCat === 'shortcuts' && (
-            <Button
-              type="button"
-              onClick={returnToGeneral}
-              className="settings-back-btn mb-4"
-            >
-              <span aria-hidden="true">‹</span> General
-            </Button>
-          )}
-          {shortcutReturnFocus !== null && activeCat !== 'shortcuts' && (
-            <Button
-              type="button"
-              onClick={returnToShortcuts}
-              className="settings-back-btn mb-4"
-            >
-              <span aria-hidden="true">‹</span> Keyboard shortcuts
-            </Button>
-          )}
-          {(AI_DETAIL_PAGES as readonly string[]).includes(activeCat) && shortcutReturnFocus === null && (
-            <Button
-              type="button"
-              onClick={() => openPage('ai', 'programmatic')}
-              className="settings-back-btn mb-4"
-            >
-              <span aria-hidden="true">‹</span> AI &amp; models
-            </Button>
-          )}
           <KeyboardShortcutsSettings
             settings={settings}
             activePage={activeCat}
@@ -1138,6 +1160,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingsGroup>
               <button
                 type="button"
+                ref={aiTranscriptionButtonRef}
                 onClick={() => openPage('ai-transcription')}
                 className="settings-setting-row flex w-full items-center justify-between gap-6 rounded-lg text-left transition-colors hover:bg-surface-container-low focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
@@ -1572,7 +1595,7 @@ export const SettingsPanel = memo(function SettingsPanel({
               onScan={() => void runVocabScan(settings.codeVocabFolder)}
               onCancelScan={vocabScan.cancel}
               onBack={closeEditor}
-              restoreFocus={() => editorOpenerRef.current?.isConnected ? editorOpenerRef.current : contentRef.current?.querySelector<HTMLElement>('[data-setting-target="vocabulary"], [data-setting-target="aliases"], [data-setting-target="app-overrides"] button, .settings-back-btn') ?? searchRef.current}
+              restoreFocus={() => editorOpenerRef.current?.isConnected ? editorOpenerRef.current : contentRef.current?.querySelector<HTMLElement>('[data-setting-target="vocabulary"], [data-setting-target="aliases"], [data-setting-target="app-overrides"] button') ?? backButtonRef.current ?? searchRef.current}
             />
       )}
     </div>
