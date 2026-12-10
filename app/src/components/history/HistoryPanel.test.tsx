@@ -135,7 +135,7 @@ describe('HistoryPanel', () => {
 
     const initialCards = cardText();
     expect(initialCards).toHaveLength(30);
-    expect(initialCards[29]).toMatch(/transcript 1\b/);
+    expect(initialCards[29]).toMatch(/transcript 1(?!\d)/);
     expect(byText('Show 1 older')).toBeTruthy();
 
     await act(async () => moreActions().click());

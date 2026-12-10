@@ -506,7 +506,22 @@ export function historyDayLabel(timestamp: number): string {
   const key = historyDayKey(timestamp);
   if (key === historyDayKey(today.getTime())) return 'Today';
   if (key === historyDayKey(yesterday.getTime())) return 'Yesterday';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  // Like Mail: the past week reads as weekdays, this year drops its year.
+  const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
+  if (daysAgo > 1 && daysAgo < 7) return date.toLocaleDateString(undefined, { weekday: 'long' });
+  return date.toLocaleDateString(undefined, date.getFullYear() === today.getFullYear()
+    ? { month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Clock-style length, like Voice Memos: `0:08`, `1:02`, `1:02:03`. */
+export function formatClockDuration(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = pad(whole % 60);
+  return hours > 0 ? `${hours}:${pad(minutes)}:${rest}` : `${minutes}:${rest}`;
 }
 
 export function formatTimestamp(timestamp: number): string {
