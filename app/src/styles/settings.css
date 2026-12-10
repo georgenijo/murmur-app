@@ -36,8 +36,6 @@
   --settings-reset-size: 20px;
   --settings-reset-icon: 12px;
   --settings-search-radius: 6px;
-  --settings-search-match-bg: oklch(.915 .11 85);
-  --settings-search-match-fg: oklch(.216 .028 77.4);
   --settings-search-pulse-duration: 650ms;
   --settings-search-pulse-ring: color-mix(in oklab, var(--murmur-primary) 70%, transparent);
   --ui-control-xs: 24px;
@@ -68,8 +66,6 @@
   --ui-control-bg: color-mix(in oklab, var(--murmur-outline-variant) 32%, transparent);
   --ui-control-shadow: 0 1px 2px rgb(0 0 0 / 5%), inset 0 -1px rgb(255 255 255 / 6%);
   --ui-segment-selected: color-mix(in oklab, var(--murmur-outline-variant) 72%, transparent);
-  --settings-search-match-bg: oklch(.55 .1 85);
-  --settings-search-match-fg: oklch(.970 0 0);
 }
 @media (max-width: 639px) {
   :root { --settings-content-x: 20px; --settings-row-x: 12px; }
@@ -509,7 +505,27 @@
 .settings-segmented-stacked > .settings-segmented-btn { height: auto; white-space: normal; }
 .settings-target-flash { animation: settings-search-target-pulse var(--settings-search-pulse-duration) ease-in-out 2; }
 @keyframes settings-search-target-pulse { 0%, 100% { box-shadow: inset 0 0 0 0 transparent; } 50% { box-shadow: inset 0 0 0 2px var(--settings-search-pulse-ring); } }
-.settings-search-match { background: var(--settings-search-match-bg); color: var(--settings-search-match-fg); }
+.settings-search-match { background: transparent; color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--murmur-primary) 60%, transparent); text-underline-offset: 2px; }
+/* Search results read like the sidebar and the command palette: one 32px line
+   per setting with its page's icon, the title, and the page name only when the
+   results span pages. Descriptions stay in the hover hint and accessibility tree. */
+.settings-search-results .settings-group-heading { margin-inline: var(--settings-nav-item-inset); }
+.settings-search-list { display: flex; flex-direction: column; gap: var(--settings-nav-item-gap); }
+.settings-workspace .settings-search-result {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: var(--settings-nav-item-height); min-height: var(--settings-nav-item-height);
+  padding: 0 var(--settings-nav-item-inset); border: 0; border-radius: var(--ui-radius-control); background: transparent; box-shadow: none;
+  text-align: left; font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 400; color: var(--murmur-on-surface);
+}
+.settings-search-result svg { width: 16px; height: 16px; flex: none; color: var(--murmur-on-surface-variant); }
+.settings-search-result:hover { background: var(--murmur-surface-container); }
+.settings-search-result:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: -2px; }
+.settings-search-result-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-search-result-page { flex: none; margin-left: auto; padding-left: 12px; white-space: nowrap; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: 16px; }
+.settings-search-empty { padding: 48px 0; text-align: center; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); }
+.settings-search-icon { position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); pointer-events: none; color: var(--murmur-on-surface-variant); }
+.settings-search-clear { position: absolute; right: 8px; top: 50%; display: grid; place-items: center; width: 20px; height: 20px; transform: translateY(-50%); border: 0; border-radius: 999px; background: transparent; color: var(--murmur-on-surface-variant); }
+.settings-search-clear:hover { background: var(--murmur-surface-container); color: var(--murmur-on-surface); }
+.settings-search-clear svg { width: 12px; height: 12px; }
 @media (max-width: 767px) {
   .settings-window-header { --ui-sidebar-width: var(--settings-nav-rail); }
   .settings-workspace main { --settings-content-available: calc(100vw - var(--settings-nav-rail)); }
@@ -545,7 +561,7 @@
 .ui-select-trigger > svg { width: 14px; height: 14px; opacity: .7; }
 .ui-form-input, .settings-workspace :is(input:not([type]), input[type='text'], input[type='number'], input[type='search'], input[type='url'], input[type='password']) { height: var(--ui-input-height); }
 .settings-workspace select { height: var(--ui-control-standard); min-width: var(--ui-select-min); }
-.settings-workspace .settings-search input { height: 32px; border-radius: var(--settings-search-radius); padding-left: 35px; padding-right: 28px; }
+.settings-workspace .settings-search input { height: 32px; border-radius: var(--settings-search-radius); padding-left: 31px; padding-right: 32px; }
 :is(.ui-select-trigger, .ui-form-input):focus-visible,
 .settings-workspace :is(input:not([type]), input[type='text'], input[type='number'], input[type='search'], input[type='url'], input[type='password'], select, textarea):focus-visible {
   border-color: var(--murmur-primary); box-shadow: var(--ui-control-focus); outline: none;

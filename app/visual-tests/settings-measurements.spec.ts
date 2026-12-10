@@ -190,12 +190,14 @@ test('light responsive nav, content, section and row measurements', async ({ pag
     }
 });
 
-test('search highlights exact colors and destination pulses twice at 650ms', async ({ page }) => {
+test('search marks matches and the destination pulses twice at 650ms', async ({ page }) => {
   for (const appearance of ['light', 'dark']) {
     await open(page, 'settings-general', appearance);
     await page.getByRole('searchbox').fill('Launch');
     const match = page.locator('mark').first();
-    await css(match, { 'background-color': appearance === 'light' ? 'oklch(0.915 0.11 85)' : 'oklch(0.55 0.1 85)', color: appearance === 'light' ? 'oklch(0.216 0.028 77.4)' : 'oklch(0.97 0 0)' });
+    // Matches read like the command palette's: bold and underlined in the row's own color.
+    await css(match, { 'background-color': 'rgba(0, 0, 0, 0)', 'font-weight': '600', 'text-decoration-line': 'underline' });
+    expect(await match.evaluate(el => getComputedStyle(el).color === getComputedStyle(el.parentElement!).color)).toBe(true);
     await page.getByRole('button', { name: /Launch at login/ }).click();
     const target = page.locator('[data-setting-target=launch-login]');
     await css(target, { 'animation-name': 'settings-search-target-pulse', 'animation-duration': '0.65s', 'animation-iteration-count': '2', 'animation-timing-function': 'ease-in-out' });

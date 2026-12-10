@@ -15,6 +15,8 @@ import {
   resolvePage,
 } from './SettingsPanel';
 import { searchPageLabel, searchSettingsItems } from './settingsPages';
+
+const searchResultsRegionOf = (root: HTMLElement) => root.querySelector<HTMLElement>('section[aria-label="Settings search results"]');
 import { keyboardEvent, keyFieldName, recordShortcut, recordTriggerKey, startKeyRecording } from '../../test-utils/keyRecorder';
 import { settingsPaletteCommands } from '../../lib/paletteSettings';
 
@@ -1530,7 +1532,7 @@ describe('SettingsPanel information architecture', () => {
         setter.call(search, 'smart destination');
         search.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      expect(container.textContent).toContain('No settings match “smart destination”.');
+      expect(searchResultsRegionOf(container)?.textContent).toBe('No results');
     } finally {
       if (ownUserAgent) Object.defineProperty(navigator, 'userAgent', ownUserAgent);
       else Reflect.deleteProperty(navigator, 'userAgent');
