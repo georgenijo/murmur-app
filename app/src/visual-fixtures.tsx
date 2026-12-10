@@ -1017,12 +1017,14 @@ function VisualFixture() {
           ? (paletteQuery) => transcriptPaletteCommands(entries, paletteQuery, () => {})
           : undefined}
         commands={[
-          { id: 'record', title: 'Start dictation', section: 'Dictation', icon: 'mic', hintPrefix: 'Hold', hint: '⇧ Left Shift', run: () => {} },
-          { id: 'transcribe', title: 'Transcribe audio or video file…', section: 'Dictation', icon: 'file', run: () => {} },
+          { id: 'record', title: 'Start dictation', section: 'Recording', icon: 'mic', hintPrefix: 'Hold', hint: '⇧ Left Shift', run: () => {} },
+          { id: 'transcribe', title: 'Transcribe file…', section: 'Recording', icon: 'file', run: () => {} },
+          { id: 'paste-last', title: 'Paste last', section: 'History', icon: 'paste', run: () => {} },
           { id: 'history', title: 'Search transcripts', section: 'History', icon: 'search', hint: '⌘F', run: () => {} },
-          { id: 'insights', title: 'Open Insights', section: 'Navigate', icon: 'insights', run: () => {} },
-          { id: 'settings', title: 'Open settings', section: 'Navigate', icon: 'general', hint: '⌘,', run: () => {} },
-          { id: 'logs', title: 'Open Performance Lab', section: 'Navigate', icon: 'performance', hint: '⌘L', run: () => {} },
+          { id: 'export', title: 'Export history…', section: 'History', icon: 'export', run: () => {} },
+          { id: 'insights', title: 'Insights', section: 'Navigation', actionVerb: 'Open', icon: 'insights', run: () => {} },
+          { id: 'settings', title: 'Settings', section: 'Navigation', actionVerb: 'Open', icon: 'general', hint: '⌘,', run: () => {} },
+          { id: 'logs', title: 'Performance Lab', section: 'Navigation', actionVerb: 'Open', icon: 'performance', hint: '⌘L', run: () => {} },
         ]}
       />
       {(requestedState === 'discovery-hint' || bannerFixture === 'discovery') && (

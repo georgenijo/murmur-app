@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { loadStats } from '../../lib/stats';
 import { ASSUMED_TYPING_WPM, getActivityInsights } from '../../lib/activityStats';
 import { getUsageOverview } from '../../lib/homeDashboard';
+import { getInsightsStory } from '../../lib/insightsStory';
 import { UsageDashboard } from '../UsageDashboard';
 import { DailyGoalCard } from './DailyGoalCard';
 import { PersonalBestsCard } from './PersonalBestsCard';
@@ -37,6 +38,7 @@ export function InsightsView({ statsVersion, initialMetric = 'words', defaultMor
   const stats = useMemo(() => loadStats(), [statsVersion]);
   const usage = useMemo(() => getUsageOverview(stats), [stats]);
   const activity = useMemo(() => getActivityInsights(stats), [stats]);
+  const story = useMemo(() => getInsightsStory(stats.dailyBuckets), [stats]);
   const minutes = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
   const unit = (value: string | number, suffix: string) => <>{value}<span className="insights-stat-unit">{suffix}</span></>;
   const samples = stats.wpmSamples.length;
@@ -47,11 +49,17 @@ export function InsightsView({ statsVersion, initialMetric = 'words', defaultMor
   return (
     <div className="insights-view">
       <WorkspacePageHeader title="Insights" titleId="insights-view-title" />
+      {story && (
+        <p className="insights-story" data-insights-story>
+          <span className="insights-story-lead">{story.lead}</span>
+          {story.support && <> <span className="insights-story-support">{story.support}</span></>}
+        </p>
+      )}
       <DashboardStatGroup
         kind="headline"
         ariaLabel="Headline usage statistics"
         items={[
-          { id: 'words', label: 'Words', value: usage.totalWords.toLocaleString() },
+          { id: 'words', label: 'Total words', value: usage.totalWords.toLocaleString() },
           { id: 'wpm', label: 'Average pace', value: samples ? unit(usage.averageWpm, 'wpm') : '–', detail: samples === 0 ? usage.totalRecordings > 0 ? 'No speed samples yet' : 'No dictations yet' : undefined, title: samples ? `Average of your last ${samples === 1 ? 'dictation' : `${samples} dictations`}` : undefined },
           { id: 'recordings', label: 'Dictations', value: usage.totalRecordings.toLocaleString() },
           { id: 'typing-time', label: 'Time saved', value: usage.totalRecordings ? unit(Math.round(activity.typingMinutesSaved).toLocaleString(), 'min') : '–', title: `Estimated against typing at ${ASSUMED_TYPING_WPM} wpm` },

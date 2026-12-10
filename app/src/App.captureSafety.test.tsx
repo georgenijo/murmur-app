@@ -117,7 +117,7 @@ async function rerun(entry: 'settings' | 'palette') {
   } else {
     await shortcut('k');
     const command = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
-      .find((node) => node.textContent?.includes('Re-run setup assistant'));
+      .find((node) => node.textContent?.includes('Run setup again'));
     expect(command).toBeDefined();
     await act(async () => command!.click());
     await settle();
@@ -170,13 +170,13 @@ describe('App setup capture safety', () => {
 
   it.each([
     ['hold_down', 'idle', 'Start dictation', 'Hold'],
-    ['hold_down', 'starting', 'Cancel microphone connection', undefined],
+    ['hold_down', 'starting', 'Cancel dictation', undefined],
     ['hold_down', 'recording', 'Stop recording', 'Release'],
     ['double_tap', 'idle', 'Start dictation', 'Double-tap'],
-    ['double_tap', 'starting', 'Cancel microphone connection', undefined],
+    ['double_tap', 'starting', 'Cancel dictation', undefined],
     ['double_tap', 'recording', 'Stop recording', 'Tap'],
     ['both', 'idle', 'Start dictation', 'Hold'],
-    ['both', 'starting', 'Cancel microphone connection', undefined],
+    ['both', 'starting', 'Cancel dictation', undefined],
     ['both', 'recording', 'Stop recording', undefined],
   ] as const)('shows the %s/%s palette gesture', async (recordingMode, status, title, gesture) => {
     await mount({ recordingMode });
@@ -191,6 +191,22 @@ describe('App setup capture safety', () => {
     } else {
       expect(command?.querySelector('.palette-binding')).toBeNull();
     }
+  });
+
+  it('names palette actions as short verb phrases and places as bare names', async () => {
+    await mount();
+    await shortcut('k');
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'));
+    const titles = rows.map((row) => row.querySelector('.palette-title')?.textContent ?? '');
+    expect(titles).toEqual(expect.arrayContaining(['Paste last', 'Transcribe file…', 'Run setup again', 'Diagnostics', 'Performance Lab']));
+    for (const title of titles) {
+      // One idea per row, the way a menu item reads: no "this or that", no destination clause.
+      expect(title.split(/\s+/).length, title).toBeLessThanOrEqual(3);
+      expect(title, title).not.toMatch(/ or | to a /);
+    }
+    const places = rows.filter((row) => /^command-(show|settings)-/.test(row.id));
+    expect(places.length).toBeGreaterThan(3);
+    for (const place of places) expect(place.textContent, place.id).not.toMatch(/^Open /);
   });
 
   it.each(['settings', 'palette'] as const)('enters setup through %s when idle', async (entry) => {

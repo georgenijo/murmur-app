@@ -445,7 +445,7 @@ function HistoryPanelComponent({
                   onTranscribeFile();
                 }}
               >
-                Transcribe audio or video file…
+                Transcribe file…
               </AnimatedDropdownItem>
               <AnimatedDropdownItem
                 onClick={() => {

@@ -400,3 +400,38 @@ test('Insights headline leads with numbers in one row and groups switched-off ca
   expect(clippedBests).toEqual([]);
   await expect(view.locator('.insights-goal[data-goal-state="off"] p')).toHaveCount(0);
 });
+
+test('Insights opens with one sentence about the week between the title and the numbers', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
+  const view = page.locator('.insights-view');
+  const story = view.locator('[data-insights-story]');
+  for (const width of [1100, 840, 720]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/visual-fixtures.html?state=insights&appearance=light');
+    await expect(story).toHaveText('You dictated 3,810 words in the last 7 days, saving about 71 minutes of typing. Busiest on Tuesday.');
+    const layout = await view.evaluate((element) => {
+      const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+      const header = rect('.ui-workspace-page-header');
+      const sentence = rect('[data-insights-story]');
+      const stats = rect('[data-stats="headline"]');
+      const lead = parseFloat(getComputedStyle(element.querySelector('.insights-story')!).fontSize);
+      const label = parseFloat(getComputedStyle(element.querySelector('[data-stats="headline"] dt')!).fontSize);
+      return { headerBottom: header.bottom, top: sentence.top, bottom: sentence.bottom, left: sentence.left, right: sentence.right,
+        statsTop: stats.top, statsLeft: stats.left, statsRight: stats.right, lead, label,
+        overflow: element.scrollWidth - element.clientWidth };
+    });
+    // Under the title, above the numbers, on the numbers' left edge and never wider than them.
+    expect(layout.top).toBeGreaterThanOrEqual(layout.headerBottom);
+    expect(layout.bottom).toBeLessThanOrEqual(layout.statsTop - 12);
+    expect(layout.left).toBeCloseTo(layout.statsLeft, 1);
+    expect(layout.right).toBeLessThanOrEqual(layout.statsRight + 0.5);
+    // Reads as prose: larger than the stat labels, far smaller than the numbers.
+    expect(layout.lead).toBeGreaterThan(layout.label);
+    expect(layout.overflow).toBe(0);
+  }
+
+  // A new install has no sentence: the empty charts already invite the first dictation.
+  await page.goto('/visual-fixtures.html?state=insights-empty&appearance=light');
+  await expect(view.locator('.insights-empty-message').first()).toBeVisible();
+  await expect(story).toHaveCount(0);
+});
