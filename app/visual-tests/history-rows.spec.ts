@@ -81,4 +81,33 @@ test('empty history says where dictations go without repeating its title', async
   const empty = page.locator('.home-history-empty');
   await expect(empty.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
   await expect(empty).toContainText('Everything you dictate is kept here, on this Mac.');
+  await expect(empty.getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
+  await expect(page.locator('.history-search')).toBeHidden();
+  await expect(page.locator('.history-filter-trigger')).toBeHidden();
+});
+
+test('compact History keeps import and search usable and reveals late matches', async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 620 });
+  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+  const toolbar = page.locator('.history-toolbar');
+  const title = await toolbar.getByRole('heading').boundingBox();
+  const file = await toolbar.getByRole('button', { name: 'Transcribe file…' }).boundingBox();
+  expect(file!.x - title!.x - title!.width).toBeGreaterThanOrEqual(6);
+  expect(Math.abs(file!.y + file!.height / 2 - title!.y - title!.height / 2)).toBeLessThan(1);
+  await expect(toolbar.locator('kbd')).toHaveText('⌘F');
+  const search = toolbar.getByRole('searchbox');
+  await search.fill('timestamps');
+  const body = page.locator('.transcript-text').first();
+  const hit = body.locator('mark').first();
+  await expect(hit).toBeVisible();
+  const textBox = await body.boundingBox();
+  const mark = await hit.boundingBox();
+  expect(mark!.y + mark!.height).toBeLessThanOrEqual(textBox!.y + textBox!.height + 1);
+  await toolbar.getByRole('button', { name: 'Clear transcript search' }).click();
+  await expect(search).toBeFocused();
+  await search.fill('zzzz-no-matches');
+  await expect(page.getByRole('button', { name: 'Show all' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
 });

@@ -1,6 +1,8 @@
+import { MAIN_WINDOW_SHORTCUTS } from '../../lib/keyboardShortcuts';
+import { DashboardAction } from '../ui/DashboardPrimitives';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { Copy, GitCompareArrows, Star, Trash2 } from 'lucide-react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { AudioLines, Check, Copy, Ellipsis, FileAudio, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
 import {
   HISTORY_EXPORT_FORMATS,
   combineHistoryText,
@@ -60,38 +62,60 @@ interface HistoryPanelProps {
 }
 
 const HISTORY_RENDER_BATCH = 30;
+const SEARCH_BINDING = MAIN_WINDOW_SHORTCUTS.find(({ action }) => action === 'search')!.binding;
 
-function HighlightedText({ text, query }: { text: string; query: string }) {
-  const segments = useMemo(() => matchSegments(text, query), [text, query]);
-  return (
-    <>
-      {segments.map((segment, index) => segment.match ? (
-        <mark key={index} className="rounded-sm bg-warning/10 px-0.5 text-warning">{segment.text}</mark>
-      ) : (
-        <span key={index}>{segment.text}</span>
-      ))}
-    </>
-  );
+function HighlightedText({ segments }: { segments: ReturnType<typeof matchSegments> }) {
+  return segments.map((segment, index) => segment.match ? (
+    <mark key={index} className="transcript-match">{segment.text}</mark>
+  ) : (
+    <span key={index}>{segment.text}</span>
+  ));
+}
+
+// Keep a little context before a late match without splitting a word. The
+// full entry stays intact for expansion, copying, combining and export.
+function searchPreview(segments: ReturnType<typeof matchSegments>) {
+  const prefix = segments[0];
+  if (!prefix || prefix.match || segments.length === 1 || prefix.text.length <= 40) return segments;
+  const context = prefix.text.slice(-32).replace(/^\S*\s*/u, '');
+  return [{ text: `… ${context}`, match: false }, ...segments.slice(1)];
 }
 
 function ClampedTranscript({ text, query }: { text: string; query: string }) {
   const textRef = useRef<HTMLParagraphElement>(null);
+  const textId = useId();
+  const segments = useMemo(() => matchSegments(text, query), [text, query]);
+  const preview = useMemo(() => searchPreview(segments), [segments]);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
+  const [excerpt, setExcerpt] = useState<typeof segments | null>(null);
+  const showingExcerpt = !expanded && excerpt === preview;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = textRef.current;
     if (!node || expanded) return;
-    const measure = () => setOverflows(node.scrollHeight > node.clientHeight + 1);
+    // Measure the complete preview first. Even late hits can already fit
+    // at wide window sizes. Recheck on width changes, not excerpt height.
+    const width = node.clientWidth;
+    const measure = () => {
+      if (showingExcerpt) {
+        if (node.clientWidth !== width) setExcerpt(null);
+        return;
+      }
+      const clipped = node.scrollHeight > node.clientHeight + 1;
+      setOverflows(clipped);
+      if (clipped && preview !== segments) setExcerpt(preview);
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(node);
     return () => observer?.disconnect();
-  }, [expanded, text, query]);
+  }, [expanded, preview, segments, showingExcerpt]);
 
   return (
     <>
       <p
+        id={textId}
         ref={textRef}
         className="transcript-text"
         style={expanded ? undefined : {
@@ -101,15 +125,18 @@ function ClampedTranscript({ text, query }: { text: string; query: string }) {
           overflow: 'hidden',
         }}
       >
-        <HighlightedText text={text} query={query} />
+        <HighlightedText segments={showingExcerpt ? preview : segments} />
       </p>
       {(overflows || expanded) && (
         <button
           type="button"
           onClick={(event) => {
             event.stopPropagation();
+            setExcerpt(null);
             setExpanded((value) => !value);
           }}
+          aria-controls={textId}
+          aria-expanded={expanded}
           className="ui-text-button transcript-expand"
         >
           {expanded ? 'Show less' : 'Show more'}
@@ -173,7 +200,7 @@ function HistoryPanelComponent({
   onTogglePinned = () => {},
   pinnedCount = 0,
   focusSearchToken,
-  onTranscribeFile = () => {},
+  onTranscribeFile,
   showRecognition = false,
   showProfile = false,
 }: HistoryPanelProps) {
@@ -399,6 +426,7 @@ function HistoryPanelComponent({
 
   const closeSearch = () => {
     setQuery('');
+    searchRef.current?.focus();
   };
 
   const filtersActive = filter !== 'all' || dateFilter !== 'all' || pinnedFilter !== 'all' || profileFilter !== 'any';
@@ -414,8 +442,16 @@ function HistoryPanelComponent({
     clearFilters();
     searchRef.current?.focus();
   };
+  const importAction = onTranscribeFile && (
+    <DashboardAction variant="secondary" onActivate={onTranscribeFile}>
+      <FileAudio aria-hidden="true" />Transcribe file…
+    </DashboardAction>
+  );
   const searching = query.trim() !== '';
   const narrowed = filtersActive || searching;
+  const resultSummary = visible.length === 0
+    ? 'No matching transcripts'
+    : `Showing ${visible.length} of ${entries.length}`;
   const deleteScopeKey = useMemo(() => {
     const entryTokens = visible.map((entry) => {
       const existing = deleteEntryTokensRef.current.get(entry);
@@ -432,22 +468,68 @@ function HistoryPanelComponent({
     <div className="flex flex-1 flex-col overflow-hidden" data-empty={entries.length === 0}>
       <div className="shrink-0">
         <div className="history-toolbar">
-          <div className="history-heading">
           {title && <h2 id={titleId} className="history-title">{title}</h2>}
+          {entries.length > 0 && importAction}
+          <div
+            data-testid="history-search-shell"
+            data-expanded="true"
+            className="history-search"
+            aria-disabled={entries.length === 0}
+          >
+            <Search aria-hidden="true" className="history-search-icon" />
+            <input
+              id={searchInputId}
+              ref={searchRef}
+              type="search"
+              {...NO_TEXT_ASSIST}
+              disabled={entries.length === 0}
+              aria-disabled={entries.length === 0}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                closeSearch();
+              }}
+              placeholder="Search"
+              aria-label="Search transcripts"
+              className="absolute inset-0 h-full w-full border-0 bg-transparent py-1 pl-7 pr-10 text-on-surface outline-none placeholder:text-on-surface-variant [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {query ? (
+              <button
+                type="button"
+                onClick={closeSearch}
+                aria-label="Clear transcript search"
+                className="history-search-clear"
+              >
+                <X aria-hidden="true" size={12} />
+              </button>
+            ) : (
+              <kbd aria-hidden="true">{SEARCH_BINDING}</kbd>
+            )}
+          </div>
+
+          <HistoryFilterMenu
+            disabled={entries.length === 0}
+            filter={filter}
+            dateFilter={dateFilter}
+            pinnedFilter={pinnedFilter}
+            onFilterChange={setFilter}
+            onDateFilterChange={setDateFilter}
+            onPinnedFilterChange={setPinnedFilter}
+            profiles={profiles}
+            profileFilter={profileFilter}
+            onProfileFilterChange={setProfileFilter}
+            onClear={clearFilters}
+          />
           <AnimatedDropdown disabled={entries.length === 0 && !onOpenTrash} open={exportOpen} onOpenChange={setExportOpen}>
             <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More history actions">
-              <span aria-hidden="true" className="leading-none">···</span>
+              <Ellipsis aria-hidden="true" />
             </AnimatedDropdownTrigger>
             <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
               <AnimatedDropdownItem
-                onClick={() => {
-                  setExportOpen(false);
-                  onTranscribeFile();
-                }}
-              >
-                Transcribe file…
-              </AnimatedDropdownItem>
-              <AnimatedDropdownItem
+                disabled={!selecting && visible.length === 0}
                 onClick={() => {
                   setExportOpen(false);
                   if (selecting) exitSelection();
@@ -466,6 +548,7 @@ function HistoryPanelComponent({
               </p>
               {HISTORY_EXPORT_FORMATS.map((format) => (
                 <AnimatedDropdownItem
+                  disabled={visible.length === 0}
                   key={`copy-${format.value}`}
                   aria-label={`Copy ${visible.length} shown as ${format.label}`}
                   onClick={() => void handleCopyExport(format.value)}
@@ -477,6 +560,7 @@ function HistoryPanelComponent({
               <p className="ui-menu-label">Save to file</p>
               {HISTORY_EXPORT_FORMATS.map((format) => (
                 <AnimatedDropdownItem
+                  disabled={visible.length === 0}
                   key={`save-${format.value}`}
                   aria-label={`Save ${visible.length} shown as ${format.label}`}
                   onClick={() => void handleSaveExport(format.value)}
@@ -517,71 +601,14 @@ function HistoryPanelComponent({
               />
             </AnimatedDropdownContent>
           </AnimatedDropdown>
-          </div>
-          <div
-            data-testid="history-search-shell"
-            data-expanded="true"
-            className="history-search"
-            aria-disabled={entries.length === 0}
-          >
-            <span className="pointer-events-none absolute inset-y-0 left-0 z-10 grid w-7 place-items-center text-on-surface-variant">
-              <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
-              </svg>
-            </span>
-            <input
-              id={searchInputId}
-              ref={searchRef}
-              type="search"
-              {...NO_TEXT_ASSIST}
-              disabled={entries.length === 0}
-              aria-disabled={entries.length === 0}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Escape') return;
-                event.preventDefault();
-                event.stopPropagation();
-                closeSearch();
-              }}
-              placeholder="Search"
-              aria-label="Search transcripts"
-              className="absolute inset-0 h-full w-full border-0 bg-transparent py-1 pl-7 pr-7 text-sm text-on-surface outline-none placeholder:text-on-surface-variant [&::-webkit-search-cancel-button]:appearance-none"
-            />
-            {query ? (
-              <button
-                type="button"
-                onClick={closeSearch}
-                aria-label="Clear transcript search"
-                className="absolute right-1 top-1 z-10 grid h-5 w-5 place-items-center rounded bg-on-surface/5 text-xs leading-none text-on-surface-variant transition-colors hover:bg-on-surface/10 hover:text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              >
-                ×
-              </button>
-            ) : (
-              <kbd className="pointer-events-none absolute right-2 top-1 rounded-full bg-on-surface/6 px-1 py-0.5 font-mono text-[9px] text-on-surface-variant">/</kbd>
-            )}
-          </div>
-
-          <HistoryFilterMenu
-            disabled={entries.length === 0}
-            filter={filter}
-            dateFilter={dateFilter}
-            pinnedFilter={pinnedFilter}
-            onFilterChange={setFilter}
-            onDateFilterChange={setDateFilter}
-            onPinnedFilterChange={setPinnedFilter}
-            profiles={profiles}
-            profileFilter={profileFilter}
-            onProfileFilterChange={setProfileFilter}
-            onClear={clearFilters}
-          />
-
-
         </div>
 
-        {narrowed && entries.length > 0 && (
+        <span className="ui-visually-hidden" role="status" aria-atomic="true">
+          {narrowed && entries.length > 0 ? resultSummary : ''}
+        </span>
+        {narrowed && visible.length > 0 && (
           <p className="history-filtered-note">
-            Showing {visible.length} of {entries.length}
+            {resultSummary}
             <button type="button" className="ui-text-button" onClick={showAll}>Show all</button>
           </p>
         )}
@@ -592,15 +619,53 @@ function HistoryPanelComponent({
       </div>
 
       <div className="history-list">
+        {selecting && entries.length > 0 && (
+          <div
+            role="group"
+            aria-label="Selected transcripts"
+            className="history-selection-bar"
+            data-testid="history-selection-bar"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              exitSelection();
+            }}
+          >
+            {/* While selecting, copy feedback replaces the count here because
+                the toolbar notice can be scrolled out of view. */}
+            <span className="history-selection-count" role="status" aria-live="polite">
+              {notice ?? (selectedCount === 0 ? 'Select transcripts' : `${selectedCount} selected`)}
+            </span>
+            <button type="button" onClick={toggleSelectAllShown} disabled={visible.length === 0}>
+              {allShownSelected ? 'Select none' : `Select all ${visible.length} shown`}
+            </button>
+            <button
+              type="button"
+              className="history-selection-primary"
+              disabled={selectedCount === 0}
+              onClick={() => void handleCopySelected('text')}
+            >
+              Copy combined
+            </button>
+            <button type="button" disabled={selectedCount === 0} onClick={() => void handleCopySelected('markdown')}>
+              Copy as Markdown
+            </button>
+            <button type="button" onClick={exitSelection}>Done</button>
+          </div>
+        )}
         {entries.length === 0 ? (
           <div className="home-history-empty">
+            <AudioLines aria-hidden="true" />
             <h2>No dictations yet</h2>
             <p>Everything you dictate is kept here, on this Mac.</p>
+            {importAction}
           </div>
         ) : visible.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-on-surface-variant">
-            <p className="text-sm">No matching transcripts</p>
-            <button type="button" onClick={showAll} className="ui-text-button mt-2">Show all</button>
+          <div className="home-history-empty">
+            <SearchX aria-hidden="true" />
+            <h2>{resultSummary}</h2>
+            <p>{filtersActive ? 'Try a different filter or show all dictations.' : 'Try another word or a file name.'}</p>
+            <button type="button" onClick={showAll} className="ui-text-button">Show all</button>
           </div>
         ) : rendered.map((entry, index) => {
           const isNewest = entry.id === newestId;
@@ -624,12 +689,13 @@ function HistoryPanelComponent({
                   : `Transcription from ${formatTimestamp(entry.timestamp)}. Press Enter or Space to copy.`}
                 onClick={(event) => handleCardClick(event, entry)}
                 onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget) return;
                   if (selecting && event.key === 'Escape') {
                     event.preventDefault();
+                    event.currentTarget.focus();
                     exitSelection();
                     return;
                   }
+                  if (event.target !== event.currentTarget) return;
                   if (event.key !== ' ' && event.key !== 'Enter') return;
                   event.preventDefault();
                   if (selecting) toggleSelected(entry);
@@ -657,7 +723,9 @@ function HistoryPanelComponent({
                     {entrySource(entry) === 'file' ? (
                       <span title={entry.sourceName} className="transcript-file">
                         <svg className="transcript-file-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
-                        <span className="truncate">{entry.sourceName || 'File'}</span>
+                        <span className="truncate">
+                          <HighlightedText segments={matchSegments(entry.sourceName || 'File', query)} />
+                        </span>
                       </span>
                     ) : null}
                     {profile !== null && (
@@ -707,7 +775,7 @@ function HistoryPanelComponent({
                     id="copy"
                     ariaLabel={copiedId === entry.id ? 'Copied transcript' : 'Copy transcript'}
                     priority="primary"
-                    icon={<Copy />}
+                    icon={copiedId === entry.id ? <Check /> : <Copy />}
                     onSelect={() => void handleCopy(entry)}
                   >
                     {copiedId === entry.id ? 'Copied' : 'Copy'}
@@ -761,41 +829,6 @@ function HistoryPanelComponent({
           >
             Show {Math.min(HISTORY_RENDER_BATCH, visible.length - rendered.length)} older
           </button>
-        )}
-
-        {selecting && entries.length > 0 && (
-          <div
-            role="group"
-            aria-label="Selected transcripts"
-            className="history-selection-bar"
-            data-testid="history-selection-bar"
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape') return;
-              event.preventDefault();
-              exitSelection();
-            }}
-          >
-            {/* While selecting, copy feedback replaces the count here because
-                the toolbar notice can be scrolled out of view. */}
-            <span className="history-selection-count" role="status" aria-live="polite">
-              {notice ?? (selectedCount === 0 ? 'Select transcripts to combine' : `${selectedCount} selected`)}
-            </span>
-            <button type="button" onClick={toggleSelectAllShown} disabled={visible.length === 0}>
-              {allShownSelected ? 'Select none' : `Select all ${visible.length} shown`}
-            </button>
-            <button
-              type="button"
-              className="history-selection-primary"
-              disabled={selectedCount === 0}
-              onClick={() => void handleCopySelected('text')}
-            >
-              Copy combined
-            </button>
-            <button type="button" disabled={selectedCount === 0} onClick={() => void handleCopySelected('markdown')}>
-              Copy as Markdown
-            </button>
-            <button type="button" onClick={exitSelection}>Done</button>
-          </div>
         )}
       </div>
 

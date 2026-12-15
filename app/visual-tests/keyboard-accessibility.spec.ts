@@ -29,9 +29,9 @@ test('Home and History tab through the recording card, toolbar, and transcript a
   const first = page.getByRole('article', { name: /^Transcription from / }).first();
   const toolbar = button(page, 'More history actions');
   await tabThrough(page, [
-    ...mainNavigation(page), button(page, /^Click to start dictating/), button(page, /this month\. View insights$/),
-    toolbar, page.getByRole('searchbox', { name: 'Search transcripts' }),
-    button(page, 'Filter transcripts'), first, button(first, 'Copy transcript'), button(first, 'More transcript actions'),
+    ...mainNavigation(page), button(page, /^Start dictation/), button(page, /this month\. View insights$/),
+    button(page, 'Transcribe file…'), page.getByRole('searchbox', { name: 'Search transcripts' }),
+    button(page, 'Filter transcripts'), toolbar, first, button(first, 'Copy transcript'), button(first, 'More transcript actions'),
   ]);
   // Murmur reserves Return for the pane's default action; Space activates controls.
   await page.keyboard.press('Space');

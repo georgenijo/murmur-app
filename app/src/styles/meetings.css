@@ -6,8 +6,8 @@
 /* Notetaker owns its title and capture action so empty and denied states share one source of state. */
 /* The title sits on the same line as Insights' title; actions centre on it
    without pushing it down. */
-.meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: var(--ui-leading-notetaker-title); margin-bottom: 14px; }
-.meetings-page-header h1 { flex: 1; color: var(--murmur-on-surface); font-size: var(--ui-font-notetaker-title); line-height: var(--ui-leading-notetaker-title); font-weight: 600; }
+.meetings-page-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: var(--ui-leading-workspace-title); margin-bottom: 14px; }
+.meetings-page-header h1 { flex: 1; color: var(--murmur-on-surface); font-size: var(--ui-font-workspace-title); line-height: var(--ui-leading-workspace-title); font-weight: 600; }
 .meetings-page-header > .ui-dashboard-action, .meetings-panel .meetings-start { min-height: 28px; border-radius: var(--ui-radius-control); }
 .meetings-phase { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .meetings-phase p { color: var(--murmur-on-surface); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 500; }

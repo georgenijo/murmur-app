@@ -147,7 +147,7 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
   // Talk card and history toolbar fit on one line across desktop widths.
   for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
     await page.setViewportSize(size);
-    await expect(talk).toContainText('Click to start dictating');
+    await expect(talk).toContainText('Start dictation');
     const promptBox = await page.getByTestId('home-record-button').boundingBox();
     expect(promptBox?.height).toBeLessThanOrEqual(56);
     expect((await talk.boundingBox())?.height).toBeLessThanOrEqual(96);
@@ -159,7 +159,7 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
       const box = child.getBoundingClientRect();
       return box.top + box.height / 2;
     }));
-    expect(centers.length).toBe(3);
+    expect(centers.length).toBe(5);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
   }
 

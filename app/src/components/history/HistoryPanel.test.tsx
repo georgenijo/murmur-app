@@ -190,6 +190,44 @@ describe('HistoryPanel', () => {
     expect(document.activeElement).toBe(searchInput());
   });
 
+  it('updates the same live region from the first search to no results and back', async () => {
+    await render();
+    const status = container.querySelector('.shrink-0 > [role="status"]')!;
+    expect(status.textContent).toBe('');
+    await type('tauri');
+    expect(status.textContent).toBe('Showing 1 of 3');
+    await type('zzzz');
+    expect(status.textContent).toBe('No matching transcripts');
+    await act(async () => byText('Show all')!.click());
+    expect(status.textContent).toBe('');
+    expect(status.isConnected).toBe(true);
+  });
+
+  it('shows a late match in context and always copies the complete entry', async () => {
+    const text = 'Beginning of entry. '.repeat(20) + 'The final keyword.';
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+    await render({ entries: [entry({ id: 'long', text })] });
+    await type('keyword');
+    const body = container.querySelector('.transcript-text')!;
+    expect(body.textContent).toMatch(/^… .*final keyword/);
+    expect(body.querySelector('mark')?.textContent).toBe('keyword');
+    await act(async () => container.querySelector('article')!.click());
+    expect(writeText).toHaveBeenCalledWith(text);
+    await act(async () => byText('Show more')!.click());
+    expect(body.textContent).toBe(text);
+    await act(async () => byText('Show less')!.click());
+    expect(body.textContent).toMatch(/^… /);
+    await type('');
+    expect(body.textContent).toBe(text);
+  });
+
+  it('highlights searches that only match the file name', async () => {
+    await render();
+    await type('standup');
+    expect(container.querySelector('.transcript-file mark')?.textContent).toBe('standup');
+  });
+
   it('does not count a blank search as filtering', async () => {
     await render();
     await type('   ');
@@ -230,6 +268,7 @@ describe('HistoryPanel', () => {
     await act(async () => filterTrigger().click());
     await type('nothing matches this');
     expect(container.textContent).toContain('No matching transcripts');
+    expect(buttons().filter((button) => button.textContent === 'Show all')).toHaveLength(1);
     await act(async () => byText('Show all')!.click());
     expect(cardText()).toHaveLength(3);
     expect(searchInput().value).toBe('');
@@ -992,6 +1031,7 @@ describe('HistoryPanel', () => {
     await render();
     await type('tauri');
     await act(async () => searchClose().click());
+    expect(document.activeElement).toBe(searchInput());
 
     expect(searchInput().value).toBe('');
     expect(searchShell().dataset.expanded).toBe('true');
@@ -1013,10 +1053,10 @@ describe('HistoryPanel', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('offers file transcription from the overflow menu', async () => {
+  it.each([{ entries: ENTRIES }, { entries: [] }])('offers file transcription directly', async ({ entries }) => {
     const onTranscribeFile = vi.fn();
-    await render({ onTranscribeFile });
-    await act(async () => moreActions().click());
+    await render({ entries, onTranscribeFile });
+    expect(buttons().filter((button) => button.textContent === 'Transcribe file…')).toHaveLength(1);
     await act(async () => byText('Transcribe file…')!.click());
     expect(onTranscribeFile).toHaveBeenCalledOnce();
   });
@@ -1046,7 +1086,7 @@ describe('HistoryPanel', () => {
       expect(selectionBar()).not.toBeNull();
       expect(container.querySelectorAll('.transcript-select')).toHaveLength(3);
       expect(barButton('Copy combined')!.disabled).toBe(true);
-      expect(selectionBar()!.textContent).toContain('Select transcripts to combine');
+      expect(selectionBar()!.textContent).toContain('Select transcripts');
     });
 
     it('toggles rows instead of copying and copies them oldest first as one block', async () => {
@@ -1120,7 +1160,7 @@ describe('HistoryPanel', () => {
       expect(writeText).toHaveBeenCalledWith('remember the invariant');
       // Re-entering starts from an empty selection.
       await startSelecting();
-      expect(selectionBar()!.textContent).toContain('Select transcripts to combine');
+      expect(selectionBar()!.textContent).toContain('Select transcripts');
     });
 
     it('leaves selection mode with Escape on a row', async () => {

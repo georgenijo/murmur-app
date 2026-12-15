@@ -15,8 +15,8 @@ test('the listening button carries the live meter inside its own bounds', async 
     return h[2] > h[0] && h[2] > h[4];
   })).toBe(true);
   const box = (await button.boundingBox())!;
-  expect(box.width).toBe(32);
-  expect(box.height).toBe(32);
+  expect(box.width).toBe(38);
+  expect(box.height).toBe(38);
   for (const bar of await bars.all()) {
     const b = (await bar.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(box.x);

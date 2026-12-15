@@ -60,6 +60,14 @@ describe('appearance bootstrap', () => {
     expect(appliedTokens()).toEqual(SONIC_LIGHT);
   });
 
+  it('paints the current default even when an upgrade left the previous palette cached', () => {
+    const stored = createAppearanceDocument('light');
+    stored.cache.light.background = '#f7fafc';
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(stored));
+    runBoot(true);
+    expect(appliedTokens()).toEqual(SONIC_LIGHT);
+  });
+
   it('honors forced mode independently of the OS', () => {
     localStorage.setItem(
       APPEARANCE_STORAGE_KEY,

@@ -137,9 +137,9 @@ export function HomeRecordingBar({
     title = 'Getting ready…';
     hint = 'This takes a moment the first time';
   } else {
-    title = 'Click to start dictating';
-    const gesture = recordingMode === 'double_tap' ? 'double-tap' : recordingMode === 'both' ? 'hold or double-tap' : 'hold';
-    hint = <>or {gesture} <Shortcut triggerKey={triggerKey} /> in any app</>;
+    title = 'Start dictation';
+    const gesture = recordingMode === 'double_tap' ? 'Double-tap' : recordingMode === 'both' ? 'Hold or double-tap' : 'Hold';
+    hint = <>{gesture} <Shortcut triggerKey={triggerKey} /> in any app</>;
   }
 
   const waiting = busy || meetingBusy || !initialized;

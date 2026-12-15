@@ -41,6 +41,7 @@ for (const { appearance, ...viewport } of cases) {
       await expect(customize).toHaveCSS('border-top-width', '0px');
       await expect(customize).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 
+      expect(await customize.evaluate(node => getComputedStyle(node, '::before').height)).toBe('16px');
       const delivery = navigation.getByRole('button', { name: 'Delivery', exact: true });
       await delivery.click();
       await expect(delivery).toHaveAttribute('aria-current', 'page');
