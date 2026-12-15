@@ -235,7 +235,11 @@ fn match_run(
             // Smaller start_error wins (Reverse(start_error)).
             return if a_err < b_err { a } else { b };
         }
-        if a.source >= b.source { a } else { b }
+        if a.source >= b.source {
+            a
+        } else {
+            b
+        }
     }
     let mut previous = vec![Match::default(); heard.len() + 1];
     let mut current = vec![Match::default(); heard.len() + 1];

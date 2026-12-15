@@ -113,7 +113,9 @@ impl RenderFramer {
             }
             self.previous_sample = samples.last().copied();
             self.input_samples_seen = self.input_samples_seen.saturating_add(samples.len() as u64);
-            self.next_output_numerator = self.input_samples_seen.saturating_mul(u64::from(SAMPLE_RATE));
+            self.next_output_numerator = self
+                .input_samples_seen
+                .saturating_mul(u64::from(SAMPLE_RATE));
             return Ok(());
         }
         let output_rate = u64::from(SAMPLE_RATE);

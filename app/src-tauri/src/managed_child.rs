@@ -366,7 +366,10 @@ mod tests {
         assert_eq!(termination.exit_code, Some(0));
         // If child already exited before getpgid ran, getpgid returns -1 (ESRCH);
         // otherwise pgid must equal child's pid.
-        assert!(pgid == pid || pgid == -1, "unexpected pgid={pgid} pid={pid}");
+        assert!(
+            pgid == pid || pgid == -1,
+            "unexpected pgid={pgid} pid={pid}"
+        );
         assert_eq!(out.trim(), "CLEAN", "child leaked non-CLOEXEC fd");
     }
 }

@@ -470,9 +470,8 @@ impl WindowScorer for OnnxScorer {
             ort::value::TensorRef::from_array_view(([2_usize, 1, 128], state.as_slice()))
                 .map_err(|error| error.to_string())?;
         static SR: [i64; 1] = [SAMPLE_RATE as i64];
-        let sample_rate =
-            ort::value::TensorRef::from_array_view(([0_usize; 0], SR.as_slice()))
-                .map_err(|error| error.to_string())?;
+        let sample_rate = ort::value::TensorRef::from_array_view(([0_usize; 0], SR.as_slice()))
+            .map_err(|error| error.to_string())?;
         let outputs = session
             .run(ort::inputs!["input" => input, "state" => state_in, "sr" => sample_rate])
             .map_err(|error| error.to_string())?;

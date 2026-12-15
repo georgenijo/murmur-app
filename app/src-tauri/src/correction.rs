@@ -980,7 +980,8 @@ fn explicit_segments(
                         // Rare fallback: a shorter alias at `match_start` might satisfy
                         // word boundaries or `accept` even when the longest didn't.
                         aliases.iter().find_map(|candidate| {
-                            let end = explicit_alias_match_end(text, match_start, &candidate.spoken)?;
+                            let end =
+                                explicit_alias_match_end(text, match_start, &candidate.spoken)?;
                             let a_ok = text[end..]
                                 .chars()
                                 .next()
@@ -1305,8 +1306,8 @@ pub(crate) fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
             let mut prev = [0_usize; 129];
             let mut cur = [0_usize; 129];
             let sentinel = max_dist + 1;
-            for j in 0..=m {
-                prev[j] = j;
+            for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
+                *slot = j;
             }
             for i in 1..=n {
                 let lo = i.saturating_sub(max_dist).max(1);

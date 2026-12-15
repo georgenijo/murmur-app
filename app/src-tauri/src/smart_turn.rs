@@ -220,11 +220,7 @@ pub fn log_mel(audio: &[f32]) -> Vec<f32> {
     for frame in 0..MEL_FRAMES {
         let start = frame * HOP;
         let frame_slice = &padded[start..start + N_FFT];
-        for ((target, &sample), &weight) in input
-            .iter_mut()
-            .zip(frame_slice)
-            .zip(&filters.window)
-        {
+        for ((target, &sample), &weight) in input.iter_mut().zip(frame_slice).zip(&filters.window) {
             *target = sample * weight;
         }
         fft.process_with_scratch(&mut input, &mut spectrum, &mut scratch)
@@ -291,10 +287,8 @@ impl MelFilters {
                     .collect::<Vec<_>>();
                 let first = weights.iter().position(|w| *w > 0.0).unwrap_or(0);
                 let last = weights.iter().rposition(|w| *w > 0.0).unwrap_or(first);
-                let weights_f32: Vec<f32> = weights[first..=last]
-                    .iter()
-                    .map(|&w| w as f32)
-                    .collect();
+                let weights_f32: Vec<f32> =
+                    weights[first..=last].iter().map(|&w| w as f32).collect();
                 (first, weights_f32)
             })
             .collect();
@@ -327,8 +321,9 @@ struct OnnxPredictor {
 
 impl Predictor for OnnxPredictor {
     fn predict(&mut self, features: &[f32]) -> Result<f32, String> {
-        let input = ort::value::TensorRef::from_array_view(([1_usize, MEL_BINS, MEL_FRAMES], features))
-            .map_err(|error| error.to_string())?;
+        let input =
+            ort::value::TensorRef::from_array_view(([1_usize, MEL_BINS, MEL_FRAMES], features))
+                .map_err(|error| error.to_string())?;
         let outputs = self
             .session
             .run(ort::inputs!["input_features" => input])

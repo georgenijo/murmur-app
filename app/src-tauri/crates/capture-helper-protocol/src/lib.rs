@@ -726,7 +726,8 @@ pub fn write_production_pcm(
         return Err(FrameError::InvalidPcm);
     }
     let payload_len = 32 + std::mem::size_of_val(samples);
-    let payload_len_u32 = u32::try_from(payload_len).map_err(|_| FrameError::TooLarge(payload_len))?;
+    let payload_len_u32 =
+        u32::try_from(payload_len).map_err(|_| FrameError::TooLarge(payload_len))?;
     // Pack the 36-byte header + 32-byte PCM metadata into a single 68-byte write.
     let mut prefix = [0_u8; PRODUCTION_HEADER_BYTES + 32];
     prefix[0..4].copy_from_slice(&PRODUCTION_MAGIC);
@@ -741,7 +742,9 @@ pub fn write_production_pcm(
     prefix[48..52].copy_from_slice(&(samples.len() as u32).to_le_bytes());
     prefix[52..60].copy_from_slice(&metadata.captured_at_ns.to_le_bytes());
     prefix[60..68].copy_from_slice(&metadata.sample_offset.to_le_bytes());
-    writer.write_all(&prefix).map_err(|_| FrameError::WriteFailed)?;
+    writer
+        .write_all(&prefix)
+        .map_err(|_| FrameError::WriteFailed)?;
 
     #[cfg(target_endian = "little")]
     {
@@ -753,7 +756,9 @@ pub fn write_production_pcm(
                 std::mem::size_of_val(samples),
             )
         };
-        writer.write_all(bytes).map_err(|_| FrameError::WriteFailed)?;
+        writer
+            .write_all(bytes)
+            .map_err(|_| FrameError::WriteFailed)?;
     }
     #[cfg(not(target_endian = "little"))]
     {

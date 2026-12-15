@@ -2,13 +2,15 @@ use std::path::PathBuf;
 use std::sync::{mpsc, OnceLock};
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
+type VadFilterResult = Result<(VadResult, Vec<(usize, usize)>), String>;
+
 enum VadRequest {
     Filter {
         model_path: String,
         samples: Vec<f32>,
         threshold: f32,
         collect_bounds: bool,
-        reply: mpsc::SyncSender<Result<(VadResult, Vec<(usize, usize)>), String>>,
+        reply: mpsc::SyncSender<VadFilterResult>,
     },
     #[cfg(test)]
     DebugCacheInfo {
@@ -46,7 +48,9 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
                                     ctx_params.set_n_threads(1);
                                     ctx_params.set_use_gpu(false);
                                     let context = WhisperVadContext::new(&model_path, ctx_params)
-                                        .map_err(|e| format!("Failed to create VAD context: {}", e))?;
+                                        .map_err(|e| {
+                                        format!("Failed to create VAD context: {}", e)
+                                    })?;
                                     cached = Some((model_path, context));
                                 }
                                 let context = &mut cached
@@ -56,7 +60,9 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
                                 if collect_bounds {
                                     filter_speech_with_context::<true>(context, &samples, threshold)
                                 } else {
-                                    filter_speech_with_context::<false>(context, &samples, threshold)
+                                    filter_speech_with_context::<false>(
+                                        context, &samples, threshold,
+                                    )
                                 }
                             })();
                             let _ = reply.send(result);

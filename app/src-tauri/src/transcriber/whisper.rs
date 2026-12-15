@@ -123,7 +123,8 @@ impl WhisperBackend {
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(whisper_language_param(language));
-        let single_window = single_segment || samples.len() <= 30 * super::WHISPER_SAMPLE_RATE as usize;
+        let single_window =
+            single_segment || samples.len() <= 30 * super::WHISPER_SAMPLE_RATE as usize;
         params.set_n_threads(
             std::thread::available_parallelism()
                 .map(|cores| (cores.get() / 2).clamp(4, 8) as i32)

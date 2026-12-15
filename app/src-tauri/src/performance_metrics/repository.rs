@@ -1215,7 +1215,11 @@ fn validate_records(connection: &Connection) -> StoreResult<()> {
             .map_err(db_error)?;
         let mut rows = active.query([]).map_err(db_error)?;
         while let Some(row) = rows.next().map_err(db_error)? {
-            let payload = row.get_ref(0).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+            let payload = row
+                .get_ref(0)
+                .map_err(db_error)?
+                .as_str()
+                .map_err(|_| invalid_record())?;
             serde_json::from_str::<ActiveRunV1>(payload).map_err(|_| invalid_record())?;
         }
     }
@@ -1227,7 +1231,11 @@ fn validate_records(connection: &Connection) -> StoreResult<()> {
         while let Some(row) = rows.next().map_err(db_error)? {
             let version: u32 = row.get(0).map_err(db_error)?;
             if version == PERFORMANCE_RUN_SCHEMA_VERSION {
-                let payload = row.get_ref(1).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+                let payload = row
+                    .get_ref(1)
+                    .map_err(db_error)?
+                    .as_str()
+                    .map_err(|_| invalid_record())?;
                 serde_json::from_str::<PerformanceRunV1>(payload).map_err(|_| invalid_record())?;
             }
         }
@@ -1240,7 +1248,11 @@ fn validate_records(connection: &Connection) -> StoreResult<()> {
         while let Some(row) = rows.next().map_err(db_error)? {
             let version: u32 = row.get(0).map_err(db_error)?;
             if version == RESOURCE_SAMPLE_SCHEMA_VERSION {
-                let payload = row.get_ref(1).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+                let payload = row
+                    .get_ref(1)
+                    .map_err(db_error)?
+                    .as_str()
+                    .map_err(|_| invalid_record())?;
                 serde_json::from_str::<ResourceSampleV1>(payload).map_err(|_| invalid_record())?;
             }
         }

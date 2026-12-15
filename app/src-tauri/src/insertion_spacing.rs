@@ -517,7 +517,10 @@ fn is_continuation_word(word: &str) -> bool {
         .contains(word)
 }
 
-fn lowercased_continuation_first_char(transcript: &str, protected: &ProtectedWords) -> Option<(char, usize)> {
+fn lowercased_continuation_first_char(
+    transcript: &str,
+    protected: &ProtectedWords,
+) -> Option<(char, usize)> {
     let word_len = transcript
         .char_indices()
         .find(|(_, c)| !c.is_alphabetic())

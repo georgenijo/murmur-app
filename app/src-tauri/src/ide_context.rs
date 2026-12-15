@@ -932,8 +932,8 @@ fn build_file_aliases(files: &[String]) -> Vec<FileAlias> {
             if candidates.len() != 1 {
                 return None;
             }
-            let joined_len: usize = tokens.iter().map(String::len).sum::<usize>()
-                + tokens.len().saturating_sub(1);
+            let joined_len: usize =
+                tokens.iter().map(String::len).sum::<usize>() + tokens.len().saturating_sub(1);
             Some((
                 joined_len,
                 FileAlias {
