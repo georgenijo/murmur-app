@@ -19,13 +19,22 @@ for (const appearance of ['light', 'dark']) {
       const nav = (await page.locator('.home-nav').boundingBox())!;
       expect(nav.x + nav.width / 2).toBeCloseTo(width / 2, 0);
       const column = (await page.locator('.home-history').boundingBox())!;
-      expect(Math.abs(column.x + column.width / 2 - width / 2)).toBeLessThan(5);
+      expect(column.x).toBe(20);
+      expect(column.width).toBe(width - 40);
+      const row = (await rows.first().boundingBox())!;
+      expect(row.x).toBe(0);
+      expect(row.width).toBe(width);
+      expect(row.y).toBeLessThanOrEqual(160);
+      expect((await masthead.boundingBox())!.height).toBeLessThanOrEqual(100);
+      // The second row is an import with a filename. Measure a single-line spoken entry.
+      if (width >= 1100) expect((await rows.nth(2).boundingBox())!.height).toBe(44);
       const first = (await lead.boundingBox())!;
       expect(first.x).toBeCloseTo((await rows.nth(1).locator('.transcript-text').boundingBox())!.x);
       expect(first.y).toBeGreaterThan((await masthead.boundingBox())!.height);
       const dock = page.locator('.home-talk');
       const before = (await dock.boundingBox())!;
       expect(before.y + before.height).toBe(620);
+      expect(before.height).toBe(60);
       await pane.evaluate(n => { n.scrollTop = n.scrollHeight; });
       await expect(masthead).not.toBeInViewport();
       expect(await dock.boundingBox()).toEqual(before);
@@ -72,17 +81,20 @@ test('transient notices leave both dock actions uncovered', async ({ page }) => 
   }
 });
 
-test('the star toggles in place without moving the timeline or copying the row', async ({ page }) => {
+test('pinning from the menu works without moving the timeline or copying the row', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=idle');
   const row = page.locator('.transcript-card').first();
   await row.hover();
   const before = await row.boundingBox();
-  await row.getByRole('button', { name: 'Pin transcript' }).click();
-  await expect(row.getByRole('button', { name: 'Unpin transcript' })).toBeVisible();
+  const more = row.getByRole('button', { name: 'More transcript actions' });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Pin transcript', exact: true }).click();
+  await expect(row.locator('.transcript-pin')).toBeVisible();
   await expect(row).toHaveAttribute('data-copied', 'false');
   expect(await row.boundingBox()).toEqual(before);
-  await row.getByRole('button', { name: 'Unpin transcript' }).click();
-  await expect(row.getByRole('button', { name: 'Pin transcript' })).toBeVisible();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Unpin transcript' }).click();
+  await expect(row.locator('.transcript-pin')).toHaveCount(0);
 });
 
 test('the title bar, dock and empty meeting use one unbroken wave', async ({ page }) => {

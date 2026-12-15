@@ -32,8 +32,9 @@ export interface HistoryEntry {
   id: string;
   /** User-selected favorite, bounded to the newest 20 pinned entries. */
   pinned?: boolean;
-  /** Final text delivered to the clipboard and shown in History. */
+  /** History text may be edited without changing the original recognition. */
   text: string;
+  edited?: boolean;
   /** Exact backend recognition before transforms. Absent on migrated entries. */
   rawText?: string;
   timestamp: number;
@@ -136,12 +137,13 @@ export function migrateHistoryEntry(raw: Record<string, unknown>): HistoryEntry 
   return { ...value, schemaVersion: 2, pinned } as unknown as HistoryEntry;
 }
 
-export function saveHistory(entries: HistoryEntry[]): void {
+export function saveHistory(entries: HistoryEntry[], onError?: () => void): void {
   try {
     const blob = JSON.stringify(trimHistory(entries));
-    saveDurableBlob(HISTORY_STORE, blob);
+    saveDurableBlob(HISTORY_STORE, blob, onError);
   } catch {
     console.error('Failed to save history');
+    onError?.();
   }
 }
 

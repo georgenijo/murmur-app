@@ -40,7 +40,6 @@ test('copied transcripts keep their geometry and actions reachable', async ({ pa
   });
   const middleCard = page.locator('.home-history .transcript-card').nth(1);
   const feedback = middleCard.locator('.transcript-copy-feedback');
-  const copyAction = middleCard.locator('[data-action-id="copy"]');
   await middleCard.scrollIntoViewIfNeeded();
   const before = await middleCard.boundingBox();
   const shadowBefore = await middleCard.evaluate((element) => getComputedStyle(element).boxShadow);
@@ -49,7 +48,7 @@ test('copied transcripts keep their geometry and actions reachable', async ({ pa
   await middleCard.click();
   await expect(middleCard).toHaveAttribute('data-copied', 'true');
   await expect(feedback).toHaveText('Copied');
-  await expect(copyAction).toHaveText('Copied');
+  await expect(feedback).toBeVisible();
   expect(await middleCard.boundingBox()).toEqual(before);
   expect(await middleCard.evaluate((element) => getComputedStyle(element).boxShadow)).toBe(shadowBefore);
 
@@ -63,7 +62,7 @@ test('copied transcripts keep their geometry and actions reachable', async ({ pa
   await page.reload();
   const narrowCard = page.locator('.home-history .transcript-card').nth(1);
   await narrowCard.click();
-  await expect(narrowCard.locator('[data-action-id="copy"]')).toHaveText('Copied');
+  await expect(narrowCard.locator('.transcript-copy-feedback')).toHaveText('Copied');
 
   await page.setViewportSize({ width: 520, height: 720 });
   await page.reload();
@@ -74,7 +73,7 @@ test('copied transcripts keep their geometry and actions reachable', async ({ pa
   });
   await page.setViewportSize({ width: 519, height: 720 });
   await expect(overflowCard.getByRole('button', { name: 'Show more' })).toBeVisible();
-  await expect(overflowCard.locator('[data-action-id="copy"]')).toHaveText('Copied');
+  await expect(overflowCard.locator('.transcript-copy-feedback')).toHaveText('Copied');
   const overflow = await overflowCard.evaluate((element) => ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth,

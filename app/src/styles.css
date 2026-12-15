@@ -73,8 +73,8 @@
   /* One three-step type ramp across the app: captions, controls, and body. */
   --ui-font-micro: 0.6875rem;
   --ui-font-reading: 0.9375rem;
-  --ui-font-day: clamp(2.5rem, 6.25vw, 4rem);
-  --ui-font-lead: clamp(1.375rem, 2.75vw, 1.75rem);
+  --ui-font-day: clamp(2.25rem, 6vh, 3rem);
+  --ui-font-lead: 1.375rem;
   --ui-font-book: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --ui-daybook-mark: #b84624;
   --ui-daybook-sun: #e65a37;
@@ -207,7 +207,8 @@
   --ui-sidebar-width: 200px;
   --ui-history-day-space: 20px;
   --ui-history-time-width: 64px;
-  --ui-history-actions-width: 92px;
+  --ui-history-info-width: 8.25rem;
+  --ui-history-actions-width: var(--ui-control-compact);
   --ui-history-select-width: 1rem;
   --ui-empty-history-inset: 24px;
   --ui-sidebar-compact-width: 184px;
@@ -995,6 +996,11 @@ textarea {
   border-radius: var(--ui-radius-control);
 }
 
+.transcript-editor { max-height: calc(100% - 3rem); }
+.transcript-editor::backdrop { background: var(--ui-scrim); }
+.transcript-editor textarea.ui-form-input { height: auto; min-height: 6rem; max-height: 40vh; }
+.transcript-editor input[type="checkbox"] { accent-color: var(--murmur-primary); }
+
 .transcript-derived {
   justify-self: start;
   color: var(--murmur-on-surface-variant);
@@ -1161,20 +1167,19 @@ textarea {
   flex-direction: column;
 }
 .home-dashboard {
+  --daybook-inset: 1.25rem;
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   overflow-y: auto;
-  padding-inline: clamp(1.5rem, 8vw, 6.5rem);
+  padding-inline: var(--daybook-inset);
 }
 .home-history {
   display: flex;
   width: 100%;
-  max-width: 54rem;
   flex: 1 0 auto;
   flex-direction: column;
-  margin-inline: auto;
 }
 .home-history > div { flex: 1 0 auto; overflow: visible; }
 .daybook-date {
@@ -1182,17 +1187,18 @@ textarea {
   isolation: isolate;
   display: flex;
   width: 100%;
-  min-height: clamp(7rem, 16.5vw, 11.5rem);
+  min-height: clamp(6rem, 15vh, 7.5rem);
   flex-direction: column;
   justify-content: center;
-  gap: var(--ui-space-4);
-  margin-bottom: var(--ui-space-5);
+  gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-3);
 }
 .daybook-date::before {
   position: absolute;
   z-index: -1;
-  inset: 0;
-  background: url("./assets/daybook-day.webp") right bottom / contain no-repeat;
+  inset: 0 calc(-1 * var(--daybook-inset)) 0 36%;
+  background: url("./assets/daybook-day.webp") right bottom / auto 116% no-repeat;
+  mask-image: linear-gradient(to bottom, transparent, black 14%);
   content: "";
   pointer-events: none;
 }
@@ -1215,9 +1221,9 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: var(--ui-space-5);
-  padding: var(--ui-space-6) var(--ui-dashboard-inset) 1.125rem;
+  padding: var(--ui-space-4) var(--ui-dashboard-inset);
   background: var(--murmur-background);
-  box-shadow: 0 -14px 16px -8px var(--murmur-background);
+  box-shadow: inset 0 1px var(--ui-hairline);
 }
 .home-talk-action, .daybook-import {
   display: flex;
@@ -1337,51 +1343,67 @@ textarea {
   position: relative;
   display: grid;
   flex-shrink: 0;
-  grid-template-columns: var(--ui-history-time-width) minmax(0, 1fr) var(--ui-history-actions-width);
+  /* Bleed the row fill to the window edges. Only its contents are inset. */
+  width: auto;
+  margin-inline: calc(-1 * var(--daybook-inset));
+  padding: var(--ui-space-5) var(--daybook-inset) var(--ui-space-5) calc(var(--daybook-inset) + 1rem);
+  grid-template-columns: var(--ui-history-info-width) minmax(0, 1fr) 4.75rem;
   align-items: start;
-  column-gap: 1rem;
+  column-gap: var(--ui-space-6);
   border: 0;
-  border-radius: var(--ui-radius-control);
-  margin: 0;
-  padding: 0.9375rem 0 0.9375rem 1.75rem;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
+  --row-center: calc(var(--ui-space-5) + 0.75rem);
+  --marker-y: var(--row-center);
 }
+.home-history .transcript-card[data-lead] { --marker-y: 1.5rem; }
 .home-history .transcript-card[data-newest="true"]:not([data-copied="true"]) { border: 0; box-shadow: none; }
 .home-history .transcript-card:not([data-selecting])::before {
   position: absolute;
-  top: 1.4375rem;
-  left: 3px;
-  width: 7px;
-  height: 7px;
+  top: var(--marker-y);
+  left: var(--daybook-inset);
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: var(--murmur-background);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--murmur-on-surface-variant) 46%, var(--murmur-background));
+  background: color-mix(in srgb, var(--murmur-on-surface-variant) 55%, var(--murmur-background));
   content: "";
 }
-.home-history .transcript-card[data-lead]:not([data-selecting])::before {
-  top: 1.625rem;
+.home-history .transcript-card[data-lead]::before {
+  width: 8px;
+  height: 8px;
   background: var(--ui-daybook-sun);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ui-daybook-sun) 13%, var(--murmur-background));
 }
 .home-history .transcript-card[data-day-end="false"]:not([data-selecting])::after {
   position: absolute;
-  top: calc(1.4375rem + 8px);
-  bottom: calc(1px - 1.4375rem);
-  left: 6px;
+  top: var(--marker-y);
+  bottom: calc(-1 * var(--row-center));
+  left: var(--daybook-inset);
   width: 1px;
   background: var(--ui-hairline);
   content: "";
   pointer-events: none;
 }
-.home-history .transcript-card[data-lead][data-day-end="false"]:not([data-selecting])::after { top: calc(1.625rem + 8px); }
-.home-history .transcript-card:hover { background: var(--ui-dashboard-hover); }
+.home-history .transcript-card:hover {
+  background: color-mix(in srgb, var(--murmur-on-surface) 4%, transparent);
+}
 .home-history .transcript-card[data-copied="true"] { background: color-mix(in srgb, var(--murmur-success) 9%, transparent); }
 .home-history .transcript-card:focus-visible { z-index: 1; outline-offset: -2px; }
-.home-history .transcript-time { grid-column: 1; grid-row: 1; padding-top: 0.1875rem; text-align: left; color: var(--murmur-on-surface-variant); font-family: var(--ui-font-sans); font-size: var(--ui-font-caption); font-variant-numeric: tabular-nums; line-height: var(--ui-leading-caption); white-space: nowrap; }
+.home-history .transcript-info {
+  display: grid;
+  grid-template-columns: minmax(var(--ui-history-time-width), max-content) minmax(0, 1fr);
+  gap: var(--ui-space-2) var(--ui-space-4);
+  padding-top: var(--ui-space-2);
+  color: var(--murmur-on-surface-variant);
+  font-size: var(--ui-font-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-leading-caption);
+}
+.home-history .transcript-time { white-space: nowrap; }
 .home-history .transcript-body { display: flex; min-width: 0; grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: var(--ui-space-1); }
 .home-history .transcript-meta { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--ui-space-3); margin: 0; }
-.home-history .transcript-text { align-self: stretch; padding-right: 0; font-size: var(--ui-font-reading); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
+.home-history .transcript-text { align-self: stretch; padding-right: 0; font-size: var(--ui-font-reading); line-height: 1.5rem; overflow-wrap: anywhere; text-wrap: pretty; }
 .home-history [data-lead] .transcript-text {
   font-family: var(--ui-font-book);
   font-size: var(--ui-font-lead);
@@ -1389,33 +1411,39 @@ textarea {
   line-height: 1.24;
   text-wrap: balance;
 }
-.home-history [data-lead] :is(.transcript-time, .transcript-duration) { margin-top: 0.1875rem; }
-.home-history .transcript-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); }
+.home-history [data-lead] .transcript-info { margin-top: var(--ui-space-1); }
+.home-history .transcript-actions { position: absolute; right: var(--daybook-inset); top: var(--marker-y); transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); }
 .home-history .transcript-actions :is(.transcript-action, .transcript-more) { width: var(--ui-control-compact); min-width: var(--ui-control-compact); height: var(--ui-control-compact); min-height: var(--ui-control-compact); padding: 0; justify-content: center; }
 .home-history .transcript-action > .truncate { display: none; }
-.home-history [data-action-id="pin"] .fill-current { color: var(--murmur-warning); }
-/* Actions reserve a column (no reflow) and appear on hover, keyboard focus, or after a copy. */
+.home-history .transcript-copy-feedback {
+  top: var(--marker-y);
+  right: calc(var(--daybook-inset) + var(--ui-history-actions-width));
+  bottom: auto;
+  transform: translateY(-50%);
+  padding: 0;
+}
+.home-history .transcript-card[data-selecting] .transcript-copy-feedback { display: none; }
+/* Keep a single menu on the first line even for expanded transcripts. */
 .home-history .transcript-card:hover .transcript-actions,
 .home-history .transcript-card:focus-within .transcript-actions,
 .home-history .transcript-card[data-copied="true"] .transcript-actions,
 .home-history .transcript-actions:has([data-popup-open]) { opacity: 1; }
-/* The length rests in the actions slot and gives way to the actions, like Voice Memos. */
-.home-history .transcript-duration { grid-column: 3; grid-row: 1; justify-self: end; padding: 0.1875rem var(--ui-space-3) 0 0; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); font-variant-numeric: tabular-nums; line-height: var(--ui-leading-caption); white-space: nowrap; transition: opacity var(--ui-motion-fast); }
-.home-history .transcript-card:is(:hover, :focus-within, [data-copied="true"]) .transcript-duration,
-.home-history .transcript-card:has(.transcript-actions [data-popup-open]) .transcript-duration { opacity: 0; }
-.home-history .transcript-duration { display: inline-flex; align-items: center; gap: var(--ui-space-2); }
+.home-history .transcript-duration {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  overflow-wrap: anywhere;
+}
 .home-history .transcript-pin { display: inline-flex; color: var(--murmur-warning); }
 .home-history .transcript-pin svg { width: 0.6875rem; height: 0.6875rem; fill: currentColor; }
-.home-history .transcript-file { display: inline-flex; min-width: 0; max-width: 16rem; align-items: center; gap: var(--ui-space-1); }
-.home-history .transcript-file:has(mark) { max-width: 100%; }
+.home-history .transcript-file { display: inline-flex; grid-column: 1 / -1; min-width: 0; align-items: center; gap: var(--ui-space-1); }
 .home-history .transcript-file .truncate:has(mark) { white-space: normal; overflow-wrap: anywhere; }
 .home-history .transcript-file-icon { width: 0.6875rem; height: 0.6875rem; flex-shrink: 0; }
 .home-history .transcript-interrupted { color: var(--murmur-error); font-weight: var(--ui-weight-label); }
-@media (hover: none) { .home-history .transcript-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: var(--ui-history-actions-width); min-height: var(--ui-control-compact); margin: 0; border: 0; padding: 0; opacity: 0; transition: opacity var(--ui-motion-fast); } }
 .home-history .transcript-derived { justify-self: start; }
 /* Keep selection actions above the rows and reachable while scrolling. */
-.home-history .transcript-card[data-selecting] { padding-left: 0; grid-template-columns: var(--ui-history-select-width) var(--ui-history-time-width) minmax(0, 1fr); column-gap: var(--ui-space-4); cursor: default; }
-.home-history .transcript-card[data-selecting] .transcript-time { grid-column: 2; }
+.home-history .transcript-card[data-selecting] { padding-left: var(--daybook-inset); grid-template-columns: var(--ui-history-select-width) var(--ui-history-info-width) minmax(0, 1fr); column-gap: var(--ui-space-4); cursor: default; }
 .home-history .transcript-card[data-selecting] .transcript-body { grid-column: 3; }
 .home-history .transcript-card[data-selected="true"] { background: color-mix(in srgb, var(--murmur-primary) 8%, transparent); }
 .transcript-select { grid-column: 1; grid-row: 1; justify-self: center; width: 0.875rem; height: 0.875rem; margin-top: 0.25rem; accent-color: var(--murmur-primary); cursor: pointer; }

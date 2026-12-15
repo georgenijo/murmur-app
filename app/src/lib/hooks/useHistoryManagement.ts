@@ -55,7 +55,7 @@ export function useHistoryManagement(
     if (activeChanged && trashChanged) {
       commitHistoryBlobs(JSON.stringify(trimHistory(next.historyEntries)), JSON.stringify(next.dictationTrash), onPersistError);
     } else if (activeChanged) {
-      saveHistory(next.historyEntries);
+      saveHistory(next.historyEntries, onPersistError);
     } else if (trashChanged) {
       saveDictationTrash(next.dictationTrash, onPersistError);
     } else return;
@@ -123,6 +123,17 @@ export function useHistoryManagement(
     publish({ ...prev, historyEntries });
   }, [publish]);
 
+  const editEntry = useCallback((target: HistoryEntry, text: string) => {
+    const prev = stateRef.current;
+    // Legacy IDs can collide. Never revive a removed or replaced entry.
+    const index = prev.historyEntries.indexOf(target);
+    if (index < 0 || !text.trim() || text === target.text) return false;
+    const historyEntries = [...prev.historyEntries];
+    historyEntries[index] = { ...target, text, edited: true };
+    publish({ ...prev, historyEntries });
+    return true;
+  }, [publish]);
+
   const togglePinned = useCallback((target: HistoryEntry) => {
     const prev = stateRef.current;
     const result = toggleHistoryEntryPinned(prev.historyEntries, target);
@@ -160,7 +171,7 @@ export function useHistoryManagement(
   }, [publish]);
 
   return {
-    ...state, addEntry, togglePinned, deleteEntries, clearHistory, countExpired,
+    ...state, addEntry, editEntry, togglePinned, deleteEntries, clearHistory, countExpired,
     purgeTrash, emptyDictationTrash, deleteDictationNow, restoreDictation,
   };
 }

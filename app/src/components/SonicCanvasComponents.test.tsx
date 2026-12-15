@@ -131,7 +131,7 @@ describe('Sonic Canvas component details', () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it('keeps word counts and durations out of history cards', async () => {
+  it('keeps word counts out of history rows and rounds short durations', async () => {
     await act(async () => {
       root.render(
         <HistoryPanel
@@ -148,7 +148,7 @@ describe('Sonic Canvas component details', () => {
     });
 
     expect(container.textContent).not.toContain('4 words');
-    expect(container.textContent).not.toContain('3s');
+    expect(container.querySelector('.transcript-duration')?.textContent).toBe('Length 3s');
     expect(container.textContent).not.toContain('3.1949375s');
   });
 

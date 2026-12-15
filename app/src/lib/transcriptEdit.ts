@@ -1,0 +1,47 @@
+import type { HistoryEntry } from './history';
+import type { VocabularyEntry } from './settings';
+import { diffTranscript } from './transcriptDiff';
+import { normalizeVocabularyValue, validateVocabularyEntries } from './vocabulary';
+
+export interface Spelling {
+  heard: string;
+  written: string;
+}
+
+export type SaveTranscriptEdit = (entry: HistoryEntry, text: string, spelling?: Spelling) => string | null;
+
+// Only suggest an unambiguous replacement. A larger rewrite needs a manual pair.
+export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, after: string): Spelling | null {
+  // A delivered word may already have been rewritten by another correction.
+  const before = entry.rawText ?? entry.text;
+  const changes = diffTranscript(before, after)?.filter(segment => segment.kind !== 'same');
+  if (changes?.length !== 2 || changes[0].kind !== 'removed' || changes[1].kind !== 'added') return null;
+  const term = (value: string) => value.trim().replace(/^[“"‘(]+|[”"’).,!?;:]+$/gu, '');
+  const heard = term(changes[0].text);
+  const written = term(changes[1].text);
+  if (!heard || !written || heard === written || [heard, written].some(value => /[\r\n,]/.test(value) || value.split(/\s+/).length > 4)) return null;
+  return { heard, written };
+}
+
+export function addSpelling(entries: VocabularyEntry[], spelling: Spelling): VocabularyEntry[] | string {
+  const heard = spelling.heard.trim();
+  const written = spelling.written.trim();
+  if (!heard || !written) return 'Enter both spellings.';
+  if (heard === written) return 'Enter a different preferred spelling.';
+  if (/[,\r\n]/.test(heard + written)) return 'Enter one spelling at a time, without commas or line breaks.';
+  const key = normalizeVocabularyValue(written);
+  const existing = entries.find(entry => entry.enabled && entry.scope.kind === 'global'
+    && normalizeVocabularyValue(entry.written) === key);
+  if (existing && existing.written !== written) {
+    return 'This term already has a different capitalization. Change it in Settings → Text & vocabulary → Aliases.';
+  }
+  const alias = normalizeVocabularyValue(heard);
+  // The native matcher ignores case and spacing. A written-only vocabulary
+  // hint would not reliably apply this replacement on future dictations.
+  if (alias === key) return 'Aliases ignore capitalization and spacing. Uncheck Remember this spelling to save just this edit.';
+  if (existing?.aliases.some(value => normalizeVocabularyValue(value) === alias)) return entries;
+  const next: VocabularyEntry[] = existing
+    ? entries.map(entry => entry === existing ? { ...entry, aliases: [...entry.aliases, heard] } : entry)
+    : [...entries, { id: crypto.randomUUID(), enabled: true, scope: { kind: 'global' }, written, aliases: [heard] }];
+  return validateVocabularyEntries(next) ?? next;
+}

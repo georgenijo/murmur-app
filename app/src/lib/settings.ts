@@ -679,8 +679,11 @@ type PersistedSettings = Omit<Partial<Settings>, 'overlayPlacement'> & {
  * the durable copy read back at the next window boot — a failed or unavailable
  * bridge (plain browser, tests) must never surface as a settings-save failure.
  */
-function mirrorToDisk(blob: string): void {
-  const reportFailure = () => console.error('Failed to persist settings to disk');
+function mirrorToDisk(blob: string, onError?: () => void): void {
+  const reportFailure = () => {
+    console.error('Failed to persist settings to disk');
+    onError?.();
+  };
   try {
     if (!isTauri()) return;
     void invoke('save_settings_blob', { blob }).catch(reportFailure);
@@ -689,14 +692,14 @@ function mirrorToDisk(blob: string): void {
   }
 }
 
-function writePersistedSettings(settings: Settings): void {
+function writePersistedSettings(settings: Settings, onError?: () => void): void {
   const blob = JSON.stringify({
     ...settings,
     settingsVersion: SETTINGS_VERSION,
     launchOnboardingComplete: localStorage.getItem(ONBOARDING_KEY) === 'true',
   });
   localStorage.setItem(STORAGE_KEY, blob);
-  mirrorToDisk(blob);
+  mirrorToDisk(blob, onError);
 }
 
 /** Mirror only the onboarding gate; preserve the exact current settings blob.
@@ -1282,10 +1285,11 @@ export function cacheSettings(settings: Settings): void {
   }
 }
 
-export function saveSettings(settings: Settings): void {
+export function saveSettings(settings: Settings, onError?: () => void): void {
   try {
-    writePersistedSettings(settings);
+    writePersistedSettings(settings, onError);
   } catch {
     console.error('Failed to save settings');
+    onError?.();
   }
 }
