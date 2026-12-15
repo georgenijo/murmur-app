@@ -951,6 +951,13 @@ function App() {
                   onToggleHistoryPinned={togglePinned}
                   focusSearchToken={historySearchToken}
                   onTranscribeFile={pickMediaFiles}
+                  onSelectInput={deviceId => {
+                    if (captureBusyRef.current || isCaptureBusy()) return;
+                    updateSettings(deviceId === null
+                      ? { smartAutoMicrophoneEnabled: true }
+                      : { microphone: deviceId, smartAutoMicrophoneEnabled: false });
+                  }}
+                  onInputSettings={() => openSettingsTarget({ page: 'recording', target: 'microphone' })}
                   status={status}
                   microphonePermission={microphonePermission}
                   initialized={initialized}

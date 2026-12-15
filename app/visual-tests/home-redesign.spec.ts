@@ -38,7 +38,7 @@ test('the dock remains reachable at each width and recording state', async ({ pa
       await page.setViewportSize({ width, height: 520 });
       const dock = page.locator('.home-talk');
       await expect(dock).toBeInViewport({ ratio: 1 });
-      await expect(dock.getByRole('button', { name: 'Transcribe file…' })).toBeEnabled();
+      await expect(dock.getByRole('button', { name: 'Import audio' })).toBeEnabled();
       expect(await dock.evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
       expect(await dock.locator('.home-talk-hint').evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth))).toBe(true);
     }

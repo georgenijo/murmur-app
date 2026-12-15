@@ -19,8 +19,10 @@ for (const appearance of ['light', 'dark']) {
       const nav = (await page.locator('.home-nav').boundingBox())!;
       expect(nav.x + nav.width / 2).toBeCloseTo(width / 2, 0);
       const column = (await page.locator('.home-history').boundingBox())!;
-      expect(column.x).toBe(20);
-      expect(column.width).toBe(width - 40);
+      const inset = Math.max(20, width * 0.14 - 92);
+      expect(Math.abs(column.x - inset)).toBeLessThan(1);
+      expect(Math.abs(column.width - (width - 2 * inset))).toBeLessThan(1);
+      expect((await masthead.boundingBox())!.x).toBe(column.x);
       const row = (await rows.first().boundingBox())!;
       expect(row.x).toBe(0);
       expect(row.width).toBe(width);
@@ -33,8 +35,11 @@ for (const appearance of ['light', 'dark']) {
       expect(first.y).toBeGreaterThan((await masthead.boundingBox())!.height);
       const dock = page.locator('.home-talk');
       const before = (await dock.boundingBox())!;
-      expect(before.y + before.height).toBe(620);
-      expect(before.height).toBe(60);
+      expect(before.y + before.height).toBe(606);
+      expect(before.height).toBe(56);
+      expect(before.width).toBeLessThan(440);
+      expect(before.x + before.width / 2).toBeCloseTo(width / 2, 0);
+      await expect(dock.getByText('Import audio')).toBeVisible();
       await pane.evaluate(n => { n.scrollTop = n.scrollHeight; });
       await expect(masthead).not.toBeInViewport();
       expect(await dock.boundingBox()).toEqual(before);
@@ -112,4 +117,33 @@ test('the title bar, dock and empty meeting use one unbroken wave', async ({ pag
   await expect(start).toHaveCSS('box-shadow', 'none');
   await expect(start).toHaveCSS('background-image', 'none');
   await expect(start).toHaveCSS('height', '40px');
+});
+
+test('dock switches the saved input and returns keyboard focus without starting a recording', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=trash-flow');
+  const trigger = page.getByRole('button', { name: 'Choose microphone' });
+  const external = page.getByRole('menuitemradio', { name: 'Anker USB Microphone' });
+  const follow = page.getByRole('menuitemradio', { name: /Follow macOS default/ });
+  await trigger.click();
+  await expect(follow).toHaveAttribute('aria-checked', 'true');
+  await external.click();
+  await expect(trigger).toBeFocused();
+  await expect(page.getByTestId('home-record-button')).toContainText('Dictate');
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('dictation-settings')!));
+  expect(await stored()).toMatchObject({ microphone: 'fixture-anker', smartAutoMicrophoneEnabled: false });
+  await trigger.press('Space');
+  await expect(external).toHaveAttribute('aria-checked', 'true');
+  await follow.click();
+  expect(await stored()).toMatchObject({ microphone: 'system_default' });
+  await trigger.click();
+  await page.getByRole('menuitem', { name: 'Microphone settings…' }).click();
+  await expect(page.getByRole('button', { name: /^Microphone input/ })).toBeVisible();
+});
+
+test('dock locks input changes during capture and keeps import available', async ({ page }) => {
+  for (const state of ['recording', 'processing', 'update-recovering']) {
+    await page.goto('/visual-fixtures.html?state=' + state);
+    await expect(page.getByRole('button', { name: 'Choose microphone' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Import audio' })).toBeEnabled();
+  }
 });

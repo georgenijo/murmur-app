@@ -834,7 +834,7 @@ test('meeting captions explain segment timing only while the export menu is open
 
 test('dashboard actions keep hover, focus, active, and disabled states in an imported theme', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=idle&appearance=dark&theme=open-vsx-high-saturation');
-  const action = page.getByRole('button', { name: 'Transcribe file…' });
+  const action = page.getByRole('button', { name: 'Import audio' });
   const initialBackground = await action.evaluate((element) => getComputedStyle(element).backgroundColor);
   await action.hover();
   await expect.poll(() => action.evaluate((element) => getComputedStyle(element).backgroundColor))

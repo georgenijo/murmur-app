@@ -28,7 +28,7 @@ test('Tab reaches the dock before the timeline and restores focus after row acti
   await open(page, 'idle');
   const first = page.getByRole('article', { name: /^Transcription from / }).first();
   await tabThrough(page, [
-    ...mainNavigation(page, true), button(page, /^Dictate/), button(page, 'Transcribe file…'),
+    ...mainNavigation(page, true), button(page, 'Choose microphone'), button(page, /^Dictate/), button(page, 'Import audio'),
     first, button(first, 'More transcript actions'),
   ]);
   await page.keyboard.press('Space');

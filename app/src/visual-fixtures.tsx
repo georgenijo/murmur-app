@@ -995,12 +995,16 @@ function VisualFixture() {
                 onDeleteHistoryEntries={(targets) => setHistoryEntries((current) => removeHistoryEntries(current, targets))}
                 onToggleHistoryPinned={(entry) => setHistoryEntries((current) => toggleHistoryEntryPinned(current, entry).entries)}
                 onTranscribeFile={() => {}}
+                onSelectInput={deviceId => setSettings(current => ({
+                  ...current, smartAutoMicrophoneEnabled: deviceId === null, microphone: deviceId ?? current.microphone,
+                }))}
+                onInputSettings={() => {}}
                 microphonePermission={homeFixture === 'home-mic-denied' ? 'denied' : 'granted'}
                 status={homeStatus}
                 initialized
                 recordingDuration={12}
                 audioLevel={status === 'recording' ? 0.045 : 0}
-                settings={fixtureSettings}
+                settings={settings}
                 meetings={meetings}
                 onRecord={() => {}}
                 onStop={() => {}}

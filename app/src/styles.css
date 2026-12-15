@@ -1167,7 +1167,7 @@ textarea {
   flex-direction: column;
 }
 .home-dashboard {
-  --daybook-inset: 1.25rem;
+  --daybook-inset: clamp(1.25rem, 14vw - 5.75rem, 8rem);
   display: flex;
   min-height: 0;
   flex: 1;
@@ -1196,13 +1196,28 @@ textarea {
 .daybook-date::before {
   position: absolute;
   z-index: -1;
-  inset: 0 calc(-1 * var(--daybook-inset)) 0 36%;
-  background: url("./assets/daybook-day.webp") right bottom / auto 116% no-repeat;
-  mask-image: linear-gradient(to bottom, transparent, black 14%);
+  inset: 0 0 0 26%;
+  background: url("./assets/daybook-day.webp") right center / auto 130% no-repeat;
+  mask-image: linear-gradient(transparent, black 15%, black 85%, transparent);
   content: "";
   pointer-events: none;
 }
 [data-appearance="dark"] .daybook-date::before { background-image: url("./assets/daybook-night.webp"); }
+/* The trail meets the flock on the left of the landscape. Keep it
+   out of the date even at the narrowest supported window size. */
+.daybook-date::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 10% 36% 10% max(11rem, 19%);
+  background: var(--murmur-on-surface);
+  mask: url("./assets/daybook-flock.svg") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  .daybook-date::after { display: none; }
+  .daybook-date::before { background-size: contain; inset-inline-start: 45%; }
+}
 .daybook-date h2 {
   font-family: var(--ui-font-book);
   font-size: var(--ui-font-day);
@@ -1220,10 +1235,40 @@ textarea {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: var(--ui-space-5);
-  padding: var(--ui-space-4) var(--ui-dashboard-inset);
-  background: var(--murmur-background);
-  box-shadow: inset 0 1px var(--ui-hairline);
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--ui-dashboard-inset));
+  gap: var(--ui-space-4);
+  margin: var(--ui-space-4) auto var(--ui-space-7);
+  padding: var(--ui-space-3);
+  background: var(--murmur-surface-container);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--ui-hairline), var(--ui-shadow-2);
+}
+.home-talk:has(.home-mic-recovery) { border-radius: var(--ui-radius-card); }
+.home-talk .dock-microphone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-2);
+  height: 2.375rem;
+  width: 3rem;
+  border-radius: 999px;
+  color: var(--murmur-on-surface);
+}
+.dock-microphone svg:last-child { width: 0.75rem; }
+.dock-microphone:disabled { opacity: var(--ui-disabled-opacity); }
+.dock-microphone:is(:hover:not(:disabled), [data-popup-open]),
+.daybook-import:hover { background: var(--murmur-surface-container-highest); }
+.dock-microphone + .home-talk-action { margin-left: var(--ui-space-3); }
+.dock-microphone { position: relative; }
+.dock-microphone::after {
+  position: absolute;
+  right: calc(-1 * var(--ui-space-2));
+  height: 1.375rem;
+  width: 1px;
+  background: var(--ui-hairline-strong);
+  content: "";
 }
 .home-talk-action, .daybook-import {
   display: flex;
@@ -1234,12 +1279,16 @@ textarea {
   transition: background-color var(--ui-motion-fast), filter var(--ui-motion-fast), transform var(--ui-motion-fast);
 }
 .daybook-import {
-  width: 2.75rem;
-  height: 2.75rem;
-  background: var(--murmur-surface-container-low);
+  height: 2.375rem;
+  padding-inline: var(--ui-space-6);
+  gap: var(--ui-space-4);
   color: var(--murmur-on-surface);
+  font-size: var(--ui-font-label);
+  font-weight: var(--ui-weight-label);
 }
-.daybook-import:hover { background: var(--murmur-surface-container-high); }
+@media (max-width: 640px) {
+  .daybook-import span { display: none; }
+}
 .home-talk-action {
   min-width: 0;
   min-height: 2.75rem;
@@ -1256,7 +1305,7 @@ textarea {
 .home-talk > button:active:not(:disabled) { transform: scale(var(--ui-button-press-scale)); }
 .home-talk > button:focus-visible { outline: 2px solid var(--murmur-primary); outline-offset: 3px; }
 .home-talk[data-state="capturing"] .home-talk-action { background: var(--murmur-error); color: var(--murmur-background); }
-.home-talk[data-state="waiting"] .home-talk-action { background: var(--murmur-surface-container); color: var(--murmur-on-surface); }
+.home-talk[data-state="waiting"] .home-talk-action { background: var(--murmur-surface-container-highest); color: var(--murmur-on-surface); }
 .home-talk-button { display: grid; width: 1.375rem; height: 1.375rem; flex-shrink: 0; place-items: center; }
 .home-talk-button > * { grid-area: 1 / 1; }
 .home-talk-icon, .home-record-waveform svg { width: 1.25rem; height: 1.25rem; }

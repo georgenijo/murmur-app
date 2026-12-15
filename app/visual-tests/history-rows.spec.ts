@@ -95,7 +95,7 @@ test('empty history says where dictations go without repeating its title', async
   const empty = page.locator('.home-history-empty');
   await expect(empty.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
   await expect(empty).toContainText('Everything you dictate is kept here, on this Mac.');
-  await expect(page.locator('.home-talk').getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
+  await expect(page.locator('.home-talk').getByRole('button', { name: 'Import audio' })).toBeVisible();
   await expect(page.locator('.history-search')).toBeHidden();
   await expect(page.locator('.history-filter-trigger')).toBeHidden();
 });
@@ -104,7 +104,7 @@ test('compact History keeps import and search usable and reveals late matches', 
   await page.setViewportSize({ width: 840, height: 620 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
   const toolbar = page.locator('.history-toolbar');
-  await expect(page.getByRole('button', { name: 'Transcribe file…' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Import audio' })).toBeInViewport();
   const trigger = page.getByRole('button', { name: 'Search transcripts' });
   await expect(trigger).toHaveAttribute('title', /⌘F/);
   await trigger.click();

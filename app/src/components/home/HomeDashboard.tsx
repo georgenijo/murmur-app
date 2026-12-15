@@ -22,6 +22,8 @@ interface HomeDashboardProps {
   historyTools: HTMLDivElement | null;
   focusSearchToken?: number;
   onTranscribeFile: () => void;
+  onSelectInput: (deviceId: string | null) => void;
+  onInputSettings: () => void;
   status: DictationStatus;
   microphonePermission?: MicPermissionStatus;
   initialized: boolean;
@@ -49,6 +51,8 @@ export function HomeDashboard({
   historyTools,
   focusSearchToken,
   onTranscribeFile,
+  onSelectInput,
+  onInputSettings,
   status,
   initialized,
   microphonePermission,
@@ -89,6 +93,7 @@ export function HomeDashboard({
         onStop={onStop}
         latestDictationId={latestDictationId}
         onTranscribeFile={onTranscribeFile}
+        input={{ settings, onSelect: onSelectInput, onSettings: onInputSettings }}
       />
       <div className="home-dashboard">
         <section className="home-history" aria-labelledby="recent-dictations-title">

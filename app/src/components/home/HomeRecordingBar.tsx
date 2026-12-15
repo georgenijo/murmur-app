@@ -1,3 +1,4 @@
+import { DockMicrophone, type DockInputProps } from './DockMicrophone';
 import { MurmurWave } from '../ui/MurmurWave';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { openMicrophoneSettings, type MicPermissionStatus } from '../../lib/dictation';
@@ -33,6 +34,7 @@ interface HomeRecordingBarProps {
    * plays the button's brief check (it never shows the text). */
   latestDictationId?: string | null;
   onTranscribeFile?: () => void;
+  input?: DockInputProps;
   microphonePermission?: MicPermissionStatus;
 }
 
@@ -97,6 +99,7 @@ export function HomeRecordingBar({
   onRecord,
   onStop,
   onTranscribeFile,
+  input,
   microphonePermission = 'unknown',
   latestDictationId = null,
 }: HomeRecordingBarProps) {
@@ -147,6 +150,7 @@ export function HomeRecordingBar({
   const shortcut = status === 'idle' && !waiting ? `${recordingShortcutHint(recordingMode, triggerKey)} in any app` : undefined;
   return (
     <section className="home-talk" aria-label="Dictation controls" data-state={isCapturing ? 'capturing' : showMicRecovery || waiting ? 'waiting' : 'ready'} data-done={done || undefined}>
+      {input && !showMicRecovery && <DockMicrophone input={input} disabled={status !== 'idle' || waiting} />}
       {showMicRecovery ? (
         <div className="home-mic-recovery">
           <button type="button" className="home-talk-action" disabled aria-disabled="true" aria-label="Start dictation — microphone access required">
@@ -208,8 +212,9 @@ export function HomeRecordingBar({
         </span>
       </button>}
       {onTranscribeFile && (
-        <button type="button" className="daybook-import" aria-label="Transcribe file…" title="Transcribe file…" onClick={onTranscribeFile}>
+        <button type="button" className="daybook-import" aria-label="Import audio" title="Transcribe an audio or video file…" onClick={onTranscribeFile}>
           <FileUp size={17} strokeWidth={1.65} aria-hidden="true" />
+          <span>Import audio</span>
         </button>
       )}
     </section>
