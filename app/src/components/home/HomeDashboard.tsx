@@ -6,10 +6,8 @@ import type { HistoryEntry } from '../../lib/history';
 import type { Settings } from '../../lib/settings';
 import type { DictationStatus } from '../../lib/types';
 import type { SmartDestinationStatus } from '../../lib/smartDestination';
-import { loadStats } from '../../lib/stats';
 import { HistoryPanel } from '../history/HistoryPanel';
 import { HomeRecordingBar } from './HomeRecordingBar';
-import { HomeInsightsRail } from './HomeInsightsRail';
 
 interface HomeDashboardProps {
   historyEntries: HistoryEntry[];
@@ -19,6 +17,7 @@ interface HomeDashboardProps {
   dictationTrashCount?: number;
   onOpenTrash?: () => void;
   onToggleHistoryPinned: (entry: HistoryEntry) => void;
+  historyTools: HTMLDivElement | null;
   focusSearchToken?: number;
   onTranscribeFile: () => void;
   status: DictationStatus;
@@ -32,10 +31,8 @@ interface HomeDashboardProps {
   /** The key that starts recording right now (lid-aware); defaults to the setting. */
   triggerKey?: string;
   meetings: ReturnType<typeof useMeetings>;
-  statsVersion: number;
   onRecord: () => void;
   onStop: () => void;
-  onOpenInsights: () => void;
 }
 
 export function HomeDashboard({
@@ -46,6 +43,7 @@ export function HomeDashboard({
   dictationTrashCount,
   onOpenTrash,
   onToggleHistoryPinned,
+  historyTools,
   focusSearchToken,
   onTranscribeFile,
   status,
@@ -58,39 +56,34 @@ export function HomeDashboard({
   settings,
   triggerKey = settings.doubleTapKey,
   meetings,
-  statsVersion,
   onRecord,
   onStop,
-  onOpenInsights,
 }: HomeDashboardProps) {
-  const stats = useMemo(() => loadStats(), [statsVersion]);
-  // Pinned rows can lead the list, so find the newest by time.
+  // History can arrive out of order after a restore.
   const latestDictationId = useMemo(() => historyEntries.reduce<HistoryEntry | null>(
     (latest, entry) => (latest === null || entry.timestamp > latest.timestamp ? entry : latest), null)?.id ?? null,
   [historyEntries]);
 
   return (
-    <div onKeyDown={defaultButtonKeyDown} className="home-dashboard">
-      <div className="home-dashboard-main">
-        <div className="home-dashboard-top">
-          <HomeRecordingBar
-            status={status}
-            initialized={initialized}
-            microphonePermission={microphonePermission}
-            recordingDuration={recordingDuration}
-            audioLevel={audioLevel}
-            smartDestinationStatus={smartDestinationStatus}
-            smartDestinationAppName={smartDestinationAppName}
-            triggerKey={triggerKey}
-            recordingMode={settings.recordingMode}
-            meetingPhase={meetings.status.phase}
-            onRecord={onRecord}
-            onStop={onStop}
-            latestDictationId={latestDictationId}
-            footer={historyEntries.length > 0 ? <HomeInsightsRail stats={stats} onOpenInsights={onOpenInsights} /> : undefined}
-          />
-        </div>
-
+    <div onKeyDown={defaultButtonKeyDown} className="daybook-home">
+      {/* Keep recording and import within keyboard reach before a long timeline. */}
+      <HomeRecordingBar
+        status={status}
+        initialized={initialized}
+        microphonePermission={microphonePermission}
+        recordingDuration={recordingDuration}
+        audioLevel={audioLevel}
+        smartDestinationStatus={smartDestinationStatus}
+        smartDestinationAppName={smartDestinationAppName}
+        triggerKey={triggerKey}
+        recordingMode={settings.recordingMode}
+        meetingPhase={meetings.status.phase}
+        onRecord={onRecord}
+        onStop={onStop}
+        latestDictationId={latestDictationId}
+        onTranscribeFile={onTranscribeFile}
+      />
+      <div className="home-dashboard">
         <section className="home-history" aria-labelledby="recent-dictations-title">
           <HistoryPanel
             title="Your dictations"
@@ -104,7 +97,8 @@ export function HomeDashboard({
             onTogglePinned={onToggleHistoryPinned}
             pinnedCount={historyEntries.filter((entry) => entry.pinned === true).length}
             focusSearchToken={focusSearchToken}
-            onTranscribeFile={onTranscribeFile}
+            historyTools={historyTools}
+            triggerKey={triggerKey}
             showRecognition={settings.historyShowRecognition}
             showProfile={settings.historyShowProfile}
           />

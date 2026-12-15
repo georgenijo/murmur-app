@@ -72,31 +72,22 @@ const appearance = 'light' as const;
   test(`Insights calendar containment: ${appearance}`, async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
     await page.goto(`/visual-fixtures.html?state=insights-more&appearance=${appearance}`);
-    // Exercise both current and upcoming Home sidebar geometry without owning
-    // its implementation. Standard rendering captures use the real sidebar.
-    for (const sidebarWidth of [256, 208]) {
-      await page.evaluate(width => {
-        (document.querySelector('.main-app-shell') as HTMLElement).style.setProperty('--home-sidebar-width', `${width}px`);
-        (document.querySelector('.home-sidebar') as HTMLElement).style.width = `${width}px`;
-      }, sidebarWidth);
-      for (const width of [951, 1000]) {
-        await page.setViewportSize({ width, height: 780 });
-        const bounds = await page.locator('[data-analytics="activity"]').evaluate(card => {
-          const rect = card.getBoundingClientRect();
-          const style = getComputedStyle(card);
-          const calendar = card.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
-          const daily = document.querySelector('.insights-daily')!.getBoundingClientRect();
-          const details = document.querySelector('[data-stats="details"]')!.getBoundingClientRect();
-          return { calendarLeft: calendar.left, calendarRight: calendar.right,
-            innerRight: rect.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
-            cardLeft: rect.left, sidebar: document.querySelector('.home-sidebar')!.getBoundingClientRect().width,
-            dailyRight: daily.right, detailsRight: details.right };
-        });
-        expect(bounds.sidebar).toBe(sidebarWidth);
-        expect(bounds.calendarRight).toBeLessThanOrEqual(bounds.innerRight + 0.01);
-        expect(bounds.calendarLeft).toBeGreaterThan(bounds.cardLeft);
-        expect(bounds.detailsRight).toBeCloseTo(bounds.dailyRight, 1);
-      }
+    for (const width of [695, 792, 951, 1000]) {
+      await page.setViewportSize({ width, height: 780 });
+      const bounds = await page.locator('[data-analytics="activity"]').evaluate(card => {
+        const rect = card.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const calendar = card.querySelector('.ui-day-chart-heatmap')!.getBoundingClientRect();
+        const daily = document.querySelector('.insights-daily')!.getBoundingClientRect();
+        const details = document.querySelector('[data-stats="details"]')!.getBoundingClientRect();
+        return { calendarLeft: calendar.left, calendarRight: calendar.right,
+          innerRight: rect.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+          cardLeft: rect.left,
+          dailyRight: daily.right, detailsRight: details.right };
+      });
+      expect(bounds.calendarRight).toBeLessThanOrEqual(bounds.innerRight + 0.01);
+      expect(bounds.calendarLeft).toBeGreaterThan(bounds.cardLeft);
+      expect(bounds.detailsRight).toBeCloseTo(bounds.dailyRight, 1);
     }
   });
 }

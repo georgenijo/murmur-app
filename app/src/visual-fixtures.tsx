@@ -1,5 +1,4 @@
 import App from './App';
-import { useHomeSidebar } from './lib/hooks/useHomeSidebar';
 import { AppSurface } from './components/ui/AppSurface';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
@@ -17,7 +16,6 @@ import { AboutModal } from './components/AboutModal';
 import { WhatsNewModal } from './components/WhatsNewModal';
 import { DictationPreviewCard } from './components/dictation-preview/DictationPreviewApp';
 import { HomeDashboard } from './components/home/HomeDashboard';
-import { HomeSidebar } from './components/home/HomeSidebar';
 import { InsightsView } from './components/home/InsightsView';
 import { MeetingsPanel } from './components/history/MeetingsPanel';
 import { Button, Input } from './components/ui/FormControls';
@@ -837,16 +835,7 @@ function VisualFixture() {
     || requestedState === 'settings-appearance'
     || requestedState === 'settings-shortcuts'
     || requestedState.startsWith('settings-smart-auto');
-  const homeSidebar = useHomeSidebar(requestedState === 'home-sidebar-collapsed', settingsOpen);
-  const homeNavId = React.useId();
-  const sidebarToggleRef = React.useRef<HTMLButtonElement>(null);
-  const separatorFocused = React.useRef(false);
-  React.useLayoutEffect(() => {
-    if (homeSidebar.collapsed && separatorFocused.current) {
-      separatorFocused.current = false;
-      sidebarToggleRef.current?.focus();
-    }
-  }, [homeSidebar.collapsed]);
+  const [historyTools, setHistoryTools] = React.useState<HTMLDivElement | null>(null);
   const meetings = useMeetings(fixtureSettings);
   const [historyEntries, setHistoryEntries] = React.useState(entries);
   // `home-done`: transcribing, then a new (synthetic) dictation lands and the
@@ -866,7 +855,6 @@ function VisualFixture() {
   const [destination, setDestination] = React.useState<MainDestination>(
     requestedState.startsWith('insights') ? 'insights' : requestedState.startsWith('meetings-') ? 'meetings' : 'home',
   );
-  const homeNavigationRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     if (requestedState.startsWith('meetings-review')) void meetings.select('meeting-fixture');
@@ -900,15 +888,13 @@ function VisualFixture() {
 
   return (
     <div
-      style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as React.CSSProperties}
-      data-home-sidebar-collapsed={homeSidebar.collapsed}
       data-appearance={appearance}
       data-theme-fixture={importedThemeFixture ?? 'sonic'}
       data-visual-ready="true"
       className="main-app-shell relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-on-surface"
     >
       <MainHeader
-        sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
+        navigation={{ active: destination, onNavigate: setDestination, toolsRef: setHistoryTools }}
         status={status}
         initialized
         recordingDuration={12}
@@ -980,14 +966,6 @@ function VisualFixture() {
         />
       ) : (
         <main className="relative flex min-h-0 flex-1 overflow-hidden">
-          <HomeSidebar
-            sidebar={homeSidebar}
-            navId={homeNavId}
-            onSeparatorFocusChange={(focused) => { separatorFocused.current = focused; }}
-            active={destination}
-            homeButtonRef={homeNavigationRef}
-            onNavigate={setDestination}
-          />
           <div className={bannerFixture ? 'main-dashboard-workspace flex flex-col' : 'main-dashboard-workspace'}>
             <div className={bannerFixture ? 'min-h-0 flex-1' : 'contents'}>
             {destination === 'insights' ? (
@@ -1011,6 +989,7 @@ function VisualFixture() {
               </section>
             ) : (
               <HomeDashboard
+                historyTools={historyTools}
                 historyEntries={homeFixture === 'home-empty' ? [] : historyEntries}
                 onClearHistory={() => setHistoryEntries([])}
                 onDeleteHistoryEntries={(targets) => setHistoryEntries((current) => removeHistoryEntries(current, targets))}
@@ -1023,10 +1002,8 @@ function VisualFixture() {
                 audioLevel={status === 'recording' ? 0.045 : 0}
                 settings={fixtureSettings}
                 meetings={meetings}
-                statsVersion={0}
                 onRecord={() => {}}
                 onStop={() => {}}
-                onOpenInsights={() => setDestination('insights')}
               />
             )}
             </div>

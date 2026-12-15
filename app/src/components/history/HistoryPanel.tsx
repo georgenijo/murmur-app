@@ -1,8 +1,9 @@
 import { MAIN_WINDOW_SHORTCUTS } from '../../lib/keyboardShortcuts';
-import { DashboardAction } from '../ui/DashboardPrimitives';
+import { createPortal } from 'react-dom';
+import { domKeyId } from '../../lib/keys';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { AudioLines, Check, Copy, Ellipsis, FileAudio, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
+import { AudioLines, Check, Copy, Ellipsis, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
 import {
   HISTORY_EXPORT_FORMATS,
   combineHistoryText,
@@ -54,7 +55,8 @@ interface HistoryPanelProps {
   pinnedCount?: number;
   /** Bumped by the command palette to move focus into the search box. */
   focusSearchToken?: number;
-  onTranscribeFile?: () => void;
+  historyTools?: HTMLDivElement | null;
+  triggerKey?: string;
   /** Offer the opt-in comparison of raw recognition with delivered text. */
   showRecognition?: boolean;
   /** Opt-in: tag rows with their app profile and offer an App filter. Display-only. */
@@ -102,7 +104,9 @@ function ClampedTranscript({ text, query }: { text: string; query: string }) {
         if (node.clientWidth !== width) setExcerpt(null);
         return;
       }
-      const clipped = node.scrollHeight > node.clientHeight + 1;
+      // WebKit includes the descenders of some book faces in scrollHeight.
+      // A clipped line exceeds that ink overhang by a full line box.
+      const clipped = node.scrollHeight - node.clientHeight > node.clientHeight / 4;
       setOverflows(clipped);
       if (clipped && preview !== segments) setExcerpt(preview);
     };
@@ -200,7 +204,8 @@ function HistoryPanelComponent({
   onTogglePinned = () => {},
   pinnedCount = 0,
   focusSearchToken,
-  onTranscribeFile,
+  historyTools,
+  triggerKey,
   showRecognition = false,
   showProfile = false,
 }: HistoryPanelProps) {
@@ -222,6 +227,9 @@ function HistoryPanelComponent({
   const [selected, setSelected] = useState<ReadonlySet<HistoryEntry>>(() => new Set());
   const searchInputId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const expanded = historyTools === undefined || (searchOpen && entries.length > 0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deleteEntryTokensRef = useRef(new WeakMap<HistoryEntry, number>());
@@ -253,11 +261,47 @@ function HistoryPanelComponent({
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
 
-  useEffect(() => {
-    if (focusSearchToken === undefined) return;
+  const openSearch = useCallback(() => {
+    if (searchRef.current?.disabled) return;
+    setSearchOpen(true);
     searchRef.current?.focus();
     searchRef.current?.select();
-  }, [focusSearchToken]);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (searchOpen) {
+      searchRef.current?.focus();
+      const viewport = searchRef.current?.closest('.home-dashboard');
+      if (viewport) viewport.scrollTop = 0;
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (focusSearchToken !== undefined) openSearch();
+  }, [focusSearchToken, openSearch]);
+
+  useEffect(() => {
+    if (!historyTools || !entries.length || selecting) return;
+    const typeToSearch = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey
+        || event.metaKey || event.key.length !== 1 || !event.key.trim() || domKeyId(event) === triggerKey) return;
+      const target = event.target;
+      const inDaybook = target instanceof HTMLElement && target.matches(
+        '.transcript-card, .ui-window-header:has(.home-nav) button, .home-talk button',
+      );
+      if (target !== document.body && !inDaybook) return;
+      // Settings (including any open editor) stays mounted behind the timeline.
+      const hidden = '[hidden], [inert], [aria-hidden="true"]';
+      if (historyTools.closest(hidden)) return;
+      const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [role="alertdialog"]');
+      if (Array.from(overlays).some(element => !element.closest(hidden))) return;
+      event.preventDefault();
+      setQuery(event.key);
+      openSearch();
+    };
+    window.addEventListener('keydown', typeToSearch);
+    return () => window.removeEventListener('keydown', typeToSearch);
+  }, [historyTools, entries.length, selecting, triggerKey, openSearch]);
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -319,6 +363,8 @@ function HistoryPanelComponent({
   }, [clearNotice]);
   useEffect(() => {
     if (entries.length === 0) {
+      setSearchOpen(false);
+      setQuery('');
       setSelecting(false);
       setSelected(new Set());
     }
@@ -336,7 +382,9 @@ function HistoryPanelComponent({
   };
   // The newest entry in the whole history, not the first row on screen:
   // sorting and filtering reorder the list.
-  const newestId = entries[entries.length - 1]?.id;
+  const newest = useMemo(() => entries.reduce<HistoryEntry | undefined>(
+    (latest, entry) => !latest || entry.timestamp >= latest.timestamp ? entry : latest, undefined,
+  ), [entries]);
   const handleCopy = async (entry: HistoryEntry) => {
     try {
       await navigator.clipboard.writeText(entry.text);
@@ -424,6 +472,11 @@ function HistoryPanelComponent({
     }
   };
 
+  const dismissSearch = () => {
+    setQuery('');
+    setSearchOpen(false);
+    searchButtonRef.current?.focus();
+  };
   const closeSearch = () => {
     setQuery('');
     searchRef.current?.focus();
@@ -440,13 +493,9 @@ function HistoryPanelComponent({
   const showAll = () => {
     setQuery('');
     clearFilters();
-    searchRef.current?.focus();
+    if (expanded) searchRef.current?.focus();
+    else searchButtonRef.current?.focus();
   };
-  const importAction = onTranscribeFile && (
-    <DashboardAction variant="secondary" onActivate={onTranscribeFile}>
-      <FileAudio aria-hidden="true" />Transcribe file…
-    </DashboardAction>
-  );
   const searching = query.trim() !== '';
   const narrowed = filtersActive || searching;
   const resultSummary = visible.length === 0
@@ -464,15 +513,132 @@ function HistoryPanelComponent({
     return JSON.stringify({ query, filter, dateFilter, pinnedFilter, profileFilter, entryTokens });
   }, [query, filter, dateFilter, pinnedFilter, profileFilter, visible]);
 
+  const actions = (
+    <>
+      {entries.length > 0 && historyTools && (
+        <button ref={searchButtonRef} type="button" className="ui-icon-button"
+          aria-label="Search transcripts" aria-expanded={expanded} aria-controls={searchInputId}
+          title={`Search transcripts (${SEARCH_BINDING})`} onClick={expanded ? dismissSearch : openSearch}>
+          <Search aria-hidden="true" size={16} />
+        </button>
+      )}
+      {(entries.length > 0 || historyTools === undefined) && <HistoryFilterMenu
+        disabled={entries.length === 0}
+        filter={filter}
+        dateFilter={dateFilter}
+        pinnedFilter={pinnedFilter}
+        onFilterChange={setFilter}
+        onDateFilterChange={setDateFilter}
+        onPinnedFilterChange={setPinnedFilter}
+        profiles={profiles}
+        profileFilter={profileFilter}
+        onProfileFilterChange={setProfileFilter}
+        onClear={clearFilters}
+      />}
+      <AnimatedDropdown disabled={entries.length === 0 && !onOpenTrash} open={exportOpen} onOpenChange={setExportOpen}>
+        <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More history actions">
+          <Ellipsis aria-hidden="true" />
+        </AnimatedDropdownTrigger>
+        <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
+          <AnimatedDropdownItem
+            disabled={!selecting && visible.length === 0}
+            onClick={() => {
+              setExportOpen(false);
+              if (selecting) exitSelection();
+              else enterSelection();
+            }}
+          >
+            {selecting ? 'Done selecting' : 'Select transcripts to combine…'}
+          </AnimatedDropdownItem>
+          <AnimatedDropdownSeparator />
+          {onOpenTrash && <>
+            <AnimatedDropdownItem onClick={() => { setExportOpen(false); onOpenTrash(); }}>Trash ({trashCount})</AnimatedDropdownItem>
+            <AnimatedDropdownSeparator />
+          </>}
+          <p className="ui-menu-label">
+            Copy {visible.length} shown
+          </p>
+          {HISTORY_EXPORT_FORMATS.map((format) => (
+            <AnimatedDropdownItem
+              disabled={visible.length === 0}
+              key={`copy-${format.value}`}
+              aria-label={`Copy ${visible.length} shown as ${format.label}`}
+              onClick={() => void handleCopyExport(format.value)}
+            >
+              {format.label}
+            </AnimatedDropdownItem>
+          ))}
+          <AnimatedDropdownSeparator />
+          <p className="ui-menu-label">Save to file</p>
+          {HISTORY_EXPORT_FORMATS.map((format) => (
+            <AnimatedDropdownItem
+              disabled={visible.length === 0}
+              key={`save-${format.value}`}
+              aria-label={`Save ${visible.length} shown as ${format.label}`}
+              onClick={() => void handleSaveExport(format.value)}
+            >
+              {format.label}…
+            </AnimatedDropdownItem>
+          ))}
+          <AnimatedDropdownSeparator />
+          {narrowed && (
+            <>
+              <HoldToDeleteButton
+                key={deleteScopeKey}
+                label={`Hold to delete ${visible.length} shown`}
+                confirmLabel={`Click again to delete ${visible.length} shown`}
+                holdDuration={1200}
+                onDelete={() => {
+                  const count = visible.length;
+                  onDeleteEntries(visible);
+                  setExportOpen(false);
+                  showNotice(`Removed ${count} ${count === 1 ? 'entry' : 'entries'}.`);
+                }}
+                disabled={visible.length === 0}
+                className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
+              />
+              <AnimatedDropdownSeparator />
+            </>
+          )}
+          <HoldToDeleteButton
+            label="Hold to clear history"
+            confirmLabel="Click again to clear history"
+            holdDuration={1200}
+            onDelete={() => {
+              onClear();
+              setExportOpen(false);
+            }}
+            disabled={entries.length === 0 && dictationTrashCount === 0}
+            className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
+          />
+        </AnimatedDropdownContent>
+      </AnimatedDropdown>
+    </>
+  );
+  const showMasthead = historyTools !== undefined && !expanded && !narrowed && !selecting;
+  const firstDay = new Date(rendered[0]?.timestamp ?? filterNow);
+  const dayLabel = historyDayLabel(firstDay.getTime());
+  const relativeDay = dayLabel === 'Today' || dayLabel === 'Yesterday';
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden" data-empty={entries.length === 0}>
       <div className="shrink-0">
         <div className="history-toolbar">
-          {title && <h2 id={titleId} className="history-title">{title}</h2>}
-          {entries.length > 0 && importAction}
+          {title && <h2 id={titleId} className="ui-visually-hidden">{title}</h2>}
+          {showMasthead && (
+            <div className="daybook-date">
+              <h2>{relativeDay ? dayLabel : firstDay.toLocaleDateString(undefined, { weekday: 'long' })}</h2>
+              <time dateTime={firstDay.toISOString()}>
+                {firstDay.toLocaleDateString(undefined, relativeDay
+                  ? { weekday: 'long', month: 'long', day: 'numeric' }
+                  : { dateStyle: 'long' })}
+              </time>
+            </div>
+          )}
           <div
             data-testid="history-search-shell"
-            data-expanded="true"
+            data-expanded={expanded}
+            hidden={!expanded}
             className="history-search"
             aria-disabled={entries.length === 0}
           >
@@ -487,20 +653,21 @@ function HistoryPanelComponent({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== 'Escape') return;
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 event.stopPropagation();
-                closeSearch();
+                if (historyTools) dismissSearch();
+                else closeSearch();
               }}
               placeholder="Search"
               aria-label="Search transcripts"
               className="absolute inset-0 h-full w-full border-0 bg-transparent py-1 pl-7 pr-10 text-on-surface outline-none placeholder:text-on-surface-variant [&::-webkit-search-cancel-button]:appearance-none"
             />
-            {query ? (
+            {query || historyTools ? (
               <button
                 type="button"
-                onClick={closeSearch}
-                aria-label="Clear transcript search"
+                onClick={query ? closeSearch : dismissSearch}
+                aria-label={query ? 'Clear transcript search' : 'Close transcript search'}
                 className="history-search-clear"
               >
                 <X aria-hidden="true" size={12} />
@@ -510,97 +677,7 @@ function HistoryPanelComponent({
             )}
           </div>
 
-          <HistoryFilterMenu
-            disabled={entries.length === 0}
-            filter={filter}
-            dateFilter={dateFilter}
-            pinnedFilter={pinnedFilter}
-            onFilterChange={setFilter}
-            onDateFilterChange={setDateFilter}
-            onPinnedFilterChange={setPinnedFilter}
-            profiles={profiles}
-            profileFilter={profileFilter}
-            onProfileFilterChange={setProfileFilter}
-            onClear={clearFilters}
-          />
-          <AnimatedDropdown disabled={entries.length === 0 && !onOpenTrash} open={exportOpen} onOpenChange={setExportOpen}>
-            <AnimatedDropdownTrigger className="history-export-trigger" aria-label="More history actions">
-              <Ellipsis aria-hidden="true" />
-            </AnimatedDropdownTrigger>
-            <AnimatedDropdownContent align="end" side="bottom" className="history-export-menu min-w-56">
-              <AnimatedDropdownItem
-                disabled={!selecting && visible.length === 0}
-                onClick={() => {
-                  setExportOpen(false);
-                  if (selecting) exitSelection();
-                  else enterSelection();
-                }}
-              >
-                {selecting ? 'Done selecting' : 'Select transcripts to combine…'}
-              </AnimatedDropdownItem>
-              <AnimatedDropdownSeparator />
-              {onOpenTrash && <>
-                <AnimatedDropdownItem onClick={() => { setExportOpen(false); onOpenTrash(); }}>Trash ({trashCount})</AnimatedDropdownItem>
-                <AnimatedDropdownSeparator />
-              </>}
-              <p className="ui-menu-label">
-                Copy {visible.length} shown
-              </p>
-              {HISTORY_EXPORT_FORMATS.map((format) => (
-                <AnimatedDropdownItem
-                  disabled={visible.length === 0}
-                  key={`copy-${format.value}`}
-                  aria-label={`Copy ${visible.length} shown as ${format.label}`}
-                  onClick={() => void handleCopyExport(format.value)}
-                >
-                  {format.label}
-                </AnimatedDropdownItem>
-              ))}
-              <AnimatedDropdownSeparator />
-              <p className="ui-menu-label">Save to file</p>
-              {HISTORY_EXPORT_FORMATS.map((format) => (
-                <AnimatedDropdownItem
-                  disabled={visible.length === 0}
-                  key={`save-${format.value}`}
-                  aria-label={`Save ${visible.length} shown as ${format.label}`}
-                  onClick={() => void handleSaveExport(format.value)}
-                >
-                  {format.label}…
-                </AnimatedDropdownItem>
-              ))}
-              <AnimatedDropdownSeparator />
-              {narrowed && (
-                <>
-                  <HoldToDeleteButton
-                    key={deleteScopeKey}
-                    label={`Hold to delete ${visible.length} shown`}
-                    confirmLabel={`Click again to delete ${visible.length} shown`}
-                    holdDuration={1200}
-                    onDelete={() => {
-                      const count = visible.length;
-                      onDeleteEntries(visible);
-                      setExportOpen(false);
-                      showNotice(`Removed ${count} ${count === 1 ? 'entry' : 'entries'}.`);
-                    }}
-                    disabled={visible.length === 0}
-                    className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
-                  />
-                  <AnimatedDropdownSeparator />
-                </>
-              )}
-              <HoldToDeleteButton
-                label="Hold to clear history"
-                confirmLabel="Click again to clear history"
-                holdDuration={1200}
-                onDelete={() => {
-                  onClear();
-                  setExportOpen(false);
-                }}
-                disabled={entries.length === 0 && dictationTrashCount === 0}
-                className="h-auto min-h-(--ui-menu-row) w-full min-w-0 justify-start gap-2 rounded-(--ui-radius-menu-item) px-2 py-1 shadow-none"
-              />
-            </AnimatedDropdownContent>
-          </AnimatedDropdown>
+          {historyTools ? createPortal(actions, historyTools) : historyTools === undefined && actions}
         </div>
 
         <span className="ui-visually-hidden" role="status" aria-atomic="true">
@@ -614,7 +691,7 @@ function HistoryPanelComponent({
         )}
 
         {notice && !selecting && (
-          <p role="status" className="mx-3.5 mb-1.5 rounded-lg bg-surface-container px-2.5 py-1.5 text-[11px] text-on-surface-variant">{notice}</p>
+          <p role="status" className="daybook-feedback">{notice}</p>
         )}
       </div>
 
@@ -658,7 +735,6 @@ function HistoryPanelComponent({
             <AudioLines aria-hidden="true" />
             <h2>No dictations yet</h2>
             <p>Everything you dictate is kept here, on this Mac.</p>
-            {importAction}
           </div>
         ) : visible.length === 0 ? (
           <div className="home-history-empty">
@@ -668,19 +744,20 @@ function HistoryPanelComponent({
             <button type="button" onClick={showAll} className="ui-text-button">Show all</button>
           </div>
         ) : rendered.map((entry, index) => {
-          const isNewest = entry.id === newestId;
+          const isNewest = entry === newest;
           const showDayLabel = index === 0 || historyDayKey(entry.timestamp) !== historyDayKey(rendered[index - 1].timestamp);
           const endsDay = index === rendered.length - 1 || historyDayKey(entry.timestamp) !== historyDayKey(rendered[index + 1].timestamp);
           const profile = showProfile ? entryProfile(entry) : null;
           return (
             <Fragment key={entry.id}>
-              {showDayLabel && <p className="history-date-label">{historyDayLabel(entry.timestamp)}</p>}
+              {showDayLabel && !(index === 0 && showMasthead) && <p className="history-date-label">{historyDayLabel(entry.timestamp)}</p>}
               <article
                 data-testid="transcript-card"
                 data-copied={copiedId === entry.id}
                 data-day-start={showDayLabel}
                 data-day-end={endsDay}
                 data-newest={isNewest}
+                data-lead={showMasthead && index === 0 || undefined}
                 data-selecting={selecting || undefined}
                 data-selected={selecting ? selected.has(entry) : undefined}
                 tabIndex={0}
@@ -799,7 +876,8 @@ function HistoryPanelComponent({
                   )}
                   <SmartOverflowAction
                     id="pin"
-                    priority="overflow"
+                    priority="secondary"
+                    ariaLabel={entry.pinned ? 'Unpin transcript' : 'Pin transcript'}
                     icon={<Star className={entry.pinned ? 'fill-current' : undefined} />}
                     onSelect={() => handleTogglePinned(entry)}
                   >

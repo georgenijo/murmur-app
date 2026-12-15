@@ -143,7 +143,7 @@ export function WorkspacePageHeader({
 
 interface MainNavItemProps {
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   selected: boolean;
   badge?: ReactNode;
   onActivate: () => void;

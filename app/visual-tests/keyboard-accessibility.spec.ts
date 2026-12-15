@@ -16,24 +16,21 @@ async function tabThrough(page: Page, stops: Locator[]) {
 const button = (page: Page | Locator, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' });
 
-function mainNavigation(page: Page) {
+function mainNavigation(page: Page, history = false) {
   return [
-    ...['Collapse sidebar', 'Open customization and settings', 'Home', 'Notetaker', 'Insights']
-      .map(name => button(page, name)),
-    page.getByRole('separator', { name: 'Sidebar width' }),
+    ...['Dictations', 'Meetings', 'Insights'].map(name => button(page, name)),
+    ...(history ? ['Search transcripts', 'Filter transcripts', 'More history actions'].map(name => button(page, name)) : []),
+    button(page, 'Open customization and settings'),
   ];
 }
 
-test('Home and History tab through the recording card, toolbar, and transcript actions', async ({ page }) => {
+test('Tab reaches the dock before the timeline and restores focus after row actions', async ({ page }) => {
   await open(page, 'idle');
   const first = page.getByRole('article', { name: /^Transcription from / }).first();
-  const toolbar = button(page, 'More history actions');
   await tabThrough(page, [
-    ...mainNavigation(page), button(page, /^Start dictation/), button(page, /this month\. View insights$/),
-    button(page, 'Transcribe file…'), page.getByRole('searchbox', { name: 'Search transcripts' }),
-    button(page, 'Filter transcripts'), toolbar, first, button(first, 'Copy transcript'), button(first, 'More transcript actions'),
+    ...mainNavigation(page, true), button(page, /^Dictate/), button(page, 'Transcribe file…'),
+    first, button(first, 'Copy transcript'), button(first, 'Pin transcript'), button(first, 'More transcript actions'),
   ]);
-  // Murmur reserves Return for the pane's default action; Space activates controls.
   await page.keyboard.press('Space');
   await expect(page.getByRole('menu')).toBeVisible();
   await page.keyboard.press('Escape');

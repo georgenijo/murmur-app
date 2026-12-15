@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { openMicrophoneSettings, type MicPermissionStatus } from '../../lib/dictation';
 import { DashboardAction } from '../ui/DashboardPrimitives';
-import { Mic, Square } from 'lucide-react';
+import { AudioLines, FileAudio, Mic, Square } from 'lucide-react';
 import {
   dictationKeyLabel,
+  recordingShortcutHint,
   type DictationKey,
   type RecordingMode,
 } from '../../lib/settings';
@@ -30,8 +31,7 @@ interface HomeRecordingBarProps {
   /** Identifies the newest dictation; a change right after transcribing
    * plays the button's brief check (it never shows the text). */
   latestDictationId?: string | null;
-  /** Status strip under the prompt row, like a composer's model/agent bar. */
-  footer?: ReactNode;
+  onTranscribeFile?: () => void;
   microphonePermission?: MicPermissionStatus;
 }
 
@@ -96,7 +96,7 @@ export function HomeRecordingBar({
   meetingPhase,
   onRecord,
   onStop,
-  footer,
+  onTranscribeFile,
   microphonePermission = 'unknown',
   latestDictationId = null,
 }: HomeRecordingBarProps) {
@@ -137,14 +137,14 @@ export function HomeRecordingBar({
     title = 'Getting ready…';
     hint = 'This takes a moment the first time';
   } else {
-    title = 'Start dictation';
-    const gesture = recordingMode === 'double_tap' ? 'Double-tap' : recordingMode === 'both' ? 'Hold or double-tap' : 'Hold';
-    hint = <>{gesture} <Shortcut triggerKey={triggerKey} /> in any app</>;
+    title = 'Dictate';
+    hint = <Shortcut triggerKey={triggerKey} />;
   }
 
   const waiting = busy || meetingBusy || !initialized;
   const showMicRecovery = micDenied && !isCapturing && !busy;
 
+  const shortcut = status === 'idle' && !waiting ? `${recordingShortcutHint(recordingMode, triggerKey)} in any app` : undefined;
   return (
     <section className="home-talk" aria-label="Dictation controls" data-state={isCapturing ? 'capturing' : showMicRecovery || waiting ? 'waiting' : 'ready'} data-done={done || undefined}>
       {showMicRecovery ? (
@@ -166,7 +166,9 @@ export function HomeRecordingBar({
         data-testid="home-record-button"
         className="home-talk-action"
         onClick={() => void (isCapturing ? onStop() : onRecord())}
-        disabled={waiting}
+        title={shortcut}
+        aria-description={shortcut}
+        disabled={waiting && !isCapturing}
       >
         <span className="home-talk-button" aria-hidden="true">
           {isCapturing
@@ -186,7 +188,7 @@ export function HomeRecordingBar({
                   strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path pathLength={1} d="M5 12.5l4.5 4.5L19 7.5" />
                 </svg>
-                : <Mic aria-hidden="true" className="home-talk-icon" strokeWidth={2.2} />}
+                : <AudioLines aria-hidden="true" className="home-talk-icon" strokeWidth={2.2} />}
         </span>
 
         <span className="home-talk-text" aria-live="polite">
@@ -207,7 +209,11 @@ export function HomeRecordingBar({
           </span>
         </span>
       </button>}
-      {footer && <div className="home-talk-footer">{footer}</div>}
+      {onTranscribeFile && (
+        <button type="button" className="daybook-import" aria-label="Transcribe file…" title="Transcribe file…" onClick={onTranscribeFile}>
+          <FileAudio size={18} aria-hidden="true" />
+        </button>
+      )}
     </section>
   );
 }

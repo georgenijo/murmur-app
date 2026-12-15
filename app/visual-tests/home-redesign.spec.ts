@@ -31,15 +31,16 @@ test('confirmed microphone denial has a single recovery action', async ({ page }
   expect(await page.locator('.home-dashboard').evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
 });
 
-test('month summary remains fully visible in idle, home-mic-denied, and processing across widths', async ({ page }) => {
-  for (const state of ['idle', 'home-mic-denied', 'processing'] as const) {
-    await page.goto(`/visual-fixtures.html?state=${state}&appearance=light`);
-    const summary = page.locator('.home-month-stat-value');
-    for (const size of [{ width: 840, height: 620 }, { width: 880, height: 720 }, { width: 1100, height: 780 }]) {
-      await page.setViewportSize(size);
-      await expect(summary).toBeVisible();
-      expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), state).toBe(true);
-      await expect(summary).toContainText('dictations');
+test('the dock remains reachable at each width and recording state', async ({ page }) => {
+  for (const state of ['idle', 'home-mic-denied', 'processing', 'recording', 'update-recovering']) {
+    await page.goto(`/visual-fixtures.html?state=${state}`);
+    for (const width of [700, 840, 1120]) {
+      await page.setViewportSize({ width, height: 520 });
+      const dock = page.locator('.home-talk');
+      await expect(dock).toBeInViewport({ ratio: 1 });
+      await expect(dock.getByRole('button', { name: 'Transcribe file…' })).toBeEnabled();
+      expect(await dock.evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
+      expect(await dock.locator('.home-talk-hint').evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth))).toBe(true);
     }
   }
 });

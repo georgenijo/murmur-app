@@ -15,8 +15,8 @@ test('the listening button carries the live meter inside its own bounds', async 
     return h[2] > h[0] && h[2] > h[4];
   })).toBe(true);
   const box = (await button.boundingBox())!;
-  expect(box.width).toBe(38);
-  expect(box.height).toBe(38);
+  expect(box.width).toBe(22);
+  expect(box.height).toBe(22);
   for (const bar of await bars.all()) {
     const b = (await bar.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(box.x);
@@ -44,7 +44,7 @@ test('hover and keyboard focus trade the meter for the stop it performs', async 
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`a landed dictation draws one check, then the mic returns (${reducedMotion})`, async ({ page }) => {
+  test(`a landed dictation draws one check, then the waveform icon returns (${reducedMotion})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await page.goto('/visual-fixtures.html?state=home-done&appearance=light&land=300');
     const talk = page.locator('.home-talk');
@@ -62,6 +62,6 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect.poll(() => button.locator('.home-talk-check path').evaluate((p) => Number(getComputedStyle(p).strokeDashoffset.replace('px', ''))),
       { timeout: reducedMotion === 'reduce' ? 150 : 1000 }).toBeLessThan(0.01);
     await expect(talk).not.toHaveAttribute('data-done', { timeout: 3000 });
-    await expect(button.locator('.lucide-mic')).toBeVisible();
+    await expect(button.locator('.lucide-audio-lines')).toBeVisible();
   });
 }

@@ -38,7 +38,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(fileRow.locator('.transcript-duration')).toHaveCSS('opacity', '0');
 
     // Day headers outrank the row times and drop the current year.
-    const label = page.locator('.home-history .history-date-label').nth(2);
+    const label = page.locator('.home-history .history-date-label').nth(1);
     await expect(label).toHaveText('Wednesday');
     const [labelWeight, timeWeight] = await Promise.all([
       label.evaluate((node) => Number(getComputedStyle(node).fontWeight)),
@@ -81,7 +81,7 @@ test('empty history says where dictations go without repeating its title', async
   const empty = page.locator('.home-history-empty');
   await expect(empty.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
   await expect(empty).toContainText('Everything you dictate is kept here, on this Mac.');
-  await expect(empty.getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
+  await expect(page.locator('.home-talk').getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
   await expect(page.locator('.history-search')).toBeHidden();
   await expect(page.locator('.history-filter-trigger')).toBeHidden();
 });
@@ -90,11 +90,10 @@ test('compact History keeps import and search usable and reveals late matches', 
   await page.setViewportSize({ width: 840, height: 620 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
   const toolbar = page.locator('.history-toolbar');
-  const title = await toolbar.getByRole('heading').boundingBox();
-  const file = await toolbar.getByRole('button', { name: 'Transcribe file…' }).boundingBox();
-  expect(file!.x - title!.x - title!.width).toBeGreaterThanOrEqual(6);
-  expect(Math.abs(file!.y + file!.height / 2 - title!.y - title!.height / 2)).toBeLessThan(1);
-  await expect(toolbar.locator('kbd')).toHaveText('⌘F');
+  await expect(page.getByRole('button', { name: 'Transcribe file…' })).toBeInViewport();
+  const trigger = page.getByRole('button', { name: 'Search transcripts' });
+  await expect(trigger).toHaveAttribute('title', /⌘F/);
+  await trigger.click();
   const search = toolbar.getByRole('searchbox');
   await search.fill('timestamps');
   const body = page.locator('.transcript-text').first();

@@ -55,6 +55,7 @@ test('only the latest delete can be undone; Trash supports restore, delete now, 
   await trashDictation(page, rows(page).first());
   await trashDictation(page, rows(page).first());
   await expect(rows(page)).toHaveCount(14);
+  await page.getByRole('button', { name: 'Search transcripts' }).click();
   const search = page.getByRole('searchbox', { name: 'Search transcripts' });
   await search.focus();
   await page.keyboard.press('Meta+z');
@@ -104,7 +105,7 @@ test('Undo countdown pauses for hover and keyboard focus, then expires', async (
 
 test('Notetaker Undo and Trash restore a meeting to the history list', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=trash-flow');
-  await page.getByRole('button', { name: 'Notetaker' }).click();
+  await page.getByRole('button', { name: 'Meetings' }).click();
   const row = page.locator('.meetings-list').getByRole('button').first();
   const remove = async () => {
     await row.click();

@@ -34,7 +34,7 @@ async function setZoom(page: Page, zoom: number) {
 
 // Zoom and traffic-light clearance are pure CSS/layout geometry independent of
 // light/dark theme; reuse one loaded page per workspace across zoom steps.
-test('Home native chrome clearance across zoom levels (expanded and collapsed)', async ({ page }) => {
+test('Home native chrome clearance across zoom levels', async ({ page }) => {
   await page.setViewportSize({ width: 840, height: 620 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
   await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
@@ -44,12 +44,7 @@ test('Home native chrome clearance across zoom levels (expanded and collapsed)',
   for (const zoom of [0.5, 1, 1.1, 1.2]) {
     await setZoom(page, zoom);
     expect(await header.evaluate(el => parseFloat(getComputedStyle(el).paddingLeft))).toBeCloseTo(80 / zoom, 2);
-    for (const collapse of [false, true]) {
-      const action = page.getByRole('button', { name: collapse ? 'Collapse sidebar' : 'Expand sidebar', exact: true });
-      if (await action.count()) await action.click();
-      await expect(page.locator('.home-sidebar')).toHaveAttribute('data-collapsed', String(collapse));
-      await expectNativeChromeClearance(page, header, zoom, !collapse);
-    }
+    await expectNativeChromeClearance(page, header, zoom, true);
   }
 });
 

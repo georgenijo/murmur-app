@@ -323,8 +323,7 @@ describe('HistoryPanel', () => {
     expect(cardText()).toHaveLength(2);
     await act(async () => filterTrigger().click());
     const otherCard = Array.from(container.querySelectorAll('article')).find((card) => card.textContent?.includes('temporary note'))!;
-    await act(async () => (otherCard.querySelector('[aria-label="More transcript actions"]') as HTMLElement).click());
-    await act(async () => byText('Pin transcript')!.click());
+    await act(async () => otherCard.querySelector<HTMLButtonElement>('[aria-label="Pin transcript"]')!.click());
     expect(onTogglePinned).toHaveBeenCalledWith(expect.objectContaining({ id: 'other' }));
   });
 
@@ -723,11 +722,7 @@ describe('HistoryPanel', () => {
 
     await act(async () => byText('Show more')!.click());
     expect(writeText).not.toHaveBeenCalled();
-    const moreTranscriptActions = container.querySelector(
-      '[aria-label="More transcript actions"]',
-    ) as HTMLButtonElement;
-    await act(async () => moreTranscriptActions.click());
-    await act(async () => byText('Pin transcript')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Pin transcript"]')!.click());
     expect(writeText).not.toHaveBeenCalled();
   });
 
@@ -1051,14 +1046,6 @@ describe('HistoryPanel', () => {
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
-  });
-
-  it.each([{ entries: ENTRIES }, { entries: [] }])('offers file transcription directly', async ({ entries }) => {
-    const onTranscribeFile = vi.fn();
-    await render({ entries, onTranscribeFile });
-    expect(buttons().filter((button) => button.textContent === 'Transcribe file…')).toHaveLength(1);
-    await act(async () => byText('Transcribe file…')!.click());
-    expect(onTranscribeFile).toHaveBeenCalledOnce();
   });
 
   it('omits secondary row metadata and mode controls', async () => {

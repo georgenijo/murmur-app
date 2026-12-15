@@ -4,14 +4,21 @@ import {
   type RecordingMode,
 } from '../lib/settings';
 import type { DictationStatus } from '../lib/types';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { AudioLines } from 'lucide-react';
+import { MainNavItem } from './ui/DashboardPrimitives';
+import type { MainDestination } from '../lib/homeDashboard';
 import type { ReactNode, Ref } from 'react';
 import { WindowHeader } from './ui/WindowHeader';
 import { DevBadge } from './DevBadge';
 import type { MeetingRuntimePhase } from '../lib/meetings';
 
 interface MainHeaderProps {
-  sidebar?: { collapsed: boolean; navId: string; toggle: () => void; toggleRef: Ref<HTMLButtonElement> };
+  navigation?: {
+    active: MainDestination;
+    onNavigate: (destination: MainDestination) => void;
+    toolsRef: Ref<HTMLDivElement>;
+    suspended?: boolean;
+  };
   status: DictationStatus;
   initialized: boolean;
   recordingDuration: number;
@@ -29,7 +36,7 @@ interface MainHeaderProps {
   meetingPhase?: MeetingRuntimePhase;
   meetingElapsedMs?: number;
   showRecordControls?: boolean;
-  /** Home already shows dictation status in its talk card, so it hides this chip. */
+  /** Home already shows dictation status in its recording dock, so it hides this chip. */
   showStatusChip?: boolean;
 }
 
@@ -53,7 +60,7 @@ function formatTimer(seconds: number): string {
 }
 
 export function MainHeader({
-  sidebar,
+  navigation,
   status,
   initialized,
   recordingDuration,
@@ -97,14 +104,21 @@ export function MainHeader({
       decoration={<DevBadge />}
     >
       {mode === 'settings' && <span className="settings-window-title">Settings</span>}
-      {mode === 'main' && sidebar && (
-        <button ref={sidebar.toggleRef} type="button" className="ui-icon-button home-sidebar-toggle"
-          aria-label={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!sidebar.collapsed} aria-controls={sidebar.navId} onClick={sidebar.toggle}>
-          {sidebar.collapsed ? <PanelLeftOpen aria-hidden="true" size={16} /> : <PanelLeftClose aria-hidden="true" size={16} />}
-        </button>
+      {mode === 'main' && navigation && (
+        <>
+          <span className="home-brand" data-tauri-drag-region>
+            <AudioLines aria-hidden="true" size={22} />
+            <span>Murmur</span>
+          </span>
+          <nav className="home-nav" aria-label="Main destinations" {...(navigation.suspended ? { inert: '' } : {})}>
+            {([['home', 'Dictations'], ['meetings', 'Meetings'], ['insights', 'Insights']] as const).map(([id, label]) => (
+              <MainNavItem key={id} label={label} selected={navigation.active === id}
+                onActivate={() => navigation.onNavigate(id)} />
+            ))}
+          </nav>
+        </>
       )}
+      <div data-tauri-drag-region className="min-w-4 flex-1" />
       {mode === 'main' && chipVisible && (
         <div
           data-testid="main-status-chip"
@@ -152,8 +166,6 @@ export function MainHeader({
           ✓ {buildBadge}
         </span>
       )}
-
-      <div data-tauri-drag-region className="min-w-4 flex-1" />
 
       {mode === 'settings' ? (
         <button
@@ -215,6 +227,9 @@ export function MainHeader({
             </>
           )}
 
+          {navigation && (
+            <div className="daybook-tools" ref={navigation.toolsRef} {...(navigation.suspended ? { inert: '' } : {})} />
+          )}
           {updateIndicator}
 
           <button

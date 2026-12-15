@@ -5,14 +5,6 @@ const native = vi.hoisted(() => ({ openSettings: vi.fn() }));
 vi.mock('../../lib/dictation', () => ({ openMicrophoneSettings: native.openSettings }));
 
 import { HOME_DONE_MS, HomeRecordingBar } from './HomeRecordingBar';
-import { HomeSidebar as ControlledHomeSidebar } from './HomeSidebar';
-import { useHomeSidebar } from '../../lib/hooks/useHomeSidebar';
-
-function HomeSidebar(props: Pick<React.ComponentProps<typeof ControlledHomeSidebar>, 'active' | 'onNavigate'>) {
-  const sidebar = useHomeSidebar();
-  return <ControlledHomeSidebar {...props} sidebar={sidebar} navId="dashboard-nav" onSeparatorFocusChange={() => {}} />;
-}
-
 describe('home dashboard interactions', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -28,7 +20,18 @@ describe('home dashboard interactions', () => {
     container.remove();
   });
 
-  it('keeps the talk card to one action and a short hint', async () => {
+  it('keeps file import available even when dictation is unavailable', async () => {
+    const onTranscribeFile = vi.fn();
+    await act(async () => root.render(
+      <HomeRecordingBar status="idle" initialized recordingDuration={0} audioLevel={0}
+        triggerKey="shift_l" recordingMode="both" meetingPhase="idle" microphonePermission="denied"
+        onRecord={vi.fn()} onStop={vi.fn()} onTranscribeFile={onTranscribeFile} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Transcribe file…"]')!.click());
+    expect(onTranscribeFile).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the dock shortcut in sync with the recording gesture', async () => {
     const onRecord = vi.fn();
     const onStop = vi.fn();
     const renderBar = async (
@@ -52,17 +55,17 @@ describe('home dashboard interactions', () => {
 
     await renderBar('idle');
     expect(container.querySelectorAll('button')).toHaveLength(1);
-    expect(container.textContent).toContain('Start dictation');
-    expect(container.textContent).toContain('Hold ⇧ Left Shift in any app');
+    expect(container.textContent).toContain('Dictate');
+    expect(container.querySelector('button')?.title).toContain('Hold ⇧ Left Shift in any app');
     const startLabel = container.querySelector<HTMLElement>('.home-talk-title strong');
     expect(startLabel?.closest('button')?.dataset.testid).toBe('home-record-button');
     await act(async () => startLabel?.click());
     expect(onRecord).toHaveBeenCalledOnce();
 
     await renderBar('idle', 'double_tap');
-    expect(container.textContent).toContain('Double-tap ⇧ Left Shift in any app');
+    expect(container.querySelector('button')?.title).toContain('Double-tap ⇧ Left Shift in any app');
     await renderBar('idle', 'both');
-    expect(container.textContent).toContain('Hold or double-tap ⇧ Left Shift in any app');
+    expect(container.querySelector('button')?.title).toContain('Hold or double-tap ⇧ Left Shift in any app');
 
     await renderBar('recording');
     const record = container.querySelector('[data-testid="home-record-button"]') as HTMLButtonElement;
@@ -97,12 +100,12 @@ describe('home dashboard interactions', () => {
       await renderBar('idle', 'b');
       expect(done()).toBe(true);
       expect(container.querySelector('.home-talk-check')).not.toBeNull();
-      expect(container.querySelector('.lucide-mic')).toBeNull();
+      expect(container.querySelector('.lucide-audio-lines')).toBeNull();
       // Never the text: only a check and a short screen-reader note.
       expect(container.querySelector('.home-talk-text')?.textContent).toContain('Dictation saved');
       await act(async () => { vi.advanceTimersByTime(HOME_DONE_MS); });
       expect(done()).toBe(false);
-      expect(container.querySelector('.lucide-mic')).not.toBeNull();
+      expect(container.querySelector('.lucide-audio-lines')).not.toBeNull();
 
       // A new recording takes the button back at once.
       await renderBar('processing', 'b');
@@ -210,23 +213,5 @@ describe('home dashboard interactions', () => {
 
     await renderBar('unavailable');
     expect(container.querySelector('.home-talk-destination')?.textContent).toBe('Clipboard only');
-  });
-
-  it('keeps the sidebar focused on the three primary destinations', async () => {
-    const onNavigate = vi.fn();
-    await act(async () => root.render(
-      <HomeSidebar active="home" onNavigate={onNavigate} />,
-    ));
-
-    const button = (label: string) => Array.from(container.querySelectorAll('button'))
-      .find((candidate) => candidate.getAttribute('aria-label') === label) as HTMLButtonElement;
-    await act(async () => button('Insights').click());
-
-    expect(onNavigate).toHaveBeenCalledWith('insights');
-    expect(Array.from(container.querySelectorAll('nav button')).map((item) => item.getAttribute('aria-label'))).toEqual([
-      'Home', 'Notetaker', 'Insights',
-    ]);
-    expect(container.textContent).not.toContain('Customize');
-    expect(container.textContent).not.toContain('Audio and transcripts stay local.');
   });
 });
