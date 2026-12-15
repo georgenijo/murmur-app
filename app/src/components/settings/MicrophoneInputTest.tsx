@@ -152,7 +152,7 @@ function MicrophonePicker({ microphone, devices, defaultInputId, disabled, smart
     setOpen(false);
     if (!smartAutoActive) {
       onSmartAutoControlsOpenChange(true);
-      onSmartAutoChange({ smartAutoMicrophoneEnabled: true });
+      onSmartAutoChange({ smartAutoMicrophoneEnabled: true, microphone: 'system_default' });
     }
   };
 

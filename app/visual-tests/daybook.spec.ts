@@ -130,11 +130,12 @@ test('dock switches the saved input and returns keyboard focus without starting 
   await expect(trigger).toBeFocused();
   await expect(page.getByTestId('home-record-button')).toContainText('Dictate');
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('dictation-settings')!));
-  expect(await stored()).toMatchObject({ microphone: 'fixture-anker', smartAutoMicrophoneEnabled: false });
+  await expect.poll(stored).toMatchObject({ microphone: 'fixture-anker', smartAutoMicrophoneEnabled: false });
+  await expect(page.locator('html')).not.toHaveAttribute('data-audio-cancelled', 'true');
   await trigger.press('Space');
   await expect(external).toHaveAttribute('aria-checked', 'true');
   await follow.click();
-  expect(await stored()).toMatchObject({ microphone: 'system_default' });
+  await expect.poll(stored).toMatchObject({ microphone: 'system_default' });
   await trigger.click();
   await page.getByRole('menuitem', { name: 'Microphone settings…' }).click();
   await expect(page.getByRole('button', { name: /^Microphone input/ })).toBeVisible();
@@ -146,4 +147,59 @@ test('dock locks input changes during capture and keeps import available', async
     await expect(page.getByRole('button', { name: 'Choose microphone' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Import audio' })).toBeEnabled();
   }
+});
+
+test('returning to Smart Auto unpins the device and preserves prior approvals and probe consent', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=trash-flow&dockSmartAuto=1');
+  const trigger = page.getByRole('button', { name: 'Choose microphone' });
+  const smart = page.getByRole('menuitemradio', { name: 'Smart Auto' });
+  await trigger.click();
+  await expect(smart).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('menuitemradio', { name: 'Anker USB Microphone' }).click();
+  await trigger.click();
+  await expect(smart).toHaveAttribute('aria-checked', 'false');
+  await smart.click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dictation-settings')!))).toMatchObject({
+    microphone: 'system_default', smartAutoMicrophoneEnabled: true, smartAutoProbeEnabled: true,
+    smartAutoApprovedDeviceIds: ['fixture-built-in'], smartAutoPreferredDeviceIds: ['fixture-built-in'],
+  });
+});
+
+test('app shortcuts dismiss the dock menu when another surface takes focus', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=trash-flow');
+  const trigger = page.getByRole('button', { name: 'Choose microphone' });
+  const menu = page.getByRole('menu');
+  for (const shortcut of ['Meta+Comma', 'Meta+k']) {
+    await trigger.press('ArrowDown');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press(shortcut);
+    await expect(menu).toHaveCount(0);
+    if (shortcut === 'Meta+Comma') {
+      const search = page.getByRole('searchbox', { name: 'Search all settings' });
+      await search.click();
+      await expect(search).toBeFocused();
+      await page.getByRole('button', { name: 'Done', exact: true }).click();
+    } else {
+      await expect(page.getByRole('combobox', { name: 'Command' })).toBeFocused();
+      await page.keyboard.press('Escape');
+    }
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu).toHaveCount(0);
+  }
+});
+
+test('reselecting Smart Auto clears a stale manual pin during idle microphone standby', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=trash-flow&dockSmartAuto=pinned&dockStandby=1');
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('dictation-settings')!));
+  await page.getByRole('button', { name: 'Choose microphone' }).click();
+  const smart = page.getByRole('menuitemradio', { name: 'Smart Auto' });
+  await expect(smart).toHaveAttribute('aria-checked', 'true');
+  expect(await stored()).toMatchObject({ microphone: 'fixture-anker' });
+  await smart.click();
+  await expect.poll(stored).toMatchObject({
+    microphone: 'system_default', smartAutoMicrophoneEnabled: true, smartAutoProbeEnabled: true,
+    smartAutoApprovedDeviceIds: ['fixture-built-in'], smartAutoPreferredDeviceIds: ['fixture-built-in'],
+  });
+  await expect(page.locator('html')).not.toHaveAttribute('data-audio-cancelled', 'true');
 });

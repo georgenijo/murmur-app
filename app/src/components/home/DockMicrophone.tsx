@@ -9,8 +9,9 @@ import {
 } from '../ui/animated-dropdown/animated-dropdown';
 
 export interface DockInputProps {
+  suspended?: boolean;
   settings: Pick<Settings, 'microphone' | 'smartAutoMicrophoneEnabled' | 'smartAutoApprovedDeviceIds'>;
-  onSelect: (deviceId: string | null) => void;
+  onSelect: (input: Pick<Settings, 'microphone' | 'smartAutoMicrophoneEnabled'>) => void;
   onSettings: () => void;
 }
 
@@ -20,6 +21,9 @@ export function DockMicrophone({ input, disabled }: { input: DockInputProps; dis
   const { inventory, error } = useAudioInputInventory(open && !disabled);
   const { settings, onSelect, onSettings } = input;
   const smart = settings.smartAutoMicrophoneEnabled;
+  // Older Settings versions could leave an inactive manual device pinned
+  // under Smart Auto, preventing consented background checks.
+  const stalePin = smart && settings.microphone !== 'system_default';
   const selected = smart ? 'smart' : 'device:' + settings.microphone;
   const available = inventory?.status === 'available';
   const devices = inventory?.devices.filter(device => device.connected && device.hasInput) ?? [];
@@ -41,15 +45,19 @@ export function DockMicrophone({ input, disabled }: { input: DockInputProps; dis
         ) : (
           <Menu.RadioGroup aria-label="Dictation microphone" value={selected} onValueChange={value => {
             if (disabled || value === selected) return;
-            if (value === 'smart') onSelect(null);
-            else if (value === 'device:system_default') onSelect('system_default');
-            else {
+            // Smart Auto checks only run with the manual device unpinned.
+            if (value === 'smart' || value === 'device:system_default') {
+              onSelect({ microphone: 'system_default', smartAutoMicrophoneEnabled: value === 'smart' });
+            } else {
               const device = options.find(option => 'device:' + option.value === value);
-              if (device) onSelect(device.value);
+              if (device) onSelect({ microphone: device.value, smartAutoMicrophoneEnabled: false });
             }
           }}>
             {(smart || settings.smartAutoApprovedDeviceIds.length > 0) && (
-              <Menu.RadioItem closeOnClick value="smart" className="ui-menu-item history-filter-option">
+              <Menu.RadioItem closeOnClick value="smart" className="ui-menu-item history-filter-option"
+                onClick={() => {
+                  if (!disabled && stalePin) onSelect({ microphone: 'system_default', smartAutoMicrophoneEnabled: true });
+                }}>
                 <span className="history-filter-radio" aria-hidden="true" />Smart Auto
               </Menu.RadioItem>
             )}

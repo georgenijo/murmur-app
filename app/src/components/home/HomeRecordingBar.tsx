@@ -150,7 +150,7 @@ export function HomeRecordingBar({
   const shortcut = status === 'idle' && !waiting ? `${recordingShortcutHint(recordingMode, triggerKey)} in any app` : undefined;
   return (
     <section className="home-talk" aria-label="Dictation controls" data-state={isCapturing ? 'capturing' : showMicRecovery || waiting ? 'waiting' : 'ready'} data-done={done || undefined}>
-      {input && !showMicRecovery && <DockMicrophone input={input} disabled={status !== 'idle' || waiting} />}
+      {input && !showMicRecovery && <DockMicrophone input={input} disabled={input.suspended || status !== 'idle' || waiting} />}
       {showMicRecovery ? (
         <div className="home-mic-recovery">
           <button type="button" className="home-talk-action" disabled aria-disabled="true" aria-label="Start dictation — microphone access required">

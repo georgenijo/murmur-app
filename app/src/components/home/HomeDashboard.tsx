@@ -8,6 +8,7 @@ import type { Settings } from '../../lib/settings';
 import type { DictationStatus } from '../../lib/types';
 import type { SmartDestinationStatus } from '../../lib/smartDestination';
 import { HistoryPanel } from '../history/HistoryPanel';
+import type { DockInputProps } from './DockMicrophone';
 import { HomeRecordingBar } from './HomeRecordingBar';
 
 interface HomeDashboardProps {
@@ -22,7 +23,8 @@ interface HomeDashboardProps {
   historyTools: HTMLDivElement | null;
   focusSearchToken?: number;
   onTranscribeFile: () => void;
-  onSelectInput: (deviceId: string | null) => void;
+  inputSuspended?: boolean;
+  onSelectInput: DockInputProps['onSelect'];
   onInputSettings: () => void;
   status: DictationStatus;
   microphonePermission?: MicPermissionStatus;
@@ -51,6 +53,7 @@ export function HomeDashboard({
   historyTools,
   focusSearchToken,
   onTranscribeFile,
+  inputSuspended,
   onSelectInput,
   onInputSettings,
   status,
@@ -93,7 +96,7 @@ export function HomeDashboard({
         onStop={onStop}
         latestDictationId={latestDictationId}
         onTranscribeFile={onTranscribeFile}
-        input={{ settings, onSelect: onSelectInput, onSettings: onInputSettings }}
+        input={{ settings, suspended: inputSuspended, onSelect: onSelectInput, onSettings: onInputSettings }}
       />
       <div className="home-dashboard">
         <section className="home-history" aria-labelledby="recent-dictations-title">

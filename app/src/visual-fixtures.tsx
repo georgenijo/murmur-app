@@ -536,7 +536,8 @@ mockIPC((command, payload) => {
       : { sessions: [meetingFixture.session], searchMatches: {}, total: 1, offset: 0, limit: 50 };
   }
   if (command === 'get_meeting') return meetingFixture;
-  if (command === 'get_meeting_audio_capture_busy') return false;
+  if (command === 'cancel_audio_initialization') document.documentElement.dataset.audioCancelled = 'true';
+  if (command === 'get_meeting_audio_capture_busy') return query.has('dockStandby');
   if (command === 'get_meeting_audio_manifest' && query.get('audio') === 'error') throw new Error('Retained meeting audio could not be loaded.');
   if (command === 'get_meeting_audio_manifest') return requestedState === 'meetings-review-audio'
     ? {
@@ -995,9 +996,7 @@ function VisualFixture() {
                 onDeleteHistoryEntries={(targets) => setHistoryEntries((current) => removeHistoryEntries(current, targets))}
                 onToggleHistoryPinned={(entry) => setHistoryEntries((current) => toggleHistoryEntryPinned(current, entry).entries)}
                 onTranscribeFile={() => {}}
-                onSelectInput={deviceId => setSettings(current => ({
-                  ...current, smartAutoMicrophoneEnabled: deviceId === null, microphone: deviceId ?? current.microphone,
-                }))}
+                onSelectInput={input => setSettings(current => ({ ...current, ...input }))}
                 onInputSettings={() => {}}
                 microphonePermission={homeFixture === 'home-mic-denied' ? 'denied' : 'granted'}
                 status={homeStatus}
@@ -1211,7 +1210,14 @@ if (trashFixture) {
   document.documentElement.classList.add('murmur-main-window');
   localStorage.setItem('murmur-appearance', JSON.stringify(createAppearanceDocument(appearance)));
   localStorage.setItem('murmur_onboarding_complete', 'true');
-  localStorage.setItem('dictation-settings', JSON.stringify(fixtureSettings));
+  localStorage.setItem('dictation-settings', JSON.stringify(query.has('dockSmartAuto') ? {
+    ...fixtureSettings,
+    microphone: query.get('dockSmartAuto') === 'pinned' ? 'fixture-anker' : 'system_default',
+    smartAutoMicrophoneEnabled: true,
+    smartAutoProbeEnabled: true,
+    smartAutoApprovedDeviceIds: ['fixture-built-in'],
+    smartAutoPreferredDeviceIds: ['fixture-built-in'],
+  } : fixtureSettings));
   localStorage.setItem('dictation-history', JSON.stringify(entries));
 }
 

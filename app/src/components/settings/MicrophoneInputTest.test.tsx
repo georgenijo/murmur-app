@@ -583,7 +583,7 @@ describe('MicrophoneInputTest', () => {
 
     await act(async () => picker.click());
     await act(async () => microphoneMode('Smart Auto').click());
-    expect(handleSmartAutoChange).toHaveBeenCalledWith({ smartAutoMicrophoneEnabled: true });
+    expect(handleSmartAutoChange).toHaveBeenCalledWith({ smartAutoMicrophoneEnabled: true, microphone: 'system_default' });
     expect(picker.getAttribute('aria-expanded')).toBe('false');
 
     smartAuto = { ...smartAuto, smartAutoMicrophoneEnabled: true };

@@ -800,6 +800,9 @@ function App() {
 
   const trash = useTrashManagement(history, meetings, !isSettingsOpen && !isPaletteOpen, notifyHistoryError);
 
+  const dockSuspended = isSettingsOpen || isPaletteOpen || !!trash.returnFocus
+    || showAbout || isUpdateDialogOpen || !!completedUpdate;
+
   const [dismissedExternalErrorKey, setDismissedExternalErrorKey] = useState('');
   const errorPresentation = [
     initError ? {
@@ -951,11 +954,12 @@ function App() {
                   onToggleHistoryPinned={togglePinned}
                   focusSearchToken={historySearchToken}
                   onTranscribeFile={pickMediaFiles}
-                  onSelectInput={deviceId => {
-                    if (captureBusyRef.current || isCaptureBusy()) return;
-                    updateSettings(deviceId === null
-                      ? { smartAutoMicrophoneEnabled: true }
-                      : { microphone: deviceId, smartAutoMicrophoneEnabled: false });
+                  inputSuspended={dockSuspended}
+                  onSelectInput={input => {
+                    if (dockSuspended || captureBusyRef.current || isCaptureBusy()) return;
+                    // Native standby also reports busy. Save the next input without
+                    // cancelling a startup that hasn't reached this window yet.
+                    updateSettings(input, undefined, { nextRecordingOnly: true });
                   }}
                   onInputSettings={() => openSettingsTarget({ page: 'recording', target: 'microphone' })}
                   status={status}
