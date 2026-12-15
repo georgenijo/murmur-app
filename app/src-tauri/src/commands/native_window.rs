@@ -8,7 +8,7 @@
 //! owns native main-window chrome adjustments that AppKit renders outside the
 //! web view.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Place AppKit's real buttons in window points, independent of webview zoom
@@ -111,6 +111,156 @@ fn apply_hidden_titlebar_separator_on_main(window: &tauri::WebviewWindow) {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn hide_titlebar_separator(_window: &tauri::WebviewWindow) {}
+
+/// Release cached HTTP/scheme responses held in Foundation's shared `NSURLCache`.
+#[cfg(target_os = "macos")]
+pub(crate) fn trim_shared_url_cache() {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    if let Some(cls) = AnyClass::get(c"NSURLCache") {
+        // SAFETY: `+[NSURLCache sharedURLCache]` and `-[NSURLCache removeAllCachedResponses]`
+        // are public, thread-safe Foundation APIs.
+        unsafe {
+            let cache: *mut AnyObject = msg_send![cls, sharedURLCache];
+            if !cache.is_null() {
+                let _: () = msg_send![cache, removeAllCachedResponses];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn trim_shared_url_cache() {}
+
+/// Monotonic generation guarding the brief hide handoff so a fast reopen
+/// always cancels an in-flight delayed `window.hide()`.
+static MAIN_VISIBILITY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "macos")]
+fn set_ns_window_alpha(window: &tauri::WebviewWindow, alpha: f64) {
+    if let Ok(ptr) = window.ns_window() {
+        let ns_window: &objc2_app_kit::NSWindow = unsafe { &*(ptr.cast()) };
+        ns_window.setAlphaValue(alpha);
+    }
+}
+
+/// Shrink or restore the `WKWebView` subview frame without touching the parent
+/// `NSWindow` bounds (so saved window geometry is untouched and no `NSWindow`
+/// resize event fires). Shrinking to `1x1` while the window is still ordered-in
+/// at `alpha = 0` lets WebKit commit a 1x1 layer tree and drop the ~40 MB of
+/// Retina tile IOSurfaces (`owned unmapped (graphics)`) before `window.hide()`.
+#[cfg(target_os = "macos")]
+fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let _ = window.with_webview(move |webview| {
+        let wk: *mut AnyObject = webview.inner().cast();
+        if wk.is_null() {
+            return;
+        }
+        // SAFETY: `with_webview` runs on the AppKit main thread and `wk` is
+        // the window's live `WKWebView` (`NSView` subclass).
+        unsafe {
+            // NSViewWidthSizable (2) | NSViewHeightSizable (16) = 18.
+            const AUTORESIZE_WIDTH_HEIGHT: usize = 2 | 16;
+            if collapsed {
+                let _: () = msg_send![wk, setAutoresizingMask: 0usize];
+                let tiny = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+                let _: () = msg_send![wk, setFrame: tiny];
+            } else {
+                let superview: *mut AnyObject = msg_send![wk, superview];
+                if !superview.is_null() {
+                    let bounds: NSRect = msg_send![superview, bounds];
+                    let _: () = msg_send![wk, setFrame: bounds];
+                }
+                let _: () = msg_send![wk, setAutoresizingMask: AUTORESIZE_WIDTH_HEIGHT];
+            }
+        }
+    });
+}
+
+/// Notify the `main` webview whether its native window is visible so it can
+/// unmount heavy visual surfaces (DOM, compositor layers, decoded images) while
+/// hidden in the background and remount them immediately on reveal.
+pub(crate) fn emit_main_window_visibility(window: &tauri::WebviewWindow, visible: bool) {
+    use tauri::Emitter;
+    let _ = window.emit_to("main", "main-window-visibility", visible);
+}
+
+/// Safety net: if macOS reveals/focuses `main` outside `show_main_window`
+/// (e.g. Window menu, Mission Control, or Exposé), ensure the window alpha,
+/// webview frame, and React UI are immediately restored.
+pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
+    use tauri::Manager;
+    MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    if let Some(webview_window) = window.app_handle().get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        {
+            set_webview_frame_collapsed(&webview_window, false);
+            set_ns_window_alpha(&webview_window, 1.0);
+        }
+        emit_main_window_visibility(&webview_window, true);
+    }
+}
+
+/// Show and focus the `main` window and tell its webview to remount its UI.
+pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    {
+        set_webview_frame_collapsed(window, false);
+        set_ns_window_alpha(window, 1.0);
+    }
+    emit_main_window_visibility(window, true);
+    window.show()?;
+    window.set_focus()
+}
+
+/// Hide the `main` window on close request. Immediately conceals the window
+/// visually (`alpha = 0`), tells the webview to unmount its DOM, collapses the
+/// `WKWebView` subview to `1x1` while still ordered-in so WebKit commits the
+/// 1x1 layer tree and releases ~40 MB of Retina backing tiles before `orderOut:`
+/// freezes the layer tree, then hides the window and trims caches. Any reopen
+/// cancels the pending hide via generation.
+pub(crate) fn hide_main_window(window: &tauri::Window) {
+    use tauri::Emitter;
+    #[cfg(target_os = "macos")]
+    use tauri::Manager;
+    let generation = MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    #[cfg(not(target_os = "macos"))]
+    let _ = generation;
+    let _ = window.emit_to("main", "main-window-visibility", false);
+    #[cfg(target_os = "macos")]
+    if let Some(webview_window) = window.app_handle().get_webview_window("main") {
+        set_ns_window_alpha(&webview_window, 0.0);
+        set_webview_frame_collapsed(&webview_window, true);
+        let handle = window.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            if MAIN_VISIBILITY_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let main_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if MAIN_VISIBILITY_GENERATION.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if let Some(win) = main_handle.get_webview_window("main") {
+                    let _ = win.hide();
+                    set_ns_window_alpha(&win, 1.0);
+                }
+                trim_shared_url_cache();
+                crate::alloc::release_unused_memory();
+            });
+        });
+        return;
+    }
+    let _ = window.hide();
+    trim_shared_url_cache();
+    #[cfg(target_os = "macos")]
+    crate::alloc::release_unused_memory();
+}
 
 /// Execute `f` synchronously when already on the AppKit main thread, or queue
 /// it onto the main thread otherwise. Running synchronously during setup avoids
@@ -586,6 +736,14 @@ impl PopoverSpec {
     /// again. Called when the display configuration changes: the window may be
     /// somewhere other than where this code last put it.
     pub(crate) fn invalidate_frame(&self) {
+        self.remember_frame(None);
+    }
+
+    /// Reset all presentation state after the underlying window is destroyed on
+    /// idle so a future `ensure_window` + `show` configures the fresh window.
+    pub(crate) fn reset_destroyed(&self) {
+        self.presented.store(false, Ordering::SeqCst);
+        self.ordered_in.store(false, Ordering::SeqCst);
         self.remember_frame(None);
     }
 

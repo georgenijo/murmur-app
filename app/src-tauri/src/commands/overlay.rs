@@ -1122,6 +1122,7 @@ fn apply_placement(
     if changed {
         *state.display_snapshot.lock_or_recover() = Some(snapshot);
         *state.notch_info.lock_or_recover() = notch;
+        crate::dock_watch::wake();
     }
     // One line per refresh: info when the placement changed or when this is the
     // launch's first one (a stable launch still gets its baseline), else debug.
@@ -1829,6 +1830,7 @@ pub async fn set_overlay_expanded(
                         remember_overlay_frame(&dispatch_app, frame);
                     }
                     *state.overlay_layout.lock_or_recover() = layout;
+                    crate::dock_watch::wake();
                     let _ = crate::main_thread_watch::queued_section(
                         "overlay.set_ignore_cursor_events",
                         "applied.overlay.set_ignore_cursor_events",
@@ -2022,11 +2024,10 @@ pub async fn set_overlay_vertical_offset(
 #[tauri::command]
 pub fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
     match app.get_webview_window("main") {
-        Some(window) => {
-            crate::main_thread_watch::section("main_window.show", || window.show())
-                .map_err(|e| e.to_string())?;
-            window.set_focus().map_err(|e| e.to_string())
-        }
+        Some(window) => crate::main_thread_watch::section("main_window.show", || {
+            crate::commands::native_window::show_main_window(&window)
+        })
+        .map_err(|e| e.to_string()),
         None => {
             tracing::warn!(target: "system", "show_main_window: main window not found");
             Ok(())

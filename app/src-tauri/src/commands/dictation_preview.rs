@@ -91,6 +91,36 @@ pub(crate) fn invalidate_placement() {
     POPOVER.invalidate_frame();
 }
 
+/// Destroy the hidden Live Words preview WebView during idle timeout to reclaim
+/// its WebKit Content/GPU process RSS (~35–60 MB). `ensure_window()` lazily
+/// rebuilds it on the next Live Words dictation while the first partial decodes.
+pub(crate) fn destroy_idle_window(app: &tauri::AppHandle) {
+    if POPOVER.is_presented() {
+        return;
+    }
+    let label = super::overlay_material::LIVE_WORDS_LABEL;
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let _gate = CREATE_GATE.lock_or_recover();
+    if POPOVER.is_presented() {
+        return;
+    }
+    POPOVER.reset_destroyed();
+    if let Err(error) = window.destroy() {
+        tracing::debug!(
+            target: "system",
+            "idle dictation preview window destroy failed: {}",
+            error
+        );
+    } else {
+        tracing::info!(
+            target: "system",
+            "idle dictation preview window destroyed to reclaim memory"
+        );
+    }
+}
+
 /// Keep an already-visible preview attached to the overlay as its native frame
 /// changes. This never shows a hidden window, so recording generation remains
 /// owned by `show_dictation_preview`/the Rust ticker. The overlay reports every

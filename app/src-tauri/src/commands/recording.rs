@@ -4411,7 +4411,7 @@ async fn run_transcription_pipeline(
         match vad::vad_model_path() {
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
-                let samples_owned = samples.to_vec();
+                let samples_owned = Arc::new(samples.to_vec());
                 // Streaming setting (frozen at recording start): take this
                 // recording's incremental VAD; the batch VAD is the fallback.
                 let streaming = transcription.streaming_pipeline_enabled;
@@ -4427,7 +4427,13 @@ async fn run_transcription_pipeline(
                         recording_id,
                         &samples_owned,
                         crate::vad_stream::SegmentParams::murmur(vad_threshold),
-                        || vad::filter_speech(&vad_path_str, &samples_owned, vad_threshold),
+                        || {
+                            vad::filter_speech_shared(
+                                &vad_path_str,
+                                Arc::clone(&samples_owned),
+                                vad_threshold,
+                            )
+                        },
                     );
                     let result = result.map(|result| (result, bounds));
                     (result, queue_us)
@@ -4573,7 +4579,11 @@ async fn run_transcription_pipeline(
     let model_load_ms = load_report.load_ms;
     let inference_ms = t_transcribe.elapsed().as_millis() as u64;
     let rss_after_mb = crate::resource_monitor::get_process_rss_mb();
-    tracing::debug!(target: "pipeline", "transcription ({} samples): {:?}", samples_for_transcription.len(), t_transcribe.elapsed());
+    let transcription_sample_count = samples_for_transcription.len();
+    // Free the VAD-filtered PCM buffer immediately after decode (before text
+    // transforms, delivery, and history persistence) so large buffers unmap now.
+    drop(samples_for_transcription);
+    tracing::debug!(target: "pipeline", "transcription ({} samples): {:?}", transcription_sample_count, t_transcribe.elapsed());
     let mut timings = PipelineTimings {
         vad_ms,
         model_queue_ms: load_report.lock_wait_ms,
@@ -5975,6 +5985,7 @@ pub async fn configure_dictation(
         // Treat warmup as activity so an already-expired idle timer cannot
         // immediately release the model this preparation is about to load.
         *state.app_state.last_transcription_at.lock_or_recover() = Some(std::time::Instant::now());
+        state.app_state.model_runtime.release_working_state();
         spawn_idle_model_preparation(
             app_handle,
             model_name,
@@ -9206,8 +9217,9 @@ pub async fn transcribe_file(
         match vad::vad_model_path() {
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
-                let vad_result = run_file_vad(&samples, move |original| {
-                    vad::filter_speech(&vad_path_str, original, vad_threshold)
+                let samples_for_vad = Arc::clone(&samples);
+                let vad_result = run_file_vad(&samples, move |_| {
+                    vad::filter_speech_shared(&vad_path_str, samples_for_vad, vad_threshold)
                 })
                 .await;
 
@@ -9255,8 +9267,16 @@ pub async fn transcribe_file(
         }
     };
     let vad_ms = vad_started.elapsed().as_millis() as u64;
-    let samples_for_transcription = filtered_samples.as_deref().unwrap_or(&samples);
-    let vad_trimmed = samples_for_transcription.len() != samples.len();
+    let vad_trimmed = filtered_samples
+        .as_ref()
+        .is_some_and(|trimmed| trimmed.len() != samples.len());
+    // Only Core ML can retry with unfiltered audio on an empty trimmed decode;
+    // for Whisper/Parakeet, drop the original file buffer before ASR starts
+    // so peak RAM during decode stays 1x instead of 2x clip size.
+    let mut original_samples = Some(samples);
+    if filtered_samples.is_some() && (!vad_trimmed || !transcriber::is_coreml_model(&model_name)) {
+        original_samples = None;
+    }
 
     // Phase: transcription (lazy model load), mirroring run_transcription_pipeline.
     performance_guard.enter(PerformanceStageV1::InferenceDecode);
@@ -9273,11 +9293,19 @@ pub async fn transcribe_file(
         PreparationReason::FileTranscription,
         |backend| {
             let decode_started = std::time::Instant::now();
+            let samples_for_transcription: &[f32] = match (&filtered_samples, &original_samples) {
+                (Some(trimmed), _) => trimmed.as_slice(),
+                (None, Some(orig)) => orig.as_slice(),
+                (None, None) => &[],
+            };
+            let fallback_samples: &[f32] = original_samples
+                .as_deref()
+                .map_or(samples_for_transcription, Vec::as_slice);
             let result = transcribe_with_coreml_vad_retry(
                 backend,
                 &model_name,
                 samples_for_transcription,
-                &samples,
+                fallback_samples,
                 vad_trimmed,
                 &language,
                 prompt.as_deref(),
@@ -9289,7 +9317,8 @@ pub async fn transcribe_file(
     )?;
     let model_load_ms = load_report.load_ms;
     drop(filtered_samples);
-    drop(samples);
+    drop(original_samples);
+    crate::release_unused_memory();
     // An imported file has no destination app, so it takes the global settings
     // (no per-app profile, no project context). Which stages then run is the
     // pipeline's `TranscriptSource::File` rule: cleanup, preferred spellings
@@ -9342,6 +9371,7 @@ pub async fn transcribe_file(
     let text = transformed.text;
 
     *state.app_state.last_transcription_at.lock_or_recover() = Some(std::time::Instant::now());
+    state.app_state.model_runtime.release_working_state();
 
     let word_count = if text.trim().is_empty() {
         0

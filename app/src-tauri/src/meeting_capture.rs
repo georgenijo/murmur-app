@@ -1899,9 +1899,8 @@ impl VadChunker {
         self.processed_samples += window.len() as u64;
         let speech = if let Some(path) = self.vad_model_path.as_deref() {
             let threshold = 1.0 - (self.vad_sensitivity as f32 / 100.0);
-            match crate::vad::filter_speech(path, window, threshold) {
-                Ok(crate::vad::VadResult::Speech(_)) => true,
-                Ok(crate::vad::VadResult::NoSpeech) => false,
+            match crate::vad::has_speech(path, window, threshold) {
+                Ok(found) => found,
                 Err(_) => {
                     return Err(MeetingError::new(
                         "vad_failed",

@@ -349,6 +349,8 @@ fn build_session(path: &std::path::Path) -> Result<ort::session::Session, String
         .map_err(|error| error.to_string())?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
         .map_err(builder_error)?
+        .with_memory_pattern(false)
+        .map_err(builder_error)?
         .with_parallel_execution(false)
         .map_err(builder_error)?
         .with_intra_threads(1)

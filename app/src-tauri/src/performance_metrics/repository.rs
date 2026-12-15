@@ -162,7 +162,30 @@ impl PerformanceRepository {
     fn open(&self) -> StoreResult<Connection> {
         let connection = Connection::open(&self.db_path).map_err(db_error)?;
         crate::sqlite_support::configure_connection(&connection, &PRAGMAS).map_err(db_error)?;
+        // Cap the diagnostics DB page cache to 512 KiB per connection instead of
+        // SQLite's 2 MiB default — tables hold at most 200 runs + 600 samples.
+        let _ = connection.pragma_update(None, "cache_size", -512);
         Ok(connection)
+    }
+
+    pub(crate) fn shrink_memory(&self) {
+        if let Some(connection) = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            let _ =
+                connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+        }
+        if let Some(connection) = self
+            .resource_writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            let _ = connection.execute_batch("PRAGMA shrink_memory;");
+        }
     }
 
     fn with_connection<T>(

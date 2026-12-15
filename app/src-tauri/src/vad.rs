@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
 type VadFilterResult = Result<(VadResult, Vec<(usize, usize)>), String>;
@@ -7,15 +7,45 @@ type VadFilterResult = Result<(VadResult, Vec<(usize, usize)>), String>;
 enum VadRequest {
     Filter {
         model_path: String,
-        samples: Vec<f32>,
+        samples: Arc<Vec<f32>>,
         threshold: f32,
         collect_bounds: bool,
         reply: mpsc::SyncSender<VadFilterResult>,
+    },
+    HasSpeech {
+        model_path: String,
+        samples: Vec<f32>,
+        threshold: f32,
+        reply: mpsc::SyncSender<Result<bool, String>>,
+    },
+    Unload {
+        reply: mpsc::SyncSender<()>,
     },
     #[cfg(test)]
     DebugCacheInfo {
         reply: mpsc::SyncSender<Option<(String, usize)>>,
     },
+}
+
+fn ensure_context(
+    cached: &mut Option<(String, WhisperVadContext)>,
+    model_path: String,
+) -> Result<&mut WhisperVadContext, String> {
+    if cached
+        .as_ref()
+        .is_none_or(|(cached_path, _)| cached_path != &model_path)
+    {
+        let mut ctx_params = WhisperVadContextParams::default();
+        ctx_params.set_n_threads(1);
+        ctx_params.set_use_gpu(false);
+        let context = WhisperVadContext::new(&model_path, ctx_params)
+            .map_err(|e| format!("Failed to create VAD context: {}", e))?;
+        *cached = Some((model_path, context));
+    }
+    Ok(&mut cached
+        .as_mut()
+        .expect("VAD context was initialized above")
+        .1)
 }
 
 /// Single dedicated VAD worker thread owning the `!Send` `WhisperVadContext`.
@@ -40,23 +70,7 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
                             reply,
                         } => {
                             let result = (|| {
-                                if cached
-                                    .as_ref()
-                                    .is_none_or(|(cached_path, _)| cached_path != &model_path)
-                                {
-                                    let mut ctx_params = WhisperVadContextParams::default();
-                                    ctx_params.set_n_threads(1);
-                                    ctx_params.set_use_gpu(false);
-                                    let context = WhisperVadContext::new(&model_path, ctx_params)
-                                        .map_err(|e| {
-                                        format!("Failed to create VAD context: {}", e)
-                                    })?;
-                                    cached = Some((model_path, context));
-                                }
-                                let context = &mut cached
-                                    .as_mut()
-                                    .expect("VAD context was initialized above")
-                                    .1;
+                                let context = ensure_context(&mut cached, model_path)?;
                                 if collect_bounds {
                                     filter_speech_with_context::<true>(context, &samples, threshold)
                                 } else {
@@ -66,6 +80,22 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
                                 }
                             })();
                             let _ = reply.send(result);
+                        }
+                        VadRequest::HasSpeech {
+                            model_path,
+                            samples,
+                            threshold,
+                            reply,
+                        } => {
+                            let result = (|| {
+                                let context = ensure_context(&mut cached, model_path)?;
+                                has_speech_with_context(context, &samples, threshold)
+                            })();
+                            let _ = reply.send(result);
+                        }
+                        VadRequest::Unload { reply } => {
+                            cached = None;
+                            let _ = reply.send(());
                         }
                         #[cfg(test)]
                         VadRequest::DebugCacheInfo { reply } => {
@@ -79,6 +109,18 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
             });
         tx
     })
+}
+
+/// Release the cached `WhisperVadContext` on idle timeout so its weights and
+/// ggml compute buffers return to the allocator. Reloads lazily on next use.
+pub fn unload() {
+    let Some(tx) = VAD_WORKER.get() else {
+        return;
+    };
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if tx.send(VadRequest::Unload { reply: reply_tx }).is_ok() {
+        let _ = reply_rx.recv();
+    }
 }
 
 pub const VAD_MODEL_FILENAME: &str = "ggml-silero-v5.1.2.bin";
@@ -137,7 +179,35 @@ pub fn filter_speech(
     samples: &[f32],
     threshold: f32,
 ) -> Result<VadResult, String> {
+    filter_speech_impl::<false>(model_path, Arc::new(samples.to_vec()), threshold)
+        .map(|(result, _)| result)
+}
+
+/// Zero-copy variant of `filter_speech` for callers that already own an
+/// `Arc<Vec<f32>>` (live pipeline and imported files), avoiding duplicating
+/// multi-hundred-MB PCM buffers across the VAD worker channel.
+pub fn filter_speech_shared(
+    model_path: &str,
+    samples: Arc<Vec<f32>>,
+    threshold: f32,
+) -> Result<VadResult, String> {
     filter_speech_impl::<false>(model_path, samples, threshold).map(|(result, _)| result)
+}
+
+/// Fast boolean speech check without copying/allocating trimmed output PCM.
+pub fn has_speech(model_path: &str, samples: &[f32], threshold: f32) -> Result<bool, String> {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    vad_worker()
+        .send(VadRequest::HasSpeech {
+            model_path: model_path.to_string(),
+            samples: samples.to_vec(),
+            threshold,
+            reply: reply_tx,
+        })
+        .map_err(|_| "VAD worker stopped".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "VAD worker dropped reply".to_string())?
 }
 
 /// Same PCM recipe, with padded segment bounds; the streaming VAD tests compare against it.
@@ -147,19 +217,19 @@ pub fn filter_speech_with_segments(
     samples: &[f32],
     threshold: f32,
 ) -> Result<(VadResult, Vec<(usize, usize)>), String> {
-    filter_speech_impl::<true>(model_path, samples, threshold)
+    filter_speech_impl::<true>(model_path, Arc::new(samples.to_vec()), threshold)
 }
 
 fn filter_speech_impl<const COLLECT_BOUNDS: bool>(
     model_path: &str,
-    samples: &[f32],
+    samples: Arc<Vec<f32>>,
     threshold: f32,
 ) -> Result<(VadResult, Vec<(usize, usize)>), String> {
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     vad_worker()
         .send(VadRequest::Filter {
             model_path: model_path.to_string(),
-            samples: samples.to_vec(),
+            samples,
             threshold,
             collect_bounds: COLLECT_BOUNDS,
             reply: reply_tx,
@@ -168,6 +238,25 @@ fn filter_speech_impl<const COLLECT_BOUNDS: bool>(
     reply_rx
         .recv()
         .map_err(|_| "VAD worker dropped reply".to_string())?
+}
+
+fn has_speech_with_context(
+    ctx: &mut WhisperVadContext,
+    samples: &[f32],
+    threshold: f32,
+) -> Result<bool, String> {
+    let mut vad_params = WhisperVadParams::default();
+    vad_params.set_threshold(threshold);
+    vad_params.set_speech_pad(SPEECH_PAD_MS);
+
+    let segments = ctx
+        .segments_from_samples(vad_params, samples)
+        .map_err(|e| format!("VAD inference failed: {}", e))?;
+
+    Ok(segments.into_iter().any(|seg| {
+        let (start_idx, end_idx) = segment_sample_bounds(seg.start, seg.end, samples.len());
+        start_idx < end_idx
+    }))
 }
 
 fn filter_speech_with_context<const COLLECT_BOUNDS: bool>(

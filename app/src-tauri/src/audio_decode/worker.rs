@@ -284,6 +284,9 @@ fn read_response(mut output: impl Read, max_samples: usize) -> Result<WorkerOutc
         if samples.is_empty() {
             return Err(());
         }
+        // Release excess geometric-growth doubling capacity (up to ~1x clip
+        // size) now that all bytes have arrived.
+        samples.shrink_to_fit();
         WorkerOutcome::Decoded(samples)
     } else {
         WorkerOutcome::Failed(DecodeFailure::from_worker_code(header[8]).ok_or(())?)

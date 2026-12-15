@@ -94,9 +94,14 @@ export function usePerformanceStoreHealth(enabled: boolean): PerformanceStoreHea
       return;
     }
     void refresh();
-    const interval = window.setInterval(() => void refresh(), HEALTH_REFRESH_MS);
+    const refreshIfVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    const interval = window.setInterval(refreshIfVisible, HEALTH_REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshIfVisible);
     return () => {
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
       requestSequenceRef.current += 1;
       refreshRequestRef.current = null;
     };

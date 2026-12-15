@@ -161,6 +161,13 @@ pub fn ffi_heap_bytes() -> u64 {
     alloc::ffi_heap_bytes()
 }
 
+/// Return freed Rust and C/FFI heap pages to the OS after model unloads or
+/// large audio buffer drops.
+#[cfg(target_os = "macos")]
+pub fn release_unused_memory() {
+    alloc::release_unused_memory();
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn rust_heap_mb() -> u64 {
     0
@@ -180,6 +187,9 @@ pub fn rust_heap_bytes() -> u64 {
 pub fn ffi_heap_bytes() -> u64 {
     0
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn release_unused_memory() {}
 
 use state::AppState;
 use std::sync::{Mutex, MutexGuard};
@@ -522,6 +532,11 @@ pub fn run() {
                 if let tauri::WindowEvent::Destroyed = event {
                     commands::overlay_material::window_destroyed(window.app_handle(), window.label());
                 }
+                if let tauri::WindowEvent::Focused(true) = event {
+                    if window.label() == "main" {
+                        commands::native_window::ensure_main_window_resumed(window);
+                    }
+                }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     // Main hides instead of closing: its webview owns dictation
                     // state. Diagnostics really closes and is rebuilt on demand.
@@ -530,7 +545,7 @@ pub fn run() {
                         commands::microphone_preview::cancel_for_window_close(
                             window.app_handle().clone(),
                         );
-                        let _ = window.hide();
+                        commands::native_window::hide_main_window(window);
                         tracing::info!(target: "system", "{} window hidden on close request", window.label());
                     }
                 }
@@ -745,8 +760,7 @@ pub fn run() {
                     main_thread_watch::callback("tray.menu_event", || match event.id().as_ref() {
                         "show" => {
                             if let Some(win) = app_handle.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
+                                let _ = commands::native_window::show_main_window(&win);
                             }
                         }
                         "toggle_disabled" => {
@@ -760,8 +774,7 @@ pub fn run() {
                         }
                         "check_updates" => {
                             if let Some(win) = app_handle.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
+                                let _ = commands::native_window::show_main_window(&win);
                             }
                             let _ = app_handle.emit("check-for-updates-requested", ());
                         }
@@ -778,8 +791,7 @@ pub fn run() {
                         ..
                     }) {
                         if let Some(win) = handle.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
+                            let _ = commands::native_window::show_main_window(&win);
                         }
                     });
                 })
@@ -807,8 +819,7 @@ pub fn run() {
             {
                 if !has_visible_windows {
                     if let Some(win) = _app_handle.get_webview_window("main") {
-                        let _ = win.show();
-                        let _ = win.set_focus();
+                        let _ = commands::native_window::show_main_window(&win);
                     }
                 }
             }

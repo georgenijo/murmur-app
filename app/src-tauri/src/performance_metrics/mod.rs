@@ -533,9 +533,26 @@ impl PerformanceMetrics {
             .app_handle
             .clone();
         if let Some(app_handle) = app_handle {
-            let _ = app_handle.emit("performance-resource-sample", sample);
+            use tauri::Manager;
+            // Only the Diagnostics window renders live resource samples; avoid
+            // waking `main` and `overlay` WebViews when Diagnostics is closed.
+            if let Some(diagnostics) = app_handle.get_webview_window("diagnostics") {
+                let _ = diagnostics.emit("performance-resource-sample", sample);
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn shrink_memory(&self) {
+        if let Some(repository) = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .repository
+            .as_ref()
+        {
+            repository.shrink_memory();
+        }
     }
 
     pub(crate) fn list(&self, limit: u32) -> Result<PerformanceRunListV1, String> {
