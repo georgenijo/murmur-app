@@ -10,6 +10,8 @@ describe('spelling from a saved transcript', () => {
     expect(suggestSpelling({ text: 'Built with Tori.' }, 'Built with Tauri.')).toEqual({ heard: 'Tori', written: 'Tauri' });
     expect(suggestSpelling({ text: 'Change this and that' }, 'Change one and two')).toBeNull();
     expect(suggestSpelling({ text: 'We heard noise at noon' }, 'We heard at noon outside')).toBeNull();
+    expect(suggestSpelling({ text: 'Try Tori  today' }, 'Try  Tauri today')).toEqual({ heard: 'Tori', written: 'Tauri' });
+    expect(suggestSpelling({ text: 'We heard noise\nat noon' }, 'We heard\nat noon outside')).toBeNull();
     expect(suggestSpelling({ text: 'An addition' }, 'An extra addition')).toBeNull();
     expect(suggestSpelling({ text: 'Hello.' }, 'Hello!')).toBeNull();
   });

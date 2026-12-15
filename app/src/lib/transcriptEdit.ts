@@ -14,7 +14,9 @@ export type SaveTranscriptEdit = (entry: HistoryEntry, text: string, spelling?: 
 export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, after: string): Spelling | null {
   // A delivered word may already have been rewritten by another correction.
   const before = entry.rawText ?? entry.text;
-  const changes = diffTranscript(before, after);
+  // Alias matching ignores horizontal spacing. Preserve hard line breaks.
+  const words = (text: string) => text.replace(/[^\S\r\n]+/gu, ' ');
+  const changes = diffTranscript(words(before), words(after));
   if (!changes) return null;
   // Strip only the unchanged ends. A deletion and an insertion separated
   // by unchanged words are two edits, not one spelling replacement.
