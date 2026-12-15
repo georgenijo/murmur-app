@@ -10,15 +10,21 @@ export interface Spelling {
 
 export type SaveTranscriptEdit = (entry: HistoryEntry, text: string, spelling?: Spelling) => string | null;
 
-const separatesTerms = /[,\r\n\v\f\u0085\u2028\u2029]/u;
+const lineBreak = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/u;
 
 // Only suggest an unambiguous replacement. A larger rewrite needs a manual pair.
 export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, after: string): Spelling | null {
   // A delivered word may already have been rewritten by another correction.
   const before = entry.rawText ?? entry.text;
-  // Alias matching ignores horizontal spacing. Preserve hard line breaks.
-  const words = (text: string) => text.replace(/[\p{Zs}\t]+/gu, ' ');
-  const changes = diffTranscript(words(before), words(after));
+  // Compare one changed line only. The display diff intentionally folds
+  // whitespace, which could otherwise join unrelated edits across paragraphs.
+  const lines = (text: string) => text.replace(/[\p{Zs}\t]+/gu, ' ').split(lineBreak);
+  const original = lines(before);
+  const edited = lines(after);
+  if (original.length !== edited.length) return null;
+  const index = original.findIndex((line, i) => line !== edited[i]);
+  if (index < 0 || original.some((line, i) => i !== index && line !== edited[i])) return null;
+  const changes = diffTranscript(original[index], edited[index]);
   if (!changes) return null;
   // Strip only the unchanged ends. A deletion and an insertion separated
   // by unchanged words are two edits, not one spelling replacement.
@@ -28,7 +34,7 @@ export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, a
   const term = (value: string) => value.trim().replace(/^[“"‘(]+|[”"’).,!?;:]+$/gu, '');
   const heard = term(changes[0].text);
   const written = term(changes[1].text);
-  if (!heard || !written || heard === written || [heard, written].some(value => separatesTerms.test(value) || value.split(/\s+/).length > 4)) return null;
+  if (!heard || !written || heard === written || [heard, written].some(value => value.includes(',') || value.split(/\s+/).length > 4)) return null;
   return { heard, written };
 }
 
@@ -37,7 +43,7 @@ export function addSpelling(entries: VocabularyEntry[], spelling: Spelling): Voc
   const written = spelling.written.trim();
   if (!heard || !written) return 'Enter both spellings.';
   if (heard === written) return 'Enter a different preferred spelling.';
-  if (separatesTerms.test(heard + written)) return 'Enter one spelling at a time, without commas or line breaks.';
+  if (lineBreak.test(spelling.heard + spelling.written) || (heard + written).includes(',')) return 'Enter one spelling at a time, without commas or line breaks.';
   const key = normalizeVocabularyValue(written);
   const existing = entries.find(entry => entry.enabled && entry.scope.kind === 'global'
     && normalizeVocabularyValue(entry.written) === key);
