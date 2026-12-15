@@ -74,4 +74,10 @@ impl MeetingStore {
             None => inner.status.clone(),
         }
     }
+
+    pub fn shrink_memory(&self) {
+        if let Some(repository) = self.inner.lock_or_recover().repository.as_ref() {
+            repository.shrink_memory();
+        }
+    }
 }

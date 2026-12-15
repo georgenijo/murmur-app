@@ -346,6 +346,19 @@ impl MeetingRepository {
         &self.root
     }
 
+    /// Ask SQLite to release cached page-cache memory and passively checkpoint
+    /// the WAL when the app goes idle.
+    pub fn shrink_memory(&self) {
+        let guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(connection) = guard.as_ref() {
+            let _ =
+                connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+        }
+    }
+
     pub fn audio_path(&self, relative: &str) -> Result<PathBuf, String> {
         owned_audio_path(&self.root, relative)
             .ok_or_else(|| "The meeting audio spool reference is invalid.".to_string())

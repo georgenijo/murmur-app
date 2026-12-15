@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { OverlayWidget } from "./components/OverlayWidget";
 import { hydrateSettingsFromDisk } from "./lib/settings";
-import "./styles.css";
+import "./overlay-entry.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 

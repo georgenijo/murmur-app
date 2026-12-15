@@ -89,6 +89,23 @@ function searchPreview(segments: ReturnType<typeof matchSegments>) {
   return [{ text: `… ${context}`, match: false }, ...segments.slice(1)];
 }
 
+// Share one ResizeObserver across all transcript rows instead of allocating one
+// observer instance per card.
+const clampedResizeCallbacks = new WeakMap<Element, () => void>();
+let clampedResizeObserver: ResizeObserver | null = null;
+function observeClampedResize(node: Element, callback: () => void): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+  clampedResizeObserver ??= new ResizeObserver((entries) => {
+    for (const entry of entries) clampedResizeCallbacks.get(entry.target)?.();
+  });
+  clampedResizeCallbacks.set(node, callback);
+  clampedResizeObserver.observe(node);
+  return () => {
+    clampedResizeCallbacks.delete(node);
+    clampedResizeObserver?.unobserve(node);
+  };
+}
+
 function ClampedTranscript({ text, query }: { text: string; query: string }) {
   const textRef = useRef<HTMLParagraphElement>(null);
   const textId = useId();
@@ -117,9 +134,7 @@ function ClampedTranscript({ text, query }: { text: string; query: string }) {
       if (clipped && preview !== segments) setExcerpt(preview);
     };
     measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(node);
-    return () => observer?.disconnect();
+    return observeClampedResize(node, measure);
   }, [expanded, preview, segments, showingExcerpt]);
 
   return (

@@ -23,16 +23,16 @@ import { isEditableTarget, mainWindowShortcut } from './lib/keyboardShortcuts';
 import { saveHistoryExport } from './lib/historyExport';
 import { useMicrophonePermission } from './lib/hooks/useMicrophonePermission';
 import { PermissionsBanner } from './components/PermissionsBanner';
-import { AboutModal } from './components/AboutModal';
+import type { AboutModal as AboutModalComponent } from './components/AboutModal';
 import { MainHeader } from './components/MainHeader';
 import { HomeDashboard } from './components/home/HomeDashboard';
-import { InsightsView } from './components/home/InsightsView';
+import type { InsightsView as InsightsViewComponent } from './components/home/InsightsView';
 import type { MainDestination } from './lib/homeDashboard';
 import { FileTranscriptionToasts } from './components/FileTranscriptionToasts';
 import { MainErrorBanner } from './components/MainErrorBanner';
 import { useInitialization } from './lib/hooks/useInitialization';
 import { useSettings } from './lib/hooks/useSettings';
-import { TrashView } from './components/history/TrashView';
+import type { TrashView as TrashViewComponent } from './components/history/TrashView';
 import { useTrashManagement } from './lib/hooks/useTrashManagement';
 import { useHistoryManagement } from './lib/hooks/useHistoryManagement';
 import { useLocalStats } from './lib/hooks/useLocalStats';
@@ -56,13 +56,13 @@ import {
   useDeliveryRecoveryListeners,
   useDeliveryRecoveryNotice,
 } from './lib/hooks/useDeliveryRecoveryListeners';
-import { UpdateModal } from './components/UpdateModal';
-import { WhatsNewModal } from './components/WhatsNewModal';
+import type { UpdateModal as UpdateModalComponent } from './components/UpdateModal';
+import type { WhatsNewModal as WhatsNewModalComponent } from './components/WhatsNewModal';
 import { UpdateIndicator } from './components/UpdateIndicator';
 import { setTrayUpdateAvailable } from './lib/updater';
 import { resetStats } from './lib/stats';
-import { ModelDownloader } from './components/ModelDownloader';
-import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
+import type { ModelDownloader as ModelDownloaderComponent } from './components/ModelDownloader';
+import type { OnboardingFlow as OnboardingFlowComponent } from './components/onboarding/OnboardingFlow';
 import { isOnboardingComplete, markOnboardingComplete, resetOnboarding } from './lib/onboarding';
 import {
   hintDestination,
@@ -106,41 +106,103 @@ const PERFORMANCE_BUILD_BADGE = import.meta.env.VITE_MURMUR_BUILD_ID?.startsWith
   ? 'Use this · Phase 2 Perf'
   : undefined;
 
-// Settings and Meetings are not on the first screen, so their code loads as
-// separate chunks. Settings is always mounted (hidden), so its chunk is requested
-// on the first render; Meetings is preloaded once the window is idle. A loaded
-// module renders synchronously, so opening either after the preload shows no
-// fallback frame; the fallback only covers a request that beats the load (e.g.
-// a deep link at launch).
+// Settings and Meetings are not on the first screen, so their code loads on
+// demand when first opened rather than eagerly parsing and mounting hundreds of
+// KB of Settings, Diagnostics, and theme-library code at launch. Once loaded,
+// the module stays cached so subsequent opens render synchronously.
 const settingsPanelModule = deferredModule(() => import('./components/settings/SettingsPanel'));
 const meetingsPanelModule = deferredModule(() => import('./components/history/MeetingsPanel'));
+const insightsViewModule = deferredModule(() => import('./components/home/InsightsView'));
+const trashViewModule = deferredModule(() => import('./components/history/TrashView'));
+const aboutModalModule = deferredModule(() => import('./components/AboutModal'));
+const updateModalModule = deferredModule(() => import('./components/UpdateModal'));
+const whatsNewModalModule = deferredModule(() => import('./components/WhatsNewModal'));
+const onboardingFlowModule = deferredModule(() => import('./components/onboarding/OnboardingFlow'));
+const modelDownloaderModule = deferredModule(() => import('./components/ModelDownloader'));
 
 function MeetingsPanel(props: ComponentProps<typeof MeetingsPanelComponent>) {
   const loaded = useDeferredModule(meetingsPanelModule);
   return loaded ? <loaded.MeetingsPanel {...props} /> : null;
 }
 
+function InsightsView(props: ComponentProps<typeof InsightsViewComponent>) {
+  const loaded = useDeferredModule(insightsViewModule);
+  return loaded ? <loaded.InsightsView {...props} /> : null;
+}
+
+function TrashView(props: ComponentProps<typeof TrashViewComponent>) {
+  const loaded = useDeferredModule(trashViewModule);
+  return loaded ? <loaded.TrashView {...props} /> : null;
+}
+
+function AboutModal(props: ComponentProps<typeof AboutModalComponent>) {
+  const loaded = useDeferredModule(aboutModalModule, props.isOpen, props.isOpen);
+  return loaded ? <loaded.AboutModal {...props} /> : null;
+}
+
+function UpdateModal(props: ComponentProps<typeof UpdateModalComponent>) {
+  const open = props.status.phase !== 'idle';
+  const loaded = useDeferredModule(updateModalModule, open, open);
+  return loaded ? <loaded.UpdateModal {...props} /> : null;
+}
+
+function WhatsNewModal(props: ComponentProps<typeof WhatsNewModalComponent>) {
+  const open = props.update !== null;
+  const loaded = useDeferredModule(whatsNewModalModule, open, open);
+  return loaded ? <loaded.WhatsNewModal {...props} /> : null;
+}
+
+function OnboardingFlow(props: ComponentProps<typeof OnboardingFlowComponent>) {
+  const loaded = useDeferredModule(onboardingFlowModule);
+  return loaded ? <loaded.OnboardingFlow {...props} /> : null;
+}
+
+function ModelDownloader(props: ComponentProps<typeof ModelDownloaderComponent>) {
+  const loaded = useDeferredModule(modelDownloaderModule);
+  return loaded ? <loaded.ModelDownloader {...props} /> : null;
+}
+
 function App() {
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [onboardingState, setOnboardingState] = useState<'unknown' | 'needed' | 'done'>('unknown');
+  const [mainWindowVisible, setMainWindowVisible] = useState(true);
   const mainAppReady = onboardingState === 'done' && modelReady === true;
   const mainAppReadyRef = useRef(mainAppReady);
   mainAppReadyRef.current = mainAppReady;
   const setupAdmittedRef = useRef(false);
   const canStartRecording = useCallback(() => mainAppReadyRef.current && !setupAdmittedRef.current, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  // Opening Settings retries a chunk that failed to load.
-  const settingsPanel = useDeferredModule(settingsPanelModule, isSettingsOpen);
+  // Keep Settings unmounted until the user actually opens it, and shed it
+  // again whenever the main window hides so a backgrounded window never holds
+  // a second full-window compositor surface.
+  const [settingsMounted, setSettingsMounted] = useState(false);
   useEffect(() => {
-    const preload = () => {
-      void meetingsPanelModule.preload().catch(() => {});
+    if (isSettingsOpen) setSettingsMounted(true);
+  }, [isSettingsOpen]);
+  useEffect(() => {
+    if (!mainWindowVisible) setSettingsMounted(false);
+  }, [mainWindowVisible]);
+  // Load Settings only when opened; retries a chunk that failed to load.
+  const settingsPanel = useDeferredModule(settingsPanelModule, isSettingsOpen, isSettingsOpen || settingsMounted);
+  // Shed the main window's visual DOM and GPU compositor layers while hidden
+  // (closed to menu bar/tray). All headless dictation, hotkey, settings,
+  // meeting, and history hooks stay active above the early return below.
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    const onFocus = () => setMainWindowVisible(true);
+    window.addEventListener('focus', onFocus);
+    listen<boolean>('main-window-visibility', (event) => {
+      if (!cancelled) setMainWindowVisible(Boolean(event.payload));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      unlisten?.();
     };
-    if (typeof window.requestIdleCallback === 'function') {
-      const handle = window.requestIdleCallback(preload, { timeout: 1500 });
-      return () => window.cancelIdleCallback(handle);
-    }
-    const handle = window.setTimeout(preload, 300);
-    return () => window.clearTimeout(handle);
   }, []);
   const [historyTools, setHistoryTools] = useState<HTMLDivElement | null>(null);
 
@@ -821,6 +883,9 @@ function App() {
       </main>
     );
   }
+  if (!mainWindowVisible) {
+    return <div className="h-full min-h-0 bg-background" />;
+  }
 
   return (
     <AppSurface onKeyDown={defaultButtonKeyDown} surface="main" className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
@@ -868,7 +933,7 @@ function App() {
         <main
           aria-hidden={isSettingsOpen}
           {...(isSettingsOpen ? { inert: '' } : {})}
-          className={`ui-persistent-surface absolute inset-0 flex min-h-0 flex-col overflow-hidden ${isSettingsOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+          className={`${isSettingsOpen || settingsMounted ? 'ui-persistent-surface ' : ''}absolute inset-0 flex min-h-0 flex-col overflow-hidden ${isSettingsOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
         >
           <div className="flex min-h-0 flex-1 overflow-hidden" {...(trash.returnFocus ? { inert: '' } : {})}>
             <div className="main-dashboard-workspace flex flex-col">
@@ -971,39 +1036,41 @@ function App() {
           />
         </main>
 
-        <section
-          aria-hidden={!isSettingsOpen}
-          {...(!isSettingsOpen ? { inert: '' } : {})}
-          className={`ui-persistent-surface absolute inset-0 flex min-h-0 overflow-hidden ${isSettingsOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-        >
-          <SettingsSurfaceActiveContext.Provider value={isSettingsOpen}>
-            {/* Same size and background as the panel, so nothing shows through or jumps. */}
-            {settingsPanel ? (
-            <settingsPanel.SettingsPanel
-              settings={settings}
-              onUpdateSettings={updateSettings}
-              initialized={initialized}
-              status={status}
-              onResetStats={handleResetStats}
-              countExpiredTranscripts={countExpiredTranscripts}
-              onRerunSetup={rerunSetup}
-              accessibilityGranted={accessibilityGranted}
-              lidState={lidState}
-              onCheckForUpdate={checkForUpdate}
-              onDownloadUpdate={startDownload}
-              onRestartUpdate={restartUpdate}
-              onOpenUpdate={showAvailableUpdate}
-              updateStatus={updateStatus}
-              configureError={configureError}
-              pageRequest={settingsPageRequest}
-              onLatencyViewChange={trackSettingsView}
-              activeRef={settingsActiveRef}
-            />
-            ) : (
-              <div className="min-h-0 flex-1 bg-background" aria-hidden="true" />
-            )}
-          </SettingsSurfaceActiveContext.Provider>
-        </section>
+        {(isSettingsOpen || settingsMounted) && (
+          <section
+            aria-hidden={!isSettingsOpen}
+            {...(!isSettingsOpen ? { inert: '' } : {})}
+            className={`ui-persistent-surface absolute inset-0 flex min-h-0 overflow-hidden ${isSettingsOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          >
+            <SettingsSurfaceActiveContext.Provider value={isSettingsOpen}>
+              {/* Same size and background as the panel, so nothing shows through or jumps. */}
+              {settingsPanel ? (
+              <settingsPanel.SettingsPanel
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                initialized={initialized}
+                status={status}
+                onResetStats={handleResetStats}
+                countExpiredTranscripts={countExpiredTranscripts}
+                onRerunSetup={rerunSetup}
+                accessibilityGranted={accessibilityGranted}
+                lidState={lidState}
+                onCheckForUpdate={checkForUpdate}
+                onDownloadUpdate={startDownload}
+                onRestartUpdate={restartUpdate}
+                onOpenUpdate={showAvailableUpdate}
+                updateStatus={updateStatus}
+                configureError={configureError}
+                pageRequest={settingsPageRequest}
+                onLatencyViewChange={trackSettingsView}
+                activeRef={settingsActiveRef}
+              />
+              ) : (
+                <div className="min-h-0 flex-1 bg-background" aria-hidden="true" />
+              )}
+            </SettingsSurfaceActiveContext.Provider>
+          </section>
+        )}
       </div>
 
       <CommandPalette

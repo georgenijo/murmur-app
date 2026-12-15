@@ -72,6 +72,22 @@ interface ResolvedAction extends SmartOverflowActionProps {}
 const gap = 4;
 const transition = { duration: 0.17, ease: [0.22, 1, 0.36, 1] } as const;
 
+// Share one ResizeObserver across all SmartOverflow toolbars so long lists
+// (such as History) don't allocate dozens of native observers.
+const overflowResizeCallbacks = new WeakMap<Element, () => void>();
+let overflowResizeObserver: ResizeObserver | null = null;
+function observeOverflowResize(node: Element, callback: () => void): () => void {
+  overflowResizeObserver ??= new ResizeObserver((entries) => {
+    for (const entry of entries) overflowResizeCallbacks.get(entry.target)?.();
+  });
+  overflowResizeCallbacks.set(node, callback);
+  overflowResizeObserver.observe(node);
+  return () => {
+    overflowResizeCallbacks.delete(node);
+    overflowResizeObserver?.unobserve(node);
+  };
+}
+
 function priorityWeight(priority: SmartOverflowActionProps["priority"]) {
   return priority === "primary" ? 1 : 0;
 }
@@ -204,9 +220,7 @@ export default function SmartOverflow({
       setIsMeasured(true);
       return;
     }
-    const observer = new ResizeObserver(updateLayout);
-    observer.observe(root);
-    return () => observer.disconnect();
+    return observeOverflowResize(root, updateLayout);
   }, [updateLayout]);
 
   useEffect(() => {
@@ -275,7 +289,6 @@ export default function SmartOverflow({
             {visibleActions.map((action) => (
               <motion.button
                 key={action.id}
-                layout="position"
                 type="button"
                 disabled={disabled || action.disabled}
                 data-slot="smart-overflow-action"
@@ -305,7 +318,6 @@ export default function SmartOverflow({
             {hiddenActions.length > 0 ? (
               <motion.div
                 key="smart-overflow-trigger"
-                layout="position"
                 initial={
                   shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }
                 }

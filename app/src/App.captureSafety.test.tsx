@@ -474,3 +474,25 @@ describe('App bottom toast coexistence', () => {
     expect(container.querySelector('.discovery-hint')).not.toBeNull();
   });
 });
+
+describe('App memory lifecycle', () => {
+  it('keeps Settings unmounted until opened, unmounts visual UI while hidden, and keeps dictation listeners armed', async () => {
+    await mount({ preloadSettings: false });
+    expect(container.querySelector('.main-app-shell')).not.toBeNull();
+    expect(container.querySelector('nav[aria-label="Settings pages"]')).toBeNull();
+
+    // Hiding the main window unmounts the heavy visual tree while keeping
+    // headless dictation hooks active so global hotkeys still trigger capture.
+    await emit('main-window-visibility', false);
+    expect(container.querySelector('.main-app-shell')).toBeNull();
+
+    native.invoke.mockClear();
+    await emit('double-tap-toggle', null);
+    await settle();
+    expect(native.invoke).toHaveBeenCalledWith('start_native_recording', expect.anything());
+
+    // Reopening the main window restores the full shell immediately.
+    await emit('main-window-visibility', true);
+    expect(container.querySelector('.main-app-shell')).not.toBeNull();
+  });
+});

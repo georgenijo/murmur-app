@@ -115,6 +115,19 @@ impl WhisperBackend {
         smart_punctuation: bool,
         single_segment: bool,
     ) -> Result<String, String> {
+        if self.state.is_none() {
+            let ctx = self.context.as_ref().ok_or_else(|| {
+                "Whisper state not initialized. Call load_model() first.".to_string()
+            })?;
+            tracing::debug!(
+                target: "pipeline",
+                "whisper: lazily recreating released working state from warm context"
+            );
+            let recreated = ctx
+                .create_state()
+                .map_err(|e| format!("Failed to recreate whisper state: {}", e))?;
+            self.state = Some(recreated);
+        }
         let state = self
             .state
             .as_mut()
@@ -332,6 +345,15 @@ impl TranscriptionBackend for WhisperBackend {
 
     fn is_model_loaded(&self, model_name: &str) -> bool {
         self.loaded_model_name.as_deref() == Some(model_name)
+    }
+
+    fn release_working_state(&mut self) {
+        if self.state.take().is_some() {
+            tracing::debug!(
+                target: "pipeline",
+                "whisper: released idle working state while keeping model weights warm"
+            );
+        }
     }
     fn transcribe(
         &mut self,
@@ -725,5 +747,12 @@ mod tests {
     #[test]
     fn strip_preserves_french_contraction() {
         assert_eq!(strip_punctuation("c'est la vie!"), "c'est la vie");
+    }
+
+    #[test]
+    fn release_working_state_is_safe_when_unloaded() {
+        let mut backend = WhisperBackend::new();
+        backend.release_working_state();
+        assert!(!backend.is_model_loaded("base.en"));
     }
 }
