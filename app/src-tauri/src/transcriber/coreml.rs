@@ -9,6 +9,8 @@ use super::{PreviewPass, TranscriptionBackend};
 use fluidaudio_rs::FluidAudio;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub use super::{is_coreml_model, COREML_MODEL_NAME};
 const CACHE_DIR_NAME: &str = "parakeet-tdt-0.6b-v3";
@@ -457,6 +459,237 @@ fn normalize_result_text(input: &str) -> String {
     trimmed.to_string()
 }
 
+// ---------------------------------------------------------------------------
+// Core ML E5RT compiled ANE cache integrity watchdog
+// ---------------------------------------------------------------------------
+
+const E5_BUNDLE_CACHE_SUBDIR: &str = "com.apple.e5rt.e5bundlecache";
+const E5_CACHE_REPAIR_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+const E5_CACHE_MAX_DEPTH: usize = 3;
+const E5_CACHE_MAX_ENTRIES: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum E5CacheDrift {
+    Missing,
+    Changed,
+}
+
+impl E5CacheDrift {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Changed => "changed",
+        }
+    }
+}
+
+pub(crate) fn e5_cache_dir_for_bundle(bundle_id: &str) -> Option<PathBuf> {
+    if bundle_id.is_empty() {
+        return None;
+    }
+    dirs::cache_dir().map(|dir| dir.join(bundle_id).join(E5_BUNDLE_CACHE_SUBDIR))
+}
+
+fn collect_e5_cache_entries(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    entries: &mut Vec<(String, bool, u64, u32)>,
+    saw_bundle: &mut bool,
+) {
+    if depth == 0 || entries.len() >= E5_CACHE_MAX_ENTRIES {
+        return;
+    }
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        if entries.len() >= E5_CACHE_MAX_ENTRIES {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let is_dir = metadata.is_dir();
+        let (secs, nanos) = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs(), d.subsec_nanos()))
+            .unwrap_or((0, 0));
+        if name.ends_with(".bundle") {
+            *saw_bundle = true;
+        }
+        entries.push((rel.clone(), is_dir, secs, nanos));
+        if is_dir && !name.ends_with(".bundle") && depth > 1 {
+            collect_e5_cache_entries(&entry.path(), &rel, depth - 1, entries, saw_bundle);
+        }
+    }
+}
+
+/// Fast metadata-only fingerprint of macOS's Core ML E5RT compiled ANE bundle
+/// cache (`~/Library/Caches/<bundle_id>/com.apple.e5rt.e5bundlecache/`).
+/// Returns `None` when the cache is absent or has no `.bundle` entries.
+pub(crate) fn e5_cache_fingerprint_at(cache_dir: &Path) -> Option<u64> {
+    if !cache_dir.is_dir() {
+        return None;
+    }
+    let mut entries = Vec::new();
+    let mut saw_bundle = false;
+    collect_e5_cache_entries(
+        cache_dir,
+        "",
+        E5_CACHE_MAX_DEPTH,
+        &mut entries,
+        &mut saw_bundle,
+    );
+    if !saw_bundle {
+        return None;
+    }
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+
+    // Deterministic FNV-1a 64-bit hash over sorted entry metadata.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix = |h: &mut u64, bytes: &[u8]| {
+        for &byte in bytes {
+            *h ^= u64::from(byte);
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    for (rel, is_dir, secs, nanos) in entries {
+        mix(&mut hash, rel.as_bytes());
+        mix(&mut hash, &[u8::from(is_dir)]);
+        mix(&mut hash, &secs.to_le_bytes());
+        mix(&mut hash, &nanos.to_le_bytes());
+    }
+    Some(hash)
+}
+
+pub(crate) fn e5_cache_fingerprint_for_bundle(bundle_id: &str) -> Option<u64> {
+    let dir = e5_cache_dir_for_bundle(bundle_id)?;
+    e5_cache_fingerprint_at(&dir)
+}
+
+#[derive(Default)]
+struct E5CacheWatchState {
+    healthy_fingerprint: Option<u64>,
+    repair_in_flight: bool,
+    last_attempted_drift: Option<Option<u64>>,
+    last_repair_attempt_at: Option<Instant>,
+}
+
+impl E5CacheWatchState {
+    fn record_healthy(&mut self, current_fp: Option<u64>) {
+        self.repair_in_flight = false;
+        if let Some(fp) = current_fp {
+            self.healthy_fingerprint = Some(fp);
+            self.last_attempted_drift = None;
+        }
+    }
+
+    fn finish_repair_failed(&mut self) {
+        self.repair_in_flight = false;
+    }
+
+    fn try_begin_repair(&mut self, current_fp: Option<u64>, now: Instant) -> Option<E5CacheDrift> {
+        let healthy = self.healthy_fingerprint?;
+        if current_fp == Some(healthy) {
+            self.last_attempted_drift = None;
+            return None;
+        }
+        if self.repair_in_flight {
+            return None;
+        }
+        if self.last_attempted_drift == Some(current_fp) {
+            return None;
+        }
+        if self
+            .last_repair_attempt_at
+            .is_some_and(|at| now.saturating_duration_since(at) < E5_CACHE_REPAIR_COOLDOWN)
+        {
+            return None;
+        }
+        self.repair_in_flight = true;
+        self.last_attempted_drift = Some(current_fp);
+        self.last_repair_attempt_at = Some(now);
+        Some(match current_fp {
+            None => E5CacheDrift::Missing,
+            Some(_) => E5CacheDrift::Changed,
+        })
+    }
+}
+
+static E5_CACHE_WATCH: LazyLock<Mutex<E5CacheWatchState>> =
+    LazyLock::new(|| Mutex::new(E5CacheWatchState::default()));
+
+pub(crate) struct E5CacheRepairGuard {
+    drift: E5CacheDrift,
+    bundle_id: String,
+    completed: bool,
+}
+
+impl E5CacheRepairGuard {
+    pub(crate) fn drift(&self) -> E5CacheDrift {
+        self.drift
+    }
+
+    pub(crate) fn mark_repaired(mut self) {
+        self.completed = true;
+        record_healthy_e5_cache_for_bundle(&self.bundle_id);
+    }
+}
+
+impl Drop for E5CacheRepairGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            E5_CACHE_WATCH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .finish_repair_failed();
+        }
+    }
+}
+
+pub(crate) fn record_healthy_e5_cache_for_bundle(bundle_id: &str) {
+    let fp = e5_cache_fingerprint_for_bundle(bundle_id);
+    E5_CACHE_WATCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .record_healthy(fp);
+}
+
+pub(crate) fn try_begin_e5_cache_repair(bundle_id: &str) -> Option<E5CacheRepairGuard> {
+    // Cheap lock check first: skip filesystem stats completely until at least
+    // one healthy Core ML load has established a baseline fingerprint.
+    {
+        let state = E5_CACHE_WATCH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.healthy_fingerprint.is_none() || state.repair_in_flight {
+            return None;
+        }
+    }
+    let current_fp = e5_cache_fingerprint_for_bundle(bundle_id);
+    let drift = E5_CACHE_WATCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .try_begin_repair(current_fp, Instant::now())?;
+    Some(E5CacheRepairGuard {
+        drift,
+        bundle_id: bundle_id.to_string(),
+        completed: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,5 +933,84 @@ mod tests {
     #[test]
     fn punctuation_setting_preserves_words() {
         assert_eq!(strip_punctuation("Hello, Core ML!"), "Hello Core ML");
+    }
+
+    #[test]
+    fn e5_cache_fingerprint_detects_missing_and_replaced_bundles() {
+        let root = test_dir();
+        assert_eq!(e5_cache_fingerprint_at(&root), None);
+
+        // Directory without `.bundle` entries is treated as absent/empty.
+        let model_dir = root.join("26B131").join("72C087C0");
+        fs::create_dir_all(&model_dir).unwrap();
+        assert_eq!(e5_cache_fingerprint_at(&root), None);
+
+        let bundle_a = model_dir.join("AAA111.bundle");
+        fs::create_dir_all(&bundle_a).unwrap();
+        let fp_a = e5_cache_fingerprint_at(&root).expect("fingerprint with bundle");
+        assert_eq!(e5_cache_fingerprint_at(&root), Some(fp_a));
+
+        // Simulating an SDK/build mismatch replacing the compiled `.bundle` hash.
+        fs::remove_dir_all(&bundle_a).unwrap();
+        let bundle_b = model_dir.join("BBB222.bundle");
+        fs::create_dir_all(&bundle_b).unwrap();
+        let fp_b = e5_cache_fingerprint_at(&root).expect("fingerprint after replacement");
+        assert_ne!(fp_a, fp_b);
+
+        // Simulating macOS cache eviction removing the entire E5 cache.
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(e5_cache_fingerprint_at(&root), None);
+    }
+
+    #[test]
+    fn e5_cache_watch_state_enforces_single_flight_dedupe_and_cooldown() {
+        let t0 = Instant::now();
+        let mut watch = E5CacheWatchState::default();
+
+        // No baseline yet -> never triggers repair.
+        assert_eq!(watch.try_begin_repair(None, t0), None);
+        assert_eq!(watch.try_begin_repair(Some(111), t0), None);
+
+        // Baseline recorded -> matching fingerprint is healthy.
+        watch.record_healthy(Some(111));
+        assert_eq!(watch.try_begin_repair(Some(111), t0), None);
+
+        // External overwrite -> triggers repair once, blocks concurrent attempts.
+        assert_eq!(
+            watch.try_begin_repair(Some(222), t0),
+            Some(E5CacheDrift::Changed)
+        );
+        assert_eq!(watch.try_begin_repair(Some(222), t0), None);
+        assert_eq!(watch.try_begin_repair(None, t0), None);
+
+        // Failed repair does not loop on the same stale fingerprint even after cooldown.
+        watch.finish_repair_failed();
+        assert_eq!(
+            watch.try_begin_repair(
+                Some(222),
+                t0 + E5_CACHE_REPAIR_COOLDOWN + Duration::from_secs(1)
+            ),
+            None
+        );
+
+        // A *different* drift (cache deleted) is blocked during cooldown, allowed after cooldown.
+        assert_eq!(
+            watch.try_begin_repair(None, t0 + Duration::from_secs(30)),
+            None
+        );
+        let t1 = t0 + E5_CACHE_REPAIR_COOLDOWN + Duration::from_secs(1);
+        assert_eq!(
+            watch.try_begin_repair(None, t1),
+            Some(E5CacheDrift::Missing)
+        );
+
+        // Recording healthy updates baseline and clears in-flight/dedupe state.
+        watch.record_healthy(Some(333));
+        assert_eq!(watch.try_begin_repair(Some(333), t1), None);
+        let t2 = t1 + E5_CACHE_REPAIR_COOLDOWN + Duration::from_secs(1);
+        assert_eq!(
+            watch.try_begin_repair(Some(444), t2),
+            Some(E5CacheDrift::Changed)
+        );
     }
 }

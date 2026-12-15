@@ -109,6 +109,20 @@ fn feature_is_dev_only_and_off_by_default() {
         "{}",
         build_script.display()
     );
+    // Local release test builds must never inherit production's bundle
+    // identifier (`com.localdictation`): sharing it lets an ad-hoc/different-SDK
+    // local build overwrite production's Core ML E5RT ANE cache and trigger an
+    // ~11 s recompile stall on the next production dictation.
+    assert!(
+        text.contains("identifier: 'com.localdictation.local'"),
+        "local build script must isolate its bundle identifier from production: {}",
+        build_script.display()
+    );
+    assert!(
+        text.contains("createUpdaterArtifacts: false"),
+        "local build script must not produce release updater artifacts: {}",
+        build_script.display()
+    );
 
     // `lib.rs` refuses the feature in a build without debug assertions.
     let lib = std::fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();

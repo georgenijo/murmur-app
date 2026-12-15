@@ -42,6 +42,11 @@ pub(crate) fn register_update_wake_observer(app_handle: tauri::AppHandle) {
     let block = block2::RcBlock::new(move |_notification: std::ptr::NonNull<NSNotification>| {
         crate::main_thread_watch::callback("tray.wake_notification", || {
             let _ = app_handle.emit("updater-background-check-requested", ());
+            let wake_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                crate::resource_monitor::maybe_repair_coreml_e5_cache(&wake_handle, "system_wake");
+            });
         });
     });
     unsafe {
