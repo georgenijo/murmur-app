@@ -26,7 +26,7 @@ async function waitForSettledPaint(page: Page) {
 // headings, and labels are theme-independent.
 const fixtures = {
   home: [
-    'idle', 'home-empty', 'home-mic-denied', 'home-sidebar-collapsed', 'home-update-check',
+    'idle', 'home-empty', 'home-mic-denied', 'home-update-check',
     'recording', 'processing', 'update-recovering', 'discovery-hint',
   ],
   history: ['home-history-changes', 'home-history-profile'],

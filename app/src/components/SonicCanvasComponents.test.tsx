@@ -240,16 +240,12 @@ describe('Sonic Canvas component details', () => {
           />,
         );
       });
-      return Array.from(
-        container.querySelectorAll('[data-testid="main-recording-waveform"] > span'),
-      ).map((bar) => (bar as HTMLElement).style.height);
+      return container.querySelector<SVGSVGElement>('[data-testid="main-recording-waveform"]')!.style.transform;
     };
 
-    const quietHeights = await renderRecording(0);
-    const speakingHeights = await renderRecording(0.05);
-
-    expect(quietHeights).toEqual(['2px', '2px', '2px', '2px', '2px']);
-    expect(speakingHeights).not.toEqual(quietHeights);
+    expect(await renderRecording(0)).toBe('scaleY(0.25)');
+    expect(await renderRecording(0.03125)).toBe('scaleY(0.625)');
+    expect(await renderRecording(1)).toBe('scaleY(1)');
     expect(container.querySelector('[data-testid="main-recording-waveform"] .animate-pulse')).toBeNull();
   });
 

@@ -1,10 +1,11 @@
+import { MurmurWave } from '../ui/MurmurWave';
 import { StepHeading } from './StepHeading';
 import { AppSurface } from '../ui/AppSurface';
 import { showMainWindow } from '../../lib/windows';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Accessibility, AudioLines, CalendarDays, Check, CircleAlert, Cpu, Keyboard, LoaderCircle, Mic, Minus, Sparkles } from 'lucide-react';
+import { Accessibility, CalendarDays, Check, CircleAlert, Cpu, Keyboard, LoaderCircle, Mic, Minus, Sparkles } from 'lucide-react';
 import { KeyRecorder } from '../ui/KeyRecorder';
 import { Button } from '../ui/FormControls';
 import {
@@ -566,7 +567,7 @@ export function OnboardingFlow({ initialModel, recordingMode, triggerKey, onComp
               <WizardNavigationRow onBack={goBack} onNext={axGranted ? goNext : handleGrantAx} onSkip={goNext} nextEnabled={!axBusy} defaultAction={axGranted === true} nextLabel={axGranted ? 'Continue' : 'Open System Settings…'} skippable={!axGranted} skipLabel="Skip for now" />
             </>}
             {step === 'systemAudio' && <>
-              <StepHeading icon={AudioLines} title="System audio access" subtitle="Optional. Records the other side of your meetings." />
+              <StepHeading icon={MurmurWave} title="System audio access" subtitle="Optional. Records the other side of your meetings." />
               <PermissionStatus state={systemAudioStatus} waiting={systemAudioBusy} fresh={freshGrant === step} />
               {systemAudioStatus === 'unsupported' && <p className="onboarding-copy">Needs macOS 14.2 or newer. Dictation still works.</p>}
               {systemAudioStatus === 'denied' && <p className="onboarding-copy">Turn on {permissionOwner} in Privacy &amp; Security → Screen &amp; System Audio Recording.</p>}

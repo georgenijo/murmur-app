@@ -15,12 +15,12 @@ test('light real rows, cards, controls and states have exact geometry', async ({
   await page.setViewportSize({ width: 1180, height: 1400 });
   await open(page, 'settings-geometry', 'light');
   await css(page.locator('.settings-page-head'), { 'min-height': '28px', 'padding-left': '0px', 'margin-bottom': '10px' });
-  await css(page.locator('.settings-section-title'), { 'font-size': '11px', 'line-height': '16px', 'font-weight': '500' });
+  await css(page.locator('.settings-section-title'), { 'font-size': '12px', 'line-height': '16px', 'font-weight': '500' });
   await css(page.locator('.settings-section'), { 'margin-bottom': '32px' });
   const card = page.locator('.settings-card').first();
-  await css(card, { 'border-radius': '12px', 'border-top-width': '1px', padding: '0px', 'box-shadow': 'none' });
+  await css(card, { 'border-radius': '16px', 'border-top-width': '1px', padding: '0px', 'box-shadow': 'none' });
   expect(await card.evaluate(el => getComputedStyle(el).borderTopColor)).toMatch(/17/);
-  expect(await card.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/\/ 0\.4\)/);
+  await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   const row = page.locator('.settings-setting-row').first();
   await css(row, { 'padding-top': '7px', 'padding-bottom': '7px', 'padding-left': '16px', 'padding-right': '16px', 'border-radius': '0px' });
   const layout = row.locator('.settings-row-layout');
@@ -75,12 +75,12 @@ test('light real rows, cards, controls and states have exact geometry', async ({
   await css(small, { width: '26px', height: '16px', padding: '2px' });
   await css(small.locator('.ui-switch-thumb'), { width: '12px', height: '12px', transform: 'matrix(1, 0, 0, 1, 10, 0)' });
   const select = page.getByRole('combobox').first();
-  await css(select, { height: '32px', 'min-width': '144px', 'padding-left': '11px', 'padding-right': '11px', 'border-radius': '8px', 'border-top-width': '1px', 'font-size': '14px' });
+  await css(select, { height: '32px', 'min-width': '144px', 'padding-left': '11px', 'padding-right': '11px', 'border-radius': '10px', 'border-top-width': '1px', 'font-size': '14px' });
   await css(select.locator('svg'), { width: '14px', height: '14px', opacity: '0.7' });
   await css(page.getByRole('combobox', { name: 'Small select', exact: true }), { height: '28px' });
   await css(page.getByRole('combobox', { name: 'Extra small select' }), { height: '24px' });
   const input = page.getByRole('textbox', { name: 'Example input' });
-  await css(input, { height: '30px', 'padding-left': '11px', 'padding-right': '11px', 'border-radius': '8px' });
+  await css(input, { height: '30px', 'padding-left': '11px', 'padding-right': '11px', 'border-radius': '10px' });
   const unfocused = await input.evaluate(el => ({ border: getComputedStyle(el).borderTopColor, bg: getComputedStyle(el).backgroundColor, shadow: getComputedStyle(el).boxShadow }));
   expect(unfocused.shadow).toContain('0px 1px 2px');
   expect(unfocused.shadow).toContain('0px 1px');
@@ -88,7 +88,7 @@ test('light real rows, cards, controls and states have exact geometry', async ({
   await expect(input).toHaveCSS('box-shadow', /\/ 0\.24\).*0px 0px 0px 3px/);
   for (const [name, height, padding] of [['Default', '32px', '11px'], ['Small', '28px', '9px'], ['Extra small', '24px', '7px']]) {
     const button = page.getByRole('button', { name, exact: true });
-    await css(button, { height, 'padding-left': padding, 'padding-right': padding, 'font-size': '14px', 'font-weight': '500', 'border-radius': '8px', 'border-top-width': '1px' });
+    await css(button, { height, 'padding-left': padding, 'padding-right': padding, 'font-size': '14px', 'font-weight': '500', 'border-radius': '10px', 'border-top-width': '1px' });
     await button.hover(); await page.mouse.down();
     await expect(button).toHaveCSS('transform', 'matrix(0.97, 0, 0, 0.97, 0, 0)');
     await page.mouse.up();
@@ -117,7 +117,7 @@ test('dark cards, switches, and inputs keep theme-specific surface colors and sh
   await open(page, 'settings-geometry', 'dark');
   const card = page.locator('.settings-card').first();
   expect(await card.evaluate(el => getComputedStyle(el).borderTopColor)).toMatch(/17/);
-  expect(await card.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/\/ 0\.4\)/);
+  await expect(card).toHaveCSS('background-color', 'rgb(40, 37, 34)');
   const row = page.locator('.settings-setting-row').first();
   const toggle = row.getByRole('switch');
   const semanticColors = await toggle.evaluate(el => {
@@ -148,12 +148,12 @@ test('light responsive nav, content, section and row measurements', async ({ pag
     await css(sidebar, { width: '208px', padding: '8px', 'border-right-width': '1px', gap: '16px' });
     await css(sidebar.locator('nav'), { gap: '4px' });
     const nav = sidebar.getByRole('button', { name: 'General', exact: true });
-    await css(nav, { height: '32px', 'border-radius': '8px', 'padding-left': '10px', gap: '8px', 'font-size': '13px', 'font-weight': '500' });
+    await css(nav, { height: '32px', 'border-radius': '10px', 'padding-left': '10px', gap: '8px', 'font-size': '13px', 'font-weight': '500' });
     await css(nav.locator('svg'), { width: '16px', height: '16px' });
     await css(sidebar.locator('.settings-tools-eyebrow'), { 'font-size': '12px', 'font-weight': '500' });
     const inactiveNavColor = await sidebar.getByRole('button', { name: 'Delivery', exact: true }).evaluate(el => getComputedStyle(el).color);
     await expect(sidebar.locator('.settings-tools-eyebrow')).toHaveCSS('color', inactiveNavColor);
-    await css(page.getByRole('searchbox'), { height: '32px', 'border-radius': '6px' });
+    await css(page.getByRole('searchbox'), { height: '32px', 'border-radius': '10px' });
     const content = page.locator('.settings-content-container');
     await css(content, { 'max-width': 'none', width: '728px', 'padding-top': '24px', 'padding-left': '24px', 'padding-bottom': '48px' });
     await expect(page.locator('.settings-page-head')).toHaveCount(0);

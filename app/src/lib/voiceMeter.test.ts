@@ -9,6 +9,14 @@ function run(meter: ReturnType<typeof createVoiceMeter>, level: number, frames: 
 }
 
 describe('voice meter', () => {
+  it('gives a single continuous wave the full centre amplitude', () => {
+    const wave = createVoiceMeter(1, 0.28, true);
+    run(wave, 0.08, 60);
+    expect(wave.heights[0]).toBeCloseTo(1, 3);
+    run(wave, 0, 120, false);
+    expect(wave.heights[0]).toBeCloseTo(0.28, 3);
+  });
+
   it('stays still in silence and rests at its tick', () => {
     const meter = createVoiceMeter(7, 0.14);
     run(meter, 0, 120);

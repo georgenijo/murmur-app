@@ -4,6 +4,9 @@
    transparent, so there is nothing behind them in the webview to blur. The
    pill's blur is native, drawn by overlay_material.rs behind the webview. */
 .overlay-waveform-bar {
+  /* The notch and the unfolding pill both reserve a two-point slot per bar. */
+  width: 1.5px;
+  margin-inline: 0.25px;
   transform: scaleY(0.14);
   transform-origin: 50% 50%;
   will-change: transform;

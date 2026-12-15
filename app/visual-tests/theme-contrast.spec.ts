@@ -43,7 +43,7 @@ for (const theme of ['sonic', 'flat-dark', 'open-vsx-low-contrast', 'open-vsx-hi
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
       };
       const background = getComputedStyle(document.documentElement).getPropertyValue('--murmur-background');
-      const divider = getComputedStyle(element, '::before');
+      const divider = getComputedStyle(element, '::after');
       return {
         surfaceContrast: contrast(paint(background), paint(background, css.backgroundColor)),
         dividerContrast: contrast(paint(background), paint(background, divider.backgroundColor)),
@@ -61,15 +61,13 @@ for (const theme of ['sonic', 'flat-dark', 'open-vsx-low-contrast', 'open-vsx-hi
     expect(top.radius).toBeGreaterThanOrEqual(8);
     expect(bottom.radius).toBeGreaterThanOrEqual(8);
     expect(bottom.shadow).toBe('none');
-    // Rows inside a day stay separated by a hairline divider.
+    // A vertical hairline connects the dots inside a day.
     expect(divider.dividerContrast).toBeGreaterThan(1.1);
-    const labels = page.locator('.history-date-label');
-    const first = await labels.first().boundingBox();
-    const firstBody = await dayStart.locator('.transcript-body').boundingBox();
-    expect(firstBody!.y - first!.y - first!.height).toBe(8);
-    const later = await labels.nth(1).boundingBox();
+    const label = await page.locator('.history-date-label').first().boundingBox();
     const previousBody = await dayEnd.locator('.transcript-body').boundingBox();
-    expect(later!.y - previousBody!.y - previousBody!.height).toBe(28);
+    const nextDay = await page.locator('.history-date-label + .transcript-card .transcript-body').first().boundingBox();
+    expect(nextDay!.y - label!.y - label!.height).toBe(15);
+    expect(label!.y - previousBody!.y - previousBody!.height).toBe(35);
     const recording = page.locator('.home-talk');
     await expect(recording).toContainText('Listening');
     expect((await page.getByTestId('home-record-button').boundingBox())!.height).toBeLessThanOrEqual(56);

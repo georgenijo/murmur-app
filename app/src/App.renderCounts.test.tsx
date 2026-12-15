@@ -49,10 +49,6 @@ vi.mock('./components/history/HistoryPanel', async (importOriginal) => {
   return { ...real, HistoryPanel: counted('HistoryPanel', real.HistoryPanel) };
 });
 
-vi.mock('./components/home/HomeSidebar', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./components/home/HomeSidebar')>();
-  return { ...real, HomeSidebar: counted('HomeSidebar', real.HomeSidebar) };
-});
 vi.mock('./components/MainHeader', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/MainHeader')>();
   return { ...real, MainHeader: counted('MainHeader', real.MainHeader) };

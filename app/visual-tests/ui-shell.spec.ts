@@ -5,15 +5,15 @@ for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }, {
     await page.setViewportSize(size);
     for (const state of ['idle', 'settings']) {
       await page.goto(`/visual-fixtures.html?state=${state}&appearance=dark`);
-      const sidebar = page.locator(state === 'settings' ? '.settings-sidebar' : '.home-sidebar');
-      const before = await sidebar.boundingBox();
+      const navigation = page.locator(state === 'settings' ? '.settings-sidebar' : '.home-nav');
+      const before = await navigation.boundingBox();
       expect(before).not.toBeNull();
-      expect(before!.width).toBe(state === 'settings' ? (size.width < 768 ? 56 : 208) : (size.width < 768 ? 48 : 208));
-      expect(before!.y + before!.height).toBe(size.height);
-      if (state !== 'settings') for (const label of ['Home', 'Notetaker', 'Insights']) {
-        const button = await sidebar.getByRole('button', { name: label, exact: true }).boundingBox();
-        expect(button!.y).toBeGreaterThanOrEqual(before!.y);
-        expect(button!.y + button!.height).toBeLessThanOrEqual(size.height);
+      if (state === 'settings') {
+        expect(before!.width).toBe(size.width < 768 ? 56 : 208);
+        expect(before!.y + before!.height).toBe(size.height);
+      } else {
+        expect(before!.y + before!.height).toBeLessThanOrEqual(52);
+        await expect(navigation.getByRole('button')).toHaveCount(3);
       }
       const pane = page.locator(state === 'idle' ? '.home-dashboard' : state === 'settings' ? '[data-testid="settings-content"]' : '.home-dashboard');
       await expect(pane).toBeVisible();
@@ -24,15 +24,14 @@ for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }, {
         const scroll = await pane.evaluate((el) => ({ top: el.scrollTop, range: el.scrollHeight - el.clientHeight }));
         if (scroll.range > 1 && delta > 0) expect(scroll.top).toBeGreaterThan(0);
         if (delta < 0) expect(scroll.top).toBeLessThanOrEqual(1);
-        expect(await sidebar.boundingBox()).toEqual(before);
+        expect(await navigation.boundingBox()).toEqual(before);
         expect(await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY, height: document.documentElement.scrollHeight }))).toEqual({ x: 0, y: 0, height: size.height });
       }
       if (state === 'idle') {
         expect(await page.locator('.history-list').evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible');
+        await page.getByRole('button', { name: 'Search transcripts' }).click();
         const search = await page.locator('.history-search').boundingBox();
-        const filter = await page.getByRole('button', { name: 'Filter transcripts', exact: true }).boundingBox();
-        expect(search!.height).toBe(filter!.height);
-        expect(search!.y).toBe(filter!.y);
+        expect(search!.width).toBeCloseTo((await page.locator('.home-history').boundingBox())!.width);
         await page.getByRole('searchbox', { name: 'Search transcripts' }).focus();
         expect(await page.locator('.history-search').boundingBox()).toEqual(search);
       }
@@ -40,12 +39,13 @@ for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }, {
   });
 }
 
-test('resizing preserves independent Home and Settings sidebar geometry', async ({ page }) => {
+test('resizing preserves the title bar and independent Settings sidebar', async ({ page }) => {
   for (const state of ['idle', 'settings']) {
     await page.goto(`/visual-fixtures.html?state=${state}`);
     for (const width of [1120, 760, 761, 720, 1120]) {
       await page.setViewportSize({ width, height: 560 });
-      await expect(page.locator(state === 'settings' ? '.settings-sidebar' : '.home-sidebar')).toHaveCSS('width', state === 'settings' ? (width < 768 ? '56px' : '208px') : (width < 768 ? '48px' : '208px'));
+      if (state === 'settings') await expect(page.locator('.settings-sidebar')).toHaveCSS('width', width < 768 ? '56px' : '208px');
+      else await expect(page.locator('.home-nav')).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(560);
     }

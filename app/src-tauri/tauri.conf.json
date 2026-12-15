@@ -22,7 +22,7 @@
         "hiddenTitle": true,
         "center": true,
         "visible": false,
-        "backgroundColor": "#f7fafc"
+        "backgroundColor": "#fbf9f5"
       },
       {
         "label": "diagnostics",
@@ -37,7 +37,7 @@
         "hiddenTitle": true,
         "center": true,
         "visible": false,
-        "backgroundColor": "#f7fafc"
+        "backgroundColor": "#fbf9f5"
       },
       {
         "label": "overlay",

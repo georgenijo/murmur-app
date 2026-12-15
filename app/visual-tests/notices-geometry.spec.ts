@@ -73,7 +73,7 @@ for (const appearance of ['light', 'dark'] as const) {
       expect(notice.overflow).toBeLessThanOrEqual(0);
       // The short title fits whole; nothing is hidden behind an ellipsis.
       expect(notice.textClipped).toBeLessThanOrEqual(0);
-      expect(notice.radius).toBe('8px');
+      expect(notice.radius).toBe('12px');
       expect(notice.glyph).toMatchObject({ width: 16, height: 16 });
       expect(Math.abs(notice.glyph.centre - notice.centre)).toBeLessThanOrEqual(1);
       for (const control of notice.controls) {

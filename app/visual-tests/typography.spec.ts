@@ -11,8 +11,8 @@ async function open(page: Page, state: string, appearance = 'light') {
   await expect(page.locator('[data-visual-ready]')).toBeVisible();
 }
 
-// Font stack, 8px radius, and settings heading typography are theme-independent.
-test('production workspace roots, Home radius, settings typography, and light microphone popover glass', async ({ page }) => {
+// Font stack, corner radii, and settings heading typography are theme-independent.
+test('production workspace roots, Home corners, settings typography, and light microphone popover glass', async ({ page }) => {
   await open(page, 'production-font-roots', 'light');
   for (const surface of ['main', 'onboarding', 'diagnostics']) {
     await expect(page.locator(`[data-app-surface="${surface}"] p`))
@@ -21,20 +21,20 @@ test('production workspace roots, Home radius, settings typography, and light mi
       .toBe('-apple-system, BlinkMacSystemFont, system-ui, sans-serif');
   }
   await open(page, 'idle', 'light');
-  await expect(page.getByRole('button', { name: 'Filter transcripts' })).toHaveCSS('border-radius', '8px');
-  await expect(page.locator('.history-search')).toHaveCSS('border-radius', '8px');
+  await expect(page.getByRole('button', { name: 'Filter transcripts' })).toHaveCSS('border-radius', '10px');
+  await expect(page.locator('.history-search')).toHaveCSS('border-radius', '10px');
   await open(page, 'settings-general', 'light');
   await expect(page.locator('.settings-nav-item[aria-current="page"]')).toHaveText('General');
   await expect(page.locator('.settings-page-title')).toHaveCSS('font-size', '18px');
   await expect(page.locator('.settings-page-title')).toHaveCSS('line-height', '24px');
   await expect(page.locator('.settings-page-title')).toHaveCSS('font-weight', '600');
-  await expect(page.locator('.settings-card').first()).toHaveCSS('border-radius', '12px');
+  await expect(page.locator('.settings-card').first()).toHaveCSS('border-radius', '16px');
 
   await page.getByRole('button', { name: 'Recording', exact: true }).click();
   await page.getByRole('button', { name: /^Microphone input / }).click();
   const popup = page.getByRole('dialog', { name: 'Choose microphone mode' });
   await expect(popup).toBeVisible();
-  await expect(popup).toHaveCSS('border-radius', '8px');
+  await expect(popup).toHaveCSS('border-radius', '12px');
   await expect(popup).toHaveCSS('backdrop-filter', 'blur(12px) saturate(1.14)');
   await expect(popup).toHaveCSS('-webkit-app-region', 'no-drag');
   await page.keyboard.press('Escape');
@@ -61,7 +61,7 @@ test('light production primitives have exact typography, menu, tooltip, scrollba
   await expect(page.locator('body')).toHaveCSS('overscroll-behavior', 'none');
   const button = page.getByRole('button', { name: 'Primary action', exact: true });
   await expect(button).toHaveCSS('font-weight', '500');
-  await expect(button).toHaveCSS('border-radius', '8px');
+  await expect(button).toHaveCSS('border-radius', '10px');
   await expect(button).toHaveCSS('min-height', '32px');
   await expect(button).toHaveCSS('padding-left', '7px');
   await expect(button).toHaveCSS('border-top-width', '1px');
@@ -69,7 +69,7 @@ test('light production primitives have exact typography, menu, tooltip, scrollba
   const compact = page.getByRole('button', { name: 'Copy', exact: true });
   await expect(compact).toHaveCSS('width', '28px');
   await expect(compact).toHaveCSS('height', '28px');
-  await expect(compact).toHaveCSS('border-radius', '8px');
+  await expect(compact).toHaveCSS('border-radius', '10px');
   await expect(compact.locator('svg')).toHaveCSS('stroke-width', '1.75px');
   await expect(compact.locator('svg')).toHaveCSS('width', '14px');
   await button.hover();
@@ -86,7 +86,7 @@ test('light production primitives have exact typography, menu, tooltip, scrollba
   await expect(menu).not.toHaveAttribute('data-starting-style');
   await expect(menu).toHaveCSS('scale', 'none');
   await expect(menu).toHaveCSS('padding', '4px');
-  await expect(menu).toHaveCSS('border-radius', '8px');
+  await expect(menu).toHaveCSS('border-radius', '12px');
   await expect(menu).toHaveCSS('border-top-width', '1px');
   await expect(menu).toHaveCSS('-webkit-app-region', 'no-drag');
   await expect(menu).toHaveCSS('overflow-y', 'auto');
@@ -108,7 +108,7 @@ test('light production primitives have exact typography, menu, tooltip, scrollba
   expect((await item.boundingBox())!.height).toBe(28);
   await expect(item).toHaveCSS('padding', '4px 8px');
   await expect(item).toHaveCSS('gap', '8px');
-  await expect(item).toHaveCSS('border-radius', '4px');
+  await expect(item).toHaveCSS('border-radius', '6px');
   await expect(item).toHaveCSS('font-size', '14px');
   await expect(item).toHaveCSS('line-height', '20px');
   await expect(item.locator('svg')).toHaveCSS('width', '16px');
@@ -189,7 +189,7 @@ test('dark glass, shadow, scrollbar palette, and microphone popover match dark t
   await page.getByRole('button', { name: /^Microphone input / }).click();
   const popup = page.getByRole('dialog', { name: 'Choose microphone mode' });
   await expect(popup).toBeVisible();
-  await expect(popup).toHaveCSS('border-radius', '8px');
+  await expect(popup).toHaveCSS('border-radius', '12px');
   await expect(popup).toHaveCSS('backdrop-filter', 'blur(16px) saturate(1.08)');
   await expect(popup).toHaveCSS('-webkit-app-region', 'no-drag');
   await page.keyboard.press('Escape');

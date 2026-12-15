@@ -1,7 +1,6 @@
 import { dictationKeyLabel } from './lib/settings';
-import { useHomeSidebar } from './lib/hooks/useHomeSidebar';
 import { AppSurface } from './components/ui/AppSurface';
-import { useId, useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties } from 'react';
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
 import { defaultButtonKeyDown } from './lib/defaultButton';
 import { listen } from '@tauri-apps/api/event';
 import { SettingsSurfaceActiveContext } from './components/settings/SettingsSurfaceContext';
@@ -26,7 +25,6 @@ import { PermissionsBanner } from './components/PermissionsBanner';
 import { AboutModal } from './components/AboutModal';
 import { MainHeader } from './components/MainHeader';
 import { HomeDashboard } from './components/home/HomeDashboard';
-import { HomeSidebar } from './components/home/HomeSidebar';
 import { InsightsView } from './components/home/InsightsView';
 import type { MainDestination } from './lib/homeDashboard';
 import { FileTranscriptionToasts } from './components/FileTranscriptionToasts';
@@ -143,16 +141,7 @@ function App() {
     const handle = window.setTimeout(preload, 300);
     return () => window.clearTimeout(handle);
   }, []);
-  const homeSidebar = useHomeSidebar(false, isSettingsOpen);
-  const homeNavId = useId();
-  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
-  const separatorFocused = useRef(false);
-  useLayoutEffect(() => {
-    if (homeSidebar.collapsed && separatorFocused.current) {
-      separatorFocused.current = false;
-      sidebarToggleRef.current?.focus();
-    }
-  }, [homeSidebar.collapsed]);
+  const [historyTools, setHistoryTools] = useState<HTMLDivElement | null>(null);
 
   const { settings, getCurrentSettings, getConfirmedSettings, updateSettings, configureOnboarding, applyExternalSettings, configureError } = useSettings();
   const {
@@ -175,7 +164,6 @@ function App() {
   }, [settings.model, updateSettings]);
   const { initialized, error: initError } = useInitialization(getConfirmedSettings, getCurrentSettings);
   const [mainDestination, setMainDestination] = useState<MainDestination>('home');
-  const homeNavigationRef = useRef<HTMLButtonElement>(null);
   // First-launch gate: is the currently-selected model present? Checked once on
   // mount (not reactively) so changing models in Settings uses the inline
   // download flow there rather than re-showing this full-screen downloader.
@@ -427,6 +415,9 @@ function App() {
 
   // Bumped to move focus into the history search box (command palette action).
   const [historySearchToken, setHistorySearchToken] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (mainDestination !== 'home') setHistorySearchToken(undefined);
+  }, [mainDestination]);
   const focusHistorySearch = useCallback((trigger: UiLatencyTrigger = 'programmatic') => {
     closeSettings(trigger);
     setMainDestination('home');
@@ -624,23 +615,23 @@ function App() {
           await saveHistoryExport(historyEntries, 'markdown').catch(() => {});
         },
       }] : []),
-      // Destinations use the sidebar's names, so the palette and sidebar teach one map.
+      // Keep the former navigation names searchable.
       {
         id: 'show-history',
-        title: 'Home',
+        title: 'Dictations',
         section: 'Navigation',
         actionVerb: 'Open',
         icon: 'home',
-        keywords: ['record', 'main', 'history', 'dictations', 'transcription history'],
+        keywords: ['home', 'record', 'main', 'history', 'dictations', 'transcription history'],
         run: () => { closeSettings('programmatic'); setMainDestination('home'); },
       },
       {
         id: 'show-meetings',
-        title: 'Notetaker',
+        title: 'Meetings',
         section: 'Navigation',
         actionVerb: 'Open',
         icon: 'meeting',
-        keywords: ['meetings', 'meeting transcripts', 'system audio', 'calls', 'me', 'them'],
+        keywords: ['notetaker', 'meeting transcripts', 'system audio', 'calls', 'me', 'them'],
         run: () => { closeSettings('programmatic'); setMainDestination('meetings'); },
       },
       {
@@ -817,9 +808,14 @@ function App() {
   }
 
   return (
-    <AppSurface data-home-sidebar-collapsed={homeSidebar.collapsed} onKeyDown={defaultButtonKeyDown} surface="main" style={{ '--home-sidebar-width': `${homeSidebar.width}px` } as CSSProperties} className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
+    <AppSurface onKeyDown={defaultButtonKeyDown} surface="main" className="main-app-shell relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-on-surface">
       <MainHeader
-        sidebar={{ collapsed: homeSidebar.collapsed, navId: homeNavId, toggle: homeSidebar.toggle, toggleRef: sidebarToggleRef }}
+        navigation={{
+          active: mainDestination,
+          onNavigate: (destination) => navigateMain(destination, 'pointer'),
+          toolsRef: setHistoryTools,
+          suspended: !!trash.returnFocus,
+        }}
         status={status}
         initialized={initialized}
         recordingDuration={recordingDuration}
@@ -860,19 +856,11 @@ function App() {
           className={`ui-persistent-surface absolute inset-0 flex min-h-0 flex-col overflow-hidden ${isSettingsOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
         >
           <div className="flex min-h-0 flex-1 overflow-hidden" {...(trash.returnFocus ? { inert: '' } : {})}>
-            <HomeSidebar
-              sidebar={homeSidebar}
-              navId={homeNavId}
-              onSeparatorFocusChange={(focused) => { separatorFocused.current = focused; }}
-              suspended={isSettingsOpen}
-              active={mainDestination}
-              homeButtonRef={homeNavigationRef}
-              onNavigate={(destination) => navigateMain(destination, 'pointer')}
-            />
             <div className="main-dashboard-workspace flex flex-col">
               <div className="min-h-0 flex-1">
               {mainDestination === 'home' ? (
                 <HomeDashboard
+                  historyTools={historyTools}
                   historyEntries={historyEntries}
                   onClearHistory={trash.clearDictations}
                   onDeleteHistoryEntries={trash.moveDictations}
@@ -892,10 +880,8 @@ function App() {
                   settings={settings}
                   triggerKey={liveTriggerKey}
                   meetings={meetings}
-                  statsVersion={combinedStatsVersion}
                   onRecord={handleStart}
                   onStop={handleStop}
-                  onOpenInsights={() => navigateMain('insights', 'pointer')}
                 />
               ) : mainDestination === 'meetings' ? (
                 <section className="main-secondary-view" aria-labelledby="meetings-view-title">

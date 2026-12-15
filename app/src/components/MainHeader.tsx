@@ -1,17 +1,24 @@
+import { MurmurWave } from './ui/MurmurWave';
 import {
   recordingShortcutHint,
   type DictationKey,
   type RecordingMode,
 } from '../lib/settings';
 import type { DictationStatus } from '../lib/types';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { MainNavItem } from './ui/DashboardPrimitives';
+import type { MainDestination } from '../lib/homeDashboard';
 import type { ReactNode, Ref } from 'react';
 import { WindowHeader } from './ui/WindowHeader';
 import { DevBadge } from './DevBadge';
 import type { MeetingRuntimePhase } from '../lib/meetings';
 
 interface MainHeaderProps {
-  sidebar?: { collapsed: boolean; navId: string; toggle: () => void; toggleRef: Ref<HTMLButtonElement> };
+  navigation?: {
+    active: MainDestination;
+    onNavigate: (destination: MainDestination) => void;
+    toolsRef: Ref<HTMLDivElement>;
+    suspended?: boolean;
+  };
   status: DictationStatus;
   initialized: boolean;
   recordingDuration: number;
@@ -29,7 +36,7 @@ interface MainHeaderProps {
   meetingPhase?: MeetingRuntimePhase;
   meetingElapsedMs?: number;
   showRecordControls?: boolean;
-  /** Home already shows dictation status in its talk card, so it hides this chip. */
+  /** Home already shows dictation status in its recording dock, so it hides this chip. */
   showStatusChip?: boolean;
 }
 
@@ -53,7 +60,7 @@ function formatTimer(seconds: number): string {
 }
 
 export function MainHeader({
-  sidebar,
+  navigation,
   status,
   initialized,
   recordingDuration,
@@ -88,7 +95,6 @@ export function MainHeader({
   // A ready app says nothing: the chip appears only while something is happening or not yet possible.
   const chipVisible = showStatusChip && (status !== 'idle' || !initialized || (meetingPhase !== 'idle' && meetingPhase !== 'failed'));
   const normalizedAudioLevel = Math.min(1, Math.max(0, audioLevel) * 16);
-  const waveformEnvelope = [0.55, 0.8, 1, 0.8, 0.55];
 
   return (
     <WindowHeader
@@ -97,14 +103,21 @@ export function MainHeader({
       decoration={<DevBadge />}
     >
       {mode === 'settings' && <span className="settings-window-title">Settings</span>}
-      {mode === 'main' && sidebar && (
-        <button ref={sidebar.toggleRef} type="button" className="ui-icon-button home-sidebar-toggle"
-          aria-label={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!sidebar.collapsed} aria-controls={sidebar.navId} onClick={sidebar.toggle}>
-          {sidebar.collapsed ? <PanelLeftOpen aria-hidden="true" size={16} /> : <PanelLeftClose aria-hidden="true" size={16} />}
-        </button>
+      {mode === 'main' && navigation && (
+        <>
+          <span className="home-brand" data-tauri-drag-region>
+            <MurmurWave />
+            <span>Murmur</span>
+          </span>
+          <nav className="home-nav" aria-label="Main destinations" {...(navigation.suspended ? { inert: '' } : {})}>
+            {([['home', 'Dictations'], ['meetings', 'Meetings'], ['insights', 'Insights']] as const).map(([id, label]) => (
+              <MainNavItem key={id} label={label} selected={navigation.active === id}
+                onActivate={() => navigation.onNavigate(id)} />
+            ))}
+          </nav>
+        </>
       )}
+      <div data-tauri-drag-region className="min-w-4 flex-1" />
       {mode === 'main' && chipVisible && (
         <div
           data-testid="main-status-chip"
@@ -116,22 +129,11 @@ export function MainHeader({
           {meetingPhase === 'starting' || meetingPhase === 'stopping' || meetingPhase === 'processing' || status === 'processing' || status === 'starting' ? (
             <span className="h-2 w-2 animate-spin rounded-full border border-primary/25 border-t-primary" aria-hidden="true" />
           ) : status === 'recording' || meetingPhase === 'recording' ? (
-            <span
+            <MurmurWave
               data-testid="main-recording-waveform"
-              className="flex h-3 w-4 shrink-0 items-center justify-center gap-px"
-              aria-hidden="true"
-            >
-              {waveformEnvelope.map((envelope, index) => (
-                <span
-                  key={index}
-                  className="w-px rounded-full bg-error"
-                  style={{
-                    height: `${Math.max(2, Math.round((0.12 + normalizedAudioLevel * envelope) * 12))}px`,
-                    transition: 'height 50ms ease-out',
-                  }}
-                />
-              ))}
-            </span>
+              className="h-4 w-4 shrink-0 text-error"
+              style={{ transform: `scaleY(${0.25 + 0.75 * normalizedAudioLevel})` }}
+            />
           ) : (
             <span
               aria-hidden="true"
@@ -152,8 +154,6 @@ export function MainHeader({
           ✓ {buildBadge}
         </span>
       )}
-
-      <div data-tauri-drag-region className="min-w-4 flex-1" />
 
       {mode === 'settings' ? (
         <button
@@ -215,6 +215,9 @@ export function MainHeader({
             </>
           )}
 
+          {navigation && (
+            <div className="daybook-tools" ref={navigation.toolsRef} {...(navigation.suspended ? { inert: '' } : {})} />
+          )}
           {updateIndicator}
 
           <button

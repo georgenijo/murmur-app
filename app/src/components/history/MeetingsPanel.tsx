@@ -1,7 +1,8 @@
+import { MurmurWave } from '../ui/MurmurWave';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { MEETING_SEARCH_FIELD_LABELS } from '../../lib/meetings';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AudioLines, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { echoCancellationNotice, formatMeetingDuration, meetingErrorMessage, formatMeetingTimestamp } from '../../lib/meetings';
 import { formatDayTime, formatTime } from '../../lib/dates';
 import { historyDayKey, historyDayLabel } from '../../lib/history';
@@ -215,7 +216,7 @@ export function MeetingsPanel({ meetings, playbackBusy, trashCount = 0, meetingT
         </div>
       )}
       {empty ? <section className="meetings-first-meeting" aria-labelledby="meetings-empty-title"><div>
-        <AudioLines aria-hidden="true" className="meetings-first-meeting-glyph" />
+        <MurmurWave className="meetings-first-meeting-glyph" />
         <h2 id="meetings-empty-title">No meetings yet</h2>
         <p>Start one when a call begins. Both sides are transcribed on this Mac.</p>
         {startAction}

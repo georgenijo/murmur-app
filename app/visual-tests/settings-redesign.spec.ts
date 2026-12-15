@@ -35,7 +35,7 @@ test('approved Appearance groups use real per-mode selection', async ({ page }) 
   await page.setViewportSize({ width: 840, height: 620 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/visual-fixtures.html?state=settings-appearance&appearance=light');
-  await expect(page.locator('.settings-appearance-mode')).toHaveCSS('border-radius', '12px');
+  await expect(page.locator('.settings-appearance-mode')).toHaveCSS('border-radius', '16px');
   await expect(page.locator('.settings-segmented')).toHaveCSS('height', '32px');
   await expectConcentricSegments(page.locator('.settings-segmented').first());
   const initialShowing = page.locator('.settings-theme-variant[data-showing-now]');

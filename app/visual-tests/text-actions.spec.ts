@@ -39,6 +39,7 @@ test('History text actions share one quiet style', async ({ page }) => {
   // Compact, but still a comfortable pointer target on macOS.
   expect(reference.height).toBeGreaterThanOrEqual(16);
 
+  await page.getByRole('button', { name: 'Search transcripts' }).click();
   await page.getByRole('searchbox', { name: 'Search transcripts' }).fill('zzzz-no-such-transcript');
   const showAll = page.getByRole('button', { name: 'Show all' }).last();
   await expect(showAll).toBeVisible();

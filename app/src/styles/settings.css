@@ -4,7 +4,7 @@
   --settings-nav-rail: 56px;
   --ui-font-settings-title: 18px;
   --ui-leading-settings-title: 24px;
-  --ui-font-settings-group: 11px;
+  --ui-font-settings-group: var(--ui-font-caption);
   --settings-row-height: 52px;
   --settings-nav-group-pad: 8px;
   --settings-nav-group-gap: 16px;
@@ -29,13 +29,13 @@
   --settings-control-max: 320px;
   --settings-description-max: 672px;
   --settings-card-border: color-mix(in srgb, var(--murmur-on-surface-variant) 17%, transparent);
-  --settings-card-bg: color-mix(in oklab, var(--murmur-surface-container-lowest) 40%, transparent);
+  --settings-card-bg: var(--ui-tint-raised);
   --settings-divider: var(--settings-card-border);
   --settings-card-shadow: none;
   --settings-unavailable-bg: color-mix(in oklab, var(--murmur-surface-container) 20%, transparent);
   --settings-reset-size: 20px;
   --settings-reset-icon: 12px;
-  --settings-search-radius: 6px;
+  --settings-search-radius: var(--ui-radius-control);
   --settings-search-pulse-duration: 650ms;
   --settings-search-pulse-ring: color-mix(in oklab, var(--murmur-primary) 70%, transparent);
   --ui-control-xs: 24px;
@@ -365,9 +365,8 @@
   font-size: var(--ui-font-label); line-height: var(--ui-leading-label); font-weight: 500; color: var(--settings-nav-muted);
 }
 .settings-nav-item svg { width: 16px; height: 16px; flex: none; }
-.settings-nav-item[aria-current='page'] { background: var(--murmur-surface-container-lowest); color: var(--murmur-on-surface); border: 0; box-shadow: none; }
-.settings-nav-item[aria-current='page'] svg { color: inherit; }
-.settings-nav-item[aria-current='page']::before { content: none; }
+.settings-nav-item[aria-current='page'] { position: relative; background: var(--ui-tint-raised); color: var(--murmur-on-surface); border: 0; box-shadow: none; }
+.settings-nav-item[aria-current='page'] svg { color: var(--murmur-primary); }
 .settings-search { margin: 0; }
 .settings-search input { height: 32px; border-radius: var(--settings-search-radius); font-size: var(--ui-font-label); }
 /* The named custom button is the sole clear action in WKWebView and Chromium. */
@@ -403,8 +402,8 @@
 .settings-page-head { margin-bottom: var(--settings-heading-gap); padding-inline: 16px; min-height: var(--settings-heading-height); }
 .settings-section-title { font-size: var(--ui-font-settings-group); line-height: var(--ui-leading-micro); font-weight: 500; color: var(--murmur-on-surface-variant); }
 .settings-page-subtitle { margin-top: 4px; font-size: 12px; line-height: 18px; }
-.settings-card { border: 1px solid var(--settings-card-border); border-radius: 12px; background: var(--settings-card-bg); box-shadow: var(--settings-card-shadow); }
-.settings-card .settings-card { border-radius: 12px; }
+.settings-card { border: 1px solid var(--settings-card-border); border-radius: var(--ui-radius-card); background: var(--settings-card-bg); box-shadow: var(--settings-card-shadow); }
+.settings-card .settings-card { border-radius: var(--ui-radius-control); }
 .settings-card-body { padding: 0; margin: 0; }
 .settings-group-plain { display: flex; flex-direction: column; gap: 4px; }
 .settings-rows > * { padding: var(--settings-row-pad) var(--settings-row-x); border-radius: 0; }
@@ -518,7 +517,7 @@
   .settings-sidebar .settings-nav-item { justify-content: center; padding-inline: 0; }
   .settings-sidebar .settings-nav-item span, .settings-tools-eyebrow { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .settings-search { display: none; }
-  .settings-rail-search { display: flex; align-items: center; justify-content: center; height: 32px; width: 100%; border-radius: 6px; }
+  .settings-rail-search { display: flex; align-items: center; justify-content: center; height: 32px; width: 100%; border-radius: var(--settings-search-radius); }
   .settings-rail-search svg { width: 16px; height: 16px; }
   .settings-sidebar[data-search-open='true'] { position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(320px, 100%); }
   .settings-sidebar[data-search-open='true'] .settings-search { display: block; }

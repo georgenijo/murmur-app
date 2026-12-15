@@ -82,8 +82,9 @@ test('copied transcripts keep their geometry and actions reachable', async ({ pa
   expect(overflow.scrollWidth).toBe(overflow.clientWidth);
 });
 
-test('the transcript search placeholder fits beside its shortcut badge', async ({ page }) => {
+test('the transcript search placeholder fits beside its clear control', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=idle&appearance=dark');
+  await page.getByRole('button', { name: 'Search transcripts' }).click();
   const search = page.getByRole('searchbox', { name: 'Search transcripts' });
   const fit = await search.evaluate((input: HTMLInputElement) => {
     const style = getComputedStyle(input);
@@ -100,7 +101,7 @@ test('the transcript search placeholder fits beside its shortcut badge', async (
   expect(fit.textWidth).toBeLessThanOrEqual(fit.availableWidth);
 });
 
-test('idle Home header, default column, hairlines, toolbar, filters, and destination return geometry', async ({ page }) => {
+test('Daybook groups the timeline by date and preserves access to filters and destinations', async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 820 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
 
@@ -109,59 +110,16 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
   await expect(header).toBeVisible();
   await expect.poll(() => header.evaluate((element) => getComputedStyle(element).borderBottomWidth)).toBe('0px');
   await expect(page.locator('.ui-window-wordmark')).toHaveCount(0);
-  await expect.poll(() => page.locator('.home-brand').evaluate((element) => element.getBoundingClientRect().left)).toBe(8);
-
-  // Native default sidebar and one-column dashboard geometry.
-  const sidebar = page.locator('.home-sidebar');
-  const main = page.locator('.home-dashboard-main');
-  const talk = page.locator('.home-talk');
-  const month = page.locator('.home-month-stat');
-  const history = page.locator('.home-history');
-  const [sidebarBox, mainBox, talkBox, monthBox, historyBox] = await Promise.all([
-    sidebar.boundingBox(),
-    main.boundingBox(),
-    talk.boundingBox(),
-    month.boundingBox(),
-    history.boundingBox(),
-  ]);
-  expect(sidebarBox?.width).toBe(208);
-  expect(mainBox?.width).toBe(1120 - 208 - 32);
-  expect(monthBox!.y).toBeGreaterThan(talkBox!.y);
-  expect(monthBox!.y + monthBox!.height).toBeLessThanOrEqual(talkBox!.y + talkBox!.height);
-  expect(talkBox?.width).toBe(mainBox?.width);
-  expect(historyBox?.width).toBe(mainBox?.width);
-  await expect(page.locator('.home-month-stat-value')).toHaveText(/^[\d,]+ words · [\d,]+ dictations? this month$/);
-  await expect(page.getByRole('button', { name: 'View insights', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Voice profile', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.home-brand')).toBeVisible();
+  await expect(header.getByRole('navigation')).toBeVisible();
   await expect(page.getByTestId('main-status-chip')).toHaveCount(0);
-  await expect(page.locator('.home-history .history-date-label')).toHaveCount(14);
-
-  // History rows share within-day hairlines.
-  const today = page.locator('.home-history .transcript-card').filter({ hasText: 'compact transcript' });
+  await expect(page.locator('.home-history .history-date-label')).toHaveCount(13);
+  const today = page.locator('.home-history .transcript-card').first();
   const next = page.locator('.home-history .transcript-card').nth(1);
   const [first, second] = await Promise.all([today.boundingBox(), next.boundingBox()]);
   expect(Math.abs((first!.y + first!.height) - second!.y)).toBeLessThanOrEqual(1);
   await expect(today).toHaveAttribute('data-day-start', 'true');
   await expect(next).toHaveAttribute('data-day-start', 'false');
-
-  // Talk card and history toolbar fit on one line across desktop widths.
-  for (const size of [{ width: 1120, height: 820 }, { width: 880, height: 720 }] as const) {
-    await page.setViewportSize(size);
-    await expect(talk).toContainText('Click to start dictating');
-    const promptBox = await page.getByTestId('home-record-button').boundingBox();
-    expect(promptBox?.height).toBeLessThanOrEqual(56);
-    expect((await talk.boundingBox())?.height).toBeLessThanOrEqual(96);
-    for (const line of [page.locator('.home-talk-title strong'), page.locator('.home-talk-hint')]) {
-      expect(await line.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    }
-    const toolbar = page.locator('.home-history .history-toolbar');
-    const centers = await toolbar.evaluate((element) => Array.from(element.children).map((child) => {
-      const box = child.getBoundingClientRect();
-      return box.top + box.height / 2;
-    }));
-    expect(centers.length).toBe(3);
-    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-  }
 
   // Combined filters keep toolbar actions reachable across widths.
   await page.getByRole('button', { name: 'Filter transcripts', exact: true }).click();
@@ -172,17 +130,17 @@ test('idle Home header, default column, hairlines, toolbar, filters, and destina
   await expect(page.getByRole('button', { name: 'Filter transcripts: 3 filters, Spoken · Past 30 days · Pinned' })).toHaveText('3 filters');
   for (const size of [{ width: 880, height: 720 }, { width: 800, height: 600 }, { width: 761, height: 600 }] as const) {
     await page.setViewportSize(size);
-    const column = await page.locator('.home-history').boundingBox();
+    const column = await header.boundingBox();
     const more = await page.getByRole('button', { name: 'More history actions' }).boundingBox();
     expect(more!.x + more!.width).toBeLessThanOrEqual(column!.x + column!.width + 0.5);
     const title = page.getByRole('heading', { name: 'Your dictations' });
     expect(await title.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(24);
   }
 
-  // Sidebar opens expanded Insights and secondary destinations return to Home with focus.
+  // Navigation returns to Dictations with focus.
   await page.setViewportSize({ width: 880, height: 720 });
-  const home = page.getByRole('button', { name: 'Home', exact: true });
-  await page.getByRole('button', { name: 'Notetaker', exact: true }).click();
+  const home = page.getByRole('button', { name: 'Dictations', exact: true });
+  await page.getByRole('button', { name: 'Meetings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Notetaker', exact: true })).toBeVisible();
   await home.click();
   await expect(home).toHaveAttribute('aria-current', 'page');
@@ -257,7 +215,7 @@ test('update discovery cannot expand or wrap the recovering header', async ({ pa
   expect(updateBox?.height).toBeLessThanOrEqual(28);
   expect(recordBox?.height).toBeGreaterThanOrEqual(44);
   expect(recordBox?.height).toBeLessThanOrEqual(56);
-  expect(headerBox?.height).toBe(42);
+  expect(headerBox?.height).toBe(52);
 });
 
 test('update dialog gives short and long release notes the main reading area and keeps actions visible at 720x560', async ({ page }) => {
@@ -649,12 +607,11 @@ test('the main recording waveform reacts to audio without pulse animation', asyn
   await page.goto('/visual-fixtures.html?state=recording&appearance=dark');
   const waveform = page.locator('.home-record-waveform');
 
-  await expect(waveform.locator('span')).toHaveCount(5);
+  await expect(waveform.locator('path')).toHaveCount(1);
   await expect(waveform.locator('.animate-pulse')).toHaveCount(0);
-  // The bars keep one layout box and move by scale, centre highest.
-  await expect.poll(() => waveform.locator('span').evaluateAll((bars) => (
-    new Set(bars.map((bar) => bar.getBoundingClientRect().height.toFixed(1))).size
-  ))).toBeGreaterThan(1);
+  const amplitude = () => waveform.evaluate(wave => new DOMMatrix(getComputedStyle(wave).transform).d);
+  const initial = await amplitude();
+  await expect.poll(amplitude).not.toBe(initial);
 });
 
 test('populated Insights tiles, charts, compact stacking, and calendar bounds across widths', async ({ page }) => {
@@ -878,7 +835,7 @@ test('meeting captions explain segment timing only while the export menu is open
 
 test('dashboard actions keep hover, focus, active, and disabled states in an imported theme', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=idle&appearance=dark&theme=open-vsx-high-saturation');
-  const action = page.getByTestId('home-month-insights');
+  const action = page.getByRole('button', { name: 'Transcribe file…' });
   const initialBackground = await action.evaluate((element) => getComputedStyle(element).backgroundColor);
   await action.hover();
   await expect.poll(() => action.evaluate((element) => getComputedStyle(element).backgroundColor))

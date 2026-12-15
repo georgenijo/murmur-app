@@ -407,6 +407,27 @@ describe('App palette transcript search (opt-in)', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   });
 
+  it('allows type-to-search after Command-F leaves a mounted Settings editor', async () => {
+    await mount();
+    await shortcut(',');
+    await click('Text & vocabulary');
+    const aliases = container.querySelector<HTMLButtonElement>('button[data-setting-target="aliases"]')!;
+    await act(async () => aliases.click());
+    await settle();
+    const editor = container.querySelector('[role="dialog"][aria-modal="true"]');
+    expect(editor?.textContent).toContain('Aliases');
+    await shortcut('f');
+    expect(editor?.closest('[inert]')).not.toBeNull();
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search transcripts"]')!;
+    expect(document.activeElement).toBe(search);
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    const row = container.querySelector<HTMLElement>('.transcript-card')!;
+    row.focus();
+    await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', code: 'KeyQ', bubbles: true })));
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe('q');
+  });
+
   it('lists no transcripts while the setting is off', async () => {
     await mount();
     await shortcut('k');

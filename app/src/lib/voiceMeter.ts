@@ -41,9 +41,9 @@ export interface VoiceMeter {
 export function createVoiceMeter(count: number, rest: number, reducedMotion = false): VoiceMeter {
   const heights = new Float32Array(count).fill(rest);
   const velocities = new Float32Array(count);
-  const center = (count - 1) / 2 || 1;
+  const center = (count - 1) / 2;
   // Centre bars reach the top; the outer ones a little under half as far.
-  const shape = Array.from({ length: count }, (_, i) => 0.42 + 0.58 * (1 - Math.abs(i - center) / center));
+  const shape = Array.from({ length: count }, (_, i) => 0.42 + 0.58 * (1 - Math.abs(i - center) / (center || 1)));
   const damping = 2 * Math.sqrt(STIFFNESS) * DAMPING_RATIO;
   let loudness = 0;
   let phase = 0;

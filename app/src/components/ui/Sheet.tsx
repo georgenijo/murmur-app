@@ -1,3 +1,4 @@
+import { MurmurWave } from './MurmurWave';
 import type { ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -8,7 +9,7 @@ import { tidyReleaseNotes } from '../../lib/releaseNotes';
 export function SheetMark({ size = 'small' }: { size?: 'small' | 'large' }) {
   return (
     <span className={`sheet-mark sheet-mark-${size}`} aria-hidden="true">
-      <span className="home-brand-mark"><span /><span /><span /><span /></span>
+      <MurmurWave />
     </span>
   );
 }

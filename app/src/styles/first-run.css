@@ -81,8 +81,7 @@
 .onboarding-flow[data-step='welcome'] .onboarding-nav-end { margin: 0; }
 .onboarding-flow[data-step='welcome'] .onboarding-nav button { min-width: 160px; height: 36px; }
 .onboarding-flow[data-step='welcome'] .onboarding-actions { display: none; }
-.murmur-hero-mark { display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; }
-.murmur-hero-mark .home-brand-mark { flex: none; transform: scale(2.46153846); }
+.onboarding-icon .murmur-hero-mark { width: 56px; height: 56px; color: var(--ui-daybook-mark); }
 /* Page-control progress: a dot per stage, the current one a short capsule. */
 .onboarding-stages { position: absolute; bottom: 36px; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; padding: 0 24px; list-style: none; }
 .onboarding-stages li { flex: none; width: 6px; height: 6px; border-radius: var(--ui-radius-pill); background: var(--ui-hairline-strong); transition: width var(--ui-onboarding-progress-duration) ease-out, background-color var(--ui-onboarding-progress-duration) ease-out; }

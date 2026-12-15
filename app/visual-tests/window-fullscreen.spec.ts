@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 // exercised separately in the signed app; Chromium cannot reproduce them.
 // Fullscreen inset geometry is independent of light/dark theme; cycle zoom
 // levels on one loaded page per workspace.
-for (const workspace of ['Home expanded', 'Home collapsed', 'Settings', 'Diagnostics'] as const) {
+for (const workspace of ['Home', 'Settings', 'Diagnostics'] as const) {
   test(`${workspace} fullscreen inset across zoom levels`, async ({ page }) => {
     await page.goto(`/visual-fixtures.html?state=${workspace.startsWith('Home') ? 'idle' : 'settings'}&appearance=light`);
     await expect(page.locator('[data-visual-ready="true"]')).toBeVisible();
@@ -20,7 +20,6 @@ for (const workspace of ['Home expanded', 'Home collapsed', 'Settings', 'Diagnos
       });
       await expect(page.locator('#fullscreen-diagnostics .ui-window-header')).toContainText('Diagnostics');
     }
-    if (workspace === 'Home collapsed') await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
     await page.evaluate(async () => {
       const path = '/src/lib/windowLifecycle.tsx';
       await import(path); // Load the production lifecycle CSS.
@@ -42,10 +41,10 @@ for (const workspace of ['Home expanded', 'Home collapsed', 'Settings', 'Diagnos
       }
     }
     if (workspace.startsWith('Home')) {
-      const toggle = header.getByRole('button', { name: /sidebar/ });
-      await expect(toggle).not.toHaveAttribute('data-tauri-drag-region');
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-expanded', String(workspace === 'Home collapsed'));
+      const meetings = header.getByRole('button', { name: 'Meetings', exact: true });
+      await expect(meetings).not.toHaveAttribute('data-tauri-drag-region');
+      await meetings.click();
+      await expect(meetings).toHaveAttribute('aria-current', 'page');
     }
   });
 }

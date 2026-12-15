@@ -6,24 +6,17 @@ import { expect, test } from '@playwright/test';
 test('the listening button carries the live meter inside its own bounds', async ({ page }) => {
   await page.goto('/visual-fixtures.html?state=recording&appearance=light');
   const button = page.locator('.home-talk-button');
-  const bars = page.locator('.home-talk-button .home-record-waveform span');
-  await expect(bars).toHaveCount(5);
-  // The title row no longer carries a second meter.
+  const wave = button.locator('.home-record-waveform');
+  await expect(wave.locator('svg path')).toHaveCount(1);
   await expect(page.locator('.home-talk-title .home-record-waveform')).toHaveCount(0);
-  await expect.poll(() => bars.evaluateAll((els) => {
-    const h = els.map((el) => el.getBoundingClientRect().height);
-    return h[2] > h[0] && h[2] > h[4];
-  })).toBe(true);
+  await expect.poll(() => wave.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).d))
+    .toBeGreaterThan(0.4);
   const box = (await button.boundingBox())!;
-  expect(box.width).toBe(32);
-  expect(box.height).toBe(32);
-  for (const bar of await bars.all()) {
-    const b = (await bar.boundingBox())!;
-    expect(b.x).toBeGreaterThanOrEqual(box.x);
-    expect(b.y).toBeGreaterThanOrEqual(box.y);
-    expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width);
-    expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height);
-  }
+  const ink = (await wave.boundingBox())!;
+  expect(ink.x).toBeGreaterThanOrEqual(box.x);
+  expect(ink.y).toBeGreaterThanOrEqual(box.y);
+  expect(ink.x + ink.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(ink.y + ink.height).toBeLessThanOrEqual(box.y + box.height);
 });
 
 test('hover and keyboard focus trade the meter for the stop it performs', async ({ page }) => {
@@ -44,7 +37,7 @@ test('hover and keyboard focus trade the meter for the stop it performs', async 
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`a landed dictation draws one check, then the mic returns (${reducedMotion})`, async ({ page }) => {
+  test(`a landed dictation draws one check, then the waveform icon returns (${reducedMotion})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await page.goto('/visual-fixtures.html?state=home-done&appearance=light&land=300');
     const talk = page.locator('.home-talk');
@@ -62,6 +55,6 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect.poll(() => button.locator('.home-talk-check path').evaluate((p) => Number(getComputedStyle(p).strokeDashoffset.replace('px', ''))),
       { timeout: reducedMotion === 'reduce' ? 150 : 1000 }).toBeLessThan(0.01);
     await expect(talk).not.toHaveAttribute('data-done', { timeout: 3000 });
-    await expect(button.locator('.lucide-mic')).toBeVisible();
+    await expect(button.locator('.murmur-wave')).toBeVisible();
   });
 }

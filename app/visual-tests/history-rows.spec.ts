@@ -38,7 +38,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(fileRow.locator('.transcript-duration')).toHaveCSS('opacity', '0');
 
     // Day headers outrank the row times and drop the current year.
-    const label = page.locator('.home-history .history-date-label').nth(2);
+    const label = page.locator('.home-history .history-date-label').nth(1);
     await expect(label).toHaveText('Wednesday');
     const [labelWeight, timeWeight] = await Promise.all([
       label.evaluate((node) => Number(getComputedStyle(node).fontWeight)),
@@ -81,4 +81,32 @@ test('empty history says where dictations go without repeating its title', async
   const empty = page.locator('.home-history-empty');
   await expect(empty.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
   await expect(empty).toContainText('Everything you dictate is kept here, on this Mac.');
+  await expect(page.locator('.home-talk').getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
+  await expect(page.locator('.history-search')).toBeHidden();
+  await expect(page.locator('.history-filter-trigger')).toBeHidden();
+});
+
+test('compact History keeps import and search usable and reveals late matches', async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 620 });
+  await page.goto('/visual-fixtures.html?state=idle&appearance=light');
+  const toolbar = page.locator('.history-toolbar');
+  await expect(page.getByRole('button', { name: 'Transcribe file…' })).toBeInViewport();
+  const trigger = page.getByRole('button', { name: 'Search transcripts' });
+  await expect(trigger).toHaveAttribute('title', /⌘F/);
+  await trigger.click();
+  const search = toolbar.getByRole('searchbox');
+  await search.fill('timestamps');
+  const body = page.locator('.transcript-text').first();
+  const hit = body.locator('mark').first();
+  await expect(hit).toBeVisible();
+  const textBox = await body.boundingBox();
+  const mark = await hit.boundingBox();
+  expect(mark!.y + mark!.height).toBeLessThanOrEqual(textBox!.y + textBox!.height + 1);
+  await toolbar.getByRole('button', { name: 'Clear transcript search' }).click();
+  await expect(search).toBeFocused();
+  await search.fill('zzzz-no-matches');
+  await expect(page.getByRole('button', { name: 'Show all' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
 });

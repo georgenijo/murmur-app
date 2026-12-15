@@ -44,6 +44,10 @@ for (const [appearance, size] of [
     expect(overflow).toBeLessThanOrEqual(0);
     expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(size.height + 0.5);
 
+    expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(card!.y);
+    const pane = page.locator('.home-dashboard');
+    await pane.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(bar).toBeInViewport({ ratio: 1 });
     await bar.getByRole('button', { name: 'Done' }).click();
     await expect(page.locator('.transcript-select')).toHaveCount(0);
     await expect(bar).toHaveCount(0);
