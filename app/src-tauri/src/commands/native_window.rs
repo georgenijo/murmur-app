@@ -224,8 +224,12 @@ pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<(
 /// freezes the layer tree, then hides the window and trims caches. Any reopen
 /// cancels the pending hide via generation.
 pub(crate) fn hide_main_window(window: &tauri::Window) {
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
+    #[cfg(target_os = "macos")]
+    use tauri::Manager;
     let generation = MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    #[cfg(not(target_os = "macos"))]
+    let _ = generation;
     let _ = window.emit_to("main", "main-window-visibility", false);
     #[cfg(target_os = "macos")]
     if let Some(webview_window) = window.app_handle().get_webview_window("main") {
@@ -254,6 +258,7 @@ pub(crate) fn hide_main_window(window: &tauri::Window) {
     }
     let _ = window.hide();
     trim_shared_url_cache();
+    #[cfg(target_os = "macos")]
     crate::alloc::release_unused_memory();
 }
 
