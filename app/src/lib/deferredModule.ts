@@ -31,17 +31,23 @@ export function deferredModule<T>(load: () => Promise<T>): DeferredModule<T> {
   };
 }
 
-/** Returns the module once loaded; `retryKey` changes retry a failed load. */
-export function useDeferredModule<T>(module: DeferredModule<T>, retryKey?: unknown): T | undefined {
+/** Returns the module once loaded; `retryKey` changes retry a failed load.
+ *  When `enabled` is false, returns an already-loaded module without starting
+ *  a network/bundle load so rarely opened panels stay cold until requested. */
+export function useDeferredModule<T>(
+  module: DeferredModule<T>,
+  retryKey?: unknown,
+  enabled = true,
+): T | undefined {
   const [loaded, setLoaded] = useState<T | undefined>(module.current);
   useEffect(() => {
-    if (loaded) return;
+    if (!enabled || loaded) return;
     let live = true;
     module.preload().then(
       (value) => { if (live) setLoaded(() => value); },
       (error: unknown) => { console.error('Failed to load a main-window panel', error); },
     );
     return () => { live = false; };
-  }, [module, loaded, retryKey]);
+  }, [module, loaded, retryKey, enabled]);
   return loaded ?? module.current();
 }

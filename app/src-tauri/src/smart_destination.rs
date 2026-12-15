@@ -146,6 +146,11 @@ fn claim_preparation(stage: &mut CapabilityStage) -> bool {
     true
 }
 
+fn sampler_wake() -> &'static tokio::sync::Notify {
+    static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    WAKE.get_or_init(tokio::sync::Notify::new)
+}
+
 /// Enable or disable tracking. Every transition advances the generation.
 /// Disabling therefore revokes every outstanding token synchronously even
 /// before the main-thread state gets its next opportunity to release AX refs.
@@ -156,6 +161,7 @@ pub(crate) fn set_enabled(enabled: bool) {
         if !enabled {
             native::disable_if_main_thread(generation);
         }
+        sampler_wake().notify_one();
     }
 }
 
@@ -172,7 +178,17 @@ pub(crate) fn start(app: tauri::AppHandle) {
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
         let mut last_dispatched_generation = 0;
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let wake = sampler_wake();
         loop {
+            let generation = GENERATION.load(Ordering::Acquire);
+            let enabled = ENABLED.load(Ordering::Acquire);
+            if !enabled && generation == last_dispatched_generation {
+                // Park completely when Smart Destination is disabled (0 Hz)
+                // instead of waking Tokio every 200 ms.
+                wake.notified().await;
+                interval.reset();
+                continue;
+            }
             interval.tick().await;
             let generation = GENERATION.load(Ordering::Acquire);
             let enabled = ENABLED.load(Ordering::Acquire);

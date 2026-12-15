@@ -1,0 +1,56 @@
+/* Lean stylesheet for the always-resident overlay and Live Words preview
+   webviews so they do not parse or retain the full main-window CSSOM (Settings,
+   Meetings, Daybook, Dialogs, First-Run, Menus). */
+@import "tailwindcss" source(none);
+@source "./components/OverlayWidget.tsx";
+@source "./components/overlay";
+@source "./components/dictation-preview";
+@import "./styles/overlay.css";
+
+:root {
+  --ui-font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --ui-font-micro: 0.6875rem;
+  --ui-ease-out: cubic-bezier(.2, .86, .24, 1);
+  --ui-spring: cubic-bezier(.34, 1.56, .64, 1);
+}
+
+html,
+body {
+  font-family: var(--ui-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+}
+
+body.overlay-window {
+  background: transparent;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.85); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .overlay-island,
+  .overlay-dropdown {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+@layer base {
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-property: none; }
+  }
+}

@@ -451,6 +451,7 @@ fn reveal_once(window: &tauri::WebviewWindow, state: &WindowState) -> Result<(),
             state.painted.store(false, Ordering::SeqCst);
             return Err(error.to_string());
         }
+        crate::commands::native_window::emit_main_window_visibility(window, true);
     }
     Ok(())
 }

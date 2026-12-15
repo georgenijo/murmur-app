@@ -81,6 +81,11 @@ pub trait TranscriptionBackend: Send + Sync {
     /// Get the directory where models are stored (for downloads).
     fn models_dir(&self) -> Result<PathBuf, String>;
 
+    /// Release transient decoder scratch buffers while keeping model weights
+    /// warm. Backends whose working state is expensive (e.g. Whisper KV-cache /
+    /// scratch tensors) drop it here and recreate it lazily on the next decode.
+    fn release_working_state(&mut self) {}
+
     /// Reset loaded model so next transcription triggers a reload.
     fn reset(&mut self);
 }

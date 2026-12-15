@@ -224,6 +224,17 @@ impl IdeContextStore {
         }
     }
 
+    /// Release expired `IdeContextIndex` snapshots during idle timeout so
+    /// compiled Aho-Corasick matchers and file alias tables are not retained
+    /// indefinitely between dictations.
+    pub(crate) fn purge_expired(&mut self) {
+        for entry in self.entries.values_mut() {
+            if entry.index.as_ref().is_some_and(|index| !index.is_usable()) {
+                entry.index = None;
+            }
+        }
+    }
+
     /// Reconcile the store with the first profile for each bundle id. A root or
     /// opt-in change invalidates the previous index immediately and returns a
     /// fresh scan request. Unchanged cleared/error states remain explicit until

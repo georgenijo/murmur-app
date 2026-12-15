@@ -107,7 +107,8 @@ pub fn sample_resources() -> crate::performance_metrics::ResourceSampleV1 {
         .0;
     #[cfg(target_os = "macos")]
     let (rust_heap, ffi_native_heap) = {
-        let (rust_bytes, ffi_bytes) = crate::alloc::memory_breakdown();
+        let (rust_bytes, total_bytes) = crate::alloc::memory_breakdown();
+        let ffi_bytes = total_bytes.saturating_sub(rust_bytes);
         (
             MeasurementV1::measured(rust_bytes as u64),
             MeasurementV1::measured(ffi_bytes as u64),
@@ -195,11 +196,42 @@ fn check_idle_timeout() {
     let policy = *state.app_state.model_idle_policy.lock_or_recover();
     // Read once per check so both release gates below see the same answer.
     let release_after = policy.release_after(crate::platform::on_external_power);
-    let should_release = {
+    let (dictation_status, idle_elapsed) = {
         let status = state.app_state.dictation.lock_or_recover().status;
         let last = state.app_state.last_transcription_at.lock_or_recover();
-        should_release_model(release_after, status, last.map(|t| t.elapsed()))
+        (status, last.map(|t| t.elapsed()))
     };
+    let should_release = should_release_model(release_after, dictation_status, idle_elapsed);
+    // Tier 1 soft idle trim (60 s): even while the primary ASR model stays warm
+    // (including `Never` / `NeverOnExternalPower`), release transient decoder
+    // scratch state, expired IDE indexes, SQLite page caches, and URL caches.
+    const SOFT_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+    const AUX_RELEASE_DEFAULT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+    if !should_release && dictation_status == crate::state::DictationStatus::Idle {
+        if idle_elapsed.is_some_and(|e| e >= SOFT_TRIM_AFTER) {
+            state.app_state.model_runtime.release_working_state();
+            state
+                .app_state
+                .ide_context
+                .lock_or_recover()
+                .purge_expired();
+            state.meeting_store.shrink_memory();
+            state.performance.shrink_memory();
+            crate::commands::native_window::trim_shared_url_cache();
+            crate::release_unused_memory();
+        }
+        // Even if the user opted to keep the primary ASR model loaded on AC
+        // power, release idle auxiliary ML sessions (Smart Turn / VAD / preview
+        // WebView) after 5 minutes of inactivity.
+        let aux_after = release_after.unwrap_or(AUX_RELEASE_DEFAULT);
+        if idle_elapsed.is_some_and(|e| e >= aux_after) {
+            crate::smart_turn::unload();
+            crate::vad_stream::unload();
+            crate::vad::unload();
+            crate::commands::dictation_preview::destroy_idle_window(&handle);
+            crate::release_unused_memory();
+        }
+    }
     if should_release {
         // Hold the status lock through reset so a racing recording either makes
         // us skip release or starts after reset and prepares the model normally.
@@ -221,6 +253,22 @@ fn check_idle_timeout() {
                 .unload(Some(&handle), UnloadReason::IdleTimeout)
                 .ok()
                 .flatten();
+            // Also release auxiliary ML sessions, expired IDE indexes, SQLite
+            // page caches, and any idle preview WebView, then return freed
+            // Rust + C/FFI malloc pages to macOS.
+            crate::smart_turn::unload();
+            crate::vad_stream::unload();
+            crate::vad::unload();
+            state
+                .app_state
+                .ide_context
+                .lock_or_recover()
+                .purge_expired();
+            state.meeting_store.shrink_memory();
+            state.performance.shrink_memory();
+            crate::commands::dictation_preview::destroy_idle_window(&handle);
+            crate::commands::native_window::trim_shared_url_cache();
+            crate::release_unused_memory();
             *state.app_state.last_transcription_at.lock_or_recover() = None;
             let rss = get_process_rss_mb();
             let heap = crate::rust_heap_mb();
@@ -241,6 +289,7 @@ pub fn start_heartbeat(app_handle: tauri::AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut ticks = 0_u64;
         // One warning per outage: an unavailable store stays unavailable, so a
         // per-second warning only fills the log.
@@ -251,33 +300,51 @@ pub fn start_heartbeat(app_handle: tauri::AppHandle) {
             ticks = ticks.saturating_add(1);
 
             let state = app_handle.state::<crate::State>();
-            let store_unavailable = state.performance.health().status
-                == crate::performance_metrics::PerformanceStoreStatusV1::Unavailable;
-            // Skipped samples leave the cumulative CPU baselines behind; without
-            // a re-prime the first sample after recovery would average the outage.
-            if skipped_samples.tick(!store_unavailable) {
-                reset_cpu_baselines();
-            }
-            let persist_failure = if store_unavailable {
-                Some("the diagnostics store is unavailable".to_string())
-            } else {
-                state
-                    .performance
-                    .insert_resource_sample(&sample_resources())
-                    .err()
-            };
-            match persist_failure {
-                Some(error) if !persist_failure_reported => {
-                    persist_failure_reported = true;
-                    tracing::warn!(
-                        target: "system",
-                        diagnostics_available = false,
-                        "performance resource samples not persisted: {}",
-                        error
-                    );
+            let high_rate_needed = app_handle.get_webview_window("diagnostics").is_some()
+                || state.benchmark.is_running()
+                || state
+                    .app_state
+                    .meeting_inference_active
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                || state
+                    .app_state
+                    .dictation
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .status
+                    != crate::state::DictationStatus::Idle;
+            // Sample at 1 Hz whenever an operation is active or Diagnostics is
+            // open; step down to every 10 s while completely idle to cut idle
+            // SQLite WAL commits and sysinfo/malloc zone scans by 10x.
+            if high_rate_needed || ticks.is_multiple_of(10) {
+                let store_unavailable = state.performance.health().status
+                    == crate::performance_metrics::PerformanceStoreStatusV1::Unavailable;
+                // Skipped samples leave the cumulative CPU baselines behind; without
+                // a re-prime the first sample after recovery would average the outage.
+                if skipped_samples.tick(!store_unavailable) {
+                    reset_cpu_baselines();
                 }
-                Some(_) => {}
-                None => persist_failure_reported = false,
+                let persist_failure = if store_unavailable {
+                    Some("the diagnostics store is unavailable".to_string())
+                } else {
+                    state
+                        .performance
+                        .insert_resource_sample(&sample_resources())
+                        .err()
+                };
+                match persist_failure {
+                    Some(error) if !persist_failure_reported => {
+                        persist_failure_reported = true;
+                        tracing::warn!(
+                            target: "system",
+                            diagnostics_available = false,
+                            "performance resource samples not persisted: {}",
+                            error
+                        );
+                    }
+                    Some(_) => {}
+                    None => persist_failure_reported = false,
+                }
             }
 
             if ticks.is_multiple_of(60) {

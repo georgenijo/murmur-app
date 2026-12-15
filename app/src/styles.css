@@ -1346,6 +1346,8 @@ textarea {
   padding: 0.9375rem 0 0.9375rem 1.75rem;
   background: transparent;
   box-shadow: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 .home-history .transcript-card[data-newest="true"]:not([data-copied="true"]) { border: 0; box-shadow: none; }
 .home-history .transcript-card:not([data-selecting])::before {

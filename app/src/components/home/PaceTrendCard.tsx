@@ -90,14 +90,17 @@ function useLocalDay(active: boolean): string {
   useEffect(() => {
     if (!active) return undefined;
     const refresh = () => setDay(dayKey());
+    const refreshIfVisible = () => {
+      if (!document.hidden) refresh();
+    };
     refresh();
-    const timer = window.setInterval(refresh, DAY_CHECK_MS);
+    const timer = window.setInterval(refreshIfVisible, DAY_CHECK_MS);
     window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    document.addEventListener('visibilitychange', refreshIfVisible);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
     };
   }, [active]);
   return day;

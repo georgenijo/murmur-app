@@ -347,6 +347,25 @@ enum Update {
     },
 }
 
+#[cfg(target_os = "macos")]
+fn dock_wake_signal() -> &'static (std::sync::Mutex<u64>, std::sync::Condvar) {
+    static WAKE: std::sync::LazyLock<(std::sync::Mutex<u64>, std::sync::Condvar)> =
+        std::sync::LazyLock::new(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()));
+    &WAKE
+}
+
+/// Wake the parked `murmur-dock-watch` thread whenever the overlay switches
+/// placement, becomes visible, or moves to a new display layout.
+pub(crate) fn wake() {
+    #[cfg(target_os = "macos")]
+    {
+        let (lock, cvar) = dock_wake_signal();
+        let mut seq = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *seq = seq.wrapping_add(1);
+        cvar.notify_all();
+    }
+}
+
 /// Start the Dock workers. `context` returns `None` while the pill placement
 /// is off; `reposition` moves the pill after the published limit changes.
 /// Sampling and gliding run on separate threads so a slow Dock never freezes
@@ -370,6 +389,8 @@ pub(crate) fn start(
             let mut sampler = macos::DockSampler::default();
             let mut tracker = DockTracker::default();
             let mut watched: Option<PillDisplay> = None;
+            let (wake_lock, wake_cvar) = dock_wake_signal();
+            let mut seen_seq = *wake_lock.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 let Some(context) = context() else {
                     if watched.take().is_some() {
@@ -379,14 +400,32 @@ pub(crate) fn start(
                             return;
                         }
                     }
-                    std::thread::sleep(IDLE_INTERVAL);
+                    // Park with 0 wakeups while in notch mode until overlay
+                    // layout changes wake us.
+                    let mut seq = wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while *seq == seen_seq {
+                        seq = wake_cvar.wait(seq).unwrap_or_else(|e| e.into_inner());
+                    }
+                    seen_seq = *seq;
                     continue;
                 };
                 // Readings from another display layout mean nothing here.
                 if !watched.is_some_and(|display| display.same_bounds(context.display)) {
                     tracker = DockTracker::default();
                 }
+                let display_changed = !watched.is_some_and(|d| d.same_bounds(context.display));
                 watched = Some(context.display);
+                if !context.visible && !display_changed {
+                    // Floating pill is hidden while idle: park until the pill
+                    // becomes visible or display geometry changes, avoiding
+                    // continuous 2 Hz Dock Accessibility IPC bursts.
+                    let mut seq = wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while *seq == seen_seq {
+                        seq = wake_cvar.wait(seq).unwrap_or_else(|e| e.into_inner());
+                    }
+                    seen_seq = *seq;
+                    continue;
+                }
                 let reading = objc2::rc::autoreleasepool(|_| {
                     sampler.sample(context.display, Instant::now() + SAMPLE_BUDGET)
                 });
@@ -402,7 +441,15 @@ pub(crate) fn start(
                 if updates.send(update).is_err() {
                     return;
                 }
-                std::thread::sleep(next_interval(context, macos::pointer_y(), target));
+                let sleep_for = next_interval(context, macos::pointer_y(), target);
+                let mut seq = wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if *seq == seen_seq {
+                    let (guard, _) = wake_cvar
+                        .wait_timeout(seq, sleep_for)
+                        .unwrap_or_else(|e| e.into_inner());
+                    seq = guard;
+                }
+                seen_seq = *seq;
             }
         });
     if let Err(error) = sampler {
@@ -417,12 +464,12 @@ fn animate(updates: std::sync::mpsc::Receiver<Update>, reposition: impl Fn()) {
     let mut animator = LimitAnimator::default();
     let mut shown_on: Option<PillDisplay> = None;
     loop {
-        let wait = if animator.animating() {
-            FRAME_INTERVAL
+        let received = if animator.animating() {
+            updates.recv_timeout(FRAME_INTERVAL)
         } else {
-            Duration::from_secs(60)
+            updates.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
-        let published = match updates.recv_timeout(wait) {
+        let published = match received {
             Ok(Update::Off) => {
                 animator = LimitAnimator::default();
                 shown_on = None;

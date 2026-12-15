@@ -1042,6 +1042,7 @@ impl ModelRuntimeManager {
                 UnloadReason::ModelChanged.as_str(),
             )?;
             inner.backend.reset();
+            crate::release_unused_memory();
             self.set_lifecycle(
                 app,
                 &active,
@@ -1080,6 +1081,7 @@ impl ModelRuntimeManager {
         )?;
         let backend_name = inner.backend.name().to_string();
         inner.backend.reset();
+        crate::release_unused_memory();
         self.set_lifecycle(
             app,
             &model_name,
@@ -1088,6 +1090,19 @@ impl ModelRuntimeManager {
             reason.as_str(),
         )?;
         Ok(Some(backend_name))
+    }
+
+    /// Drop transient backend working state (such as Whisper's decoder scratch
+    /// buffers) without unloading model weights or changing lifecycle state.
+    /// Uses `try_lock` so an active dictation or load is never delayed.
+    pub fn release_working_state(&self) {
+        let Ok(mut inner) = self.inner.try_lock() else {
+            return;
+        };
+        if inner.active_model.is_some() {
+            inner.backend.release_working_state();
+            crate::release_unused_memory();
+        }
     }
 }
 

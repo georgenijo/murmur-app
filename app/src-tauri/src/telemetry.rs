@@ -3063,7 +3063,11 @@ pub fn init(app_handle: tauri::AppHandle) {
         writer::EventWriter::spawn_with_observer(
             move |bytes| file.write_all(bytes),
             move |event| {
-                let _ = emit_handle.emit("app-event", event);
+                // Only DiagnosticsWorkspace (`useEventStore`) subscribes to
+                // `app-event`; skip broadcasting to `main`/`overlay` WebViews.
+                if let Some(diagnostics) = emit_handle.get_webview_window("diagnostics") {
+                    let _ = diagnostics.emit("app-event", event);
+                }
             },
             writer::QUEUE_CAPACITY,
         )

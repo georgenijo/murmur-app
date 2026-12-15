@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
 import { liveWordsTail } from '../../lib/liveWordsLine';
 import {
   WHEEL_RENDERED_LINES, advanceWheel, newWheelCommitState, stepWheelSpring, wheelLineWidth,
@@ -45,6 +44,25 @@ function createMeasure(font: string): Measure {
  * and the waveform). `clipped` marks a partial decoded from a window that
  * no longer reaches the start of the recording; it is stitched onto the
  * words already on the wheel (see `stitchWheelTokens`). */
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(REDUCED_MOTION_QUERY).matches
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(REDUCED_MOTION_QUERY);
+    setReduced(media.matches);
+    const onChange = () => setReduced(media.matches);
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
+  return reduced;
+}
+
 export function LiveWordsWheel({ text, clipped = false, maxWidth, onFrontWidth, onFinishedLines, hint = true }: {
   text: string;
   clipped?: boolean;
@@ -56,7 +74,7 @@ export function LiveWordsWheel({ text, clipped = false, maxWidth, onFrontWidth, 
   hint?: boolean;
 }) {
   const wheel = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
   const [measure, setMeasure] = useState<Measure | null>(null);
   const commit = useRef(newWheelCommitState());
   // Bumped when a held word becomes old enough to start a new line.
