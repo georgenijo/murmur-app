@@ -1075,7 +1075,7 @@ textarea {
   user-select: none;
 }
 .home-brand > * { pointer-events: none; }
-.home-brand svg { color: var(--ui-daybook-mark); }
+.home-brand svg { width: 1.25rem; height: 1.25rem; color: var(--ui-daybook-mark); }
 .home-nav { display: flex; gap: var(--ui-space-1); }
 .home-nav .ui-main-nav-item[aria-current="page"] {
   background: var(--murmur-surface-container);
@@ -1225,22 +1225,21 @@ textarea {
   justify-content: center;
   flex: none;
   border-radius: 999px;
-  box-shadow: var(--ui-shadow-2);
-  transition: filter var(--ui-motion-fast), transform var(--ui-motion-fast);
+  transition: background-color var(--ui-motion-fast), filter var(--ui-motion-fast), transform var(--ui-motion-fast);
 }
 .daybook-import {
-  width: 2.875rem;
-  height: 2.875rem;
-  border: 1px solid var(--ui-hairline);
-  background: var(--murmur-background);
+  width: 2.75rem;
+  height: 2.75rem;
+  background: var(--murmur-surface-container-low);
+  color: var(--murmur-on-surface);
 }
-.daybook-import:hover { background: var(--murmur-surface-container-low); }
+.daybook-import:hover { background: var(--murmur-surface-container-high); }
 .home-talk-action {
   min-width: 0;
-  min-height: 3rem;
+  min-height: 2.75rem;
   flex-shrink: 1;
-  gap: var(--ui-space-6);
-  padding: var(--ui-space-3) 1.125rem;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) 0.875rem var(--ui-space-2) 1rem;
   background: var(--ui-daybook-dock);
   color: var(--ui-daybook-key);
   text-align: left;
@@ -1254,7 +1253,7 @@ textarea {
 .home-talk[data-state="waiting"] .home-talk-action { background: var(--murmur-surface-container); color: var(--murmur-on-surface); }
 .home-talk-button { display: grid; width: 1.375rem; height: 1.375rem; flex-shrink: 0; place-items: center; }
 .home-talk-button > * { grid-area: 1 / 1; }
-.home-talk-icon { width: 1.375rem; height: 1.375rem; }
+.home-talk-icon, .home-record-waveform svg { width: 1.25rem; height: 1.25rem; }
 .home-talk[data-state="capturing"] .home-talk-icon { width: 0.875rem; height: 0.875rem; }
 .home-talk-spinner {
   width: 0.875rem;
@@ -1272,13 +1271,13 @@ textarea {
 
 .home-talk-text { display: flex; min-width: 0; flex-direction: column; line-height: 1.3; }
 .home-talk[data-state="ready"] .home-talk-text { flex-direction: row; align-items: center; gap: var(--ui-space-6); }
-.home-talk-title { min-width: 0; font-size: var(--ui-font-reading); }
-.home-talk-title strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.home-talk-title { min-width: 0; font-size: var(--ui-font-body); }
+.home-talk-title strong { font-weight: 500; font-variant-numeric: tabular-nums; }
 .home-talk-hint { overflow: hidden; font-size: var(--ui-font-caption); text-overflow: ellipsis; white-space: nowrap; }
 .home-talk-key {
   display: block;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+  background: color-mix(in srgb, currentColor 11%, transparent);
   border-radius: var(--ui-radius-menu-item);
   padding: var(--ui-space-1) var(--ui-space-3);
   font-family: var(--ui-font-sans);
@@ -1286,13 +1285,10 @@ textarea {
   line-height: var(--ui-leading-micro);
   text-overflow: ellipsis;
 }
-.home-record-waveform { display: flex; height: 0.875rem; align-items: center; gap: 2px; transition: opacity 140ms var(--ui-ease-out); }
-.home-record-waveform span {
-  width: 2px;
-  height: 100%;
-  border-radius: 999px;
-  background: currentColor;
-  transform: scaleY(0.18);
+.home-record-waveform {
+  display: grid;
+  place-items: center;
+  transform: scaleY(0.28);
   will-change: transform;
 }
 /* Hover or keyboard focus trades the meter for the stop it performs. */
@@ -1758,6 +1754,7 @@ body.overlay-window {
   text-align: center;
 }
 .home-history-empty > svg { width: 2rem; height: 2rem; color: var(--murmur-on-surface-variant); stroke-width: 1.5; margin-bottom: var(--ui-space-6); }
+.home-history-empty .murmur-wave { color: var(--ui-daybook-mark); }
 .home-history-empty h2 { font-size: var(--ui-font-empty-title); line-height: var(--ui-leading-empty-title); font-weight: 600; color: var(--murmur-on-surface); }
 .home-history-empty p { margin: var(--ui-space-3) 0 var(--ui-space-7); font-size: var(--ui-font-label); line-height: var(--ui-leading-label); color: var(--murmur-on-surface-variant); }
 .home-history-empty .ui-dashboard-action { gap: var(--ui-space-3); font-size: var(--ui-font-label); }

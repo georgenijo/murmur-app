@@ -1,10 +1,10 @@
+import { MurmurWave } from './ui/MurmurWave';
 import {
   recordingShortcutHint,
   type DictationKey,
   type RecordingMode,
 } from '../lib/settings';
 import type { DictationStatus } from '../lib/types';
-import { AudioLines } from 'lucide-react';
 import { MainNavItem } from './ui/DashboardPrimitives';
 import type { MainDestination } from '../lib/homeDashboard';
 import type { ReactNode, Ref } from 'react';
@@ -95,7 +95,6 @@ export function MainHeader({
   // A ready app says nothing: the chip appears only while something is happening or not yet possible.
   const chipVisible = showStatusChip && (status !== 'idle' || !initialized || (meetingPhase !== 'idle' && meetingPhase !== 'failed'));
   const normalizedAudioLevel = Math.min(1, Math.max(0, audioLevel) * 16);
-  const waveformEnvelope = [0.55, 0.8, 1, 0.8, 0.55];
 
   return (
     <WindowHeader
@@ -107,7 +106,7 @@ export function MainHeader({
       {mode === 'main' && navigation && (
         <>
           <span className="home-brand" data-tauri-drag-region>
-            <AudioLines aria-hidden="true" size={22} />
+            <MurmurWave />
             <span>Murmur</span>
           </span>
           <nav className="home-nav" aria-label="Main destinations" {...(navigation.suspended ? { inert: '' } : {})}>
@@ -130,22 +129,11 @@ export function MainHeader({
           {meetingPhase === 'starting' || meetingPhase === 'stopping' || meetingPhase === 'processing' || status === 'processing' || status === 'starting' ? (
             <span className="h-2 w-2 animate-spin rounded-full border border-primary/25 border-t-primary" aria-hidden="true" />
           ) : status === 'recording' || meetingPhase === 'recording' ? (
-            <span
+            <MurmurWave
               data-testid="main-recording-waveform"
-              className="flex h-3 w-4 shrink-0 items-center justify-center gap-px"
-              aria-hidden="true"
-            >
-              {waveformEnvelope.map((envelope, index) => (
-                <span
-                  key={index}
-                  className="w-px rounded-full bg-error"
-                  style={{
-                    height: `${Math.max(2, Math.round((0.12 + normalizedAudioLevel * envelope) * 12))}px`,
-                    transition: 'height 50ms ease-out',
-                  }}
-                />
-              ))}
-            </span>
+              className="h-4 w-4 shrink-0 text-error"
+              style={{ transform: `scaleY(${0.25 + 0.75 * normalizedAudioLevel})` }}
+            />
           ) : (
             <span
               aria-hidden="true"

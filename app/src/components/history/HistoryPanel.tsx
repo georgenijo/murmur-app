@@ -1,9 +1,10 @@
+import { MurmurWave } from '../ui/MurmurWave';
 import { MAIN_WINDOW_SHORTCUTS } from '../../lib/keyboardShortcuts';
 import { createPortal } from 'react-dom';
 import { domKeyId } from '../../lib/keys';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { AudioLines, Check, Copy, Ellipsis, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
+import { Check, Copy, Ellipsis, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
 import {
   HISTORY_EXPORT_FORMATS,
   combineHistoryText,
@@ -732,7 +733,7 @@ function HistoryPanelComponent({
         )}
         {entries.length === 0 ? (
           <div className="home-history-empty">
-            <AudioLines aria-hidden="true" />
+            <MurmurWave />
             <h2>No dictations yet</h2>
             <p>Everything you dictate is kept here, on this Mac.</p>
           </div>

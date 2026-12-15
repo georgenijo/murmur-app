@@ -607,12 +607,11 @@ test('the main recording waveform reacts to audio without pulse animation', asyn
   await page.goto('/visual-fixtures.html?state=recording&appearance=dark');
   const waveform = page.locator('.home-record-waveform');
 
-  await expect(waveform.locator('span')).toHaveCount(5);
+  await expect(waveform.locator('path')).toHaveCount(1);
   await expect(waveform.locator('.animate-pulse')).toHaveCount(0);
-  // The bars keep one layout box and move by scale, centre highest.
-  await expect.poll(() => waveform.locator('span').evaluateAll((bars) => (
-    new Set(bars.map((bar) => bar.getBoundingClientRect().height.toFixed(1))).size
-  ))).toBeGreaterThan(1);
+  const amplitude = () => waveform.evaluate(wave => new DOMMatrix(getComputedStyle(wave).transform).d);
+  const initial = await amplitude();
+  await expect.poll(amplitude).not.toBe(initial);
 });
 
 test('populated Insights tiles, charts, compact stacking, and calendar bounds across widths', async ({ page }) => {

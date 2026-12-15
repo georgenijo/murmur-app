@@ -163,7 +163,7 @@ function Waveform({ barRefs, count, status, visible, height, shown }: {
         <div
           key={i}
           ref={(el) => { barRefs.current[i] = el; }}
-          className="overlay-waveform-bar w-[2px] rounded-full bg-white/90"
+          className="overlay-waveform-bar rounded-full bg-white/90"
           style={{ height, flexShrink: 0 }}
         />
       ))}

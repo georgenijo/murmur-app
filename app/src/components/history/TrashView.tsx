@@ -1,6 +1,7 @@
+import { MurmurWave } from '../ui/MurmurWave';
 import { useId, useState } from 'react';
 import { formatDay } from '../../lib/dates';
-import { AudioLines, Mic, Trash2 } from 'lucide-react';
+import { Mic, Trash2 } from 'lucide-react';
 import { Button } from '../ui/FormControls';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useDialogFocus } from '../../lib/hooks/useDialogFocus';
@@ -66,7 +67,7 @@ export function TrashView({ items, loading, error, onRestore, onDelete, onEmpty,
             {items.map(item => {
               const days = Math.max(0, Math.ceil((item.deletedAtMs + TRASH_LIFETIME_MS - now) / DAY_MS));
               const kind = item.kind === 'dictation' ? 'Dictation' : 'Meeting';
-              const Icon = item.kind === 'dictation' ? Mic : AudioLines;
+              const Icon = item.kind === 'dictation' ? Mic : MurmurWave;
               return <li key={`${item.kind}:${item.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
                 <div className="min-w-40 flex-1">
                   <p className="flex items-center gap-1.5 text-[length:var(--ui-font-caption)] text-on-surface-variant">

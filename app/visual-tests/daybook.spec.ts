@@ -84,3 +84,20 @@ test('the star toggles in place without moving the timeline or copying the row',
   await row.getByRole('button', { name: 'Unpin transcript' }).click();
   await expect(row.getByRole('button', { name: 'Pin transcript' })).toBeVisible();
 });
+
+test('the title bar, dock and empty meeting use one unbroken wave', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=idle');
+  const brand = page.locator('.home-brand .murmur-wave path');
+  const path = (await brand.getAttribute('d'))!;
+  expect(path).toMatch(/^M[^M]+$/);
+  await expect(page.locator('.home-talk .murmur-wave path')).toHaveAttribute('d', path);
+  const dictate = page.getByTestId('home-record-button');
+  await expect(dictate).toHaveCSS('box-shadow', 'none');
+  await expect(dictate).toHaveCSS('height', '44px');
+  await page.goto('/visual-fixtures.html?state=meetings-empty');
+  await expect(page.locator('.meetings-first-meeting .murmur-wave path')).toHaveAttribute('d', path);
+  const start = page.getByRole('button', { name: 'Start meeting', exact: true });
+  await expect(start).toHaveCSS('box-shadow', 'none');
+  await expect(start).toHaveCSS('background-image', 'none');
+  await expect(start).toHaveCSS('height', '40px');
+});

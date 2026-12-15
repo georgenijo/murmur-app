@@ -29,8 +29,22 @@
 .meetings-first-meeting > div { max-width: 360px; }
 .meetings-first-meeting h2 { color: var(--murmur-on-surface); font-size: var(--ui-font-meeting-title); line-height: var(--ui-leading-meeting-title); font-weight: 600; }
 .meetings-first-meeting p { margin-top: 8px; text-wrap: balance; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-label); line-height: var(--ui-leading-body); }
-.meetings-first-meeting .meetings-start { margin-top: 20px; height: 32px; }
-.meetings-first-meeting-glyph { width: 28px; height: 28px; margin: 0 auto 12px; color: var(--murmur-on-surface-variant); stroke-width: 1.5; }
+.meetings-panel .meetings-start[data-action="primary"][data-tone="default"]:enabled {
+  border: 0;
+  border-radius: 999px;
+  padding-inline: var(--ui-space-6);
+  background: var(--ui-daybook-dock);
+  color: var(--ui-daybook-key);
+  box-shadow: none;
+}
+.meetings-first-meeting .meetings-start[data-action="primary"]:enabled {
+  height: 2.5rem;
+  padding-inline: 1.25rem;
+  font-size: var(--ui-font-body);
+  font-weight: 500;
+}
+.meetings-first-meeting .meetings-start { margin-top: 20px; }
+.meetings-first-meeting-glyph { width: 36px; height: 36px; margin: 0 auto 10px; color: var(--ui-daybook-mark); stroke-width: 1.4; }
 .meetings-first-meeting small { display: block; margin-top: 10px; color: var(--murmur-on-surface-variant); font-size: var(--ui-font-caption); line-height: var(--ui-leading-caption); }
 .meeting-detail-heading { min-width: 0; flex: 1; }
 .meeting-title-pencil { display: none; margin-left: 6px; vertical-align: -1px; }

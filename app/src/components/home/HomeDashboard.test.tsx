@@ -75,7 +75,7 @@ describe('home dashboard interactions', () => {
     expect(container.textContent).toContain('Listening · 0:12');
     await act(async () => container.querySelector<HTMLElement>('.home-talk-hint')?.click());
     expect(onStop).toHaveBeenCalledOnce();
-    expect(container.querySelectorAll('.home-record-waveform span')).toHaveLength(5);
+    expect(container.querySelectorAll('.home-record-waveform svg path')).toHaveLength(1);
 
     await renderBar('recovering');
     expect(container.textContent).toContain('Reconnecting your microphone…');
@@ -100,12 +100,12 @@ describe('home dashboard interactions', () => {
       await renderBar('idle', 'b');
       expect(done()).toBe(true);
       expect(container.querySelector('.home-talk-check')).not.toBeNull();
-      expect(container.querySelector('.lucide-audio-lines')).toBeNull();
+      expect(container.querySelector('.home-talk-button .murmur-wave')).toBeNull();
       // Never the text: only a check and a short screen-reader note.
       expect(container.querySelector('.home-talk-text')?.textContent).toContain('Dictation saved');
       await act(async () => { vi.advanceTimersByTime(HOME_DONE_MS); });
       expect(done()).toBe(false);
-      expect(container.querySelector('.lucide-audio-lines')).not.toBeNull();
+      expect(container.querySelector('.home-talk-button .murmur-wave')).not.toBeNull();
 
       // A new recording takes the button back at once.
       await renderBar('processing', 'b');

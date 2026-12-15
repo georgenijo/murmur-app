@@ -349,7 +349,6 @@
   {"file":"components/overlay/OverlayMeetingSuggestion.tsx","rule":"arbitrary-px","pattern":"text-[10px]","context":"OverlayMeetingSuggestion > <section aria-label=\"Meeting suggestion\"> > <p>","occurrence":1},
   {"file":"components/overlay/OverlayMeetingSuggestion.tsx","rule":"font-size","pattern":"text-[10px]","context":"OverlayMeetingSuggestion > <section aria-label=\"Meeting suggestion\"> > <p>","occurrence":1},
   {"file":"components/overlay/OverlayPill.tsx","rule":"arbitrary-px","pattern":"gap-[1.5px]","context":"Waveform > <div class=\"overlay-waveform flex items-center\">","occurrence":1},
-  {"file":"components/overlay/OverlayPill.tsx","rule":"arbitrary-px","pattern":"w-[2px]","context":"Waveform > <div class=\"overlay-waveform flex items-center\"> > <div class=\"overlay-waveform-bar rounded-full\">","occurrence":1},
   {"file":"components/overlay/OverlayPill.tsx","rule":"literal-color","pattern":"bg-white/90","context":"Waveform > <div class=\"overlay-waveform flex items-center\"> > <div class=\"overlay-waveform-bar rounded-full\">","occurrence":1},
   {"file":"components/settings/AppOverridesEditor.tsx","rule":"font-size","pattern":"text-xs","context":"OverrideSelect > <label class=\"block font-medium text-on-surface\">","occurrence":1},
   {"file":"components/settings/AppOverridesEditor.tsx","rule":"font-size","pattern":"text-sm","context":"AppOverridesEditor > <div class=\"space-y-4\"> > <div class=\"settings-card p-3\"> > <h2 class=\"font-medium text-on-surface\">","occurrence":1},

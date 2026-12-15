@@ -1,7 +1,8 @@
+import { MurmurWave } from '../ui/MurmurWave';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { openMicrophoneSettings, type MicPermissionStatus } from '../../lib/dictation';
 import { DashboardAction } from '../ui/DashboardPrimitives';
-import { AudioLines, FileAudio, Mic, Square } from 'lucide-react';
+import { FileUp, Mic, Square } from 'lucide-react';
 import {
   dictationKeyLabel,
   recordingShortcutHint,
@@ -40,9 +41,8 @@ function timer(seconds: number): string {
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`;
 }
 
-/** Bars in the record button while listening: the notch's meter, in small. */
-const BUTTON_BARS = 5;
-const BUTTON_BAR_REST = 0.18;
+/** Keep a small, legible curve in silence. The live level scales its amplitude. */
+const WAVE_REST = 0.28;
 /** How long the check stays in the button after a dictation lands. */
 export const HOME_DONE_MS = 1400;
 /** How long after transcribing ends a new dictation still counts as its result. */
@@ -105,11 +105,11 @@ export function HomeRecordingBar({
   const isCapturing = status === 'starting' || status === 'recording';
   const busy = status === 'processing' || status === 'recovering';
   const meetingBusy = meetingPhase !== 'idle' && meetingPhase !== 'failed';
-  // The level arrives as a prop; the bars read it per frame from a ref.
+  // Read the level once per frame without re-rendering the dock.
   const levelRef = useRef(0);
   levelRef.current = status === 'recording' ? audioLevel : 0;
-  const barsRef = useRef<(HTMLElement | null)[]>([]);
-  useVoiceBars(barsRef, levelRef, status === 'recording', { count: BUTTON_BARS, rest: BUTTON_BAR_REST });
+  const waveRef = useRef<(HTMLElement | null)[]>([]);
+  useVoiceBars(waveRef, levelRef, status === 'recording', { count: 1, rest: WAVE_REST });
   const done = useDoneCheck(status, latestDictationId) && !isCapturing && !busy;
   const destinationLabel = (status === 'recording' || status === 'processing')
     && smartDestinationStatus
@@ -174,10 +174,8 @@ export function HomeRecordingBar({
           {isCapturing
             ? <>
               {/* The button is the meter; hover or focus shows what a click does. */}
-              <span className="home-record-waveform">
-                {Array.from({ length: BUTTON_BARS }, (_, index) => (
-                  <span key={index} ref={(el) => { barsRef.current[index] = el; }} />
-                ))}
+              <span className="home-record-waveform" ref={(el) => { waveRef.current[0] = el; }}>
+                <MurmurWave />
               </span>
               <Square aria-hidden="true" className="home-talk-icon home-talk-stop" fill="currentColor" strokeWidth={0} />
             </>
@@ -188,7 +186,7 @@ export function HomeRecordingBar({
                   strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path pathLength={1} d="M5 12.5l4.5 4.5L19 7.5" />
                 </svg>
-                : <AudioLines aria-hidden="true" className="home-talk-icon" strokeWidth={2.2} />}
+                : <MurmurWave className="home-talk-icon" />}
         </span>
 
         <span className="home-talk-text" aria-live="polite">
@@ -211,7 +209,7 @@ export function HomeRecordingBar({
       </button>}
       {onTranscribeFile && (
         <button type="button" className="daybook-import" aria-label="Transcribe file…" title="Transcribe file…" onClick={onTranscribeFile}>
-          <FileAudio size={18} aria-hidden="true" />
+          <FileUp size={17} strokeWidth={1.65} aria-hidden="true" />
         </button>
       )}
     </section>

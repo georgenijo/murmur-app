@@ -109,9 +109,8 @@
 .sheet-header { display: flex; align-items: center; gap: 12px; flex: none; }
 .sheet-mark { display: flex; flex: none; align-items: center; justify-content: center; }
 .sheet-mark-small { width: 40px; height: 40px; }
-.sheet-mark-small .home-brand-mark { transform: scale(1.53846154); }
+.sheet-mark .murmur-wave { width: 90%; height: 90%; color: var(--ui-daybook-mark); }
 .sheet-mark-large { width: 64px; height: 64px; margin: 4px auto 12px; }
-.sheet-mark-large .home-brand-mark { transform: scale(2.46153846); }
 .sheet-title { margin: 0; font-size: var(--ui-font-dialog-title); line-height: 22px; font-weight: 600; letter-spacing: var(--ui-track-title, -0.01em); color: var(--murmur-on-surface); overflow-wrap: anywhere; }
 .sheet-detail { margin: 1px 0 0; font-size: var(--ui-font-caption); line-height: 16px; color: var(--murmur-on-surface-variant); font-variant-numeric: tabular-nums; }
 .sheet-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; margin-top: var(--sheet-gap); }
