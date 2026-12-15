@@ -4572,11 +4572,12 @@ async fn run_transcription_pipeline(
     gaps.backend_release_us = decode_ended_at
         .map(|ended| micros_between(ended, t_after_backend))
         .unwrap_or(0);
+    let effective_load_ms = load_report.effective_load_ms();
     gaps.backend_model_queue_us = load_report.lock_wait_ms.saturating_mul(1_000);
-    gaps.backend_model_load_us = load_report.load_ms.saturating_mul(1_000);
+    gaps.backend_model_load_us = effective_load_ms.saturating_mul(1_000);
     let backend_empty_error = transcription_attempt.empty_error;
     let text = transcription_attempt.text;
-    let model_load_ms = load_report.load_ms;
+    let model_load_ms = effective_load_ms;
     let inference_ms = t_transcribe.elapsed().as_millis() as u64;
     let rss_after_mb = crate::resource_monitor::get_process_rss_mb();
     let transcription_sample_count = samples_for_transcription.len();
