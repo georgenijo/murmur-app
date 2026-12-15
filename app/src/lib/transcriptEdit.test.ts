@@ -9,6 +9,7 @@ describe('spelling from a saved transcript', () => {
   it('suggests just a single replacement without sentence punctuation', () => {
     expect(suggestSpelling({ text: 'Built with Tori.' }, 'Built with Tauri.')).toEqual({ heard: 'Tori', written: 'Tauri' });
     expect(suggestSpelling({ text: 'Change this and that' }, 'Change one and two')).toBeNull();
+    expect(suggestSpelling({ text: 'We heard noise at noon' }, 'We heard at noon outside')).toBeNull();
     expect(suggestSpelling({ text: 'An addition' }, 'An extra addition')).toBeNull();
     expect(suggestSpelling({ text: 'Hello.' }, 'Hello!')).toBeNull();
   });

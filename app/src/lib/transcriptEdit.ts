@@ -14,8 +14,13 @@ export type SaveTranscriptEdit = (entry: HistoryEntry, text: string, spelling?: 
 export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, after: string): Spelling | null {
   // A delivered word may already have been rewritten by another correction.
   const before = entry.rawText ?? entry.text;
-  const changes = diffTranscript(before, after)?.filter(segment => segment.kind !== 'same');
-  if (changes?.length !== 2 || changes[0].kind !== 'removed' || changes[1].kind !== 'added') return null;
+  const changes = diffTranscript(before, after);
+  if (!changes) return null;
+  // Strip only the unchanged ends. A deletion and an insertion separated
+  // by unchanged words are two edits, not one spelling replacement.
+  if (changes[0]?.kind === 'same') changes.shift();
+  if (changes[changes.length - 1]?.kind === 'same') changes.pop();
+  if (changes.length !== 2 || changes[0].kind !== 'removed' || changes[1].kind !== 'added') return null;
   const term = (value: string) => value.trim().replace(/^[“"‘(]+|[”"’).,!?;:]+$/gu, '');
   const heard = term(changes[0].text);
   const written = term(changes[1].text);
