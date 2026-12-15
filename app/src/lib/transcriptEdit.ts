@@ -10,12 +10,14 @@ export interface Spelling {
 
 export type SaveTranscriptEdit = (entry: HistoryEntry, text: string, spelling?: Spelling) => string | null;
 
+const separatesTerms = /[,\r\n\v\f\u0085\u2028\u2029]/u;
+
 // Only suggest an unambiguous replacement. A larger rewrite needs a manual pair.
 export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, after: string): Spelling | null {
   // A delivered word may already have been rewritten by another correction.
   const before = entry.rawText ?? entry.text;
   // Alias matching ignores horizontal spacing. Preserve hard line breaks.
-  const words = (text: string) => text.replace(/[^\S\r\n]+/gu, ' ');
+  const words = (text: string) => text.replace(/[\p{Zs}\t]+/gu, ' ');
   const changes = diffTranscript(words(before), words(after));
   if (!changes) return null;
   // Strip only the unchanged ends. A deletion and an insertion separated
@@ -26,7 +28,7 @@ export function suggestSpelling(entry: Pick<HistoryEntry, 'rawText' | 'text'>, a
   const term = (value: string) => value.trim().replace(/^[“"‘(]+|[”"’).,!?;:]+$/gu, '');
   const heard = term(changes[0].text);
   const written = term(changes[1].text);
-  if (!heard || !written || heard === written || [heard, written].some(value => /[\r\n,]/.test(value) || value.split(/\s+/).length > 4)) return null;
+  if (!heard || !written || heard === written || [heard, written].some(value => separatesTerms.test(value) || value.split(/\s+/).length > 4)) return null;
   return { heard, written };
 }
 
@@ -35,7 +37,7 @@ export function addSpelling(entries: VocabularyEntry[], spelling: Spelling): Voc
   const written = spelling.written.trim();
   if (!heard || !written) return 'Enter both spellings.';
   if (heard === written) return 'Enter a different preferred spelling.';
-  if (/[,\r\n]/.test(heard + written)) return 'Enter one spelling at a time, without commas or line breaks.';
+  if (separatesTerms.test(heard + written)) return 'Enter one spelling at a time, without commas or line breaks.';
   const key = normalizeVocabularyValue(written);
   const existing = entries.find(entry => entry.enabled && entry.scope.kind === 'global'
     && normalizeVocabularyValue(entry.written) === key);

@@ -12,6 +12,9 @@ describe('spelling from a saved transcript', () => {
     expect(suggestSpelling({ text: 'We heard noise at noon' }, 'We heard at noon outside')).toBeNull();
     expect(suggestSpelling({ text: 'Try Tori  today' }, 'Try  Tauri today')).toEqual({ heard: 'Tori', written: 'Tauri' });
     expect(suggestSpelling({ text: 'We heard noise\nat noon' }, 'We heard\nat noon outside')).toBeNull();
+    for (const separator of ['\r', '\n', '\v', '\f', '\u2028', '\u2029']) {
+      expect(suggestSpelling({ text: 'Try Tori' + separator + 'today' }, 'Try' + separator + 'Tauri today')).toBeNull();
+    }
     expect(suggestSpelling({ text: 'An addition' }, 'An extra addition')).toBeNull();
     expect(suggestSpelling({ text: 'Hello.' }, 'Hello!')).toBeNull();
   });
