@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-15
+
+<!-- Release notes generated using configuration in .github/release.yml at 3436f6cf573998331fb5bbf4e59d1abd4e82e881 -->
+
+## What's Changed
+### Other Changes
+* Bring Daybook to Murmur with a dated timeline and a quieter recording dock by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1382
+* Warm Murmur’s default themes and simplify Home and history search by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1381
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.74.1...v0.75.0
+
 ## [0.74.1] - 2026-12-10
 
 <!-- Release notes generated using configuration in .github/release.yml at aac05134f7519a3ef155eaf8e072b03d220007ea -->
