@@ -64,7 +64,7 @@ export interface SmartOverflowProps {
   /** Additional CSS classes for the overflow menu. @default undefined */
   menuClassName?: string;
   /** Called when the overflow menu opens or closes. @default undefined */
-  onMenuOpenChange?: (open: boolean) => void;
+  onMenuOpenChange?: Menu.Root.Props["onOpenChange"];
 }
 
 interface ResolvedAction extends SmartOverflowActionProps {}

@@ -1,4 +1,5 @@
-import { dictationKeyLabel } from './lib/settings';
+import { dictationKeyLabel, vocabularyPrompt } from './lib/settings';
+import { addSpelling, type SaveTranscriptEdit } from './lib/transcriptEdit';
 import { AppSurface } from './components/ui/AppSurface';
 import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
 import { defaultButtonKeyDown } from './lib/defaultButton';
@@ -323,12 +324,12 @@ function App() {
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   }, []);
-  const notifyTrashError = useCallback((message: string) => {
+  const notifyHistoryError = useCallback((message: string) => {
     presentDeliveryRecoveryNotice({ message, retryable: false });
   }, [presentDeliveryRecoveryNotice]);
   const notifyHistoryPersistenceError = useCallback(() => {
-    notifyTrashError('Could not save dictation history and Trash to disk.');
-  }, [notifyTrashError]);
+    notifyHistoryError('Could not save dictation history and Trash to disk.');
+  }, [notifyHistoryError]);
   const history = useHistoryManagement(settings.retainHistory, settings.historyRetentionDays, notifyHistoryPersistenceError);
   const { historyEntries, addEntry, togglePinned, countExpired: countExpiredTranscripts } = history;
   const {
@@ -553,6 +554,20 @@ function App() {
     openSettings('programmatic');
   }, [openSettings, openSettingsTarget]);
   useOpenSettingsListener(openSettingsFromOverlay);
+
+  const saveTranscriptEdit = useCallback<SaveTranscriptEdit>((entry, text, spelling) => {
+    const vocabularyEntries = spelling ? addSpelling(settings.vocabularyEntries, spelling) : null;
+    if (typeof vocabularyEntries === 'string') return vocabularyEntries;
+    if (!history.editEntry(entry, text)) return 'This transcript is no longer available. Close the editor and try again.';
+    if (vocabularyEntries && vocabularyEntries !== settings.vocabularyEntries) {
+      updateSettings({ vocabularyEntries, customVocabulary: vocabularyPrompt(vocabularyEntries) }, reason => {
+        notifyHistoryError(reason === 'storage'
+          ? 'The spelling could not be saved to disk. Check available space and retry in Text & vocabulary → Aliases.'
+          : 'Transcript edited, but the spelling could not be applied. Check Text & vocabulary → Aliases.');
+      });
+    }
+    return null;
+  }, [history.editEntry, settings.vocabularyEntries, updateSettings, notifyHistoryError]);
 
   const openSettingsPage = useCallback((page: string) => {
     openSettingsTarget({ page });
@@ -783,7 +798,10 @@ function App() {
       : []),
   ], [settings.paletteTranscriptSearch, historyEntries, openSettingsTarget, paletteNotchPillInstalled]);
 
-  const trash = useTrashManagement(history, meetings, !isSettingsOpen && !isPaletteOpen, notifyTrashError);
+  const trash = useTrashManagement(history, meetings, !isSettingsOpen && !isPaletteOpen, notifyHistoryError);
+
+  const dockSuspended = isSettingsOpen || isPaletteOpen || !!trash.returnFocus
+    || showAbout || isUpdateDialogOpen || !!completedUpdate;
 
   const [dismissedExternalErrorKey, setDismissedExternalErrorKey] = useState('');
   const errorPresentation = [
@@ -932,9 +950,18 @@ function App() {
                   trashCount={trash.items.length}
                   dictationTrashCount={trash.dictationCount}
                   onOpenTrash={trash.openFromHistory}
+                  onSaveEdit={saveTranscriptEdit}
                   onToggleHistoryPinned={togglePinned}
                   focusSearchToken={historySearchToken}
                   onTranscribeFile={pickMediaFiles}
+                  inputSuspended={dockSuspended}
+                  onSelectInput={input => {
+                    if (dockSuspended || captureBusyRef.current || isCaptureBusy()) return;
+                    // Native standby also reports busy. Save the next input without
+                    // cancelling a startup that hasn't reached this window yet.
+                    updateSettings(input, undefined, { nextRecordingOnly: true });
+                  }}
+                  onInputSettings={() => openSettingsTarget({ page: 'recording', target: 'microphone' })}
                   status={status}
                   microphonePermission={microphonePermission}
                   initialized={initialized}

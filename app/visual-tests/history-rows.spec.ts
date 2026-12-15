@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-// Home history rows read like Mail or Voice Memos: the transcript leads, the
-// time sits on its first line, metadata trails it quietly, and the length rests
-// in the actions slot until the pointer or focus brings the actions in.
+// The time, length and imported filename stay together beside the text.
 for (const appearance of ['light', 'dark'] as const) {
   test(`history rows keep text first and metadata quiet (${appearance})`, async ({ page }) => {
     await page.setViewportSize({ width: 840, height: 620 });
@@ -14,28 +12,26 @@ for (const appearance of ['light', 'dark'] as const) {
     const [time, text, meta, duration, card] = await Promise.all([
       fileRow.locator('.transcript-time').boundingBox(),
       fileRow.locator('.transcript-text').boundingBox(),
-      fileRow.locator('.transcript-meta').boundingBox(),
+      fileRow.locator('.transcript-file').boundingBox(),
       fileRow.locator('.transcript-duration').boundingBox(),
       fileRow.boundingBox(),
     ]);
     // The time lines up with the first line of text, not with a tag above it.
     expect(Math.abs(time!.y - text!.y)).toBeLessThanOrEqual(4);
-    // The file name trails the text inside the text column.
-    expect(meta!.y).toBeGreaterThanOrEqual(text!.y + text!.height - 0.5);
-    expect(meta!.x).toBeGreaterThanOrEqual(text!.x - 0.5);
-    await expect(fileRow.locator('.transcript-meta')).toContainText('design-review.wav');
-    await expect(fileRow.locator('.transcript-meta .rounded-full')).toHaveCount(0);
-    // The length sits right of the text, inside the row, on the time's line.
-    expect(duration!.x).toBeGreaterThanOrEqual(text!.x + text!.width - 0.5);
-    expect(duration!.x + duration!.width).toBeLessThanOrEqual(card!.x + card!.width + 0.5);
+    expect(meta!.y).toBeGreaterThanOrEqual(time!.y + time!.height);
+    expect(meta!.x + meta!.width).toBeLessThan(text!.x);
+    await expect(fileRow.locator('.transcript-file')).toContainText('design-review.wav');
+    expect(duration!.x).toBeGreaterThanOrEqual(time!.x + time!.width);
+    expect(duration!.x + duration!.width).toBeLessThan(text!.x);
     expect(Math.abs(duration!.y - time!.y)).toBeLessThanOrEqual(1);
-    await expect(fileRow.locator('.transcript-duration')).toHaveText('Length 0:38');
-    await expect(fileRow.locator('.transcript-duration')).toHaveCSS('opacity', '1');
+    await expect(fileRow.locator('.transcript-duration')).toHaveText('Length 38s');
 
-    // Hover swaps the length for the actions in the same slot.
+    // A single menu appears without moving the content or hiding the length.
     await fileRow.hover();
     await expect(fileRow.locator('.transcript-actions')).toHaveCSS('opacity', '1');
-    await expect(fileRow.locator('.transcript-duration')).toHaveCSS('opacity', '0');
+    await expect(fileRow.locator('.transcript-actions button')).toHaveCount(1);
+    await expect(fileRow.locator('.transcript-duration')).toHaveCSS('opacity', '1');
+    expect(await fileRow.boundingBox()).toEqual(card);
 
     // Day headers outrank the row times and drop the current year.
     const label = page.locator('.home-history .history-date-label').nth(1);
@@ -50,14 +46,32 @@ for (const appearance of ['light', 'dark'] as const) {
   });
 }
 
-test('keyboard focus also brings a row\'s actions in place of its length', async ({ page }) => {
+test('expansion does not move the imported filename under the transcript', async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 620 });
+  await page.goto('/visual-fixtures.html?state=idle');
+  const row = page.locator('.transcript-card').filter({ hasText: 'design-review.wav' });
+  const file = row.locator('.transcript-file');
+  await row.locator('.transcript-text').evaluate(node => {
+    node.textContent = 'Long imported recording. '.repeat(24);
+  });
+  await page.setViewportSize({ width: 841, height: 620 });
+  const expand = row.getByRole('button', { name: 'Show more' });
+  await expect(expand).toBeVisible();
+  const before = (await file.boundingBox())!;
+  expect(before.x + before.width).toBeLessThan((await expand.boundingBox())!.x);
+  await expand.click();
+  await expect(row.getByRole('button', { name: 'Show less' })).toBeVisible();
+  expect(await file.boundingBox()).toEqual(before);
+});
+
+test('keyboard focus reveals the row menu and preserves the length', async ({ page }) => {
   await page.setViewportSize({ width: 840, height: 620 });
   await page.clock.setFixedTime(new Date('2026-09-04T20:00:00Z'));
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
   const row = page.locator('.home-history .transcript-card').first();
   await row.focus();
   await expect(row.locator('.transcript-actions')).toHaveCSS('opacity', '1');
-  await expect(row.locator('.transcript-duration')).toHaveCSS('opacity', '0');
+  await expect(row.locator('.transcript-duration')).toHaveCSS('opacity', '1');
 });
 
 test('a pin rides beside the length instead of taking its own line', async ({ page }) => {
@@ -72,7 +86,7 @@ test('a pin rides beside the length instead of taking its own line', async ({ pa
   ]);
   expect(pin!.x).toBeGreaterThanOrEqual(slot!.x - 0.5);
   expect(Math.abs((pin!.y + pin!.height / 2) - (time!.y + time!.height / 2))).toBeLessThanOrEqual(2);
-  await expect(row.locator('.transcript-duration')).toHaveText('PinnedLength 0:08');
+  await expect(row.locator('.transcript-duration')).toHaveText('PinnedLength 8s');
   await expect(row.locator('.transcript-meta [title="Pinned"]')).toHaveCount(0);
 });
 
@@ -81,7 +95,7 @@ test('empty history says where dictations go without repeating its title', async
   const empty = page.locator('.home-history-empty');
   await expect(empty.getByRole('heading', { name: 'No dictations yet' })).toBeVisible();
   await expect(empty).toContainText('Everything you dictate is kept here, on this Mac.');
-  await expect(page.locator('.home-talk').getByRole('button', { name: 'Transcribe file…' })).toBeVisible();
+  await expect(page.locator('.home-talk').getByRole('button', { name: 'Import audio' })).toBeVisible();
   await expect(page.locator('.history-search')).toBeHidden();
   await expect(page.locator('.history-filter-trigger')).toBeHidden();
 });
@@ -90,7 +104,7 @@ test('compact History keeps import and search usable and reveals late matches', 
   await page.setViewportSize({ width: 840, height: 620 });
   await page.goto('/visual-fixtures.html?state=idle&appearance=light');
   const toolbar = page.locator('.history-toolbar');
-  await expect(page.getByRole('button', { name: 'Transcribe file…' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Import audio' })).toBeInViewport();
   const trigger = page.getByRole('button', { name: 'Search transcripts' });
   await expect(trigger).toHaveAttribute('title', /⌘F/);
   await trigger.click();

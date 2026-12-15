@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { domKeyId } from '../../lib/keys';
 import { NO_TEXT_ASSIST } from '../../lib/textAssist';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { Check, Copy, Ellipsis, GitCompareArrows, Search, SearchX, Star, Trash2, X } from 'lucide-react';
+import { Check, Copy, Ellipsis, FileText, GitCompareArrows, Pencil, Search, SearchX, Star, Trash2, X } from 'lucide-react';
 import {
   HISTORY_EXPORT_FORMATS,
   combineHistoryText,
@@ -14,6 +14,7 @@ import {
   historyProfiles,
   profileFilterLabel,
   formatClockDuration,
+  formatDuration,
   formatTimestamp,
   formatHistoryExport,
   historyDayKey,
@@ -38,6 +39,8 @@ import {
 } from '@/components/ui/animated-dropdown/animated-dropdown';
 import HoldToDeleteButton from '@/components/ui/hold-to-delete-button/hold-to-delete-button';
 import SmartOverflow, { SmartOverflowAction } from '@/components/ui/smart-overflow/smart-overflow';
+import { EditTranscriptDialog } from './EditTranscriptDialog';
+import type { SaveTranscriptEdit } from '../../lib/transcriptEdit';
 import { HistoryFilterMenu } from './HistoryFilterMenu';
 
 interface HistoryPanelProps {
@@ -52,6 +55,8 @@ interface HistoryPanelProps {
   trashCount?: number;
   dictationTrashCount?: number;
   onOpenTrash?: () => void;
+  onSaveEdit?: SaveTranscriptEdit;
+  correctionEnabled?: boolean;
   onTogglePinned?: (entry: HistoryEntry) => void;
   pinnedCount?: number;
   /** Bumped by the command palette to move focus into the search box. */
@@ -172,7 +177,7 @@ function RecognitionComparison({ entry, onCopyOriginal }: { entry: HistoryEntry;
   const stages = changedStageLabels(entry.recording?.stages);
   const changes = segments ? countDiffChanges(segments) : null;
   const summary = changes === 0
-    ? 'Delivered exactly as recognized.'
+    ? entry.edited ? 'Matches the original recognition.' : 'Delivered exactly as recognized.'
     : changes === null
       ? 'Too long to compare word by word.'
       : `${changes} ${changes === 1 ? 'change' : 'changes'} from what was heard.`;
@@ -180,7 +185,8 @@ function RecognitionComparison({ entry, onCopyOriginal }: { entry: HistoryEntry;
     <section className="transcript-compare" aria-label="What Murmur changed" onClick={(event) => event.stopPropagation()}>
       <p className="transcript-compare-summary">
         {summary}
-        {stages.length > 0 && changes !== 0 && <span> Changed by {stages.join(', ')}.</span>}
+        {entry.edited ? <span> Includes your edits.</span>
+          : stages.length > 0 && changes !== 0 && <span> Changed by {stages.join(', ')}.</span>}
       </p>
       {segments === null ? (
         <p className="transcript-compare-raw"><span className="transcript-compare-label">Heard</span>{rawText}</p>
@@ -217,6 +223,8 @@ function HistoryPanelComponent({
   trashCount = 0,
   dictationTrashCount = 0,
   onOpenTrash,
+  onSaveEdit,
+  correctionEnabled = true,
   onTogglePinned = () => {},
   pinnedCount = 0,
   focusSearchToken,
@@ -225,6 +233,8 @@ function HistoryPanelComponent({
   showRecognition = false,
   showProfile = false,
 }: HistoryPanelProps) {
+  const [editing, setEditing] = useState<HistoryEntry | null>(null);
+  const menuTrigger = useRef<HTMLElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   // Keyed by object identity: legacy history permits duplicate ids.
   const [comparedEntry, setComparedEntry] = useState<HistoryEntry | null>(null);
@@ -638,6 +648,10 @@ function HistoryPanelComponent({
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden" data-empty={entries.length === 0}>
+      {editing && onSaveEdit && entries.includes(editing) && (
+        <EditTranscriptDialog entry={editing} correctionEnabled={correctionEnabled}
+          onSave={onSaveEdit} onClose={() => setEditing(null)} returnTo={menuTrigger.current} />
+      )}
       <div className="shrink-0">
         <div className="history-toolbar">
           {title && <h2 id={titleId} className="ui-visually-hidden">{title}</h2>}
@@ -806,21 +820,37 @@ function HistoryPanelComponent({
                   aria-label={`Select the transcript from ${formatTimestamp(entry.timestamp)}`}
                 />
               )}
-              <time className="transcript-time" dateTime={new Date(entry.timestamp).toISOString()}>
-                {formatTimestamp(entry.timestamp)}
-              </time>
+              <div className="transcript-info">
+                <time className="transcript-time" dateTime={new Date(entry.timestamp).toISOString()}>
+                  {formatTimestamp(entry.timestamp)}
+                </time>
+                {(entry.duration > 0 || entry.pinned) && !selecting && (
+                  <span className="transcript-duration">
+                    {entry.pinned && (
+                      <span title="Pinned" className="transcript-pin">
+                        <Star aria-hidden="true" />
+                        <span className="ui-visually-hidden">Pinned</span>
+                      </span>
+                    )}
+                    {entry.duration > 0 && <>
+                      <span className="ui-visually-hidden">Length </span>
+                      {Math.round(entry.duration) < 60 ? formatDuration(entry.duration) : formatClockDuration(entry.duration)}
+                    </>}
+                  </span>
+                )}
+                {entrySource(entry) === 'file' ? (
+                  <span title={entry.sourceName} className="transcript-file">
+                    <svg className="transcript-file-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
+                    <span className="truncate">
+                      <HighlightedText segments={matchSegments(entry.sourceName || 'File', query)} />
+                    </span>
+                  </span>
+                ) : null}
+              </div>
               <div className="transcript-body">
                 <ClampedTranscript text={entry.text} query={query} />
-                {(entrySource(entry) === 'file' || entry.interruption || profile !== null) && (
+                {(entry.interruption || profile !== null) && (
                   <div className="transcript-meta">
-                    {entrySource(entry) === 'file' ? (
-                      <span title={entry.sourceName} className="transcript-file">
-                        <svg className="transcript-file-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
-                        <span className="truncate">
-                          <HighlightedText segments={matchSegments(entry.sourceName || 'File', query)} />
-                        </span>
-                      </span>
-                    ) : null}
                     {profile !== null && (
                       <span title={`App profile: ${profile}`} className="transcript-profile-tag">
                         <span className="ui-visually-hidden">App profile: </span>
@@ -839,35 +869,23 @@ function HistoryPanelComponent({
                   <RecognitionComparison entry={entry} onCopyOriginal={() => void handleCopyOriginal(entry)} />
                 )}
               </div>
-              {(entry.duration > 0 || entry.pinned) && !selecting && (
-                <span className="transcript-duration">
-                  {entry.pinned && (
-                    <span title="Pinned" className="transcript-pin">
-                      <Star aria-hidden="true" />
-                      <span className="ui-visually-hidden">Pinned</span>
-                    </span>
-                  )}
-                  {entry.duration > 0 && <>
-                    <span className="ui-visually-hidden">Length </span>
-                    {formatClockDuration(entry.duration)}
-                  </>}
-                </span>
-              )}
-              <span className="transcript-copy-feedback ui-visually-hidden" role="status" aria-live="polite">
+              <span className="transcript-copy-feedback" role="status" aria-live="polite">
                 {copiedId === entry.id ? 'Copied' : ''}
               </span>
               <div className="transcript-actions" hidden={selecting} onClick={(event) => event.stopPropagation()}>
                 <SmartOverflow
                   ariaLabel={`Actions for the transcript from ${formatTimestamp(entry.timestamp)}`}
                   moreLabel="More transcript actions"
+                  onMenuOpenChange={(open, details) => {
+                    if (open) menuTrigger.current = details.trigger instanceof HTMLElement ? details.trigger : null;
+                  }}
                   actionClassName="transcript-action"
                   moreButtonClassName="transcript-more"
                   menuClassName="transcript-overflow-menu"
                 >
                   <SmartOverflowAction
                     id="copy"
-                    ariaLabel={copiedId === entry.id ? 'Copied transcript' : 'Copy transcript'}
-                    priority="primary"
+                    priority="overflow"
                     icon={copiedId === entry.id ? <Check /> : <Copy />}
                     onSelect={() => void handleCopy(entry)}
                   >
@@ -876,10 +894,16 @@ function HistoryPanelComponent({
                   <SmartOverflowAction
                     id="copy-markdown"
                     priority="overflow"
+                    icon={<FileText />}
                     onSelect={() => void handleCopyMarkdown(entry)}
                   >
                     Copy as Markdown
                   </SmartOverflowAction>
+                  {onSaveEdit && (
+                    <SmartOverflowAction id="edit" priority="overflow" icon={<Pencil />} onSelect={() => setEditing(entry)}>
+                      Edit transcript…
+                    </SmartOverflowAction>
+                  )}
                   {showRecognition && entry.rawText !== undefined && (
                     <SmartOverflowAction
                       id="compare"
@@ -892,8 +916,7 @@ function HistoryPanelComponent({
                   )}
                   <SmartOverflowAction
                     id="pin"
-                    priority="secondary"
-                    ariaLabel={entry.pinned ? 'Unpin transcript' : 'Pin transcript'}
+                    priority="overflow"
                     icon={<Star className={entry.pinned ? 'fill-current' : undefined} />}
                     onSelect={() => handleTogglePinned(entry)}
                   >

@@ -48,6 +48,12 @@ describe('HistoryPanel', () => {
   const filterTrigger = () => container.querySelector('[aria-label^="Filter transcripts"]') as HTMLButtonElement;
   const filterOption = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitemcheckbox"]'))
     .find((item) => item.textContent === label);
+  async function pinFromMenu(card: Element) {
+    await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="More transcript actions"]')!.click());
+    const pin = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(item => item.textContent === 'Pin transcript')!;
+    await act(async () => pin.click());
+  }
   // The filter menu stays open between choices so several can be combined.
   async function choose(label: string) {
     if (!filterOption(label)) await act(async () => filterTrigger().click());
@@ -323,7 +329,7 @@ describe('HistoryPanel', () => {
     expect(cardText()).toHaveLength(2);
     await act(async () => filterTrigger().click());
     const otherCard = Array.from(container.querySelectorAll('article')).find((card) => card.textContent?.includes('temporary note'))!;
-    await act(async () => otherCard.querySelector<HTMLButtonElement>('[aria-label="Pin transcript"]')!.click());
+    await pinFromMenu(otherCard);
     expect(onTogglePinned).toHaveBeenCalledWith(expect.objectContaining({ id: 'other' }));
   });
 
@@ -704,7 +710,7 @@ describe('HistoryPanel', () => {
     expect(middleCard.dataset.copied).toBe('true');
     expect(middleCard.dataset.dayEnd).toBe('false');
     expect(middleCard.querySelector('.transcript-copy-feedback')?.textContent).toBe('Copied');
-    expect(middleCard.querySelector('[data-action-id="copy"]')?.textContent).toBe('Copied');
+    expect(middleCard.querySelector('[aria-label="More transcript actions"]')).not.toBeNull();
   });
 
   it.each([' ', 'Enter'])('copies the focused row with %j', async (key) => {
@@ -722,7 +728,7 @@ describe('HistoryPanel', () => {
 
     await act(async () => byText('Show more')!.click());
     expect(writeText).not.toHaveBeenCalled();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Pin transcript"]')!.click());
+    await pinFromMenu(container.querySelector('article')!);
     expect(writeText).not.toHaveBeenCalled();
   });
 

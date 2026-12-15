@@ -28,11 +28,13 @@ test('Tab reaches the dock before the timeline and restores focus after row acti
   await open(page, 'idle');
   const first = page.getByRole('article', { name: /^Transcription from / }).first();
   await tabThrough(page, [
-    ...mainNavigation(page, true), button(page, /^Dictate/), button(page, 'Transcribe file…'),
-    first, button(first, 'Copy transcript'), button(first, 'Pin transcript'), button(first, 'More transcript actions'),
+    ...mainNavigation(page, true), button(page, 'Choose microphone'), button(page, /^Dictate/), button(page, 'Import audio'),
+    first, button(first, 'More transcript actions'),
   ]);
   await page.keyboard.press('Space');
   await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Pin transcript', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(button(first, 'More transcript actions')).toBeFocused();

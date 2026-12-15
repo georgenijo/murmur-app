@@ -27,7 +27,7 @@ describe('home dashboard interactions', () => {
         triggerKey="shift_l" recordingMode="both" meetingPhase="idle" microphonePermission="denied"
         onRecord={vi.fn()} onStop={vi.fn()} onTranscribeFile={onTranscribeFile} />,
     ));
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Transcribe file…"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Import audio"]')!.click());
     expect(onTranscribeFile).toHaveBeenCalledOnce();
   });
 

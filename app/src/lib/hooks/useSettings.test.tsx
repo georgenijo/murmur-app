@@ -184,18 +184,32 @@ describe('useSettings configure rollback privacy', () => {
     expect(localStorage.getItem('dictation-settings')).not.toContain(secret);
   });
 
+  it('reports a rejected vocabulary write even when native configuration succeeds', async () => {
+    await mountHarness();
+    const onFailure = vi.fn();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation(async command => {
+      if (command === 'save_settings_blob') throw new Error('private settings payload');
+    });
+    await act(async () => current.updateSettings({ vocabularyEntries: [] }, onFailure));
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith('storage');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private settings payload');
+  });
+
   it('rolls back consecutive invalid alias edits to the last native-confirmed state', async () => {
     await mountHarness();
     const entry = (alias: string): VocabularyEntry => ({
       id: 'term', written: 'Tauri', aliases: [alias], enabled: true,
       scope: { kind: 'global' },
     });
+    const onFailure = vi.fn();
     mocks.configure.mockRejectedValue(new Error('invalid alias'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await act(async () => {
       current.updateSettings({ vocabularyEntries: [entry('wrong one')], customVocabulary: 'Tauri' });
-      current.updateSettings({ vocabularyEntries: [entry('wrong two')], customVocabulary: 'Tauri' });
+      current.updateSettings({ vocabularyEntries: [entry('wrong two')], customVocabulary: 'Tauri' }, onFailure);
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
@@ -203,6 +217,7 @@ describe('useSettings configure rollback privacy', () => {
 
     expect(current.settings.vocabularyEntries).toEqual([]);
     expect(current.settings.customVocabulary).toBe('');
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith('configure');
     expect(JSON.parse(localStorage.getItem('dictation-settings') ?? '{}').vocabularyEntries).toEqual([]);
   });
 

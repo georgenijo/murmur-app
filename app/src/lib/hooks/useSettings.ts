@@ -42,11 +42,11 @@ export function useSettings() {
   );
   const audioInventory = useAudioInputInventory(microphoneMigrationPending);
 
-  const persistSettings = useCallback((next: Settings) => {
+  const persistSettings = useCallback((next: Settings, onError?: () => void) => {
     saveSettings({
       ...next,
       meetingSuggestionsEnabled: confirmedMeetingSuggestionsEnabledRef.current,
-    });
+    }, onError);
   }, []);
 
   const scheduleProbePolicyWrite = useCallback(() => {
@@ -252,7 +252,11 @@ export function useSettings() {
     confirmedConfigureSettingsRef.current = configured;
   }, []);
 
-  const updateSettings = useCallback((updates: Partial<Settings>) => {
+  const updateSettings = useCallback((
+    updates: Partial<Settings>,
+    onFailure?: (reason: 'configure' | 'storage') => void,
+    options?: { nextRecordingOnly?: boolean },
+  ) => {
     setConfigureError(null);
     const previousSettings = settingsRef.current;
     const newSettings = {
@@ -279,7 +283,7 @@ export function useSettings() {
       setProbeConfigureError(null);
     }
     setSettings(newSettings);
-    persistSettings(newSettings);
+    persistSettings(newSettings, onFailure && (() => onFailure('storage')));
 
     if (meetingSuggestionsChanged && meetingSuggestionVersion !== null) {
       enqueueMeetingSuggestionChange(newSettings.meetingSuggestionsEnabled, meetingSuggestionVersion);
@@ -288,9 +292,12 @@ export function useSettings() {
     if ('microphone' in updates && updates.microphone !== previousSettings.microphone) {
       // A picker-originated value is already based on an authoritative inventory.
       setMicrophoneMigrationPending(false);
-      invoke('cancel_audio_initialization', { reason: 'device_changed' }).catch((err) => {
-        console.error('Failed to cancel audio initialization after device change:', err);
-      });
+      // A hotkey capture can start after the dock's idle check. Leave its input alone.
+      if (!options?.nextRecordingOnly) {
+        invoke('cancel_audio_initialization', { reason: 'device_changed' }).catch((err) => {
+          console.error('Failed to cancel audio initialization after device change:', err);
+        });
+      }
     }
 
     if ('launchAtLogin' in updates && !INTERNAL_BENCHMARK_BUILD) {
@@ -366,6 +373,7 @@ export function useSettings() {
             settingsRef.current = reverted;
             setSettings(reverted);
             persistSettings(reverted);
+            onFailure?.('configure');
             setConfigureError(
               'Settings could not be saved. Previous settings were restored. Check vocabulary aliases and Voice Commands for conflicts, then try again.',
             );

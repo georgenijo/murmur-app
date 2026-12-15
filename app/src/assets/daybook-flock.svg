@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="440" height="100" viewBox="0 0 440 100" preserveAspectRatio="none">
+  <defs>
+    <path id="wing" d="M-4-1Q-2-1.5 0 0Q2-2 4-1Q1.5-.7 0 1.2Q-1-.4-4-1"/>
+    <g id="flight">
+      <use xlink:href="#wing" transform="translate(0 6) scale(.45)" opacity=".55"/>
+      <use xlink:href="#wing" transform="translate(10 2) rotate(-7) scale(.7)"/>
+      <use xlink:href="#wing" transform="translate(14 9) scale(.45)"/>
+      <use xlink:href="#wing" transform="translate(19 -4) rotate(-12) scale(.6)" opacity=".7"/>
+      <use xlink:href="#wing" transform="translate(28 3) rotate(9) scale(.45)"/>
+      <use xlink:href="#wing" transform="translate(31 -8) scale(.8)"/>
+      <use xlink:href="#wing" transform="translate(37 -3) rotate(12) scale(.35)"/>
+      <use xlink:href="#wing" transform="translate(43 -13) rotate(-13) scale(.45)" opacity=".5"/>
+    </g>
+    <g id="flock">
+      <use xlink:href="#flight" transform="translate(0 4)"/>
+      <use xlink:href="#flight" transform="translate(37 -6) rotate(13) scale(.75)" opacity=".6"/>
+      <use xlink:href="#flight" transform="translate(19 13) rotate(5) scale(.65)" opacity=".4"/>
+      <use xlink:href="#flight" transform="translate(16 -4) rotate(-6) scale(.72)" opacity=".5"/>
+    </g>
+  </defs>
+  <use xlink:href="#flight" transform="translate(4 81) scale(.64)" opacity=".32"/>
+  <use xlink:href="#flight" transform="translate(41 76) rotate(-5) scale(.91)" opacity=".5"/>
+  <use xlink:href="#flock" transform="translate(81 60) rotate(-9) scale(.86)" opacity=".48"/>
+  <use xlink:href="#flock" transform="translate(128 42) rotate(7) scale(.78)" opacity=".52"/>
+  <use xlink:href="#flock" transform="translate(181 33) rotate(28) scale(.9)" opacity=".75"/>
+  <use xlink:href="#flight" transform="translate(183 51) rotate(32) scale(.68)" opacity=".5"/>
+  <use xlink:href="#flock" transform="translate(241 56) rotate(26) scale(.84)" opacity=".6"/>
+  <use xlink:href="#flight" transform="translate(251 46) rotate(28) scale(1.1)" opacity=".7"/>
+  <use xlink:href="#flock" transform="translate(289 67) rotate(-6) scale(1.04)" opacity=".81"/>
+  <use xlink:href="#flight" transform="translate(321 43) rotate(-5) scale(.72)" opacity=".5"/>
+  <use xlink:href="#flock" transform="translate(351 45) rotate(-14) scale(1.16)" opacity=".68"/>
+  <use xlink:href="#flight" transform="translate(366 51) rotate(-25) scale(.76)" opacity=".58"/>
+</svg>

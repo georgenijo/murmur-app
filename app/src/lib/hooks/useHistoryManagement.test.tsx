@@ -55,6 +55,23 @@ describe('useHistoryManagement retention boundary', () => {
     expect(JSON.parse(localStorage.getItem('dictation-history') ?? '[]')).toHaveLength(1);
   });
 
+  it('edits one exact entry, preserves evidence and rejects stale saves', async () => {
+    saveHistory([storedEntry('same', 'first'), {
+      ...storedEntry('same', 'second'), pinned: true, source: 'file', sourceName: 'demo.wav', rawText: 'original',
+    }]);
+    await render(true);
+    const [other, target] = current.historyEntries;
+    await act(async () => {
+      expect(current.editEntry(target, '  ')).toBe(false);
+      expect(current.editEntry(target, 'corrected')).toBe(true);
+      expect(current.editEntry(target, 'stale')).toBe(false);
+    });
+    expect(loadHistory()).toEqual([other, { ...target, text: 'corrected', edited: true }]);
+    await act(async () => { current.deleteEntries([other]); });
+    expect(current.editEntry(other, 'gone')).toBe(false);
+    expect(loadHistory()).toHaveLength(1);
+  });
+
   it('persists pin changes across hook remounts and clears them with history', async () => {
     saveHistory([storedEntry('existing', 'keep me')]);
     await render(true);

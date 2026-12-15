@@ -2,11 +2,13 @@ import type { MicPermissionStatus } from '../../lib/dictation';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
 import { useMemo } from 'react';
 import type { useMeetings } from '../../lib/hooks/useMeetings';
+import type { SaveTranscriptEdit } from '../../lib/transcriptEdit';
 import type { HistoryEntry } from '../../lib/history';
 import type { Settings } from '../../lib/settings';
 import type { DictationStatus } from '../../lib/types';
 import type { SmartDestinationStatus } from '../../lib/smartDestination';
 import { HistoryPanel } from '../history/HistoryPanel';
+import type { DockInputProps } from './DockMicrophone';
 import { HomeRecordingBar } from './HomeRecordingBar';
 
 interface HomeDashboardProps {
@@ -16,10 +18,14 @@ interface HomeDashboardProps {
   trashCount?: number;
   dictationTrashCount?: number;
   onOpenTrash?: () => void;
+  onSaveEdit?: SaveTranscriptEdit;
   onToggleHistoryPinned: (entry: HistoryEntry) => void;
   historyTools: HTMLDivElement | null;
   focusSearchToken?: number;
   onTranscribeFile: () => void;
+  inputSuspended?: boolean;
+  onSelectInput: DockInputProps['onSelect'];
+  onInputSettings: () => void;
   status: DictationStatus;
   microphonePermission?: MicPermissionStatus;
   initialized: boolean;
@@ -42,10 +48,14 @@ export function HomeDashboard({
   trashCount,
   dictationTrashCount,
   onOpenTrash,
+  onSaveEdit,
   onToggleHistoryPinned,
   historyTools,
   focusSearchToken,
   onTranscribeFile,
+  inputSuspended,
+  onSelectInput,
+  onInputSettings,
   status,
   initialized,
   microphonePermission,
@@ -86,6 +96,7 @@ export function HomeDashboard({
         onStop={onStop}
         latestDictationId={latestDictationId}
         onTranscribeFile={onTranscribeFile}
+        input={{ settings, suspended: inputSuspended, onSelect: onSelectInput, onSettings: onInputSettings }}
       />
       <div className="home-dashboard">
         <section className="home-history" aria-labelledby="recent-dictations-title">
@@ -98,6 +109,8 @@ export function HomeDashboard({
             trashCount={trashCount}
             dictationTrashCount={dictationTrashCount}
             onOpenTrash={onOpenTrash}
+            onSaveEdit={onSaveEdit}
+            correctionEnabled={settings.correctionEnabled}
             onTogglePinned={onToggleHistoryPinned}
             pinnedCount={pinnedCount}
             focusSearchToken={focusSearchToken}

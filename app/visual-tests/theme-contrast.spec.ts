@@ -58,16 +58,16 @@ for (const theme of ['sonic', 'flat-dark', 'open-vsx-low-contrast', 'open-vsx-hi
     // Space separates days; resting rows stay on the page without an outer border.
     expect(top.surfaceContrast).toBe(1);
     expect(top.borderWidth).toBe(0);
-    expect(top.radius).toBeGreaterThanOrEqual(8);
-    expect(bottom.radius).toBeGreaterThanOrEqual(8);
+    expect(top.radius).toBe(0);
+    expect(bottom.radius).toBe(0);
     expect(bottom.shadow).toBe('none');
     // A vertical hairline connects the dots inside a day.
     expect(divider.dividerContrast).toBeGreaterThan(1.1);
     const label = await page.locator('.history-date-label').first().boundingBox();
     const previousBody = await dayEnd.locator('.transcript-body').boundingBox();
     const nextDay = await page.locator('.history-date-label + .transcript-card .transcript-body').first().boundingBox();
-    expect(nextDay!.y - label!.y - label!.height).toBe(15);
-    expect(label!.y - previousBody!.y - previousBody!.height).toBe(35);
+    expect(nextDay!.y - label!.y - label!.height).toBe(10);
+    expect(label!.y - previousBody!.y - previousBody!.height).toBe(30);
     const recording = page.locator('.home-talk');
     await expect(recording).toContainText('Listening');
     expect((await page.getByTestId('home-record-button').boundingBox())!.height).toBeLessThanOrEqual(56);
