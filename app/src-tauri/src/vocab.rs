@@ -411,8 +411,7 @@ fn is_stop_word(word: &str) -> bool {
 ///
 /// The returned vector preserves source order and may contain duplicates;
 /// dedupe/ranking is the job of [`build_vocab_prompt`].
-pub fn extract_identifiers(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
+fn for_each_identifier(source: &str, mut on_ident: impl FnMut(&str) -> bool) {
     let bytes = source.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -432,15 +431,23 @@ pub fn extract_identifiers(source: &str) -> Vec<String> {
                 }
             }
             let token = &source[start..i];
-            if is_candidate(token) {
-                out.push(token.to_string());
+            if is_candidate(token) && !on_ident(token) {
+                return;
             }
         } else {
             // Advance past one UTF-8 char (handles multi-byte without splitting).
             i += utf8_char_len(b);
         }
     }
+}
 
+#[cfg(test)]
+pub fn extract_identifiers(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for_each_identifier(source, |token| {
+        out.push(token.to_string());
+        true
+    });
     out
 }
 
@@ -461,34 +468,41 @@ fn utf8_char_len(b: u8) -> usize {
 
 /// Decide whether a raw token is worth keeping as a vocabulary candidate.
 fn is_candidate(token: &str) -> bool {
-    if token.len() < 3 {
+    let bytes = token.as_bytes();
+    if bytes.len() < 3 {
         return false;
     }
-    let first = token.as_bytes()[0];
+    let first = bytes[0];
     if !first.is_ascii_alphabetic() {
         return false;
     }
 
-    let lower = token.to_ascii_lowercase();
-    if is_stop_word(&lower) {
+    // Structural check FIRST (zero allocations): eliminates ~70% of plain
+    // all-lowercase words immediately before any stop-word check.
+    let mut has_structure = first.is_ascii_uppercase();
+    if !has_structure {
+        for &c in &bytes[1..] {
+            if c == b'_' || c.is_ascii_digit() || c.is_ascii_uppercase() {
+                has_structure = true;
+                break;
+            }
+        }
+    }
+    if !has_structure {
         return false;
     }
 
-    let has_underscore = token.contains('_');
-    let has_digit = token.bytes().any(|c| c.is_ascii_digit());
-    // Internal uppercase after the first char => camelCase / PascalCase shape.
-    let has_internal_upper = token.bytes().skip(1).any(|c| c.is_ascii_uppercase());
-    // A leading uppercase letter => PascalCase / acronym (e.g. "TauriApp", "API").
-    let leads_upper = first.is_ascii_uppercase();
-
-    // Plain all-lowercase words with no structure are almost always ordinary
-    // English ("hello", "value", "thing") — skip them. We keep a lowercase token
-    // only when it carries code structure (underscore / digit) OR is an unusual
-    // term Whisper is unlikely to know. We approximate the latter by allowing
-    // lowercase tokens that contain an internal capital (impossible here) — so in
-    // practice lowercase plain words are dropped unless they have a digit/underscore.
-    if !has_underscore && !has_digit && !has_internal_upper && !leads_upper {
-        return false;
+    // Stop words are all short lowercase ASCII (max 16 bytes); compare on stack.
+    if bytes.len() <= 24 {
+        let mut buf = [0_u8; 24];
+        for (dst, &src) in buf.iter_mut().zip(bytes) {
+            *dst = src.to_ascii_lowercase();
+        }
+        // SAFETY: ASCII bytes lowercased remain valid UTF-8.
+        let lower = std::str::from_utf8(&buf[..bytes.len()]).unwrap_or("");
+        if is_stop_word(lower) {
+            return false;
+        }
     }
 
     true
@@ -505,6 +519,12 @@ pub struct RankedTerm {
     pub freq: u32,
 }
 
+struct TermEntry {
+    freq: u32,
+    surface: String,
+    order: usize,
+}
+
 /// Streaming frequency accumulator for identifiers. Fold one file's contents in
 /// at a time via [`VocabAccumulator::add_source`]; the file's `String` can be
 /// dropped immediately after, so peak memory is bounded by the number of unique
@@ -512,13 +532,11 @@ pub struct RankedTerm {
 /// deterministic descending-frequency ranking.
 #[derive(Default)]
 pub struct VocabAccumulator {
-    /// lowercased key -> occurrence count.
-    freq: HashMap<String, u32>,
-    /// lowercased key -> first surface form seen (preserves original casing).
-    surface: HashMap<String, String>,
-    /// lowercased key -> first-seen ordinal (for stable tie-breaks).
-    order: HashMap<String, usize>,
+    /// lowercased key -> combined frequency, first surface form, and ordinal.
+    entries: HashMap<String, TermEntry>,
     next_order: usize,
+    /// Reusable buffer for ASCII lowercasing on lookups (0 allocs on cache hit).
+    scratch: String,
 }
 
 impl VocabAccumulator {
@@ -530,21 +548,26 @@ impl VocabAccumulator {
     /// tallies. The caller may drop `source` immediately afterward — nothing from
     /// it is retained beyond the per-term bookkeeping above.
     pub fn add_source(&mut self, source: &str) {
-        for ident in extract_identifiers(source) {
-            self.add_identifier(&ident);
-        }
+        for_each_identifier(source, |ident| {
+            self.add_identifier(ident);
+            true
+        });
     }
 
     /// Fold identifiers until `max_unique` distinct terms have been retained.
     /// Returns true when a new term was refused at the cap. Existing terms may
     /// still increment their frequency without growing memory.
     pub fn add_source_bounded(&mut self, source: &str, max_unique: usize) -> bool {
-        for ident in extract_identifiers(source) {
-            if self.add_identifier_bounded(&ident, max_unique) {
-                return true;
+        let mut hit_cap = false;
+        for_each_identifier(source, |ident| {
+            if self.add_identifier_bounded(ident, max_unique) {
+                hit_cap = true;
+                false
+            } else {
+                true
             }
-        }
-        false
+        });
+        hit_cap
     }
 
     pub fn add_written_term(&mut self, term: &str) {
@@ -555,40 +578,108 @@ impl VocabAccumulator {
         self.add_identifier_bounded(term, max_unique)
     }
 
-    fn add_identifier_bounded(&mut self, ident: &str, max_unique: usize) -> bool {
-        let key = ident.to_ascii_lowercase();
-        if !self.freq.contains_key(&key) && self.freq.len() >= max_unique {
-            return true;
+    #[inline]
+    fn fill_lower_scratch(&mut self, ident: &str) {
+        self.scratch.clear();
+        self.scratch.reserve(ident.len());
+        for b in ident.bytes() {
+            self.scratch.push(b.to_ascii_lowercase() as char);
         }
-        self.add_identifier(ident);
-        false
+    }
+
+    fn add_identifier_bounded(&mut self, ident: &str, max_unique: usize) -> bool {
+        if ident.is_ascii() {
+            self.fill_lower_scratch(ident);
+            if let Some(entry) = self.entries.get_mut(self.scratch.as_str()) {
+                entry.freq += 1;
+                return false;
+            }
+            if self.entries.len() >= max_unique {
+                return true;
+            }
+            let key = self.scratch.clone();
+            let order = self.next_order;
+            self.next_order += 1;
+            self.entries.insert(
+                key,
+                TermEntry {
+                    freq: 1,
+                    surface: ident.to_string(),
+                    order,
+                },
+            );
+            false
+        } else {
+            let key = ident.to_ascii_lowercase();
+            if let Some(entry) = self.entries.get_mut(key.as_str()) {
+                entry.freq += 1;
+                return false;
+            }
+            if self.entries.len() >= max_unique {
+                return true;
+            }
+            let order = self.next_order;
+            self.next_order += 1;
+            self.entries.insert(
+                key,
+                TermEntry {
+                    freq: 1,
+                    surface: ident.to_string(),
+                    order,
+                },
+            );
+            false
+        }
     }
 
     /// Fold a single already-extracted identifier into the tallies.
     fn add_identifier(&mut self, ident: &str) {
-        let key = ident.to_ascii_lowercase();
-        *self.freq.entry(key.clone()).or_insert(0) += 1;
-        self.surface
-            .entry(key.clone())
-            .or_insert_with(|| ident.to_string());
-        let next = &mut self.next_order;
-        self.order.entry(key).or_insert_with(|| {
-            let o = *next;
-            *next += 1;
-            o
-        });
+        if ident.is_ascii() {
+            self.fill_lower_scratch(ident);
+            if let Some(entry) = self.entries.get_mut(self.scratch.as_str()) {
+                entry.freq += 1;
+                return;
+            }
+            let key = self.scratch.clone();
+            let order = self.next_order;
+            self.next_order += 1;
+            self.entries.insert(
+                key,
+                TermEntry {
+                    freq: 1,
+                    surface: ident.to_string(),
+                    order,
+                },
+            );
+        } else {
+            let key = ident.to_ascii_lowercase();
+            if let Some(entry) = self.entries.get_mut(key.as_str()) {
+                entry.freq += 1;
+                return;
+            }
+            let order = self.next_order;
+            self.next_order += 1;
+            self.entries.insert(
+                key,
+                TermEntry {
+                    freq: 1,
+                    surface: ident.to_string(),
+                    order,
+                },
+            );
+        }
     }
 
     /// Number of distinct (case-insensitive) terms accumulated so far. The walk
     /// hands this to the `on_file` callback so the live UI counter never has to
     /// re-extract identifiers from already-folded file contents.
     pub fn len(&self) -> usize {
-        self.freq.len()
+        self.entries.len()
     }
 
     #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
-        self.freq.is_empty()
+        self.entries.is_empty()
     }
 
     /// Produce the deterministic ranking: descending frequency, ties broken by
@@ -598,18 +689,15 @@ impl VocabAccumulator {
         if max_terms == 0 {
             return Vec::new();
         }
-        let mut ranked: Vec<(&String, u32)> = self.freq.iter().map(|(k, v)| (k, *v)).collect();
+        let mut ranked: Vec<&TermEntry> = self.entries.values().collect();
         // Sort by descending frequency, then ascending first-seen order for stable ties.
-        ranked.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| self.order[a.0].cmp(&self.order[b.0]))
-        });
+        ranked.sort_unstable_by(|a, b| b.freq.cmp(&a.freq).then_with(|| a.order.cmp(&b.order)));
         ranked
             .into_iter()
             .take(max_terms)
-            .map(|(k, freq)| RankedTerm {
-                term: self.surface[k].clone(),
-                freq,
+            .map(|entry| RankedTerm {
+                term: entry.surface.clone(),
+                freq: entry.freq,
             })
             .collect()
     }

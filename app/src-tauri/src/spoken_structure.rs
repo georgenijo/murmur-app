@@ -5,6 +5,9 @@
 //! sentence-boundary-aware `scratch that` action. Higher-level prose grammars
 //! (email, URL, enumeration, and backtracking) remain in `smart_formatting`.
 
+use aho_corasick::{AhoCorasick, MatchKind};
+use std::sync::OnceLock;
+
 const MAX_INPUT_BYTES: usize = 16 * 1024;
 const MAX_PAIRED_CONTENT_CHARS: usize = 240;
 
@@ -112,7 +115,57 @@ pub(crate) fn apply_spoken_structure(input: &str, policy: SpokenStructurePolicy)
     replace_markers(&paired, policy)
 }
 
+fn contains_open_prefix_ascii(input: &str) -> bool {
+    static OPEN_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    let ac = OPEN_AC.get_or_init(|| {
+        AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(["open "])
+            .expect("open prefix automaton builds")
+    });
+    ac.find(input).is_some()
+}
+
+fn marker_automaton(policy: SpokenStructurePolicy) -> Option<&'static AhoCorasick> {
+    static BASIC_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    static EXTENDED_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    static UNION_AC: OnceLock<AhoCorasick> = OnceLock::new();
+
+    match policy {
+        SpokenStructurePolicy::Off => None,
+        SpokenStructurePolicy::Basic => Some(BASIC_AC.get_or_init(|| {
+            AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .ascii_case_insensitive(true)
+                .build(BASIC_MARKERS.iter().map(|(phrase, _)| *phrase))
+                .expect("basic marker automaton builds")
+        })),
+        SpokenStructurePolicy::Extended => Some(EXTENDED_AC.get_or_init(|| {
+            AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .ascii_case_insensitive(true)
+                .build(EXTENDED_MARKERS.iter().map(|(phrase, _)| *phrase))
+                .expect("extended marker automaton builds")
+        })),
+        SpokenStructurePolicy::Union => Some(UNION_AC.get_or_init(|| {
+            AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .ascii_case_insensitive(true)
+                .build(
+                    EXTENDED_MARKERS
+                        .iter()
+                        .chain(UNION_ONLY_MARKERS.iter())
+                        .map(|(phrase, _)| *phrase),
+                )
+                .expect("union marker automaton builds")
+        })),
+    }
+}
+
 fn replace_paired_markers(input: &str, policy: SpokenStructurePolicy) -> String {
+    if !contains_open_prefix_ascii(input) {
+        return input.to_string();
+    }
     let quote_pairs = [
         ("open double quote", "close double quote", "\"", "\""),
         ("open single quote", "close single quote", "'", "'"),
@@ -173,6 +226,14 @@ fn replace_bounded_pair(input: &str, open: &str, close: &str, left: &str, right:
 }
 
 fn replace_markers(input: &str, policy: SpokenStructurePolicy) -> String {
+    let Some(ac) = marker_automaton(policy) else {
+        return input.to_string();
+    };
+    // Fast path: SIMD Aho-Corasick scan skips ordinary prose with 0 extra allocations.
+    if ac.find(input).is_none() {
+        return input.to_string();
+    }
+
     let lower = input.to_ascii_lowercase();
     let mut output = String::with_capacity(input.len());
     let mut index = 0;
@@ -181,6 +242,20 @@ fn replace_markers(input: &str, policy: SpokenStructurePolicy) -> String {
     let mut capitalize_next = false;
 
     while index < input.len() {
+        if !capitalize_next {
+            match ac.find(&input[index..]) {
+                None => {
+                    output.push_str(&input[index..]);
+                    break;
+                }
+                Some(m) if m.start() > 0 => {
+                    let next_pos = index + m.start();
+                    output.push_str(&input[index..next_pos]);
+                    index = next_pos;
+                }
+                Some(_) => {}
+            }
+        }
         let Some((_, character)) = input[index..].char_indices().next() else {
             break;
         };

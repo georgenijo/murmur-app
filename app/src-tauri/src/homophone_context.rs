@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::correction::{levenshtein, phonetic_key};
+use crate::correction::phonetic_key;
 
 /// Hard end-to-end engine budget per dictation.
 pub(crate) const ENGINE_BUDGET: Duration = Duration::from_millis(150);
@@ -155,12 +155,26 @@ pub(crate) fn find_confusables(
     protected: &[Range<usize>],
 ) -> Vec<Confusable> {
     let tokens = tokenize(text);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
     let curated = curated_index();
-    let terms = vocabulary_terms
-        .iter()
-        .take(MAX_VOCABULARY_TERMS)
-        .map(|term| (term.as_str(), normalize(term), phonetic_key(term)))
-        .collect::<Vec<_>>();
+    let bounded_vocab = &vocabulary_terms[..vocabulary_terms.len().min(MAX_VOCABULARY_TERMS)];
+    let mut exact_vocab: std::collections::HashSet<String> =
+        std::collections::HashSet::with_capacity(bounded_vocab.len());
+    let mut by_phonetic: HashMap<String, Vec<(&str, String)>> =
+        HashMap::with_capacity(bounded_vocab.len());
+    for term in bounded_vocab {
+        let term_lower = normalize(term);
+        exact_vocab.insert(term_lower.clone());
+        let term_key = phonetic_key(term);
+        if term_key.len() >= 2 {
+            by_phonetic
+                .entry(term_key)
+                .or_default()
+                .push((term.as_str(), term_lower));
+        }
+    }
     let mut flags = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
         let core = &text[token.core.clone()];
@@ -173,29 +187,44 @@ pub(crate) fn find_confusables(
             continue;
         }
         let lower = normalize(core);
-        if terms.iter().any(|(_, term_lower, _)| *term_lower == lower) {
+        if exact_vocab.contains(&lower) {
             continue;
         }
-        let mut options = vec![core.to_string()];
-        let mut push = |option: &str| {
-            if !options
-                .iter()
-                .any(|known| normalize(known) == normalize(option))
-            {
+        let mut options: Vec<String> = Vec::new();
+        let mut option_norms: Vec<String> = Vec::new();
+        let mut push = |option: &str, opt_norm: Option<String>| {
+            if options.is_empty() {
+                options.push(core.to_string());
+                option_norms.push(lower.clone());
+            }
+            let norm = opt_norm.unwrap_or_else(|| normalize(option));
+            if !option_norms.iter().any(|known| known == &norm) {
                 options.push(option.to_string());
+                option_norms.push(norm);
             }
         };
         if let Some(&group) = curated.get(&lower) {
             for word in CURATED_GROUPS[group] {
-                push(word);
+                push(word, None);
             }
         }
-        let key = phonetic_key(core);
-        if key.len() >= 2 && lower.chars().count() >= 3 {
-            for (term, term_lower, term_key) in &terms {
-                let distance = levenshtein(&lower, term_lower);
-                if *term_key == key && distance <= 2 && distance <= (term_lower.len() / 3).max(1) {
-                    push(term);
+        if !by_phonetic.is_empty() {
+            let lower_char_len = if lower.is_ascii() {
+                lower.len()
+            } else {
+                lower.chars().count()
+            };
+            if lower_char_len >= 3 {
+                let key = phonetic_key(core);
+                if let Some(bucket) = by_phonetic.get(&key) {
+                    for (term, term_lower) in bucket {
+                        let max_dist = 2.min((term_lower.len() / 3).max(1));
+                        let distance =
+                            crate::correction::levenshtein_bounded(&lower, term_lower, max_dist);
+                        if distance <= max_dist {
+                            push(term, Some(term_lower.clone()));
+                        }
+                    }
                 }
             }
         }
@@ -338,15 +367,15 @@ pub(crate) fn only_flagged_tokens_changed(
     if before.len() != after.len() {
         return false;
     }
-    let separator = |text: &str, tokens: &[Token], index: usize| {
+    fn separator<'a>(text: &'a str, tokens: &[Token], index: usize) -> &'a str {
         let start = index
             .checked_sub(1)
             .map_or(0, |previous| tokens[previous].range.end);
         let end = tokens
             .get(index)
             .map_or(text.len(), |token| token.range.start);
-        text[start..end].to_string()
-    };
+        &text[start..end]
+    }
     for index in 0..=before.len() {
         if separator(original, &before, index) != separator(candidate, &after, index) {
             return false;

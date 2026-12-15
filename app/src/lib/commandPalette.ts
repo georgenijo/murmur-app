@@ -119,15 +119,23 @@ export function needsSubsequenceMatch(command: PaletteCommand, query: string): b
  */
 export function paletteResults(commands: PaletteCommand[], query: string, extras: PaletteCommand[]): PaletteCommand[] {
   const matched = filterCommands(commands, query);
-  const strong = extras.filter((row) => row.strongMatch);
-  if (strong.length === 0 || paletteTokens(query).length === 0) return [...matched, ...extras];
-  const fuzzy = matched.filter((command) => needsSubsequenceMatch(command, query));
-  return [
-    ...matched.filter((command) => !fuzzy.includes(command)),
-    ...strong,
-    ...fuzzy,
-    ...extras.filter((row) => !row.strongMatch),
-  ];
+  if (extras.length === 0 || paletteTokens(query).length === 0) return [...matched, ...extras];
+  const strong: PaletteCommand[] = [];
+  const otherExtras: PaletteCommand[] = [];
+  for (let i = 0; i < extras.length; i += 1) {
+    const row = extras[i];
+    if (row.strongMatch) strong.push(row);
+    else otherExtras.push(row);
+  }
+  if (strong.length === 0) return [...matched, ...extras];
+  const nonFuzzy: PaletteCommand[] = [];
+  const fuzzy: PaletteCommand[] = [];
+  for (let i = 0; i < matched.length; i += 1) {
+    const command = matched[i];
+    if (needsSubsequenceMatch(command, query)) fuzzy.push(command);
+    else nonFuzzy.push(command);
+  }
+  return [...nonFuzzy, ...strong, ...fuzzy, ...otherExtras];
 }
 
 /** Move the highlighted row, wrapping at both ends. */

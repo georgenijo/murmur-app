@@ -451,7 +451,9 @@ fn publish_bundle(
     crate::commands::export::publish_with(
         path,
         |file| {
-            let written = operation.write(workspace, format, &mut *file)?;
+            let mut buffered = std::io::BufWriter::with_capacity(64 * 1024, &mut *file);
+            let written = operation.write(workspace, format, &mut buffered)?;
+            buffered.flush().map_err(write_failed)?;
             let bytes = written.bytes;
             receipt = Some(written);
             Ok(bytes)

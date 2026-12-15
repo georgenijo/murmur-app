@@ -726,25 +726,42 @@ pub fn write_production_pcm(
         return Err(FrameError::InvalidPcm);
     }
     let payload_len = 32 + std::mem::size_of_val(samples);
-    write_production_header(
-        writer,
-        1,
-        metadata.channel.wire_value(),
-        payload_len,
-        capture_id,
-        nonce,
-    )?;
-    writer
-        .write_all(&metadata.sequence.to_le_bytes())
-        .and_then(|_| writer.write_all(&metadata.sample_rate.to_le_bytes()))
-        .and_then(|_| writer.write_all(&(samples.len() as u32).to_le_bytes()))
-        .and_then(|_| writer.write_all(&metadata.captured_at_ns.to_le_bytes()))
-        .and_then(|_| writer.write_all(&metadata.sample_offset.to_le_bytes()))
-        .map_err(|_| FrameError::WriteFailed)?;
-    for sample in samples {
-        writer
-            .write_all(&sample.to_bits().to_le_bytes())
-            .map_err(|_| FrameError::WriteFailed)?;
+    let payload_len_u32 = u32::try_from(payload_len).map_err(|_| FrameError::TooLarge(payload_len))?;
+    // Pack the 36-byte header + 32-byte PCM metadata into a single 68-byte write.
+    let mut prefix = [0_u8; PRODUCTION_HEADER_BYTES + 32];
+    prefix[0..4].copy_from_slice(&PRODUCTION_MAGIC);
+    prefix[4..6].copy_from_slice(&PRODUCTION_PROTOCOL_VERSION.to_le_bytes());
+    prefix[6] = 1;
+    prefix[7] = metadata.channel.wire_value();
+    prefix[8..12].copy_from_slice(&payload_len_u32.to_le_bytes());
+    prefix[12..20].copy_from_slice(&capture_id.to_le_bytes());
+    prefix[20..36].copy_from_slice(&nonce);
+    prefix[36..44].copy_from_slice(&metadata.sequence.to_le_bytes());
+    prefix[44..48].copy_from_slice(&metadata.sample_rate.to_le_bytes());
+    prefix[48..52].copy_from_slice(&(samples.len() as u32).to_le_bytes());
+    prefix[52..60].copy_from_slice(&metadata.captured_at_ns.to_le_bytes());
+    prefix[60..68].copy_from_slice(&metadata.sample_offset.to_le_bytes());
+    writer.write_all(&prefix).map_err(|_| FrameError::WriteFailed)?;
+
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: `f32` has no padding bytes and on little-endian hosts its
+        // in-memory representation is identical to `sample.to_bits().to_le_bytes()`.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                samples.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(samples),
+            )
+        };
+        writer.write_all(bytes).map_err(|_| FrameError::WriteFailed)?;
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        for sample in samples {
+            writer
+                .write_all(&sample.to_bits().to_le_bytes())
+                .map_err(|_| FrameError::WriteFailed)?;
+        }
     }
     writer.flush().map_err(|_| FrameError::WriteFailed)
 }
@@ -782,22 +799,45 @@ pub fn read_production_frame<T: DeserializeOwned>(
         }
         1 if (32..=32 + MAX_PCM_SAMPLES * 4).contains(&length) => {
             let channel = CaptureChannel::from_wire(channel).ok_or(FrameError::InvalidPcm)?;
-            let mut body = vec![0_u8; length];
+            let mut meta = [0_u8; 32];
             reader
-                .read_exact(&mut body)
+                .read_exact(&mut meta)
                 .map_err(|_| FrameError::IncompleteBody)?;
-            let sequence = u64::from_le_bytes(body[0..8].try_into().unwrap());
-            let sample_rate = u32::from_le_bytes(body[8..12].try_into().unwrap());
-            let count = u32::from_le_bytes(body[12..16].try_into().unwrap()) as usize;
-            let captured_at_ns = u64::from_le_bytes(body[16..24].try_into().unwrap());
-            let sample_offset = u64::from_le_bytes(body[24..32].try_into().unwrap());
+            let sequence = u64::from_le_bytes(meta[0..8].try_into().unwrap());
+            let sample_rate = u32::from_le_bytes(meta[8..12].try_into().unwrap());
+            let count = u32::from_le_bytes(meta[12..16].try_into().unwrap()) as usize;
+            let captured_at_ns = u64::from_le_bytes(meta[16..24].try_into().unwrap());
+            let sample_offset = u64::from_le_bytes(meta[24..32].try_into().unwrap());
             if count == 0 || count > MAX_PCM_SAMPLES || length != 32 + count * 4 {
                 return Err(FrameError::InvalidPcm);
             }
-            let samples = body[32..]
-                .chunks_exact(4)
-                .map(|bytes| f32::from_bits(u32::from_le_bytes(bytes.try_into().unwrap())))
-                .collect();
+            #[cfg(target_endian = "little")]
+            let samples = {
+                let mut samples = vec![0.0_f32; count];
+                // SAFETY: `samples` is a freshly allocated, aligned `Vec<f32>` of
+                // `count` elements; reading `count * 4` raw bytes into it is valid
+                // for all bit patterns of `f32` on little-endian platforms.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts_mut(
+                        samples.as_mut_ptr().cast::<u8>(),
+                        count * std::mem::size_of::<f32>(),
+                    )
+                };
+                reader
+                    .read_exact(bytes)
+                    .map_err(|_| FrameError::IncompleteBody)?;
+                samples
+            };
+            #[cfg(not(target_endian = "little"))]
+            let samples = {
+                let mut body = vec![0_u8; count * 4];
+                reader
+                    .read_exact(&mut body)
+                    .map_err(|_| FrameError::IncompleteBody)?;
+                body.chunks_exact(4)
+                    .map(|bytes| f32::from_bits(u32::from_le_bytes(bytes.try_into().unwrap())))
+                    .collect()
+            };
             Ok(ProductionFrame::Pcm(ProductionPcm {
                 channel,
                 sequence,

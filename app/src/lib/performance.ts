@@ -391,10 +391,15 @@ const productionCaptureFailureKinds = new Set<string>([
 ]);
 
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length
-    && actual.every((key, index) => key === expected[index]);
+  let count = 0;
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) count += 1;
+  }
+  if (count !== keys.length) return false;
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, keys[i])) return false;
+  }
+  return true;
 }
 
 export function isPerformanceStoreHealthV1(

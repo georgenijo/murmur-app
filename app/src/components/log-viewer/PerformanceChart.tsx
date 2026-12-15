@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { memo, useMemo, type KeyboardEvent } from 'react';
 import type { MeasurementV1, ResourceSampleV1 } from '../../lib/performance';
 
 export interface ResourceChartSeries {
@@ -48,7 +48,7 @@ function measuredSegments(
   return segments;
 }
 
-export function PerformanceChart({
+export const PerformanceChart = memo(function PerformanceChart({
   title,
   scope,
   unit,
@@ -58,15 +58,38 @@ export function PerformanceChart({
   onSelectedIndexChange,
   formatValue,
 }: PerformanceChartProps) {
-  const measured = series.flatMap(item =>
-    samples.flatMap(sample => {
-      const measurement = item.measurement(sample);
-      return measurement.status === 'measured' ? [measurement.value] : [];
-    }));
-  const maximum = niceMaximum(Math.max(...measured, 0));
   const innerWidth = WIDTH - PADDING.left - PADDING.right;
   const innerHeight = HEIGHT - PADDING.top - PADDING.bottom;
   const denominator = Math.max(samples.length - 1, 1);
+
+  const chartGeometry = useMemo(() => {
+    let maxVal = 0;
+    let hasMeasured = false;
+    const seriesSegments = series.map(item => {
+      const segs = measuredSegments(samples, item);
+      for (let s = 0; s < segs.length; s += 1) {
+        const seg = segs[s];
+        for (let p = 0; p < seg.length; p += 1) {
+          hasMeasured = true;
+          if (seg[p].value > maxVal) maxVal = seg[p].value;
+        }
+      }
+      return { item, segs };
+    });
+    const maximum = niceMaximum(maxVal);
+    const calcX = (index: number) => PADDING.left + (index / denominator) * innerWidth;
+    const calcY = (value: number) =>
+      PADDING.top + innerHeight - (Math.max(0, value) / maximum) * innerHeight;
+    const renderedSeries = seriesSegments.map(({ item, segs }) => ({
+      item,
+      segs: segs.map(seg => (seg.length === 1
+        ? { single: { cx: calcX(seg[0].index), cy: calcY(seg[0].value) }, points: null as string | null }
+        : { single: null, points: seg.map(pt => `${calcX(pt.index)},${calcY(pt.value)}`).join(' ') })),
+    }));
+    return { hasMeasured, maximum, renderedSeries };
+  }, [samples, series, denominator, innerWidth, innerHeight]);
+
+  const { hasMeasured, maximum, renderedSeries } = chartGeometry;
   const toX = (index: number) => PADDING.left + (index / denominator) * innerWidth;
   const toY = (value: number) =>
     PADDING.top + innerHeight - (Math.max(0, value) / maximum) * innerHeight;
@@ -111,7 +134,7 @@ export function PerformanceChart({
         </div>
       </div>
 
-      {measured.length === 0 ? (
+      {!hasMeasured ? (
         <div className="flex h-36 items-center justify-center rounded-xl bg-surface-container-low text-sm text-on-surface-variant">
           No measured samples in this window
         </div>
@@ -145,19 +168,19 @@ export function PerformanceChart({
               </text>
             </g>
           ))}
-          {series.flatMap(item =>
-            measuredSegments(samples, item).map((segment, segmentIndex) => (
+          {renderedSeries.flatMap(({ item, segs }) =>
+            segs.map((segment, segmentIndex) => (
               <g key={`${item.key}-${segmentIndex}`}>
-                {segment.length === 1 ? (
+                {segment.single ? (
                   <circle
-                    cx={toX(segment[0].index)}
-                    cy={toY(segment[0].value)}
+                    cx={segment.single.cx}
+                    cy={segment.single.cy}
                     r={2.5}
                     fill={item.color}
                   />
                 ) : (
                   <polyline
-                    points={segment.map(point => `${toX(point.index)},${toY(point.value)}`).join(' ')}
+                    points={segment.points!}
                     fill="none"
                     stroke={item.color}
                     strokeWidth={1.8}
@@ -217,4 +240,4 @@ export function PerformanceChart({
       )}
     </section>
   );
-}
+});

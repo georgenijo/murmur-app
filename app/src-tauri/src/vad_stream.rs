@@ -460,19 +460,19 @@ impl WindowScorer for OnnxScorer {
             SESSION.try_lock_or_recover().ok_or(ScoreError::Contended)?
         };
         let session = guard.as_mut().ok_or("session not loaded")?;
-        let input = ort::value::Tensor::from_array((
+        let reflected = reflected_input(window);
+        let input = ort::value::TensorRef::from_array_view((
             [1_usize, CONTEXT_SAMPLES + WINDOW_SAMPLES],
-            reflected_input(window).to_vec().into_boxed_slice(),
+            reflected.as_slice(),
         ))
         .map_err(|error| error.to_string())?;
         let state_in =
-            ort::value::Tensor::from_array(([2_usize, 1, 128], state.to_vec().into_boxed_slice()))
+            ort::value::TensorRef::from_array_view(([2_usize, 1, 128], state.as_slice()))
                 .map_err(|error| error.to_string())?;
-        let sample_rate = ort::value::Tensor::from_array((
-            [0_usize; 0],
-            vec![SAMPLE_RATE as i64].into_boxed_slice(),
-        ))
-        .map_err(|error| error.to_string())?;
+        static SR: [i64; 1] = [SAMPLE_RATE as i64];
+        let sample_rate =
+            ort::value::TensorRef::from_array_view(([0_usize; 0], SR.as_slice()))
+                .map_err(|error| error.to_string())?;
         let outputs = session
             .run(ort::inputs!["input" => input, "state" => state_in, "sr" => sample_rate])
             .map_err(|error| error.to_string())?;

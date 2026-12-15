@@ -151,6 +151,37 @@ const normalizeSearch = (value: string) => value.toLowerCase().replace(/[^a-z0-9
 
 type SettingsSearchItem = (typeof SETTINGS_SEARCH_ITEMS)[number];
 
+interface IndexedSettingsSearchItem {
+  item: SettingsSearchItem;
+  index: number;
+  macOSOnly: boolean;
+  requiresNotchPill: boolean;
+  names: string[];
+  nameWords: string[];
+  nameText: string;
+  rest: string;
+}
+
+const INDEXED_SETTINGS_SEARCH_ITEMS: readonly IndexedSettingsSearchItem[] = SETTINGS_SEARCH_ITEMS.map((item, index) => {
+  const names = [item.title, ...('labels' in item ? item.labels : [])].map(normalizeSearch);
+  const nameText = names.join(' ');
+  return {
+    item,
+    index,
+    macOSOnly: 'macOSOnly' in item && Boolean(item.macOSOnly),
+    requiresNotchPill: 'requiresNotchPill' in item && Boolean(item.requiresNotchPill),
+    names,
+    nameWords: nameText.split(' '),
+    nameText,
+    rest: normalizeSearch(`${item.detail} ${item.keywords}`),
+  };
+});
+
+const SETTINGS_ITEM_NAMES_CACHE = new WeakMap<SettingsSearchItem, string[]>();
+for (const entry of INDEXED_SETTINGS_SEARCH_ITEMS) {
+  SETTINGS_ITEM_NAMES_CACHE.set(entry.item, entry.names);
+}
+
 /** Words of the query, as the matcher and match highlighting split them. */
 export function settingsSearchTokens(query: string): string[] {
   const needle = normalizeSearch(query);
@@ -161,6 +192,8 @@ export function settingsSearchTokens(query: string): string[] {
  *  ANDed in any order. A word in the label beats one in the description or
  *  keywords, and the whole query as the label beats both. */
 function settingsItemNames(item: SettingsSearchItem): string[] {
+  const cached = SETTINGS_ITEM_NAMES_CACHE.get(item);
+  if (cached) return cached;
   return [item.title, ...('labels' in item ? item.labels : [])].map(normalizeSearch);
 }
 
@@ -170,21 +203,35 @@ export function settingsLabelStartsWith(item: SettingsSearchItem, query: string)
   return needle !== '' && settingsItemNames(item).some((name) => name.startsWith(needle));
 }
 
-function scoreSettingsItem(item: SettingsSearchItem, needle: string, tokens: string[]): number | null {
-  const names = settingsItemNames(item);
-  const nameWords = names.join(' ').split(' ');
-  const nameText = names.join(' ');
-  const rest = normalizeSearch(`${item.detail} ${item.keywords}`);
+function scoreIndexedSettingsItem(entry: IndexedSettingsSearchItem, needle: string, tokens: string[]): number | null {
+  const { names, nameWords, nameText, rest } = entry;
   let score = 0;
-  for (const token of tokens) {
-    if (nameWords.some((word) => word.startsWith(token))) score += 3;
+  for (let t = 0; t < tokens.length; t += 1) {
+    const token = tokens[t];
+    let matchedWordPrefix = false;
+    for (let w = 0; w < nameWords.length; w += 1) {
+      if (nameWords[w].startsWith(token)) {
+        matchedWordPrefix = true;
+        break;
+      }
+    }
+    if (matchedWordPrefix) score += 3;
     else if (nameText.includes(token)) score += 2;
     else if (rest.includes(token)) score += 1;
     else return null;
   }
-  if (names.includes(needle)) score += 1000;
-  else if (names.some((name) => name.startsWith(needle))) score += 500;
-  else if (names.some((name) => name.includes(needle))) score += 250;
+  let exact = false;
+  let starts = false;
+  let includes = false;
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i];
+    if (name === needle) { exact = true; break; }
+    if (!starts && name.startsWith(needle)) starts = true;
+    else if (!starts && !includes && name.includes(needle)) includes = true;
+  }
+  if (exact) score += 1000;
+  else if (starts) score += 500;
+  else if (includes) score += 250;
   return score;
 }
 
@@ -194,11 +241,13 @@ export function searchSettingsItems(query: string, macOSPlatform: boolean, notch
   const tokens = settingsSearchTokens(query);
   if (tokens.length === 0) return [];
   const needle = tokens.join(' ');
-  return SETTINGS_SEARCH_ITEMS
-    .filter((item) => (!('macOSOnly' in item) || !item.macOSOnly || macOSPlatform)
-      && (!('requiresNotchPill' in item) || notchPillInstalled))
-    .map((item, index) => ({ item, index, score: scoreSettingsItem(item, needle, tokens) }))
-    .filter((candidate): candidate is { item: SettingsSearchItem; index: number; score: number } => candidate.score !== null)
-    .sort((a, b) => (b.score - a.score) || (a.index - b.index))
-    .map(({ item }) => item);
+  const matches: { item: SettingsSearchItem; index: number; score: number }[] = [];
+  for (let i = 0; i < INDEXED_SETTINGS_SEARCH_ITEMS.length; i += 1) {
+    const entry = INDEXED_SETTINGS_SEARCH_ITEMS[i];
+    if ((entry.macOSOnly && !macOSPlatform) || (entry.requiresNotchPill && !notchPillInstalled)) continue;
+    const score = scoreIndexedSettingsItem(entry, needle, tokens);
+    if (score !== null) matches.push({ item: entry.item, index: entry.index, score });
+  }
+  matches.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  return matches.map(({ item }) => item);
 }

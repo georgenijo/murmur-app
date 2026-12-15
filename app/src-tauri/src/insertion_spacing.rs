@@ -510,7 +510,14 @@ const CONTINUATION_WORDS: &[&str] = &[
 /// the user's vocabulary. A common noun such as "Bananas" therefore keeps its
 /// capital: missing a lowercase is today's behaviour, while lowercasing a name
 /// would be a new error.
-fn lowercased_continuation(transcript: &str, protected: &ProtectedWords) -> Option<String> {
+fn is_continuation_word(word: &str) -> bool {
+    static SET: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| CONTINUATION_WORDS.iter().copied().collect())
+        .contains(word)
+}
+
+fn lowercased_continuation_first_char(transcript: &str, protected: &ProtectedWords) -> Option<(char, usize)> {
     let word_len = transcript
         .char_indices()
         .find(|(_, c)| !c.is_alphabetic())
@@ -527,12 +534,21 @@ fn lowercased_continuation(transcript: &str, protected: &ProtectedWords) -> Opti
     if lower_first.next().is_some() {
         return None;
     }
-    let lowercase_word = format!("{lower}{rest}");
-    if !CONTINUATION_WORDS.contains(&lowercase_word.as_str()) || protected.contains(&lowercase_word)
-    {
-        return None;
+    if word.is_ascii() && word.len() <= 32 {
+        let mut buf = [0_u8; 32];
+        buf[0] = lower as u8;
+        buf[1..word.len()].copy_from_slice(rest.as_bytes());
+        let lowercase_word = std::str::from_utf8(&buf[..word.len()]).ok()?;
+        if !is_continuation_word(lowercase_word) || protected.contains(lowercase_word) {
+            return None;
+        }
+    } else {
+        let lowercase_word = format!("{lower}{rest}");
+        if !is_continuation_word(&lowercase_word) || protected.contains(&lowercase_word) {
+            return None;
+        }
     }
-    Some(format!("{lowercase_word}{}", &transcript[word_len..]))
+    Some((lower, first.len_utf8()))
 }
 
 /// The text to place on the clipboard for a paste at `before`: one leading
@@ -549,11 +565,20 @@ pub(crate) fn joined<'a>(
     }
     let continued = match before {
         CaretContext::After(before) if continues_sentence(before) => {
-            lowercased_continuation(transcript, protected)
+            lowercased_continuation_first_char(transcript, protected)
         }
         _ => None,
     };
-    std::borrow::Cow::Owned(format!(" {}", continued.as_deref().unwrap_or(transcript)))
+    let mut out = String::with_capacity(transcript.len() + 1);
+    out.push(' ');
+    match continued {
+        Some((lower, first_len)) => {
+            out.push(lower);
+            out.push_str(&transcript[first_len..]);
+        }
+        None => out.push_str(transcript),
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 #[cfg(test)]

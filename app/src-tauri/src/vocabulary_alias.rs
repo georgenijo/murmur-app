@@ -3,7 +3,7 @@
 use crate::correction::{normalize_alias, CorrectionMatcher};
 use crate::state::{AppProfile, VocabularyEntry, VocabularyScope};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_ALIASES_PER_ENTRY: usize = 16;
@@ -86,18 +86,29 @@ impl CorrectionMatcherSet {
             }
         }
 
+        let global_code_terms_enabled = !contextual_code_terms;
         let by_bundle_id = bundle_ids
             .into_iter()
             .map(|bundle_id| {
                 let applicable = applicable_entries(entries, Some(&bundle_id), app_profiles);
                 let code_terms_enabled = !contextual_code_terms
                     || crate::state::app_profiles_enable_code_vocabulary(app_profiles, &bundle_id);
-                let matcher = Arc::new(build_matcher(
-                    if code_terms_enabled { base_terms } else { &[] },
-                    &applicable,
-                    fuzzy,
-                    include_builtins && code_terms_enabled,
-                ));
+                let matcher = if code_terms_enabled == global_code_terms_enabled
+                    && applicable.len() == global_entries.len()
+                    && applicable
+                        .iter()
+                        .zip(&global_entries)
+                        .all(|(a, b)| std::ptr::eq(*a, *b))
+                {
+                    Arc::clone(&global)
+                } else {
+                    Arc::new(build_matcher(
+                        if code_terms_enabled { base_terms } else { &[] },
+                        &applicable,
+                        fuzzy,
+                        include_builtins && code_terms_enabled,
+                    ))
+                };
                 (bundle_id, matcher)
             })
             .collect();
@@ -259,39 +270,73 @@ pub(crate) fn validate_entries(entries: &[VocabularyEntry]) -> Result<(), String
         }
     }
 
-    for (index, left) in enabled.iter().enumerate() {
-        for right in enabled.iter().skip(index + 1) {
-            if !scopes_overlap(&left.scope, &right.scope) {
-                continue;
-            }
-            if normalize_alias(&left.written) == normalize_alias(&right.written) {
-                return Err(format!(
-                    "'{}' conflicts with the existing written term '{}'.",
-                    right.written.trim(),
-                    left.written.trim()
-                ));
+    // Normalize all written forms and aliases once (O(N * A) instead of O(N^2 * A^2))
+    // and index colliding entries by normalized string.
+    let mut norm_written: Vec<String> = Vec::with_capacity(enabled.len());
+    let mut norm_aliases: Vec<Vec<String>> = Vec::with_capacity(enabled.len());
+    for entry in &enabled {
+        norm_written.push(normalize_alias(&entry.written));
+        norm_aliases.push(
+            entry
+                .aliases
+                .iter()
+                .map(|alias| normalize_alias(alias))
+                .collect(),
+        );
+    }
+
+    let mut written_index: HashMap<&str, Vec<usize>> = HashMap::with_capacity(enabled.len());
+    let mut alias_index: HashMap<&str, Vec<usize>> = HashMap::with_capacity(enabled.len() * 2);
+    for (idx, written) in norm_written.iter().enumerate() {
+        written_index.entry(written.as_str()).or_default().push(idx);
+        for alias in &norm_aliases[idx] {
+            let bucket = alias_index.entry(alias.as_str()).or_default();
+            if bucket.last() != Some(&idx) {
+                bucket.push(idx);
             }
         }
     }
 
+    for (index, left) in enabled.iter().enumerate() {
+        let bucket = &written_index[norm_written[index].as_str()];
+        if bucket.len() <= 1 {
+            continue;
+        }
+        for &other_idx in bucket {
+            if other_idx <= index {
+                continue;
+            }
+            let right = enabled[other_idx];
+            if !scopes_overlap(&left.scope, &right.scope) {
+                continue;
+            }
+            return Err(format!(
+                "'{}' conflicts with the existing written term '{}'.",
+                right.written.trim(),
+                left.written.trim()
+            ));
+        }
+    }
+
     // Detect indirect cycles before the broader canonical collision message.
-    let edges = enabled
-        .iter()
-        .map(|entry| {
-            enabled
-                .iter()
-                .enumerate()
-                .filter(|(_, target)| scopes_overlap(&entry.scope, &target.scope))
-                .filter(|(_, target)| {
-                    entry
-                        .aliases
-                        .iter()
-                        .any(|alias| normalize_alias(alias) == normalize_alias(&target.written))
-                })
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>()
+    let edges: Vec<Vec<usize>> = (0..enabled.len())
+        .map(|idx| {
+            let entry = enabled[idx];
+            let mut targets = Vec::new();
+            for alias in &norm_aliases[idx] {
+                if let Some(bucket) = written_index.get(alias.as_str()) {
+                    for &target_idx in bucket {
+                        if scopes_overlap(&entry.scope, &enabled[target_idx].scope)
+                            && !targets.contains(&target_idx)
+                        {
+                            targets.push(target_idx);
+                        }
+                    }
+                }
+            }
+            targets
         })
-        .collect::<Vec<_>>();
+        .collect();
     fn visits_cycle(
         node: usize,
         edges: &[Vec<usize>],
@@ -317,67 +362,73 @@ pub(crate) fn validate_entries(entries: &[VocabularyEntry]) -> Result<(), String
     }
     let mut visiting = vec![false; enabled.len()];
     let mut visited = vec![false; enabled.len()];
-    if (0..enabled.len()).any(|node| visits_cycle(node, &edges, &mut visiting, &mut visited)) {
+    if (0..enabled.len()).any(|node| {
+        !edges[node].is_empty() && visits_cycle(node, &edges, &mut visiting, &mut visited)
+    }) {
         return Err("Cyclic aliases are not allowed. A spoken alias cannot lead back to its starting written term.".to_string());
     }
 
-    let command_phrases = crate::spoken_structure::BASIC_COMMAND_PHRASES
-        .iter()
-        .map(|phrase| normalize_alias(phrase))
-        .collect::<HashSet<_>>();
+    static COMMAND_PHRASES: OnceLock<HashSet<String>> = OnceLock::new();
+    let command_phrases = COMMAND_PHRASES.get_or_init(|| {
+        crate::spoken_structure::BASIC_COMMAND_PHRASES
+            .iter()
+            .map(|phrase| normalize_alias(phrase))
+            .collect()
+    });
 
     for (entry_index, entry) in enabled.iter().enumerate() {
-        let mut seen = HashSet::new();
-        for alias in &entry.aliases {
-            let normalized = normalize_alias(alias);
-            if !seen.insert(normalized.clone()) {
+        let mut seen: HashSet<&str> = HashSet::with_capacity(entry.aliases.len());
+        let entry_norm_written = norm_written[entry_index].as_str();
+        for (alias_idx, alias) in entry.aliases.iter().enumerate() {
+            let normalized = norm_aliases[entry_index][alias_idx].as_str();
+            if !seen.insert(normalized) {
                 return Err(format!(
                     "Spoken alias '{}' is duplicated for '{}'.",
                     alias.trim(),
                     entry.written.trim()
                 ));
             }
-            if normalized == normalize_alias(&entry.written) {
+            if normalized == entry_norm_written {
                 return Err(format!(
                     "'{}' is already the written form; remove it from Spoken aliases.",
                     alias.trim()
                 ));
             }
-            if command_phrases.contains(&normalized) {
+            if command_phrases.contains(normalized) {
                 return Err(format!(
                     "'{}' is a built-in spoken formatting phrase. Aliases cannot override it.",
                     alias.trim()
                 ));
             }
-            for canonical in &enabled {
-                if std::ptr::eq(*entry, *canonical)
-                    || !scopes_overlap(&entry.scope, &canonical.scope)
-                {
-                    continue;
-                }
-                if normalized == normalize_alias(&canonical.written) {
+            if let Some(bucket) = written_index.get(normalized) {
+                for &canonical_idx in bucket {
+                    if canonical_idx == entry_index
+                        || !scopes_overlap(&entry.scope, &enabled[canonical_idx].scope)
+                    {
+                        continue;
+                    }
                     return Err(format!(
                         "'{}' is already the written form for '{}'.",
                         alias.trim(),
-                        canonical.written.trim()
+                        enabled[canonical_idx].written.trim()
                     ));
                 }
             }
-            for other in enabled.iter().skip(entry_index + 1) {
-                if !scopes_overlap(&entry.scope, &other.scope) {
-                    continue;
-                }
-                if other
-                    .aliases
-                    .iter()
-                    .any(|candidate| normalize_alias(candidate) == normalized)
-                {
-                    return Err(format!(
-                        "Spoken alias '{}' is ambiguous between '{}' and '{}'.",
-                        alias.trim(),
-                        entry.written.trim(),
-                        other.written.trim()
-                    ));
+            if let Some(bucket) = alias_index.get(normalized) {
+                if bucket.len() > 1 {
+                    for &other_idx in bucket {
+                        if other_idx <= entry_index
+                            || !scopes_overlap(&entry.scope, &enabled[other_idx].scope)
+                        {
+                            continue;
+                        }
+                        return Err(format!(
+                            "Spoken alias '{}' is ambiguous between '{}' and '{}'.",
+                            alias.trim(),
+                            entry.written.trim(),
+                            enabled[other_idx].written.trim()
+                        ));
+                    }
                 }
             }
         }

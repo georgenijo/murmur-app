@@ -353,6 +353,7 @@ fn dictation_partial_clipped(sample_count: usize, window_limit: usize) -> bool {
     sample_count >= window_limit
 }
 
+#[cfg(test)]
 fn dictation_partial_window(samples: &[f32]) -> &[f32] {
     if samples.len() > PARTIAL_WINDOW_SAMPLES {
         &samples[samples.len() - PARTIAL_WINDOW_SAMPLES..]
@@ -641,8 +642,13 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
         emit_dictation_partial_tick(recording_id, "too_short", sample_count);
         return true;
     }
-    let window = dictation_partial_window(&samples).to_vec();
-    drop(samples);
+    // `samples` is already capped to `window_limit` (<= PARTIAL_WINDOW_SAMPLES),
+    // so transfer ownership directly without copying up to 1.28 MB per tick.
+    let window = if samples.len() > PARTIAL_WINDOW_SAMPLES {
+        samples[samples.len() - PARTIAL_WINDOW_SAMPLES..].to_vec()
+    } else {
+        samples
+    };
     let worker_app = app.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Option<String>, &'static str> {
         // The blocking worker outlives cancellation of its awaiting task. Its
@@ -4594,8 +4600,11 @@ async fn run_transcription_pipeline(
         cli_formatting_mode: transformations.cli_formatting_mode,
         stages: transformations.stage_config(),
     };
-    let cli_lexicon =
-        crate::cli_command::CliLexicon::from_context(transcription.prompt.as_deref(), &[]);
+    let cli_lexicon = if transformations.cli_formatting_enabled {
+        crate::cli_command::CliLexicon::from_context(transcription.prompt.as_deref(), &[])
+    } else {
+        crate::cli_command::CliLexicon::default()
+    };
     let transform_resources = crate::transcript_transform::TranscriptTransformResources {
         correction_matcher: transformations.correction_matcher.clone(),
         cli_lexicon,

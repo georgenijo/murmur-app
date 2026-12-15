@@ -170,75 +170,102 @@ pub fn log_mel(audio: &[f32]) -> Vec<f32> {
     static FILTERS: OnceLock<MelFilters> = OnceLock::new();
     let filters = FILTERS.get_or_init(MelFilters::new);
 
-    let tail = &audio[audio.len().saturating_sub(WINDOW_SAMPLES)..];
-    let mut signal = vec![0.0_f64; WINDOW_SAMPLES];
-    for (target, sample) in signal[WINDOW_SAMPLES - tail.len()..].iter_mut().zip(tail) {
-        *target = if sample.is_finite() {
-            f64::from(*sample)
-        } else {
-            0.0
-        };
-    }
-    let mean = signal.iter().sum::<f64>() / WINDOW_SAMPLES as f64;
-    let variance = signal.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / WINDOW_SAMPLES as f64;
-    let scale = (variance + 1e-7).sqrt();
-    for x in &mut signal {
-        // The reference normalizes in float32.
-        *x = f64::from(((*x - mean) / scale) as f32);
-    }
-
-    // Centered frames with reflect padding.
     let pad = N_FFT / 2;
-    let mut padded = Vec::with_capacity(WINDOW_SAMPLES + 2 * pad);
-    padded.extend((1..=pad).rev().map(|index| signal[index]));
-    padded.extend_from_slice(&signal);
-    padded.extend((1..=pad).map(|offset| signal[WINDOW_SAMPLES - 1 - offset]));
+    let mut padded = vec![0.0_f32; WINDOW_SAMPLES + 2 * pad];
+    let tail = &audio[audio.len().saturating_sub(WINDOW_SAMPLES)..];
+    let signal_start = pad + (WINDOW_SAMPLES - tail.len());
 
-    let fft = RealFftPlanner::<f64>::new().plan_fft_forward(N_FFT);
+    // Copy tail while accumulating sum and sum-of-squares in f64 (single pass).
+    let mut sum = 0.0_f64;
+    let mut sum_sq = 0.0_f64;
+    for (target, &sample) in padded[signal_start..pad + WINDOW_SAMPLES]
+        .iter_mut()
+        .zip(tail)
+    {
+        if sample.is_finite() {
+            *target = sample;
+            let v = f64::from(sample);
+            sum += v;
+            sum_sq += v * v;
+        }
+    }
+    let inv_n = 1.0_f64 / WINDOW_SAMPLES as f64;
+    let mean = sum * inv_n;
+    let variance = (sum_sq * inv_n - mean * mean).max(0.0);
+    let inv_scale = 1.0_f64 / (variance + 1e-7).sqrt();
+    let mean_f32 = mean as f32;
+    let inv_scale_f32 = inv_scale as f32;
+    let zero_norm = ((-mean) * inv_scale) as f32;
+    for x in &mut padded[pad..signal_start] {
+        *x = zero_norm;
+    }
+    for x in &mut padded[signal_start..pad + WINDOW_SAMPLES] {
+        *x = (*x - mean_f32) * inv_scale_f32;
+    }
+
+    // Centered frames with reflect padding (in-place inside `padded`, 0 extra alloc).
+    for offset in 0..pad {
+        padded[pad - 1 - offset] = padded[pad + 1 + offset];
+        padded[pad + WINDOW_SAMPLES + offset] = padded[pad + WINDOW_SAMPLES - 2 - offset];
+    }
+
+    let fft = &filters.fft;
     let mut input = fft.make_input_vec();
     let mut spectrum = fft.make_output_vec();
-    let mut power = vec![0.0_f64; N_FFT / 2 + 1];
-    let mut mel = vec![0.0_f64; MEL_BINS * MEL_FRAMES];
+    let mut scratch = fft.make_scratch_vec();
+    let mut power = [0.0_f32; N_FFT / 2 + 1];
+    let mut mel = vec![0.0_f32; MEL_BINS * MEL_FRAMES];
+    let mut max_mel = f32::NEG_INFINITY;
     // The reference drops the STFT's last frame, so 800 of 801 remain.
     for frame in 0..MEL_FRAMES {
         let start = frame * HOP;
-        for ((target, sample), weight) in input
+        let frame_slice = &padded[start..start + N_FFT];
+        for ((target, &sample), &weight) in input
             .iter_mut()
-            .zip(&padded[start..start + N_FFT])
+            .zip(frame_slice)
             .zip(&filters.window)
         {
             *target = sample * weight;
         }
-        fft.process(&mut input, &mut spectrum)
+        fft.process_with_scratch(&mut input, &mut spectrum, &mut scratch)
             .expect("FFT buffers have the planned lengths");
         for (target, bin) in power.iter_mut().zip(&spectrum) {
             *target = bin.norm_sqr();
         }
         for (bin, (first, weights)) in filters.bins.iter().enumerate() {
-            let energy = weights
-                .iter()
-                .zip(&power[*first..])
-                .map(|(weight, power)| weight * power)
-                .sum::<f64>();
-            mel[bin * MEL_FRAMES + frame] = energy.max(1e-10).log10();
+            let mut energy = 0.0_f32;
+            let p_slice = &power[*first..*first + weights.len()];
+            for (&w, &p) in weights.iter().zip(p_slice) {
+                energy += w * p;
+            }
+            let log_val = energy.max(1e-10_f32).log10();
+            if log_val > max_mel {
+                max_mel = log_val;
+            }
+            mel[bin * MEL_FRAMES + frame] = log_val;
         }
     }
-    let ceiling = mel.iter().copied().fold(f64::NEG_INFINITY, f64::max) - 8.0;
-    mel.into_iter()
-        .map(|value| ((value.max(ceiling) + 4.0) / 4.0) as f32)
-        .collect()
+    let ceiling = max_mel - 8.0_f32;
+    for value in &mut mel {
+        *value = (value.max(ceiling) + 4.0_f32) * 0.25_f32;
+    }
+    mel
 }
 
 struct MelFilters {
-    window: Vec<f64>,
+    fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
+    window: Vec<f32>,
     /// Each mel bin's first nonzero FFT bin and its weights from there.
-    bins: Vec<(usize, Vec<f64>)>,
+    bins: Vec<(usize, Vec<f32>)>,
 }
 
 impl MelFilters {
     fn new() -> Self {
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(N_FFT);
         let window = (0..N_FFT)
-            .map(|n| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / N_FFT as f64).cos())
+            .map(|n| {
+                (0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / N_FFT as f64).cos()) as f32
+            })
             .collect();
         let fft_bins = N_FFT / 2 + 1;
         let nyquist = SAMPLE_RATE as f64 / 2.0;
@@ -264,10 +291,14 @@ impl MelFilters {
                     .collect::<Vec<_>>();
                 let first = weights.iter().position(|w| *w > 0.0).unwrap_or(0);
                 let last = weights.iter().rposition(|w| *w > 0.0).unwrap_or(first);
-                (first, weights[first..=last].to_vec())
+                let weights_f32: Vec<f32> = weights[first..=last]
+                    .iter()
+                    .map(|&w| w as f32)
+                    .collect();
+                (first, weights_f32)
             })
             .collect();
-        Self { window, bins }
+        Self { fft, window, bins }
     }
 }
 
@@ -296,11 +327,8 @@ struct OnnxPredictor {
 
 impl Predictor for OnnxPredictor {
     fn predict(&mut self, features: &[f32]) -> Result<f32, String> {
-        let input = ort::value::Tensor::from_array((
-            [1_usize, MEL_BINS, MEL_FRAMES],
-            features.to_vec().into_boxed_slice(),
-        ))
-        .map_err(|error| error.to_string())?;
+        let input = ort::value::TensorRef::from_array_view(([1_usize, MEL_BINS, MEL_FRAMES], features))
+            .map_err(|error| error.to_string())?;
         let outputs = self
             .session
             .run(ort::inputs!["input_features" => input])

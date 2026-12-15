@@ -300,6 +300,10 @@ pub(crate) struct EnumeratedAudioInputInventory {
 #[derive(Default)]
 pub(crate) struct CaptureSamples {
     samples: Vec<f32>,
+    /// Logical start offset into `samples` while in standby, avoiding an O(N)
+    /// `memmove` on every 20 ms callback. Compacted lazily once `head >= limit`
+    /// and unconditionally on `resume()` / `take()`.
+    head: usize,
     standby_ms: Option<u32>,
     /// Set once audio that belongs to no recording (unconfirmed key-down or
     /// standby pre-roll) is discarded. Every later append, including PCM the
@@ -313,17 +317,37 @@ pub(crate) struct CaptureSamples {
 }
 
 impl std::ops::Deref for CaptureSamples {
-    type Target = Vec<f32>;
+    type Target = [f32];
     fn deref(&self) -> &Self::Target {
-        &self.samples
+        &self.samples[self.head..]
     }
 }
 impl std::ops::DerefMut for CaptureSamples {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.samples
+        &mut self.samples[self.head..]
     }
 }
 impl CaptureSamples {
+    #[cfg(test)]
+    pub(crate) fn as_slice(&self) -> &[f32] {
+        &self.samples[self.head..]
+    }
+    #[cfg(test)]
+    pub(crate) fn push(&mut self, sample: f32) {
+        self.samples.push(sample);
+    }
+    #[cfg(test)]
+    pub(crate) fn extend_from_slice(&mut self, slice: &[f32]) {
+        self.samples.extend_from_slice(slice);
+    }
+    fn compact(&mut self) {
+        if self.head > 0 {
+            let remaining = self.samples.len() - self.head;
+            self.samples.copy_within(self.head.., 0);
+            self.samples.truncate(remaining);
+            self.head = 0;
+        }
+    }
     pub(crate) fn append_pcm(&mut self, pcm: &[f32], rate: u32) {
         if self.retention_revoked {
             return;
@@ -331,19 +355,28 @@ impl CaptureSamples {
         self.samples.extend_from_slice(pcm);
         if let Some(ms) = self.standby_ms {
             let limit = rate as usize * ms as usize / 1000;
-            let excess = self.samples.len().saturating_sub(limit);
-            self.samples.drain(..excess);
+            let live_len = self.samples.len() - self.head;
+            if live_len > limit {
+                self.head += live_len - limit;
+                // Amortize compaction: only shift once dead prefix >= limit.
+                if self.head >= limit.max(4096) {
+                    self.compact();
+                }
+            }
         }
     }
     pub(crate) fn enter_standby(&mut self, ms: u32) -> Vec<f32> {
         self.standby_ms = Some(ms);
+        self.compact();
         // Never include audio from the preceding dictation in the next one.
         std::mem::take(&mut self.samples)
     }
     pub(crate) fn resume(&mut self) {
         self.standby_ms = None;
+        self.compact();
     }
     pub(crate) fn take(&mut self) -> Vec<f32> {
+        self.compact();
         std::mem::take(&mut self.samples)
     }
     /// Atomically clear retained samples and refuse all future appends. Used
@@ -351,12 +384,14 @@ impl CaptureSamples {
     /// reversed for the same buffer.
     pub(crate) fn revoke_retention(&mut self) {
         self.retention_revoked = true;
+        self.head = 0;
         self.samples = Vec::new();
     }
     /// Hand a running preview worker to dictation capture. Retention starts
     /// empty at this instant: nothing the preview saw is ever kept.
     pub(crate) fn begin_handoff_retention(&mut self) {
         self.handed_off = true;
+        self.head = 0;
         self.samples = Vec::new();
     }
     pub(crate) fn handed_off(&self) -> bool {
@@ -3884,13 +3919,27 @@ pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     let ratio = from_rate as f64 / to_rate as f64;
     let new_len = (samples.len() as f64 / ratio) as usize;
     let mut resampled = Vec::with_capacity(new_len);
-    for index in 0..new_len {
+    if samples.is_empty() || new_len == 0 {
+        return resampled;
+    }
+    let last_src = samples.len() - 1;
+    // Split into the branchless interior loop (`source_index < last_src`) and
+    // the rare trailing boundary samples.
+    let safe_end = ((last_src as f64 / ratio).floor() as usize).min(new_len);
+    for index in 0..safe_end {
         let source = index as f64 * ratio;
         let source_index = source as usize;
-        let fraction = source - source_index as f64;
+        let frac = (source - source_index as f64) as f32;
+        let s0 = samples[source_index];
+        let s1 = samples[source_index + 1];
+        resampled.push(s0 * (1.0 - frac) + s1 * frac);
+    }
+    for index in safe_end..new_len {
+        let source = index as f64 * ratio;
+        let source_index = source as usize;
+        let fraction = (source - source_index as f64) as f32;
         let sample = if source_index + 1 < samples.len() {
-            samples[source_index] * (1.0 - fraction as f32)
-                + samples[source_index + 1] * fraction as f32
+            samples[source_index] * (1.0 - fraction) + samples[source_index + 1] * fraction
         } else {
             samples.get(source_index).copied().unwrap_or_default()
         };

@@ -39,6 +39,62 @@ type Shape = 'identifier' | 'capitalized' | 'lowercase' | 'other';
 const TOKEN = /[\p{L}\p{N}](?:[\p{L}\p{N}_'’.-]*[\p{L}\p{N}])?/gu;
 
 function shapeOf(token: string): Shape {
+  // Fast ASCII path covers >99% of tokens without allocating or running 5 Unicode regexes.
+  let isAscii = true;
+  for (let i = 0; i < token.length; i += 1) {
+    if (token.charCodeAt(i) >= 128) {
+      isAscii = false;
+      break;
+    }
+  }
+  if (isAscii) {
+    let letterCount = 0;
+    let upperCount = 0;
+    let lowerCount = 0;
+    let hasDigit = false;
+    let firstLetterUpper = false;
+    let prevLower = false;
+    let prevLetter = false;
+    let seenUnderscoreAfterLetter = false;
+    for (let i = 0; i < token.length; i += 1) {
+      const code = token.charCodeAt(i);
+      const isUpper = code >= 65 && code <= 90;
+      const isLower = code >= 97 && code <= 122;
+      const isDigit = code >= 48 && code <= 57;
+      if (isUpper || isLower) {
+        if (prevLower && isUpper) return 'identifier';
+        if (seenUnderscoreAfterLetter) return 'identifier';
+        if (letterCount === 0) firstLetterUpper = isUpper;
+        letterCount += 1;
+        if (isUpper) upperCount += 1;
+        else lowerCount += 1;
+        prevLower = isLower;
+        prevLetter = true;
+        seenUnderscoreAfterLetter = false;
+      } else if (isDigit) {
+        if (seenUnderscoreAfterLetter) return 'identifier';
+        hasDigit = true;
+        prevLower = false;
+        prevLetter = false;
+        seenUnderscoreAfterLetter = false;
+      } else if (code === 95) { // '_'
+        seenUnderscoreAfterLetter = prevLetter;
+        prevLower = false;
+        prevLetter = false;
+      } else {
+        prevLower = false;
+        prevLetter = false;
+        seenUnderscoreAfterLetter = false;
+      }
+    }
+    if (letterCount === 0) return 'other';
+    if (hasDigit) return 'identifier';
+    if (letterCount >= 2 && upperCount === letterCount) return 'identifier';
+    if (lowerCount === letterCount) return 'lowercase';
+    if (firstLetterUpper) return 'capitalized';
+    return 'other';
+  }
+
   const letters = token.replace(/[^\p{L}]/gu, '');
   if (!letters) return 'other';
   // camelCase / PascalCase with an inner capital (GitHub, macOS), snake_case,
@@ -55,7 +111,12 @@ function shapeOf(token: string): Shape {
 
 /** Strip a trailing English possessive so `Tauri's` counts as `Tauri`. */
 function stripPossessive(token: string): string {
-  return token.replace(/['’]s$/u, '');
+  const len = token.length;
+  if (len >= 2 && token.charCodeAt(len - 1) === 115) {
+    const prev = token.charCodeAt(len - 2);
+    if (prev === 39 || prev === 0x2019) return token.slice(0, len - 2);
+  }
+  return token;
 }
 
 interface TermStats {
@@ -65,6 +126,122 @@ interface TermStats {
   identifier: boolean;
   midSentenceCapitalized: boolean;
   lowercaseSeen: boolean;
+}
+
+interface CandidateEntry {
+  key: string;
+  suggestion: VocabularySuggestion;
+}
+
+/**
+ * WeakMap cache keyed by the `history` array reference: editing vocabulary or
+ * dismissing a suggestion never re-scans transcripts when `history` is unchanged.
+ */
+const historyCandidatesCache = new WeakMap<readonly HistoryEntry[], readonly CandidateEntry[]>();
+
+function extractCandidates(history: readonly HistoryEntry[]): readonly CandidateEntry[] {
+  const cached = historyCandidatesCache.get(history);
+  if (cached) return cached;
+
+  const stats = new Map<string, TermStats>();
+  for (let index = 0; index < history.length; index += 1) {
+    const entry = history[index];
+    if (typeof entry.text !== 'string' || !entry.text) continue;
+    const text = entry.text.length > MAX_SCANNED_CHARS_PER_ENTRY
+      ? entry.text.slice(0, MAX_SCANNED_CHARS_PER_ENTRY)
+      : entry.text;
+    let sentenceStart = true;
+    let last = 0;
+    TOKEN.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = TOKEN.exec(text)) !== null) {
+      const start = match.index;
+      const rawToken = match[0];
+      const end = start + rawToken.length;
+      if (start > last) {
+        // Check whether the gap contains a newline or ends with [.!?:]\s*$
+        let sawLineBreak = false;
+        let lastNonWs = -1;
+        for (let p = last; p < start; p += 1) {
+          const ch = text.charCodeAt(p);
+          if (ch === 10) {
+            sawLineBreak = true;
+            break;
+          }
+          if (ch !== 32 && ch !== 9 && ch !== 13 && ch !== 12 && ch !== 11 && ch !== 160) {
+            lastNonWs = ch;
+          }
+        }
+        if (sawLineBreak || lastNonWs === 46 || lastNonWs === 33 || lastNonWs === 63 || lastNonWs === 58) {
+          sentenceStart = true;
+        } else if (lastNonWs >= 128 && /[.!?:]\s*$|\n/u.test(text.slice(last, start))) {
+          sentenceStart = true;
+        }
+      }
+      last = end;
+      const prevCode = start > 0 ? text.charCodeAt(start - 1) : 0;
+      const nextCode = end < text.length ? text.charCodeAt(end) : 0;
+      const atSentenceStart = sentenceStart;
+      sentenceStart = false;
+      // Emails, URLs, paths and @mentions are not vocabulary.
+      if (
+        prevCode === 64 || prevCode === 47 || prevCode === 92
+        || nextCode === 64 || nextCode === 47 || nextCode === 92
+        || (nextCode === 58 && text.charCodeAt(end + 1) === 47 && text.charCodeAt(end + 2) === 47)
+      ) {
+        continue;
+      }
+      let token = stripPossessive(rawToken);
+      let trimmedEnd = token.length;
+      while (trimmedEnd > 0 && token.charCodeAt(trimmedEnd - 1) === 46) trimmedEnd -= 1;
+      if (trimmedEnd !== token.length) token = token.slice(0, trimmedEnd);
+      if (!token || (token.length > MAX_TERM_CHARS && Array.from(token).length > MAX_TERM_CHARS)) continue;
+      const shape = shapeOf(token);
+      if (shape === 'other') continue;
+      const key = token.toLowerCase();
+      let term = stats.get(key);
+      if (!term) {
+        term = {
+          spellings: new Map(), transcripts: new Set(), occurrences: 0,
+          identifier: false, midSentenceCapitalized: false, lowercaseSeen: false,
+        };
+        stats.set(key, term);
+      }
+      if (shape === 'lowercase') { term.lowercaseSeen = true; continue; }
+      if (shape === 'identifier') term.identifier = true;
+      if (shape === 'capitalized' && !atSentenceStart) term.midSentenceCapitalized = true;
+      term.spellings.set(token, (term.spellings.get(token) ?? 0) + 1);
+      term.transcripts.add(index);
+      term.occurrences += 1;
+    }
+  }
+
+  const candidates: CandidateEntry[] = [];
+  for (const [key, term] of stats) {
+    if (term.transcripts.size < MIN_SUGGESTION_TRANSCRIPTS) continue;
+    if (COMMON_CAPITALIZED.has(key)) continue;
+    const qualifies = term.identifier || (term.midSentenceCapitalized && !term.lowercaseSeen);
+    if (!qualifies) continue;
+    let bestSpelling = '';
+    let bestCount = -1;
+    for (const [spelling, count] of term.spellings) {
+      if (count > bestCount || (count === bestCount && spelling < bestSpelling)) {
+        bestSpelling = spelling;
+        bestCount = count;
+      }
+    }
+    candidates.push({
+      key,
+      suggestion: { term: bestSpelling, transcripts: term.transcripts.size, occurrences: term.occurrences },
+    });
+  }
+  candidates.sort((left, right) =>
+    right.suggestion.transcripts - left.suggestion.transcripts
+    || right.suggestion.occurrences - left.suggestion.occurrences
+    || (left.suggestion.term < right.suggestion.term ? -1 : left.suggestion.term > right.suggestion.term ? 1 : 0));
+
+  historyCandidatesCache.set(history, candidates);
+  return candidates;
 }
 
 /**
@@ -84,67 +261,28 @@ export function suggestVocabularyTerms(
   dismissed: ReadonlySet<string> = new Set(),
   limit = MAX_VOCABULARY_SUGGESTIONS,
 ): VocabularySuggestion[] {
-  const known = new Set<string>();
-  for (const entry of vocabulary) {
-    known.add(normalizeVocabularyValue(entry.written));
-    for (const alias of entry.aliases) known.add(normalizeVocabularyValue(alias));
-  }
+  const maxResults = Math.max(0, limit);
+  if (maxResults === 0 || history.length < MIN_SUGGESTION_TRANSCRIPTS) return [];
 
-  const stats = new Map<string, TermStats>();
-  history.forEach((entry, index) => {
-    if (typeof entry.text !== 'string' || !entry.text) return;
-    const text = entry.text.slice(0, MAX_SCANNED_CHARS_PER_ENTRY);
-    let sentenceStart = true;
-    let last = 0;
-    for (const match of text.matchAll(TOKEN)) {
-      const start = match.index ?? 0;
-      const gap = text.slice(last, start);
-      last = start + match[0].length;
-      if (/[.!?:]\s*$|\n/u.test(gap)) sentenceStart = true;
-      const precededBy = text[start - 1] ?? '';
-      const followedBy = text[last] ?? '';
-      const atSentenceStart = sentenceStart;
-      sentenceStart = false;
-      // Emails, URLs, paths and @mentions are not vocabulary.
-      if (/[@/\\]/.test(precededBy) || /[@/\\]/.test(followedBy) || /^:\/\//.test(text.slice(last, last + 3))) continue;
-      const token = stripPossessive(match[0]).replace(/\.+$/u, '');
-      if (!token || Array.from(token).length > MAX_TERM_CHARS) continue;
-      const shape = shapeOf(token);
-      if (shape === 'other') continue;
-      const key = normalizeVocabularyValue(token);
-      if (/^\p{N}+$/u.test(key)) continue;
-      let term = stats.get(key);
-      if (!term) {
-        term = {
-          spellings: new Map(), transcripts: new Set(), occurrences: 0,
-          identifier: false, midSentenceCapitalized: false, lowercaseSeen: false,
-        };
-        stats.set(key, term);
-      }
-      if (shape === 'lowercase') { term.lowercaseSeen = true; continue; }
-      if (shape === 'identifier') term.identifier = true;
-      if (shape === 'capitalized' && !atSentenceStart) term.midSentenceCapitalized = true;
-      term.spellings.set(token, (term.spellings.get(token) ?? 0) + 1);
-      term.transcripts.add(index);
-      term.occurrences += 1;
-    }
-  });
+  const candidates = extractCandidates(history);
+  if (candidates.length === 0) return [];
+
+  const known = new Set<string>();
+  for (let i = 0; i < vocabulary.length; i += 1) {
+    const entry = vocabulary[i];
+    known.add(normalizeVocabularyValue(entry.written));
+    const aliases = entry.aliases;
+    for (let k = 0; k < aliases.length; k += 1) known.add(normalizeVocabularyValue(aliases[k]));
+  }
 
   const suggestions: VocabularySuggestion[] = [];
-  for (const [key, term] of stats) {
-    if (term.transcripts.size < MIN_SUGGESTION_TRANSCRIPTS) continue;
-    if (known.has(key) || dismissed.has(key) || COMMON_CAPITALIZED.has(key)) continue;
-    const qualifies = term.identifier || (term.midSentenceCapitalized && !term.lowercaseSeen);
-    if (!qualifies) continue;
-    const spelling = [...term.spellings].sort((left, right) =>
-      right[1] - left[1] || (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0))[0][0];
-    suggestions.push({ term: spelling, transcripts: term.transcripts.size, occurrences: term.occurrences });
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (known.has(candidate.key) || dismissed.has(candidate.key)) continue;
+    suggestions.push(candidate.suggestion);
+    if (suggestions.length >= maxResults) break;
   }
-  suggestions.sort((left, right) =>
-    right.transcripts - left.transcripts
-    || right.occurrences - left.occurrences
-    || (left.term < right.term ? -1 : left.term > right.term ? 1 : 0));
-  return suggestions.slice(0, Math.max(0, limit));
+  return suggestions;
 }
 
 export const DISMISSED_SUGGESTIONS_KEY = 'murmur.vocabularySuggestions.dismissed';

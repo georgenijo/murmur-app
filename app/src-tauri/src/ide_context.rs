@@ -929,22 +929,29 @@ fn build_file_aliases(files: &[String]) -> Vec<FileAlias> {
     let mut aliases = candidates
         .into_iter()
         .filter_map(|(tokens, candidates)| {
-            (candidates.len() == 1).then(|| FileAlias {
-                tokens,
-                relative: candidates[0].1.clone(),
-            })
+            if candidates.len() != 1 {
+                return None;
+            }
+            let joined_len: usize = tokens.iter().map(String::len).sum::<usize>()
+                + tokens.len().saturating_sub(1);
+            Some((
+                joined_len,
+                FileAlias {
+                    tokens,
+                    relative: candidates[0].1.clone(),
+                },
+            ))
         })
         .collect::<Vec<_>>();
     aliases.sort_by(|left, right| {
-        right.tokens.len().cmp(&left.tokens.len()).then_with(|| {
-            right
-                .tokens
-                .join(" ")
-                .len()
-                .cmp(&left.tokens.join(" ").len())
-        })
+        right
+            .1
+            .tokens
+            .len()
+            .cmp(&left.1.tokens.len())
+            .then_with(|| right.0.cmp(&left.0))
     });
-    aliases
+    aliases.into_iter().map(|(_, alias)| alias).collect()
 }
 
 fn file_spoken_tokens(relative: &str) -> Vec<String> {
@@ -1001,6 +1008,19 @@ fn tokenize_reference_input(input: &str) -> Vec<InputToken> {
 }
 
 fn apply_file_mentions(input: &str, aliases: &[FileAlias]) -> String {
+    if aliases.is_empty() {
+        return input.to_string();
+    }
+    static MENTION_AC: std::sync::OnceLock<aho_corasick::AhoCorasick> = std::sync::OnceLock::new();
+    let ac = MENTION_AC.get_or_init(|| {
+        aho_corasick::AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(["mention"])
+            .expect("mention trigger automaton builds")
+    });
+    if ac.find(input).is_none() {
+        return input.to_string();
+    }
     let tokens = tokenize_reference_input(input);
     let mut replacements = Vec::new();
     let mut index = 0;

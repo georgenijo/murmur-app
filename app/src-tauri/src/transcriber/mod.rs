@@ -111,11 +111,21 @@ pub fn parse_wav_to_samples(wav_bytes: &[u8]) -> Result<Vec<f32>, String> {
         ));
     }
 
-    let samples: Vec<f32> = reader
-        .into_samples::<i16>()
-        .map(|s| s.map(|v| v as f32 / i16::MAX as f32))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("Failed to decode WAV samples: {}", e))?;
+    let sample_count = reader.len() as usize;
+    let data_offset = reader.into_inner().position() as usize;
+    let byte_len = sample_count
+        .checked_mul(2)
+        .ok_or_else(|| "Failed to decode WAV samples: sample count overflow".to_string())?;
+    let pcm_bytes = wav_bytes
+        .get(data_offset..data_offset.saturating_add(byte_len))
+        .ok_or_else(|| "Failed to decode WAV samples: unexpected end of file".to_string())?;
+
+    let mut samples = Vec::with_capacity(sample_count);
+    const SCALE: f32 = i16::MAX as f32;
+    for chunk in pcm_bytes.chunks_exact(2) {
+        let raw = i16::from_le_bytes([chunk[0], chunk[1]]);
+        samples.push(raw as f32 / SCALE);
+    }
 
     Ok(samples)
 }

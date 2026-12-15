@@ -95,9 +95,10 @@ pub(crate) enum InitializationOutcome {
 pub(crate) struct PerformanceRepository {
     root: PathBuf,
     db_path: PathBuf,
-    // The 1 Hz resource stream alone reuses a connection. Closing SQLite's
-    // last WAL connection on every sample forces a checkpoint and filesystem
-    // sync even when the app is otherwise idle.
+    // Persistent connection shared by run lifecycle & read operations so
+    // dictation stages do not pay per-call Connection::open + 4 PRAGMAs + WAL close.
+    conn: Arc<Mutex<Option<Connection>>>,
+    // The 1 Hz resource stream reuses its own connection (tested independently).
     resource_writer: Arc<Mutex<Option<Connection>>>,
 }
 
@@ -106,6 +107,7 @@ impl PerformanceRepository {
         Self {
             db_path: root.join(DB_FILE),
             root,
+            conn: Arc::default(),
             resource_writer: Arc::default(),
         }
     }
@@ -145,7 +147,12 @@ impl PerformanceRepository {
             migrate(&mut connection)?;
             quick_check(&connection)?;
             validate_records(&connection)?;
-            self.recover_stale_runs(&mut connection)
+            self.recover_stale_runs(&mut connection)?;
+            *self
+                .conn
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection);
+            Ok(())
         })()
         .map_err(|error: PerformanceStoreError| {
             error.for_operation(PerformanceStoreOperationV1::Initialize)
@@ -156,6 +163,26 @@ impl PerformanceRepository {
         let connection = Connection::open(&self.db_path).map_err(db_error)?;
         crate::sqlite_support::configure_connection(&connection, &PRAGMAS).map_err(db_error)?;
         Ok(connection)
+    }
+
+    fn with_connection<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let mut guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let connection = match &mut *guard {
+            Some(connection) => connection,
+            empty => empty.insert(self.open()?),
+        };
+        let result = f(connection);
+        if result.is_err() {
+            // Drop cached connection on error so retries or store recovery open fresh.
+            *guard = None;
+        }
+        result
     }
 
     pub(crate) fn reinitialize(root: PathBuf) -> StoreResult<(Self, InitializationOutcome)> {
@@ -207,6 +234,14 @@ impl PerformanceRepository {
             let destination = unique_quarantine_path(&quarantine, stamp, suffix);
             fs::rename(source, destination).map_err(storage_error)?;
         }
+        *self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *self
+            .resource_writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         Ok(())
     }
 
@@ -251,30 +286,31 @@ impl PerformanceRepository {
         started_at_ms: i64,
         production: Option<super::production::ProductionRunV1>,
     ) -> StoreResult<ActiveRunV1> {
-        let mut connection = self.open()?;
-        let transaction = connection.transaction().map_err(db_error)?;
-        let run_id: String = transaction
-            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
-            .map_err(db_error)?;
-        let clear_epoch = clear_epoch_tx(&transaction)?;
-        let active = ActiveRunV1 {
-            run_id,
-            kind,
-            started_at_ms,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            correlation,
-            current_stage: initial_stage(kind),
-            runtimes,
-            stages: Vec::new(),
-            input,
-            clear_epoch,
-            query_process: None,
-            delivery_timing: None,
-            production,
-        };
-        insert_active(&transaction, &active)?;
-        transaction.commit().map_err(db_error)?;
-        Ok(active)
+        self.with_connection(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let run_id: String = transaction
+                .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
+                .map_err(db_error)?;
+            let clear_epoch = clear_epoch_tx(&transaction)?;
+            let active = ActiveRunV1 {
+                run_id,
+                kind,
+                started_at_ms,
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                correlation,
+                current_stage: initial_stage(kind),
+                runtimes,
+                stages: Vec::new(),
+                input,
+                clear_epoch,
+                query_process: None,
+                delivery_timing: None,
+                production,
+            };
+            insert_active(&transaction, &active)?;
+            transaction.commit().map_err(db_error)?;
+            Ok(active)
+        })
     }
 
     pub(crate) fn update_active(
@@ -292,22 +328,23 @@ impl PerformanceRepository {
         correlation: &RunCorrelationV1,
         update: impl FnOnce(&mut ActiveRunV1),
     ) -> StoreResult<bool> {
-        let mut connection = self.open()?;
-        let transaction = connection.transaction().map_err(db_error)?;
-        let Some(mut active) = active_by_correlation_tx(&transaction, correlation)? else {
-            return Ok(false);
-        };
-        update(&mut active);
-        let payload = serde_json::to_string(&active).map_err(|_| invalid_record())?;
-        let changed = transaction
-            .execute(
-                "UPDATE active_runs SET payload_json = ?, current_stage = ?
-                 WHERE run_id = ?",
-                params![payload, stage_name(active.current_stage), active.run_id],
-            )
-            .map_err(db_error)?;
-        transaction.commit().map_err(db_error)?;
-        Ok(changed == 1)
+        self.with_connection(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let Some(mut active) = active_by_correlation_tx(&transaction, correlation)? else {
+                return Ok(false);
+            };
+            update(&mut active);
+            let payload = serde_json::to_string(&active).map_err(|_| invalid_record())?;
+            let changed = transaction
+                .execute(
+                    "UPDATE active_runs SET payload_json = ?, current_stage = ?
+                     WHERE run_id = ?",
+                    params![payload, stage_name(active.current_stage), active.run_id],
+                )
+                .map_err(db_error)?;
+            transaction.commit().map_err(db_error)?;
+            Ok(changed == 1)
+        })
     }
 
     /// Amend only teardown evidence on the exact delivered run. A transaction
@@ -320,63 +357,66 @@ impl PerformanceRepository {
         capture: &super::production::ProductionCaptureV1,
     ) -> StoreResult<bool> {
         retry_operation(PerformanceStoreOperationV1::Update, || {
-            let mut connection = self.open()?;
-            let transaction = connection.transaction().map_err(db_error)?;
-            let row = transaction
-                .query_row(
-                    "SELECT payload_json FROM completed_runs
-                     WHERE run_id = ? AND record_version = ?
-                     AND correlation_kind = 'dictation' AND correlation_id = ?",
-                    params![
-                        run_id,
-                        PERFORMANCE_RUN_SCHEMA_VERSION,
-                        to_i64(recording_id)?
-                    ],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(db_error)?;
-            let Some(payload) = row else {
-                return Ok(false);
-            };
-            let mut run: PerformanceRunV1 =
-                serde_json::from_str(&payload).map_err(|_| invalid_record())?;
-            if run.run_id != run_id
-                || run.correlation != (RunCorrelationV1::Dictation { recording_id })
-            {
-                return Err(invalid_record());
-            }
-            let Some(production) = run.production.as_mut() else {
-                return Ok(false);
-            };
-            if let Some(elapsed) = capture.stop_to_worker_exit_ms {
-                production.capture.stop_to_worker_exit_ms = Some(elapsed);
-            }
-            if let Some(violation) = capture.worker_invariant_violation {
-                production.capture.worker_invariant_violation = Some(
-                    production
-                        .capture
-                        .worker_invariant_violation
-                        .unwrap_or(false)
-                        || violation,
-                );
-            }
-            if capture.failure_kind == Some(crate::audio::AudioFailureKind::TerminationUnconfirmed)
-            {
-                production.capture.failure_kind = capture.failure_kind;
-            }
-            let payload = serde_json::to_string(&run).map_err(|_| invalid_record())?;
-            let changed = transaction
-                .execute(
-                    "UPDATE completed_runs SET payload_json = ? WHERE run_id = ?",
-                    params![payload, run_id],
-                )
-                .map_err(db_error)?;
-            transaction.commit().map_err(db_error)?;
-            Ok(changed == 1)
+            self.with_connection(|connection| {
+                let transaction = connection.transaction().map_err(db_error)?;
+                let row = transaction
+                    .query_row(
+                        "SELECT payload_json FROM completed_runs
+                         WHERE run_id = ? AND record_version = ?
+                         AND correlation_kind = 'dictation' AND correlation_id = ?",
+                        params![
+                            run_id,
+                            PERFORMANCE_RUN_SCHEMA_VERSION,
+                            to_i64(recording_id)?
+                        ],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(db_error)?;
+                let Some(payload) = row else {
+                    return Ok(false);
+                };
+                let mut run: PerformanceRunV1 =
+                    serde_json::from_str(&payload).map_err(|_| invalid_record())?;
+                if run.run_id != run_id
+                    || run.correlation != (RunCorrelationV1::Dictation { recording_id })
+                {
+                    return Err(invalid_record());
+                }
+                let Some(production) = run.production.as_mut() else {
+                    return Ok(false);
+                };
+                if let Some(elapsed) = capture.stop_to_worker_exit_ms {
+                    production.capture.stop_to_worker_exit_ms = Some(elapsed);
+                }
+                if let Some(violation) = capture.worker_invariant_violation {
+                    production.capture.worker_invariant_violation = Some(
+                        production
+                            .capture
+                            .worker_invariant_violation
+                            .unwrap_or(false)
+                            || violation,
+                    );
+                }
+                if capture.failure_kind
+                    == Some(crate::audio::AudioFailureKind::TerminationUnconfirmed)
+                {
+                    production.capture.failure_kind = capture.failure_kind;
+                }
+                let payload = serde_json::to_string(&run).map_err(|_| invalid_record())?;
+                let changed = transaction
+                    .execute(
+                        "UPDATE completed_runs SET payload_json = ? WHERE run_id = ?",
+                        params![payload, run_id],
+                    )
+                    .map_err(db_error)?;
+                transaction.commit().map_err(db_error)?;
+                Ok(changed == 1)
+            })
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn complete(
         &self,
         correlation: &RunCorrelationV1,
@@ -420,7 +460,29 @@ impl PerformanceRepository {
         runtimes: Option<Vec<RuntimeIdentityV1>>,
         delivery: Option<super::delivery::DeliveryTimingV1>,
     ) -> StoreResult<Option<PerformanceRunV1>> {
-        let mut connection = self.open()?;
+        self.with_connection(|connection| {
+            Self::complete_on_connection(
+                connection,
+                correlation,
+                outcome,
+                stages,
+                input,
+                runtimes,
+                delivery,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn complete_on_connection(
+        connection: &mut Connection,
+        correlation: &RunCorrelationV1,
+        outcome: RunOutcomeV1,
+        stages: Vec<StageTimingV1>,
+        input: Option<ContentFreeInputSummaryV1>,
+        runtimes: Option<Vec<RuntimeIdentityV1>>,
+        delivery: Option<super::delivery::DeliveryTimingV1>,
+    ) -> StoreResult<Option<PerformanceRunV1>> {
         let transaction = connection.transaction().map_err(db_error)?;
         let Some(mut active) = active_by_correlation_tx(&transaction, correlation)? else {
             return Ok(None);
@@ -545,28 +607,29 @@ impl PerformanceRepository {
     }
 
     pub(crate) fn list(&self, limit: u32) -> StoreResult<Vec<PerformanceRunV1>> {
-        let connection = self.open()?;
-        let limit = limit.clamp(1, MAX_COMPLETED_RUNS as u32);
-        let mut statement = connection
-            .prepare(
-                "SELECT record_version, payload_json FROM completed_runs
-                 ORDER BY finished_at_ms DESC, run_id DESC LIMIT ?",
-            )
-            .map_err(db_error)?;
-        let rows = statement
-            .query_map([limit], |row| {
-                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db_error)?;
-        let mut runs = Vec::new();
-        for row in rows {
-            let (version, payload) = row.map_err(db_error)?;
-            if version != PERFORMANCE_RUN_SCHEMA_VERSION {
-                continue;
+        self.with_connection(|connection| {
+            let limit = limit.clamp(1, MAX_COMPLETED_RUNS as u32);
+            let mut statement = connection
+                .prepare(
+                    "SELECT record_version, payload_json FROM completed_runs
+                     ORDER BY finished_at_ms DESC, run_id DESC LIMIT ?",
+                )
+                .map_err(db_error)?;
+            let rows = statement
+                .query_map([limit], |row| {
+                    Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(db_error)?;
+            let mut runs = Vec::new();
+            for row in rows {
+                let (version, payload) = row.map_err(db_error)?;
+                if version != PERFORMANCE_RUN_SCHEMA_VERSION {
+                    continue;
+                }
+                runs.push(serde_json::from_str(&payload).map_err(|_| invalid_record())?);
             }
-            runs.push(serde_json::from_str(&payload).map_err(|_| invalid_record())?);
-        }
-        Ok(runs)
+            Ok(runs)
+        })
     }
 
     pub(crate) fn get(&self, run_id: &str) -> StoreResult<Option<PerformanceRunV1>> {
@@ -576,63 +639,65 @@ impl PerformanceRepository {
                 PerformanceStoreErrorClassV1::InvalidRecord,
             ));
         }
-        let connection = self.open()?;
-        let row = connection
-            .query_row(
-                "SELECT record_version, payload_json FROM completed_runs WHERE run_id = ?",
-                [run_id],
-                |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()
-            .map_err(db_error)?;
-        match row {
-            None => Ok(None),
-            Some((version, _)) if version != PERFORMANCE_RUN_SCHEMA_VERSION => {
-                Err(PerformanceStoreError::new(
-                    PerformanceStoreOperationV1::Read,
-                    PerformanceStoreErrorClassV1::SchemaMigration,
-                ))
+        self.with_connection(|connection| {
+            let row = connection
+                .query_row(
+                    "SELECT record_version, payload_json FROM completed_runs WHERE run_id = ?",
+                    [run_id],
+                    |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(db_error)?;
+            match row {
+                None => Ok(None),
+                Some((version, _)) if version != PERFORMANCE_RUN_SCHEMA_VERSION => {
+                    Err(PerformanceStoreError::new(
+                        PerformanceStoreOperationV1::Read,
+                        PerformanceStoreErrorClassV1::SchemaMigration,
+                    ))
+                }
+                Some((_, payload)) => serde_json::from_str(&payload)
+                    .map(Some)
+                    .map_err(|_| invalid_record()),
             }
-            Some((_, payload)) => serde_json::from_str(&payload)
-                .map(Some)
-                .map_err(|_| invalid_record()),
-        }
+        })
     }
 
     pub(crate) fn resource_window(&self) -> StoreResult<Vec<ResourceSampleV1>> {
-        let connection = self.open()?;
-        resource_samples_tx(&connection, i64::MIN, i64::MAX)
+        self.with_connection(|connection| resource_samples_tx(connection, i64::MIN, i64::MAX))
     }
 
     pub(crate) fn clear(&self) -> StoreResult<()> {
-        let mut connection = self.open()?;
-        let transaction = connection.transaction().map_err(db_error)?;
-        let next_epoch = clear_epoch_tx(&transaction)?.saturating_add(1);
-        transaction
-            .execute(
-                "UPDATE performance_meta SET value = ? WHERE key = 'clear_epoch'",
-                [to_i64(next_epoch)?],
-            )
-            .map_err(db_error)?;
-        transaction
-            .execute("DELETE FROM active_runs", [])
-            .map_err(db_error)?;
-        transaction
-            .execute("DELETE FROM completed_runs", [])
-            .map_err(db_error)?;
-        transaction
-            .execute("DELETE FROM resource_samples", [])
-            .map_err(db_error)?;
-        transaction.commit().map_err(db_error)
+        self.with_connection(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let next_epoch = clear_epoch_tx(&transaction)?.saturating_add(1);
+            transaction
+                .execute(
+                    "UPDATE performance_meta SET value = ? WHERE key = 'clear_epoch'",
+                    [to_i64(next_epoch)?],
+                )
+                .map_err(db_error)?;
+            transaction
+                .execute("DELETE FROM active_runs", [])
+                .map_err(db_error)?;
+            transaction
+                .execute("DELETE FROM completed_runs", [])
+                .map_err(db_error)?;
+            transaction
+                .execute("DELETE FROM resource_samples", [])
+                .map_err(db_error)?;
+            transaction.commit().map_err(db_error)
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn counts(&self) -> StoreResult<(u64, u64, u64)> {
-        let connection = self.open()?;
-        let active = count(&connection, "active_runs")?;
-        let completed = count(&connection, "completed_runs")?;
-        let samples = count(&connection, "resource_samples")?;
-        Ok((active, completed, samples))
+        self.with_connection(|connection| {
+            let active = count(connection, "active_runs")?;
+            let completed = count(connection, "completed_runs")?;
+            let samples = count(connection, "resource_samples")?;
+            Ok((active, completed, samples))
+        })
     }
 
     #[cfg(test)]
@@ -655,7 +720,8 @@ impl PerformanceRepository {
             rows
         };
         for (correlation, stage, input, runtimes) in correlations {
-            let _ = self.complete(
+            let _ = Self::complete_on_connection(
+                connection,
                 &correlation,
                 RunOutcomeV1::Interrupted {
                     stage,
@@ -664,6 +730,7 @@ impl PerformanceRepository {
                 Vec::new(),
                 Some(input),
                 Some(runtimes),
+                None,
             )?;
         }
         Ok(())
@@ -1049,11 +1116,42 @@ fn initial_stage(kind: PerformanceRunKindV1) -> PerformanceStageV1 {
     }
 }
 
-fn stage_name(stage: PerformanceStageV1) -> String {
-    serde_json::to_string(&stage)
-        .unwrap_or_else(|_| "\"unknown\"".to_string())
-        .trim_matches('"')
-        .to_string()
+const fn stage_name(stage: PerformanceStageV1) -> &'static str {
+    match stage {
+        PerformanceStageV1::CaptureFinalization => "captureFinalization",
+        PerformanceStageV1::FileDecode => "fileDecode",
+        PerformanceStageV1::Vad => "vad",
+        PerformanceStageV1::ModelQueue => "modelQueue",
+        PerformanceStageV1::ModelLoad => "modelLoad",
+        PerformanceStageV1::InferenceQueue => "inferenceQueue",
+        PerformanceStageV1::InferenceDecode => "inferenceDecode",
+        PerformanceStageV1::TranscriptTransform => "transcriptTransform",
+        PerformanceStageV1::Cleanup => "cleanup",
+        PerformanceStageV1::VoiceCommands => "voiceCommands",
+        PerformanceStageV1::SmartCorrection => "smartCorrection",
+        PerformanceStageV1::HomophoneContext => "homophoneContext",
+        PerformanceStageV1::SmartFormatting => "smartFormatting",
+        PerformanceStageV1::SpokenStructure => "spokenStructure",
+        PerformanceStageV1::SpokenNumbers => "spokenNumbers",
+        PerformanceStageV1::IdeContext => "ideContext",
+        PerformanceStageV1::CliCommand => "cliCommand",
+        PerformanceStageV1::FileOutput => "fileOutput",
+        PerformanceStageV1::ClipboardPaste => "clipboardPaste",
+        PerformanceStageV1::FileReturn => "fileReturn",
+        PerformanceStageV1::TotalProcessing => "totalProcessing",
+        PerformanceStageV1::SelectedTextCapture => "selectedTextCapture",
+        PerformanceStageV1::InstructionCapture => "instructionCapture",
+        PerformanceStageV1::InstructionAsr => "instructionAsr",
+        PerformanceStageV1::SidecarSpawnLoad => "sidecarSpawnLoad",
+        PerformanceStageV1::Generation => "generation",
+        PerformanceStageV1::ReviewReady => "reviewReady",
+        PerformanceStageV1::Apply => "apply",
+        PerformanceStageV1::Undo => "undo",
+        PerformanceStageV1::ReleaseToStop => "releaseToStop",
+        PerformanceStageV1::ReleaseToPaste => "releaseToPaste",
+        PerformanceStageV1::StopPressToRelease => "stopPressToRelease",
+        PerformanceStageV1::StopReleaseToCommand => "stopReleaseToCommand",
+    }
 }
 
 fn valid_run_id(run_id: &str) -> bool {
@@ -1115,27 +1213,22 @@ fn validate_records(connection: &Connection) -> StoreResult<()> {
         let mut active = connection
             .prepare("SELECT payload_json FROM active_runs")
             .map_err(db_error)?;
-        let active_rows = active
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(db_error)?;
-        for row in active_rows {
-            let payload = row.map_err(db_error)?;
-            serde_json::from_str::<ActiveRunV1>(&payload).map_err(|_| invalid_record())?;
+        let mut rows = active.query([]).map_err(db_error)?;
+        while let Some(row) = rows.next().map_err(db_error)? {
+            let payload = row.get_ref(0).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+            serde_json::from_str::<ActiveRunV1>(payload).map_err(|_| invalid_record())?;
         }
     }
     {
         let mut completed = connection
             .prepare("SELECT record_version, payload_json FROM completed_runs")
             .map_err(db_error)?;
-        let completed_rows = completed
-            .query_map([], |row| {
-                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db_error)?;
-        for row in completed_rows {
-            let (version, payload) = row.map_err(db_error)?;
+        let mut rows = completed.query([]).map_err(db_error)?;
+        while let Some(row) = rows.next().map_err(db_error)? {
+            let version: u32 = row.get(0).map_err(db_error)?;
             if version == PERFORMANCE_RUN_SCHEMA_VERSION {
-                serde_json::from_str::<PerformanceRunV1>(&payload).map_err(|_| invalid_record())?;
+                let payload = row.get_ref(1).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+                serde_json::from_str::<PerformanceRunV1>(payload).map_err(|_| invalid_record())?;
             }
         }
     }
@@ -1143,15 +1236,12 @@ fn validate_records(connection: &Connection) -> StoreResult<()> {
         let mut samples = connection
             .prepare("SELECT record_version, payload_json FROM resource_samples")
             .map_err(db_error)?;
-        let sample_rows = samples
-            .query_map([], |row| {
-                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db_error)?;
-        for row in sample_rows {
-            let (version, payload) = row.map_err(db_error)?;
+        let mut rows = samples.query([]).map_err(db_error)?;
+        while let Some(row) = rows.next().map_err(db_error)? {
+            let version: u32 = row.get(0).map_err(db_error)?;
             if version == RESOURCE_SAMPLE_SCHEMA_VERSION {
-                serde_json::from_str::<ResourceSampleV1>(&payload).map_err(|_| invalid_record())?;
+                let payload = row.get_ref(1).map_err(db_error)?.as_str().map_err(|_| invalid_record())?;
+                serde_json::from_str::<ResourceSampleV1>(payload).map_err(|_| invalid_record())?;
             }
         }
     }

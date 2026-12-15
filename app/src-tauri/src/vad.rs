@@ -1,12 +1,78 @@
-use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::{mpsc, OnceLock};
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
-thread_local! {
-    /// Whisper's VAD context is not Send/Sync, so keep one cache per blocking
-    /// worker. Tokio normally reuses those workers; a different worker simply
-    /// pays the small initialization cost once for its own context.
-    static VAD_CONTEXT: RefCell<Option<(String, WhisperVadContext)>> = const { RefCell::new(None) };
+enum VadRequest {
+    Filter {
+        model_path: String,
+        samples: Vec<f32>,
+        threshold: f32,
+        collect_bounds: bool,
+        reply: mpsc::SyncSender<Result<(VadResult, Vec<(usize, usize)>), String>>,
+    },
+    #[cfg(test)]
+    DebugCacheInfo {
+        reply: mpsc::SyncSender<Option<(String, usize)>>,
+    },
+}
+
+/// Single dedicated VAD worker thread owning the `!Send` `WhisperVadContext`.
+/// Guarantees a 100% warm context cache hit rate regardless of which Tokio
+/// blocking pool worker dispatches VAD, and keeps only one Silero context in RAM.
+static VAD_WORKER: OnceLock<mpsc::Sender<VadRequest>> = OnceLock::new();
+
+fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
+    VAD_WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<VadRequest>();
+        let _ = std::thread::Builder::new()
+            .name("murmur-vad-worker".to_string())
+            .spawn(move || {
+                let mut cached: Option<(String, WhisperVadContext)> = None;
+                while let Ok(request) = rx.recv() {
+                    match request {
+                        VadRequest::Filter {
+                            model_path,
+                            samples,
+                            threshold,
+                            collect_bounds,
+                            reply,
+                        } => {
+                            let result = (|| {
+                                if cached
+                                    .as_ref()
+                                    .is_none_or(|(cached_path, _)| cached_path != &model_path)
+                                {
+                                    let mut ctx_params = WhisperVadContextParams::default();
+                                    ctx_params.set_n_threads(1);
+                                    ctx_params.set_use_gpu(false);
+                                    let context = WhisperVadContext::new(&model_path, ctx_params)
+                                        .map_err(|e| format!("Failed to create VAD context: {}", e))?;
+                                    cached = Some((model_path, context));
+                                }
+                                let context = &mut cached
+                                    .as_mut()
+                                    .expect("VAD context was initialized above")
+                                    .1;
+                                if collect_bounds {
+                                    filter_speech_with_context::<true>(context, &samples, threshold)
+                                } else {
+                                    filter_speech_with_context::<false>(context, &samples, threshold)
+                                }
+                            })();
+                            let _ = reply.send(result);
+                        }
+                        #[cfg(test)]
+                        VadRequest::DebugCacheInfo { reply } => {
+                            let info = cached.as_ref().map(|(path, ctx)| {
+                                (path.clone(), ctx as *const WhisperVadContext as usize)
+                            });
+                            let _ = reply.send(info);
+                        }
+                    }
+                }
+            });
+        tx
+    })
 }
 
 pub const VAD_MODEL_FILENAME: &str = "ggml-silero-v5.1.2.bin";
@@ -83,26 +149,19 @@ fn filter_speech_impl<const COLLECT_BOUNDS: bool>(
     samples: &[f32],
     threshold: f32,
 ) -> Result<(VadResult, Vec<(usize, usize)>), String> {
-    VAD_CONTEXT.with(|cache| {
-        let mut cached = cache.borrow_mut();
-        if cached
-            .as_ref()
-            .is_none_or(|(cached_path, _)| cached_path != model_path)
-        {
-            let mut ctx_params = WhisperVadContextParams::default();
-            ctx_params.set_n_threads(1);
-            ctx_params.set_use_gpu(false);
-            let context = WhisperVadContext::new(model_path, ctx_params)
-                .map_err(|e| format!("Failed to create VAD context: {}", e))?;
-            *cached = Some((model_path.to_string(), context));
-        }
-
-        let context = &mut cached
-            .as_mut()
-            .expect("VAD context was initialized above")
-            .1;
-        filter_speech_with_context::<COLLECT_BOUNDS>(context, samples, threshold)
-    })
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    vad_worker()
+        .send(VadRequest::Filter {
+            model_path: model_path.to_string(),
+            samples: samples.to_vec(),
+            threshold,
+            collect_bounds: COLLECT_BOUNDS,
+            reply: reply_tx,
+        })
+        .map_err(|_| "VAD worker stopped".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "VAD worker dropped reply".to_string())?
 }
 
 fn filter_speech_with_context<const COLLECT_BOUNDS: bool>(
@@ -150,18 +209,24 @@ pub(crate) fn speech_from_segments<const COLLECT_BOUNDS: bool>(
     samples: &[f32],
 ) -> (VadResult, Vec<(usize, usize)>) {
     let total_samples = samples.len();
-    let mut speech_samples = Vec::new();
-    let mut bounds = Vec::new();
+    let ranges: Vec<(usize, usize)> = segments
+        .into_iter()
+        .map(|(start, end)| segment_sample_bounds(start, end, total_samples))
+        .filter(|(start_idx, end_idx)| start_idx < end_idx)
+        .collect();
+    let kept_len: usize = ranges.iter().map(|(s, e)| e - s).sum();
+    let mut speech_samples = Vec::with_capacity(kept_len);
+    let mut bounds = if COLLECT_BOUNDS {
+        Vec::with_capacity(ranges.len())
+    } else {
+        Vec::new()
+    };
 
-    for (start, end) in segments {
-        let (start_idx, end_idx) = segment_sample_bounds(start, end, total_samples);
-
-        if start_idx < end_idx {
-            if COLLECT_BOUNDS {
-                bounds.push((start_idx, end_idx));
-            }
-            speech_samples.extend_from_slice(&samples[start_idx..end_idx]);
+    for (start_idx, end_idx) in ranges {
+        if COLLECT_BOUNDS {
+            bounds.push((start_idx, end_idx));
         }
+        speech_samples.extend_from_slice(&samples[start_idx..end_idx]);
     }
 
     if speech_samples.is_empty() {
@@ -263,21 +328,24 @@ mod tests {
         assert_eq!(threshold_for_sensitivity(150), 0.0);
     }
 
+    fn cached_context_info() -> Option<(String, usize)> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        vad_worker()
+            .send(VadRequest::DebugCacheInfo { reply: reply_tx })
+            .ok()?;
+        reply_rx.recv().ok()?
+    }
+
     #[test]
     fn missing_model_returns_an_error_without_populating_cache() {
         let missing = std::env::temp_dir().join("murmur-missing-vad-model.bin");
         let missing = missing.to_string_lossy().into_owned();
         let result = filter_speech(&missing, &[0.0; 16_000], 0.5);
         assert!(result.is_err());
-        VAD_CONTEXT.with(|cache| {
-            assert!(
-                cache
-                    .borrow()
-                    .as_ref()
-                    .is_none_or(|(path, _)| path != &missing),
-                "a failed context must not be cached"
-            );
-        });
+        assert!(
+            cached_context_info().is_none_or(|(path, _)| path != missing),
+            "a failed context must not be cached"
+        );
     }
 
     #[test]
@@ -288,17 +356,15 @@ mod tests {
         let path = path.to_string_lossy().into_owned();
         let samples = vec![0.0; 16_000];
         filter_speech(&path, &samples, 0.5).expect("first VAD pass");
-        let first_context = VAD_CONTEXT.with(|cache| {
-            let cache = cache.borrow();
-            let (_, context) = cache.as_ref().expect("context should be cached");
-            context as *const WhisperVadContext as usize
-        });
-        filter_speech(&path, &samples, 0.5).expect("second VAD pass");
-        let second_context = VAD_CONTEXT.with(|cache| {
-            let cache = cache.borrow();
-            let (_, context) = cache.as_ref().expect("context should be cached");
-            context as *const WhisperVadContext as usize
-        });
+        let first_context = cached_context_info().expect("context should be cached").1;
+        let path_clone = path.clone();
+        let samples_clone = samples.clone();
+        let second_context = std::thread::spawn(move || {
+            filter_speech(&path_clone, &samples_clone, 0.5).expect("cross-thread VAD pass");
+            cached_context_info().expect("context should be cached").1
+        })
+        .join()
+        .unwrap();
         assert_eq!(first_context, second_context);
     }
 }

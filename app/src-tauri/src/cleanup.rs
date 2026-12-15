@@ -45,20 +45,68 @@ pub fn clean_transcript(text: &str, opts: CleanupOptions) -> String {
         return String::new();
     }
 
-    let mut out = text.to_string();
+    // Fused single-pass filler removal + stutter collapse + spacing normalization
+    // with zero per-token heap allocations.
+    let mut normalized = String::with_capacity(text.len());
+    let mut prev_bare: Option<&str> = None;
 
-    if opts.remove_filler {
-        out = remove_filler(&out);
+    for token in text.split_whitespace() {
+        let (bare, _) = split_trailing_punct(token);
+        if opts.remove_filler && is_filler_word(bare) {
+            continue;
+        }
+        if !bare.is_empty()
+            && is_collapsible_stutter_word(bare)
+            && prev_bare.is_some_and(|prev| prev.eq_ignore_ascii_case(bare))
+        {
+            continue;
+        }
+        prev_bare = Some(bare);
+
+        let mut prev_was_space = !normalized.is_empty();
+        for ch in token.chars() {
+            if matches!(ch, '.' | ',' | '!' | '?' | ';' | ':') {
+                prev_was_space = false;
+                normalized.push(ch);
+                continue;
+            }
+            if prev_was_space {
+                normalized.push(' ');
+                prev_was_space = false;
+            }
+            normalized.push(ch);
+        }
     }
 
-    out = collapse_duplicates(&out);
-    out = normalize_spacing(&out);
+    if normalized.is_empty() {
+        return normalized;
+    }
 
     if opts.capitalize {
-        out = capitalize_sentences(&out);
+        capitalize_sentences(&normalized)
+    } else {
+        normalized
     }
+}
 
-    out
+#[inline]
+fn is_filler_word(word: &str) -> bool {
+    if word.len() > 3 || !word.is_ascii() {
+        return false;
+    }
+    FILLER_TOKENS
+        .iter()
+        .any(|filler| word.eq_ignore_ascii_case(filler))
+}
+
+#[inline]
+fn is_collapsible_stutter_word(word: &str) -> bool {
+    if word.len() > 4 || !word.is_ascii() {
+        return false;
+    }
+    COLLAPSIBLE_STUTTER_WORDS
+        .iter()
+        .any(|stutter| word.eq_ignore_ascii_case(stutter))
 }
 
 /// Strip a single trailing punctuation char from a token, returning the bare
@@ -72,13 +120,6 @@ fn split_trailing_punct(token: &str) -> (&str, &str) {
         }
     }
     (token, "")
-}
-
-/// Compare two tokens for the duplicate-collapse rule: case-insensitive on the
-/// word, ignoring trailing punctuation. "The the." collapses to a single key.
-fn word_key(token: &str) -> String {
-    let (word, _) = split_trailing_punct(token);
-    word.to_lowercase()
 }
 
 /// Closed-class function words whose immediate repetition is overwhelmingly a
@@ -96,78 +137,6 @@ const COLLAPSIBLE_STUTTER_WORDS: &[&str] = &[
     "i", "the", "a", "an", "and", "to", "of", "it", "in", "on", "we", "you", "so", "but", "for",
     "with", "my", "he", "she", "they",
 ];
-
-/// Remove filler tokens that stand alone as whole words. A token is filler only
-/// when, stripped of trailing punctuation, it case-insensitively matches a known
-/// filler. Punctuation attached to a removed filler is dropped with it.
-fn remove_filler(text: &str) -> String {
-    let kept: Vec<&str> = text
-        .split_whitespace()
-        .filter(|token| {
-            let (word, _) = split_trailing_punct(token);
-            let lower = word.to_lowercase();
-            !FILLER_TOKENS.contains(&lower.as_str())
-        })
-        .collect();
-    kept.join(" ")
-}
-
-/// Collapse immediate duplicate *stutter* words ("the the" -> "the",
-/// "I I" -> "I"). Comparison is case-insensitive and punctuation-insensitive;
-/// the *first* occurrence is kept so any trailing punctuation on it survives.
-///
-/// Collapsing is intentionally conservative: only a repeat whose word is in
-/// [`COLLAPSIBLE_STUTTER_WORDS`] is dropped. A legitimate doubled content word
-/// such as "had had" or "that that" is left untouched, honoring the module's
-/// "never drop a real word" guarantee.
-fn collapse_duplicates(text: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut prev_key: Option<String> = None;
-    for token in text.split_whitespace() {
-        let key = word_key(token);
-        let is_repeat = !key.is_empty() && prev_key.as_deref() == Some(key.as_str());
-        // Only collapse an immediate repeat when the word is a known stutter
-        // artifact; real repeated words (e.g. "had had") are preserved.
-        if is_repeat && COLLAPSIBLE_STUTTER_WORDS.contains(&key.as_str()) {
-            continue;
-        }
-        out.push(token);
-        prev_key = Some(key);
-    }
-    out.join(" ")
-}
-
-/// Normalize whitespace: collapse runs of spaces, remove spaces before
-/// sentence/clause punctuation, and ensure a single space after punctuation
-/// when another word follows.
-fn normalize_spacing(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut prev_was_space = false;
-
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            // Defer emitting whitespace until we know it isn't followed by
-            // punctuation that should hug the previous word.
-            prev_was_space = true;
-            continue;
-        }
-
-        if matches!(ch, '.' | ',' | '!' | '?' | ';' | ':') {
-            // Drop any pending space before punctuation.
-            prev_was_space = false;
-            result.push(ch);
-            continue;
-        }
-
-        if prev_was_space && !result.is_empty() {
-            result.push(' ');
-        }
-        prev_was_space = false;
-        result.push(ch);
-    }
-
-    result.trim().to_string()
-}
 
 /// Capitalize the first alphabetic character of each sentence. Sentence
 /// boundaries are the start of the string and the position after a terminal

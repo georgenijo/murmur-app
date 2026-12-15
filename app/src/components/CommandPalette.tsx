@@ -36,8 +36,8 @@ export function CommandPalette({ isOpen, onClose, commands, extraResults, initia
   const restoreFocusRef = useRef(false);
 
   const results = useMemo(
-    () => paletteResults(commands, query, extraResults?.(query) ?? []),
-    [commands, extraResults, query],
+    () => (isOpen ? paletteResults(commands, query, extraResults?.(query) ?? []) : []),
+    [isOpen, commands, extraResults, query],
   );
 
   useEffect(() => {

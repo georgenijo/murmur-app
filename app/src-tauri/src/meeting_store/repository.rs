@@ -101,6 +101,10 @@ pub(crate) fn checked_opens() -> usize {
 pub struct MeetingRepository {
     root: PathBuf,
     db_path: PathBuf,
+    /// Persistent validated SQLite connection shared across repository calls.
+    /// Avoids per-call connection open + 5 PRAGMAs + full-DB `quick_check` +
+    /// 25-PRAGMA schema/FK validation on every read and write.
+    conn: std::sync::Arc<std::sync::Mutex<Option<Connection>>>,
 }
 
 struct InitializationLease {
@@ -260,41 +264,80 @@ impl MeetingRepository {
         let repository = Self {
             db_path: root.join(DATABASE_NAME),
             root,
+            conn: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
         let mut outcome = InitializationOutcome::Opened;
+        let mut reusable_connection: Option<Connection> = None;
         if repository.db_path.exists() {
             let connection = repository.open_raw()?;
             let validity = configure_connection(&connection)
                 .map_err(migrations::MeetingDatabaseError::from)
                 .and_then(|()| migrations::quick_check(&connection));
-            drop(connection);
             match validity {
-                Ok(()) => {}
+                Ok(()) => {
+                    reusable_connection = Some(connection);
+                }
                 Err(error) if error.is_corrupt() => {
+                    drop(connection);
                     outcome = repository.recover_corrupt_database(&lease)?
                 }
-                Err(error) => return Err(error.message()),
+                Err(error) => {
+                    drop(connection);
+                    return Err(error.message());
+                }
             }
         } else if !backup_files_newest_first(&repository.root.join("backups"))?.is_empty() {
             outcome = repository.recover_corrupt_database(&lease)?;
         }
-        let connection = repository.open_raw()?;
-        configure_connection(&connection).map_err(db_error)?;
+        let already_checked = reusable_connection.is_some();
+        let connection = match reusable_connection {
+            Some(connection) => connection,
+            None => {
+                let connection = repository.open_raw()?;
+                configure_connection(&connection).map_err(db_error)?;
+                connection
+            }
+        };
         let old_version = migrations::schema_version(&connection)
             .map_err(migrations::MeetingDatabaseError::message)?;
         if old_version > 0 && old_version < MEETING_STORE_SCHEMA_VERSION {
             repository.create_backup(&connection, old_version)?;
         }
         migrations::migrate(&connection).map_err(migrations::MeetingDatabaseError::message)?;
-        migrations::quick_check(&connection).map_err(migrations::MeetingDatabaseError::message)?;
-        connection
-            .execute(
-                "UPDATE meeting_sessions SET status='interrupted', ended_at_ms=COALESCE(ended_at_ms, ?) WHERE status='active'",
-                [to_i64(now_ms())?],
+        if !already_checked || old_version != MEETING_STORE_SCHEMA_VERSION {
+            migrations::quick_check(&connection)
+                .map_err(migrations::MeetingDatabaseError::message)?;
+        }
+        let has_active_session = connection
+            .query_row(
+                "SELECT 1 FROM meeting_sessions WHERE status='active' LIMIT 1",
+                [],
+                |_| Ok(()),
             )
-            .map_err(db_error)?;
-        repository.create_backup(&connection, MEETING_STORE_SCHEMA_VERSION)?;
-        drop(connection);
+            .optional()
+            .map_err(db_error)?
+            .is_some();
+        if has_active_session {
+            connection
+                .execute(
+                    "UPDATE meeting_sessions SET status='interrupted', ended_at_ms=COALESCE(ended_at_ms, ?) WHERE status='active'",
+                    [to_i64(now_ms())?],
+                )
+                .map_err(db_error)?;
+        }
+        let needs_startup_backup = outcome != InitializationOutcome::Opened
+            || old_version != MEETING_STORE_SCHEMA_VERSION
+            || has_active_session
+            || !repository.startup_backup_is_current()?;
+        if needs_startup_backup {
+            repository.create_backup(&connection, MEETING_STORE_SCHEMA_VERSION)?;
+        }
+        // Store the already-validated connection for immediate reuse without
+        // repeating `quick_check` and schema validation on the first call.
+        *repository
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection);
         repository.sweep_orphan_audio()?;
         Ok((repository, outcome))
     }
@@ -309,26 +352,27 @@ impl MeetingRepository {
     }
 
     pub fn status(&self) -> Result<MeetingStoreStatus, String> {
-        let connection = self.open_checked()?;
-        let session_count = connection
-            .query_row(
-                "SELECT COUNT(*) FROM meeting_sessions WHERE deleted_at_ms IS NULL",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(db_error)?;
-        let pending = connection
-            .query_row(
-                "SELECT COUNT(*) FROM meeting_segments g JOIN meeting_sessions s ON s.id=g.session_id WHERE g.status='pending' AND s.deleted_at_ms IS NULL",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(db_error)?;
-        Ok(MeetingStoreStatus {
-            availability: MeetingStoreAvailability::Available,
-            schema_version: MEETING_STORE_SCHEMA_VERSION,
-            session_count: to_u64(session_count).map_err(db_error)?,
-            pending_segment_count: to_u64(pending).map_err(db_error)?,
+        self.with_connection(|connection| {
+            let session_count = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM meeting_sessions WHERE deleted_at_ms IS NULL",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(db_error)?;
+            let pending = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM meeting_segments g JOIN meeting_sessions s ON s.id=g.session_id WHERE g.status='pending' AND s.deleted_at_ms IS NULL",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(db_error)?;
+            Ok(MeetingStoreStatus {
+                availability: MeetingStoreAvailability::Available,
+                schema_version: MEETING_STORE_SCHEMA_VERSION,
+                session_count: to_u64(session_count).map_err(db_error)?,
+                pending_segment_count: to_u64(pending).map_err(db_error)?,
+            })
         })
     }
 
@@ -343,15 +387,24 @@ impl MeetingRepository {
         if !valid_session_id(id) || model_name.len() > 128 || language.len() > 32 {
             return Err("The meeting session metadata is invalid.".to_string());
         }
-        let started_at_ms = now_ms();
-        let connection = self.open_checked()?;
-        connection
-            .execute(
-                "INSERT INTO meeting_sessions(id, started_at_ms, status, model_name, language, smart_punctuation, retain_audio) VALUES (?, ?, 'active', ?, ?, ?, ?)",
-                params![id, to_i64(started_at_ms)?, model_name, language, smart_punctuation, retain_audio],
-            )
-            .map_err(db_error)?;
-        self.get_session(id)
+        let started_at_ms = to_i64(now_ms())?;
+        self.with_connection(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO meeting_sessions(id, started_at_ms, status, model_name, language, smart_punctuation, retain_audio) VALUES (?, ?, 'active', ?, ?, ?, ?)",
+                    params![
+                        id,
+                        started_at_ms,
+                        model_name,
+                        language,
+                        smart_punctuation,
+                        retain_audio
+                    ],
+                )
+                .map_err(db_error)?;
+            session_by_id(connection, id)?
+                .ok_or_else(|| "The meeting transcript no longer exists.".to_string())
+        })
     }
 
     pub fn finish_session(
@@ -363,46 +416,49 @@ impl MeetingRepository {
         if status == MeetingSessionStatus::Active {
             return Err("An active meeting cannot be finalized as active.".to_string());
         }
-        let connection = self.open_checked()?;
-        connection
-            .execute(
-                "UPDATE meeting_sessions SET status=?, ended_at_ms=?, error_code=? WHERE id=?",
-                params![status.as_db(), to_i64(now_ms())?, error_code, id],
-            )
-            .map_err(db_error)?;
-        Ok(())
+        let ended_at = to_i64(now_ms())?;
+        self.with_connection(|connection| {
+            connection
+                .execute(
+                    "UPDATE meeting_sessions SET status=?, ended_at_ms=?, error_code=? WHERE id=?",
+                    params![status.as_db(), ended_at, error_code, id],
+                )
+                .map_err(db_error)?;
+            Ok(())
+        })
     }
 
     /// Only call after the capture worker has flushed and stopped writing.
     /// Count all segments, including pending and failed, under the write lock.
     pub(crate) fn discard_empty_active_session(&self, id: &str) -> Result<bool, String> {
         crate::meeting_audio::validate_session_id(id)?;
-        let mut connection = self.open_checked()?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db_error)?;
-        let removed = transaction
-            .execute(
-                "DELETE FROM meeting_sessions WHERE id=?1 AND status='active'
-                 AND NOT EXISTS (SELECT 1 FROM meeting_segments WHERE session_id=?1)",
-                [id],
-            )
-            .map_err(db_error)?;
-        if removed == 0 {
-            return Ok(false);
-        }
-        transaction
-            .execute("DELETE FROM meeting_sessions_fts WHERE session_id=?", [id])
-            .map_err(db_error)?;
-        transaction
-            .execute("DELETE FROM meeting_review_fts WHERE session_id=?", [id])
-            .map_err(db_error)?;
-        // A successful flush writes a segment row for every spooled WAV. With
-        // no rows there can only be an empty spool directory; the separately
-        // owned diarization scratch audio is dropped by the supervisor.
-        crate::meeting_audio::remove_empty_session_audio(&self.root, id)?;
-        transaction.commit().map_err(db_error)?;
-        Ok(true)
+        self.with_connection(|connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(db_error)?;
+            let removed = transaction
+                .execute(
+                    "DELETE FROM meeting_sessions WHERE id=?1 AND status='active'
+                     AND NOT EXISTS (SELECT 1 FROM meeting_segments WHERE session_id=?1)",
+                    [id],
+                )
+                .map_err(db_error)?;
+            if removed == 0 {
+                return Ok(false);
+            }
+            transaction
+                .execute("DELETE FROM meeting_sessions_fts WHERE session_id=?", [id])
+                .map_err(db_error)?;
+            transaction
+                .execute("DELETE FROM meeting_review_fts WHERE session_id=?", [id])
+                .map_err(db_error)?;
+            // A successful flush writes a segment row for every spooled WAV. With
+            // no rows there can only be an empty spool directory; the separately
+            // owned diarization scratch audio is dropped by the supervisor.
+            crate::meeting_audio::remove_empty_session_audio(&self.root, id)?;
+            transaction.commit().map_err(db_error)?;
+            Ok(true)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -420,95 +476,102 @@ impl MeetingRepository {
         {
             return Err("The meeting audio spool reference is invalid.".to_string());
         }
-        let connection = self.open_checked()?;
-        connection
-            .execute(
-                "INSERT INTO meeting_segments(session_id, speaker, sequence, start_ms, end_ms, status, audio_relative_path) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-                params![
-                    session_id,
-                    speaker.as_db(),
-                    to_i64(sequence)?,
-                    to_i64(start_ms)?,
-                    to_i64(end_ms)?,
-                    audio_relative_path,
-                ],
-            )
-            .map_err(db_error)?;
-        Ok(connection.last_insert_rowid())
+        let seq = to_i64(sequence)?;
+        let start = to_i64(start_ms)?;
+        let end = to_i64(end_ms)?;
+        self.with_connection(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO meeting_segments(session_id, speaker, sequence, start_ms, end_ms, status, audio_relative_path) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                    params![
+                        session_id,
+                        speaker.as_db(),
+                        seq,
+                        start,
+                        end,
+                        audio_relative_path,
+                    ],
+                )
+                .map_err(db_error)?;
+            Ok(connection.last_insert_rowid())
+        })
     }
 
     pub fn finalize_segment(&self, id: i64, text: &str, keep_audio: bool) -> Result<(), String> {
         if text.len() > 256 * 1024 {
             return Err("The meeting transcript segment is too large.".to_string());
         }
-        let mut connection = self.open_checked()?;
-        let transaction = connection.transaction().map_err(db_error)?;
-        let session_id: String = transaction
-            .query_row(
-                "SELECT session_id FROM meeting_segments WHERE id=? AND status='pending'",
-                [id],
-                |row| row.get(0),
-            )
-            .map_err(db_error)?;
-        transaction
-            .execute(
-                "UPDATE meeting_segments SET status='final', text=?, audio_relative_path=CASE WHEN ? THEN audio_relative_path ELSE NULL END, error_code=NULL WHERE id=? AND status='pending'",
-                params![text, keep_audio, id],
-            )
-            .map_err(db_error)?;
-        transaction
-            .execute("DELETE FROM meeting_segments_fts WHERE segment_id=?", [id])
-            .map_err(db_error)?;
-        if !text.trim().is_empty() {
-            transaction
-                .execute(
-                    "INSERT INTO meeting_segments_fts(segment_id, session_id, text) VALUES (?, ?, ?)",
-                    params![id, session_id, text],
+        self.with_connection(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let session_id: String = transaction
+                .query_row(
+                    "SELECT session_id FROM meeting_segments WHERE id=? AND status='pending'",
+                    [id],
+                    |row| row.get(0),
                 )
                 .map_err(db_error)?;
-        }
-        transaction.commit().map_err(db_error)
+            transaction
+                .execute(
+                    "UPDATE meeting_segments SET status='final', text=?, audio_relative_path=CASE WHEN ? THEN audio_relative_path ELSE NULL END, error_code=NULL WHERE id=? AND status='pending'",
+                    params![text, keep_audio, id],
+                )
+                .map_err(db_error)?;
+            transaction
+                .execute("DELETE FROM meeting_segments_fts WHERE segment_id=?", [id])
+                .map_err(db_error)?;
+            if !text.trim().is_empty() {
+                transaction
+                    .execute(
+                        "INSERT INTO meeting_segments_fts(segment_id, session_id, text) VALUES (?, ?, ?)",
+                        params![id, session_id, text],
+                    )
+                    .map_err(db_error)?;
+            }
+            transaction.commit().map_err(db_error)
+        })
     }
 
     pub fn fail_segment(&self, id: i64, error_code: &str) -> Result<(), String> {
-        let connection = self.open_checked()?;
-        connection
-            .execute(
-                "UPDATE meeting_segments SET status='failed', error_code=? WHERE id=? AND status='pending'",
-                params![error_code, id],
-            )
-            .map_err(db_error)?;
-        Ok(())
+        self.with_connection(|connection| {
+            connection
+                .execute(
+                    "UPDATE meeting_segments SET status='failed', error_code=? WHERE id=? AND status='pending'",
+                    params![error_code, id],
+                )
+                .map_err(db_error)?;
+            Ok(())
+        })
     }
 
     /// Returns only the oldest pending item so crash recovery and live
     /// inference never materialize an unbounded meeting backlog in memory.
     pub fn next_pending_segment(&self) -> Result<Option<PendingMeetingSegment>, String> {
-        let connection = self.open_checked()?;
-        connection
-            .query_row(
-                "SELECT g.id, g.session_id, g.speaker, g.sequence, g.start_ms, g.end_ms, g.audio_relative_path, s.model_name, s.language, s.smart_punctuation, s.retain_audio
-                 FROM meeting_segments g JOIN meeting_sessions s ON s.id=g.session_id
-                 WHERE g.status='pending' AND s.deleted_at_ms IS NULL AND g.audio_relative_path IS NOT NULL ORDER BY g.id ASC LIMIT 1",
-                [],
-                |row| {
-                Ok(PendingMeetingSegment {
-                    id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    speaker: MeetingSpeaker::from_db(&row.get::<_, String>(2)?)?,
-                    sequence: to_u64(row.get(3)?)?,
-                    start_ms: to_u64(row.get(4)?)?,
-                    end_ms: to_u64(row.get(5)?)?,
-                    audio_relative_path: row.get(6)?,
-                    model_name: row.get(7)?,
-                    language: row.get(8)?,
-                    smart_punctuation: row.get(9)?,
-                    retain_audio: row.get(10)?,
-                })
-                },
-            )
-            .optional()
-            .map_err(db_error)
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT g.id, g.session_id, g.speaker, g.sequence, g.start_ms, g.end_ms, g.audio_relative_path, s.model_name, s.language, s.smart_punctuation, s.retain_audio
+                     FROM meeting_segments g JOIN meeting_sessions s ON s.id=g.session_id
+                     WHERE g.status='pending' AND s.deleted_at_ms IS NULL AND g.audio_relative_path IS NOT NULL ORDER BY g.id ASC LIMIT 1",
+                    [],
+                    |row| {
+                        Ok(PendingMeetingSegment {
+                            id: row.get(0)?,
+                            session_id: row.get(1)?,
+                            speaker: MeetingSpeaker::from_db(&row.get::<_, String>(2)?)?,
+                            sequence: to_u64(row.get(3)?)?,
+                            start_ms: to_u64(row.get(4)?)?,
+                            end_ms: to_u64(row.get(5)?)?,
+                            audio_relative_path: row.get(6)?,
+                            model_name: row.get(7)?,
+                            language: row.get(8)?,
+                            smart_punctuation: row.get(9)?,
+                            retain_audio: row.get(10)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(db_error)
+        })
     }
 
     pub fn list_sessions(
@@ -518,93 +581,127 @@ impl MeetingRepository {
         limit: u32,
     ) -> Result<MeetingPage, String> {
         let limit = limit.clamp(1, MAX_MEETING_PAGE_SIZE);
-        let mut connection = self.open_checked()?;
-        let transaction = connection.transaction().map_err(db_error)?;
+        let offset_i64 = to_i64(offset)?;
         let query = query.map(str::trim).filter(|query| !query.is_empty());
-        let mut search_matches = std::collections::BTreeMap::new();
-        let (total, sessions) = if let Some(query) = query {
-            let fts_query = fts_query(query)?;
-            let cte = super::search::MATCHES_CTE;
-            let total = transaction.query_row(
-                &format!("{cte} SELECT COUNT(*) FROM meeting_sessions WHERE deleted_at_ms IS NULL AND id IN (SELECT session_id FROM matches)"),
-                [&fts_query], |row| row.get::<_, i64>(0),
-            ).map_err(db_error)?;
-            let sql = format!(
-                "{cte} {} WHERE s.deleted_at_ms IS NULL AND s.id IN (SELECT session_id FROM matches)
-                 ORDER BY s.started_at_ms DESC, s.id DESC LIMIT ?2 OFFSET ?3",
-                session_query()
-            );
-            let mut statement = transaction.prepare(&sql).map_err(db_error)?;
-            let sessions = statement
-                .query_map(
-                    params![fts_query, i64::from(limit), to_i64(offset)?],
-                    row_to_session,
-                )
-                .map_err(db_error)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(db_error)?;
-            // Return indicators only for this page. No snippets, drafts, or queries
-            // enter this response metadata or any diagnostics.
-            let sql = format!(
-                "{cte} SELECT session_id, field FROM matches WHERE session_id IN (
-                   SELECT s.id FROM meeting_sessions s WHERE s.deleted_at_ms IS NULL AND s.id IN (SELECT session_id FROM matches)
-                   ORDER BY s.started_at_ms DESC, s.id DESC LIMIT ?2 OFFSET ?3
-                 ) ORDER BY session_id, field"
-            );
-            let mut fields = transaction.prepare(&sql).map_err(db_error)?;
-            let matched = fields
-                .query_map(
-                    params![fts_query, i64::from(limit), to_i64(offset)?],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            MeetingSearchField::from_db(&row.get::<_, String>(1)?)?,
-                        ))
-                    },
-                )
-                .map_err(db_error)?;
-            for item in matched {
-                let (id, field) = item.map_err(db_error)?;
-                search_matches
-                    .entry(id)
-                    .or_insert_with(Vec::new)
-                    .push(field);
-            }
-            (to_u64(total).map_err(db_error)?, sessions)
-        } else {
-            let total = transaction
-                .query_row(
-                    "SELECT COUNT(*) FROM meeting_sessions WHERE deleted_at_ms IS NULL",
-                    [],
-                    |row| row.get::<_, i64>(0),
-                )
-                .map_err(db_error)?;
-            let sql = format!(
-                "{} WHERE s.deleted_at_ms IS NULL ORDER BY s.started_at_ms DESC, s.id DESC LIMIT ? OFFSET ?",
-                session_query()
-            );
-            let mut statement = transaction.prepare(&sql).map_err(db_error)?;
-            let sessions = statement
-                .query_map(params![i64::from(limit), to_i64(offset)?], row_to_session)
-                .map_err(db_error)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(db_error)?;
-            (to_u64(total).map_err(db_error)?, sessions)
-        };
-        transaction.commit().map_err(db_error)?;
-        Ok(MeetingPage {
-            sessions,
-            search_matches,
-            total,
-            offset,
-            limit,
+        let fts = query.map(fts_query).transpose()?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let mut search_matches = std::collections::BTreeMap::new();
+            let (total, sessions) = if let Some(fts_query) = fts.as_deref() {
+                let cte = super::search::MATCHES_CTE;
+                // Evaluate the 3-table FTS5 CTE exactly ONCE for the entire search.
+                let matches_sql = format!(
+                    "{cte} SELECT m.session_id, m.field, s.started_at_ms
+                     FROM matches m
+                     JOIN meeting_sessions s ON s.id = m.session_id
+                     WHERE s.deleted_at_ms IS NULL
+                     ORDER BY s.started_at_ms DESC, m.session_id DESC, m.field ASC"
+                );
+                let mut all_fields: std::collections::HashMap<String, Vec<MeetingSearchField>> =
+                    std::collections::HashMap::new();
+                let mut ordered_ids: Vec<String> = Vec::new();
+                {
+                    let mut stmt = transaction.prepare(&matches_sql).map_err(db_error)?;
+                    let rows = stmt
+                        .query_map([fts_query], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                MeetingSearchField::from_db(&row.get::<_, String>(1)?)?,
+                            ))
+                        })
+                        .map_err(db_error)?;
+                    for item in rows {
+                        let (id, field) = item.map_err(db_error)?;
+                        let entry = all_fields.entry(id.clone()).or_insert_with(|| {
+                            ordered_ids.push(id);
+                            Vec::new()
+                        });
+                        if entry.last() != Some(&field) {
+                            entry.push(field);
+                        }
+                    }
+                }
+                let total = ordered_ids.len() as u64;
+                let page_start = (offset as usize).min(ordered_ids.len());
+                let page_end = page_start.saturating_add(limit as usize).min(ordered_ids.len());
+                let page_ids = &ordered_ids[page_start..page_end];
+                let sessions = if page_ids.is_empty() {
+                    Vec::new()
+                } else {
+                    for id in page_ids {
+                        if let Some(fields) = all_fields.remove(id) {
+                            search_matches.insert(id.clone(), fields);
+                        }
+                    }
+                    let placeholders = std::iter::repeat_n("?", page_ids.len())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let sql = format!(
+                        "{} WHERE s.id IN ({placeholders}) ORDER BY s.started_at_ms DESC, s.id DESC",
+                        session_query()
+                    );
+                    let mut statement = transaction.prepare(&sql).map_err(db_error)?;
+                    let bound: Vec<&dyn rusqlite::ToSql> =
+                        page_ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+                    let rows = statement
+                        .query_map(bound.as_slice(), row_to_session)
+                        .map_err(db_error)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(db_error)?;
+                    rows
+                };
+                (total, sessions)
+            } else {
+                let total = transaction
+                    .query_row(
+                        "SELECT COUNT(*) FROM meeting_sessions WHERE deleted_at_ms IS NULL",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(db_error)?;
+                let total_u64 = to_u64(total).map_err(db_error)?;
+                let sessions = if total_u64 == 0 || offset >= total_u64 {
+                    Vec::new()
+                } else {
+                    // Paginate session IDs first so correlated segment subqueries only
+                    // execute for the rows returned on this page.
+                    let sql = format!(
+                        "WITH page AS (
+                           SELECT id FROM meeting_sessions
+                           WHERE deleted_at_ms IS NULL
+                           ORDER BY started_at_ms DESC, id DESC
+                           LIMIT ?1 OFFSET ?2
+                         )
+                         {} JOIN page ON page.id = s.id
+                         ORDER BY s.started_at_ms DESC, s.id DESC",
+                        session_query()
+                    );
+                    let mut statement = transaction.prepare(&sql).map_err(db_error)?;
+                    let rows = statement
+                        .query_map(params![i64::from(limit), offset_i64], row_to_session)
+                        .map_err(db_error)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(db_error)?;
+                    rows
+                };
+                (total_u64, sessions)
+            };
+            transaction.commit().map_err(db_error)?;
+            Ok(MeetingPage {
+                sessions,
+                search_matches,
+                total,
+                offset,
+                limit,
+            })
         })
     }
 
     pub fn get_session(&self, id: &str) -> Result<MeetingSession, String> {
-        let connection = self.open_checked()?;
-        session_by_id(&connection, id)?
-            .ok_or_else(|| "The meeting transcript no longer exists.".to_string())
+        self.with_connection(|connection| {
+            session_by_id(connection, id)?
+                .ok_or_else(|| "The meeting transcript no longer exists.".to_string())
+        })
     }
 
     pub(crate) fn audio_manifest(
@@ -616,8 +713,9 @@ impl MeetingRepository {
         limit: u32,
     ) -> Result<crate::meeting_audio::AudioManifest, String> {
         crate::meeting_audio::validate_manifest_request(session_id, from_ms, cursor, limit)?;
-        let connection = self.open_checked()?;
-        self.audio_manifest_on(&connection, session_id, from_ms, channel, cursor, limit)
+        self.with_connection(|connection| {
+            self.audio_manifest_on(connection, session_id, from_ms, channel, cursor, limit)
+        })
     }
 
     /// [`Self::audio_manifest`] on a connection the caller already opened and
@@ -737,8 +835,9 @@ impl MeetingRepository {
         segment_id: i64,
     ) -> Result<crate::meeting_audio::OwnedAudioReference, String> {
         crate::meeting_audio::validate_session_id(session_id)?;
-        let connection = self.open_checked()?;
-        self.audio_reference_on(&connection, session_id, segment_id)
+        self.with_connection(|connection| {
+            self.audio_reference_on(connection, session_id, segment_id)
+        })
     }
 
     /// A connection that has passed the integrity and schema checks once, for an
@@ -906,8 +1005,7 @@ impl MeetingRepository {
     }
 
     pub fn detail(&self, id: &str) -> Result<MeetingDetail, String> {
-        let connection = self.open_checked()?;
-        self.detail_on(&connection, id)
+        self.with_connection(|connection| self.detail_on(connection, id))
     }
 
     fn detail_on(&self, connection: &Connection, id: &str) -> Result<MeetingDetail, String> {
@@ -941,27 +1039,23 @@ impl MeetingRepository {
         start_ms: u64,
         end_ms: u64,
     ) -> Result<Vec<MeetingSegment>, String> {
-        let connection = self.open_checked()?;
-        let mut statement = connection
-            .prepare(
-                "SELECT id, session_id, speaker, remote_speaker_id, sequence, start_ms, end_ms, status, text, audio_relative_path IS NOT NULL, error_code
-                 FROM meeting_segments WHERE session_id=? AND start_ms<=? AND end_ms>=? AND EXISTS (SELECT 1 FROM meeting_sessions s WHERE s.id=session_id AND s.deleted_at_ms IS NULL) ORDER BY start_ms ASC, id ASC",
-            )
-            .map_err(db_error)?;
-        let mut segments = statement
-            .query_map(
-                params![
-                    session_id,
-                    to_i64(end_ms.saturating_add(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?,
-                    to_i64(start_ms.saturating_sub(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?,
-                ],
-                row_to_segment,
-            )
-            .map_err(db_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(db_error)?;
-        crate::meeting_echo::mark_speaker_echoes(&mut segments);
-        Ok(segments)
+        let hi = to_i64(end_ms.saturating_add(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?;
+        let lo = to_i64(start_ms.saturating_sub(crate::meeting_echo::ECHO_CONTEXT_MARGIN_MS))?;
+        self.with_connection(|connection| {
+            let mut statement = connection
+                .prepare(
+                    "SELECT id, session_id, speaker, remote_speaker_id, sequence, start_ms, end_ms, status, text, audio_relative_path IS NOT NULL, error_code
+                     FROM meeting_segments WHERE session_id=? AND start_ms<=? AND end_ms>=? AND EXISTS (SELECT 1 FROM meeting_sessions s WHERE s.id=session_id AND s.deleted_at_ms IS NULL) ORDER BY start_ms ASC, id ASC",
+                )
+                .map_err(db_error)?;
+            let mut segments = statement
+                .query_map(params![session_id, hi, lo], row_to_segment)
+                .map_err(db_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(db_error)?;
+            crate::meeting_echo::mark_speaker_echoes(&mut segments);
+            Ok(segments)
+        })
     }
 
     pub fn workspace(&self, id: &str) -> Result<MeetingWorkspace, String> {
@@ -1452,11 +1546,30 @@ impl MeetingRepository {
             fs::remove_file(&path).map_err(|_| storage_error())?;
             remove_sidecars(&path);
         }
+        let _ = fs::remove_file(self.backup_fingerprint_path());
         Ok(())
     }
 
     fn open_raw(&self) -> Result<Connection, String> {
         crate::sqlite_support::open_raw(&self.db_path).map_err(|_| storage_error())
+    }
+
+    fn with_connection<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.is_none() {
+            *guard = Some(self.open_checked()?);
+        }
+        let result = f(guard.as_mut().expect("connection initialized"));
+        if result.is_err() {
+            *guard = None;
+        }
+        result
     }
 
     fn open_checked(&self) -> Result<Connection, String> {
@@ -1498,7 +1611,57 @@ impl MeetingRepository {
             let _ = fs::remove_file(&old);
             remove_sidecars(&old);
         }
+        if version == MEETING_STORE_SCHEMA_VERSION {
+            if let Some(fingerprint) = self.compute_backup_fingerprint(&path) {
+                let _ = fs::write(self.backup_fingerprint_path(), fingerprint);
+            }
+        }
         Ok(())
+    }
+
+    fn backup_fingerprint_path(&self) -> PathBuf {
+        self.root.join("backups").join(".backup-fingerprint")
+    }
+
+    fn compute_backup_fingerprint(&self, backup_path: &Path) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let wal_path = crate::sqlite_support::sidecar_path(&self.db_path, "-wal");
+        if let Ok(meta) = fs::metadata(&wal_path) {
+            if meta.len() > 0 {
+                return None;
+            }
+        }
+        let db_meta = fs::metadata(&self.db_path).ok()?;
+        let mut header = [0_u8; 100];
+        let mut file = fs::File::open(&self.db_path).ok()?;
+        file.read_exact(&mut header).ok()?;
+        let backup_name = backup_path.file_name()?.to_str()?;
+        let mtime = db_meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0_u128, |d| d.as_nanos());
+        let mut out = Vec::with_capacity(140 + backup_name.len());
+        out.extend_from_slice(&MEETING_STORE_SCHEMA_VERSION.to_le_bytes());
+        out.extend_from_slice(&db_meta.len().to_le_bytes());
+        out.extend_from_slice(&mtime.to_le_bytes());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(backup_name.as_bytes());
+        Some(out)
+    }
+
+    fn startup_backup_is_current(&self) -> Result<bool, String> {
+        let backups = backup_files_newest_first(&self.root.join("backups"))?;
+        let Some(newest) = backups.first() else {
+            return Ok(false);
+        };
+        let Ok(stored) = fs::read(self.backup_fingerprint_path()) else {
+            return Ok(false);
+        };
+        let Some(current) = self.compute_backup_fingerprint(newest) else {
+            return Ok(false);
+        };
+        Ok(stored == current)
     }
 
     fn recover_corrupt_database(
@@ -1529,8 +1692,14 @@ impl MeetingRepository {
         ));
         // Move sidecars first so an interrupted quarantine still leaves the main
         // database present. Missing-main recovery also retries the same backups.
+        // Drop any cached connection only after renaming so SQLite's close-time
+        // WAL cleanup cannot delete the sidecar evidence before quarantine.
         crate::sqlite_support::quarantine_with_sidecars(&self.db_path, &quarantine)
             .map_err(|_| storage_error())?;
+        *self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         fs::File::open(self.root.join("quarantine"))
             .and_then(|directory| directory.sync_all())
             .map_err(|_| storage_error())?;
@@ -1541,19 +1710,23 @@ impl MeetingRepository {
     }
 
     fn sweep_orphan_audio(&self) -> Result<(), String> {
-        let connection = self.open_checked()?;
-        let mut statement = connection
-            .prepare("SELECT audio_relative_path FROM meeting_segments WHERE audio_relative_path IS NOT NULL")
-            .map_err(db_error)?;
-        let owned = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(db_error)?
-            .collect::<Result<std::collections::HashSet<_>, _>>()
-            .map_err(db_error)?;
-        drop(statement);
-        drop(connection);
         let audio_root = self.root.join("audio");
-        for entry in walk_files(&audio_root)? {
+        let files = walk_files(&audio_root)?;
+        if files.is_empty() {
+            return Ok(());
+        }
+        let owned = self.with_connection(|connection| {
+            let mut statement = connection
+                .prepare("SELECT audio_relative_path FROM meeting_segments WHERE audio_relative_path IS NOT NULL")
+                .map_err(db_error)?;
+            let owned = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(db_error)?
+                .collect::<Result<std::collections::HashSet<_>, _>>()
+                .map_err(db_error)?;
+            Ok(owned)
+        })?;
+        for entry in files {
             let Ok(relative) = entry.strip_prefix(&self.root) else {
                 continue;
             };
@@ -2392,12 +2565,14 @@ mod tests {
         repository
             .finish_session("live", MeetingSessionStatus::Complete, None)
             .unwrap();
-        let writer = Connection::open(&repository.db_path).unwrap();
+        let db_path = repository.db_path.clone();
+        drop(repository);
+        let writer = Connection::open(&db_path).unwrap();
         writer
             .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
         writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        let original = fs::read(&repository.db_path).unwrap();
+        let original = fs::read(&db_path).unwrap();
 
         let result = MeetingRepository::initialize(root.path().to_path_buf());
 
@@ -2405,7 +2580,7 @@ mod tests {
             result.is_err(),
             "A busy main database must not be quarantined or restored over"
         );
-        assert_eq!(fs::read(&repository.db_path).unwrap(), original);
+        assert_eq!(fs::read(&db_path).unwrap(), original);
         assert_eq!(
             fs::read_dir(root.path().join("quarantine"))
                 .unwrap()

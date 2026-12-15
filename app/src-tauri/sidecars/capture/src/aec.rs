@@ -93,6 +93,29 @@ impl RenderFramer {
     }
 
     fn push(&mut self, samples: &[f32], processor: &mut dyn EchoProcessor) -> Result<(), ()> {
+        if samples.is_empty() {
+            return Ok(());
+        }
+        // Fast path: standard macOS CATap delivers 48 kHz matching AEC3 SAMPLE_RATE.
+        // Copy chunks directly into the 480-sample frame buffer without rational interpolation.
+        if self.input_rate == SAMPLE_RATE {
+            let mut offset = 0;
+            while offset < samples.len() {
+                let take = (FRAME_SAMPLES - self.frame_len).min(samples.len() - offset);
+                self.frame[self.frame_len..self.frame_len + take]
+                    .copy_from_slice(&samples[offset..offset + take]);
+                self.frame_len += take;
+                offset += take;
+                if self.frame_len == FRAME_SAMPLES {
+                    processor.analyze_render(&self.frame)?;
+                    self.frame_len = 0;
+                }
+            }
+            self.previous_sample = samples.last().copied();
+            self.input_samples_seen = self.input_samples_seen.saturating_add(samples.len() as u64);
+            self.next_output_numerator = self.input_samples_seen.saturating_mul(u64::from(SAMPLE_RATE));
+            return Ok(());
+        }
         let output_rate = u64::from(SAMPLE_RATE);
         for &sample in samples {
             let input_index = self.input_samples_seen;
