@@ -278,6 +278,122 @@ fn check_idle_timeout() {
     }
 }
 
+/// While Murmur is idle with Core ML unloaded, verify that macOS's compiled
+/// E5RT ANE cache (`~/Library/Caches/<bundle_id>/com.apple.e5rt.e5bundlecache`)
+/// still matches our last healthy load. If macOS evicted or another process
+/// replaced it, recompile it proactively in the background and immediately
+/// release the in-memory engine back to idle so the user never hits an ~11 s
+/// stall on their next dictation.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) fn maybe_repair_coreml_e5_cache(app_handle: &tauri::AppHandle, trigger: &'static str) {
+    use crate::model_runtime::PreparationReason;
+    use crate::transcriber::COREML_MODEL_NAME;
+    use crate::MutexExt;
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+
+    let state = app_handle.state::<crate::State>();
+    if state.benchmark.is_running()
+        || state
+            .app_state
+            .meeting_inference_active
+            .load(Ordering::SeqCst)
+    {
+        return;
+    }
+    let coreml_selected_and_idle = {
+        let dictation = state.app_state.dictation.lock_or_recover();
+        dictation.status == crate::state::DictationStatus::Idle
+            && dictation.model_name == COREML_MODEL_NAME
+    };
+    if !coreml_selected_and_idle {
+        return;
+    }
+    // Only check when Core ML is currently unloaded and uncontended.
+    if state.app_state.model_runtime.active_model_if_uncontended() != Some(None) {
+        return;
+    }
+    if !crate::transcriber::coreml::specific_model_exists(COREML_MODEL_NAME) {
+        return;
+    }
+
+    let bundle_id = app_handle.config().identifier.as_str();
+    let Some(repair_guard) = crate::transcriber::coreml::try_begin_e5_cache_repair(bundle_id)
+    else {
+        return;
+    };
+
+    tracing::warn!(
+        target: "pipeline",
+        trigger,
+        drift = repair_guard.drift().as_str(),
+        "coreml_e5_cache_drift_detected"
+    );
+
+    let handle = app_handle.clone();
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<crate::State>();
+        let recording_id_before = state.app_state.recording_id.load(Ordering::SeqCst);
+        let still_eligible = {
+            let dictation = state.app_state.dictation.lock_or_recover();
+            dictation.status == crate::state::DictationStatus::Idle
+                && dictation.model_name == COREML_MODEL_NAME
+                && !state.benchmark.is_running()
+                && !state
+                    .app_state
+                    .meeting_inference_active
+                    .load(Ordering::SeqCst)
+        };
+        if !still_eligible {
+            return;
+        }
+
+        match state.app_state.model_runtime.prepare(
+            Some(&handle),
+            COREML_MODEL_NAME,
+            PreparationReason::CacheRepair,
+        ) {
+            Ok(report) => {
+                repair_guard.mark_repaired();
+                tracing::info!(
+                    target: "pipeline",
+                    trigger,
+                    load_ms = report.effective_load_ms(),
+                    cache_hit = report.cache_hit,
+                    "coreml_e5_cache_repaired"
+                );
+                // Canonical lock order: hold dictation before unloading runtime
+                // so a concurrent recording start never races with unload.
+                let dictation = state.app_state.dictation.lock_or_recover();
+                let still_idle = dictation.status == crate::state::DictationStatus::Idle
+                    && state.app_state.recording_id.load(Ordering::SeqCst) == recording_id_before
+                    && !state.benchmark.is_running()
+                    && !state
+                        .app_state
+                        .meeting_inference_active
+                        .load(Ordering::SeqCst);
+                if still_idle {
+                    let _ = state
+                        .app_state
+                        .model_runtime
+                        .unload(Some(&handle), UnloadReason::CacheRepairComplete);
+                }
+            }
+            Err(_) => {
+                tracing::warn!(
+                    target: "pipeline",
+                    trigger,
+                    "coreml_e5_cache_repair_failed"
+                );
+            }
+        }
+    }));
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+pub(crate) fn maybe_repair_coreml_e5_cache(_app_handle: &tauri::AppHandle, _trigger: &'static str) {
+}
+
 // ---------------------------------------------------------------------------
 // Heartbeat task: periodic telemetry + idle timeout check
 // ---------------------------------------------------------------------------
@@ -360,6 +476,7 @@ pub fn start_heartbeat(app_handle: tauri::AppHandle) {
                 );
 
                 check_idle_timeout();
+                maybe_repair_coreml_e5_cache(&app_handle, "idle_heartbeat");
             }
         }
     });

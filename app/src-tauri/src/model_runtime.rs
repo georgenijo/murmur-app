@@ -472,6 +472,7 @@ pub enum LifecycleState {
 pub enum PreparationReason {
     Recording,
     StartupWarm,
+    CacheRepair,
     Pipeline,
     FileTranscription,
     Meeting,
@@ -482,6 +483,7 @@ impl PreparationReason {
         match self {
             Self::Recording => "recording",
             Self::StartupWarm => "startupWarm",
+            Self::CacheRepair => "cacheRepair",
             Self::Pipeline => "pipeline",
             Self::FileTranscription => "fileTranscription",
             Self::Meeting => "meeting",
@@ -493,6 +495,7 @@ impl PreparationReason {
 pub enum UnloadReason {
     ModelChanged,
     IdleTimeout,
+    CacheRepairComplete,
 }
 
 impl UnloadReason {
@@ -500,6 +503,7 @@ impl UnloadReason {
         match self {
             Self::ModelChanged => "modelChanged",
             Self::IdleTimeout => "idleTimeout",
+            Self::CacheRepairComplete => "cacheRepairComplete",
         }
     }
 }
@@ -543,6 +547,10 @@ impl Default for RuntimeStatus {
 struct RuntimeInner {
     backend: Box<dyn TranscriptionBackend>,
     active_model: Option<String>,
+    /// Tracks the most recent cold load `(model_name, finished_at)` so a
+    /// caller that blocked on `inner` while its own recording-start cold load
+    /// finished can distinguish cold-load wait from queue contention.
+    last_cold_load: Option<(String, std::time::Instant)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -550,6 +558,16 @@ pub struct LoadReport {
     pub cache_hit: bool,
     pub lock_wait_ms: u64,
     pub load_ms: u64,
+    /// Milliseconds spent waiting on the runtime mutex while an in-flight cold
+    /// load of this same model completed (for example, recording-start
+    /// preparation still loading when recording stopped).
+    pub waited_on_cold_load_ms: u64,
+}
+
+impl LoadReport {
+    pub fn effective_load_ms(self) -> u64 {
+        self.load_ms.saturating_add(self.waited_on_cold_load_ms)
+    }
 }
 
 pub struct ModelRuntimeManager {
@@ -568,6 +586,7 @@ impl Default for ModelRuntimeManager {
             inner: Mutex::new(RuntimeInner {
                 backend: Box::new(WhisperBackend::new()),
                 active_model: None,
+                last_cold_load: None,
             }),
             statuses: Mutex::new(HashMap::new()),
             install_states: Mutex::new(HashMap::new()),
@@ -884,7 +903,10 @@ impl ModelRuntimeManager {
         model_name: &str,
         reason: PreparationReason,
     ) -> Result<LoadReport, String> {
-        let lifecycle = if reason == PreparationReason::StartupWarm {
+        let lifecycle = if matches!(
+            reason,
+            PreparationReason::StartupWarm | PreparationReason::CacheRepair
+        ) {
             LifecycleState::Warming
         } else {
             LifecycleState::Loading
@@ -905,6 +927,7 @@ impl ModelRuntimeManager {
                 cache_hit: true,
                 lock_wait_ms: 0,
                 load_ms: 0,
+                waited_on_cold_load_ms: 0,
             });
         }
         self.set_lifecycle(app, model_name, lifecycle, false, reason.as_str())?;
@@ -914,6 +937,24 @@ impl ModelRuntimeManager {
         match result {
             Ok(()) => {
                 inner.active_model = Some(model_name.to_string());
+                inner.last_cold_load = Some((model_name.to_string(), std::time::Instant::now()));
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if crate::transcriber::is_coreml_model(model_name) {
+                    if let Some(app) = app {
+                        crate::transcriber::coreml::record_healthy_e5_cache_for_bundle(
+                            &app.config().identifier,
+                        );
+                    }
+                    if load_ms >= 1_500 {
+                        tracing::warn!(
+                            target: "pipeline",
+                            model = model_name,
+                            load_ms,
+                            reason = reason.as_str(),
+                            "coreml_slow_load"
+                        );
+                    }
+                }
                 self.set_lifecycle(
                     app,
                     model_name,
@@ -926,6 +967,7 @@ impl ModelRuntimeManager {
                     cache_hit: false,
                     lock_wait_ms: 0,
                     load_ms,
+                    waited_on_cold_load_ms: 0,
                 })
             }
             Err(error) => {
@@ -942,6 +984,30 @@ impl ModelRuntimeManager {
         }
     }
 
+    fn classify_lock_wait(
+        inner: &RuntimeInner,
+        model_name: &str,
+        lock_started: std::time::Instant,
+        lock_wait_ms: u64,
+        report: &mut LoadReport,
+    ) {
+        if lock_wait_ms > 0
+            && report.cache_hit
+            && inner
+                .last_cold_load
+                .as_ref()
+                .is_some_and(|(loaded_model, finished_at)| {
+                    loaded_model == model_name && *finished_at > lock_started
+                })
+        {
+            report.cache_hit = false;
+            report.waited_on_cold_load_ms = lock_wait_ms;
+            report.lock_wait_ms = 0;
+        } else {
+            report.lock_wait_ms = lock_wait_ms;
+        }
+    }
+
     pub fn prepare(
         &self,
         app: Option<&tauri::AppHandle>,
@@ -954,7 +1020,7 @@ impl ModelRuntimeManager {
         let mut inner = self.inner.lock_or_recover();
         let lock_wait_ms = lock_started.elapsed().as_millis() as u64;
         let mut report = self.ensure_loaded(app, &mut inner, model_name, reason)?;
-        report.lock_wait_ms = lock_wait_ms;
+        Self::classify_lock_wait(&inner, model_name, lock_started, lock_wait_ms, &mut report);
         Ok(report)
     }
 
@@ -988,7 +1054,7 @@ impl ModelRuntimeManager {
         let mut inner = self.inner.lock_or_recover();
         let lock_wait_ms = lock_started.elapsed().as_millis() as u64;
         let mut report = self.ensure_loaded(app, &mut inner, model_name, reason)?;
-        report.lock_wait_ms = lock_wait_ms;
+        Self::classify_lock_wait(&inner, model_name, lock_started, lock_wait_ms, &mut report);
         let result = operation(inner.backend.as_mut())?;
         Ok((result, report))
     }
@@ -1416,6 +1482,7 @@ mod tests {
                     load_error,
                 }),
                 active_model: None,
+                last_cold_load: None,
             }),
             ..ModelRuntimeManager::default()
         }
@@ -1952,5 +2019,71 @@ mod tests {
         assert!(!cache_incomplete_signal(whisper, InstallState::Invalid));
         let coreml = model_definition("parakeet-tdt-0.6b-v3-coreml").unwrap();
         assert!(!cache_incomplete_signal(coreml, InstallState::Installed));
+    }
+
+    #[test]
+    fn waiting_on_in_flight_cold_load_is_classified_as_load_not_queue_contention() {
+        let manager = Arc::new(fake_manager(
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            None,
+        ));
+        let loader_mgr = Arc::clone(&manager);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let loader = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            loader_mgr
+                .prepare(None, "fake-translation", PreparationReason::Recording)
+                .unwrap()
+        });
+        started_rx.recv().unwrap();
+        // Give the loader thread a moment to enter FakeBackend::load_model (20 ms sleep).
+        thread::sleep(Duration::from_millis(5));
+        let (_, report) = manager
+            .with_ready_backend(
+                None,
+                "fake-translation",
+                PreparationReason::Pipeline,
+                |_| Ok(()),
+            )
+            .unwrap();
+        let loader_report = loader.join().unwrap();
+        assert!(!loader_report.cache_hit);
+        assert!(loader_report.load_ms >= 15);
+        assert!(
+            !report.cache_hit && report.waited_on_cold_load_ms > 0 && report.lock_wait_ms == 0,
+            "waiting for an in-flight cold load of the same model must report waited_on_cold_load_ms, got {report:?}"
+        );
+
+        // Once warm, waiting behind a decode is genuine queue contention, not cold load.
+        let holder_mgr = Arc::clone(&manager);
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel();
+        let holder = thread::spawn(move || {
+            holder_mgr
+                .with_ready_backend(
+                    None,
+                    "fake-translation",
+                    PreparationReason::Pipeline,
+                    |_| {
+                        hold_tx.send(()).unwrap();
+                        thread::sleep(Duration::from_millis(20));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        });
+        hold_rx.recv().unwrap();
+        let (_, warm_report) = manager
+            .with_ready_backend(
+                None,
+                "fake-translation",
+                PreparationReason::Pipeline,
+                |_| Ok(()),
+            )
+            .unwrap();
+        holder.join().unwrap();
+        assert!(warm_report.cache_hit);
+        assert!(warm_report.lock_wait_ms > 0);
+        assert_eq!(warm_report.waited_on_cold_load_ms, 0);
     }
 }
