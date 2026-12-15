@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.75.1] - 2026-12-15
+
+<!-- Release notes generated using configuration in .github/release.yml at 6fd2260dc582526987b7240ebf9dbeffedb88c31 -->
+
+## What's Changed
+### Other Changes
+* perf: hill-climb core dictation path, storage, text pipeline, audio IPC, and React rendering by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1383
+* perf: cut idle and active memory footprint across Rust and WebKit by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1384
+* fix: isolate local build bundle id and guard Core ML E5RT cache against stalls by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1385
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.75.0...v0.75.1
+
 ## [0.75.0] - 2026-12-15
 
 <!-- Release notes generated using configuration in .github/release.yml at 3436f6cf573998331fb5bbf4e59d1abd4e82e881 -->
