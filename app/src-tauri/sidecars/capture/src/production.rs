@@ -813,8 +813,12 @@ impl SpscRing {
     }
 
     pub(super) fn push(&self, value: f32) {
+        let len = self.slots.len();
         let head = self.head.load(Ordering::Relaxed);
-        let next = (head + 1) % self.slots.len();
+        let mut next = head + 1;
+        if next == len {
+            next = 0;
+        }
         if next == self.tail.load(Ordering::Acquire) {
             self.overflowed.store(true, Ordering::Release);
             return;
@@ -831,6 +835,7 @@ impl SpscRing {
     }
 
     pub(super) fn drain(&self, output: &mut [f32]) -> usize {
+        let len = self.slots.len();
         let mut count = 0;
         let mut tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
@@ -846,7 +851,10 @@ impl SpscRing {
                 });
             }
             count += 1;
-            tail = (tail + 1) % self.slots.len();
+            tail += 1;
+            if tail == len {
+                tail = 0;
+            }
         }
         self.tail.store(tail, Ordering::Release);
         count
@@ -3861,7 +3869,9 @@ pub fn run(arguments: &[String]) -> Result<(), ()> {
         .find(|pair| pair[0] == "--fault")
         .map(|pair| pair[1].as_str());
     let mut stdin = std::io::stdin().lock();
-    let mut stdout = std::io::stdout().lock();
+    // Wrap stdout in a 64 KiB BufWriter to bypass StdoutLock's 1 KiB LineWriter,
+    // which otherwise scans every binary PCM write for 0x0a and flushes mid-frame.
+    let mut stdout = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout().lock());
     if read_control(&mut stdin, capture_id, nonce)? != ProductionHostMessage::Hello {
         return Err(());
     }

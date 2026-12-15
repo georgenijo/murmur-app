@@ -88,7 +88,24 @@ const STITCH_MIN_MATCH = 0.3;
 /** A word compared without case or punctuation: the model re-punctuates and
  * re-capitalises the words at the edges of its window. */
 function stitchKey(word: string): string {
-  return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || word;
+  // Fast ASCII path avoids Unicode regex overhead on typical English tokens.
+  let out = '';
+  let changed = false;
+  for (let i = 0; i < word.length; i += 1) {
+    const code = word.charCodeAt(i);
+    if (code >= 128) {
+      return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || word;
+    }
+    if (code >= 65 && code <= 90) {
+      if (!changed) { out = word.slice(0, i); changed = true; }
+      out += String.fromCharCode(code + 32);
+    } else if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+      if (changed) out += word[i];
+    } else {
+      if (!changed) { out = word.slice(0, i); changed = true; }
+    }
+  }
+  return (changed ? out : word) || word;
 }
 
 /** The dictation's words after one more partial, kept in `state.words`.
@@ -115,16 +132,21 @@ export function stitchWheelTokens(state: WheelCommitState, tokens: string[], cli
   // words do, except for words the model takes back: only offsets that drop
   // at most STITCH_MAX_DROP trailing words are tried.
   const from = Math.max(0, words.length - tokens.length - STITCH_MAX_DROP);
+  const wordKeys: string[] = new Array(words.length - from);
+  for (let i = from; i < words.length; i += 1) {
+    wordKeys[i - from] = stitchKey(words[i]);
+  }
   let best: { matched: number; at: number; skip: number } | null = null;
   // Each offset lays the partial's first word on words[offset]; the best one
   // matches the most words, and the latest wins a tie (the window only moves
   // forward).
   for (let offset = from; offset < words.length; offset++) {
     const overlap = Math.min(tokens.length, words.length - offset);
+    const base = offset - from;
     let matched = 0;
     let first = -1;
     for (let j = 0; j < overlap; j++) {
-      if (stitchKey(words[offset + j]) !== keys[j]) continue;
+      if (wordKeys[base + j] !== keys[j]) continue;
       matched++;
       if (first < 0) first = j;
     }

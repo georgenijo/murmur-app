@@ -84,17 +84,27 @@ mod macos {
         number.to_i64().ok_or(())
     }
 
+    fn self_team_id() -> Result<&'static str, ()> {
+        static SELF_TEAM_ID: std::sync::OnceLock<Result<String, ()>> = std::sync::OnceLock::new();
+        let cached = SELF_TEAM_ID.get_or_init(|| {
+            let self_code = SecCode::for_self(Flags::NONE).map_err(|_| ())?;
+            let self_information = signing_information(&self_code)?;
+            let team_id =
+                dictionary_string(&self_information, unsafe { kSecCodeInfoTeamIdentifier })?;
+            if !super::team_id_is_well_formed(&team_id) {
+                return Err(());
+            }
+            Ok(team_id)
+        });
+        cached.as_deref().map_err(|_| ())
+    }
+
     pub fn validate(path: &Path, expected_identifier: &str) -> Result<(), ()> {
-        let self_code = SecCode::for_self(Flags::NONE).map_err(|_| ())?;
-        let self_information = signing_information(&self_code)?;
-        let team_id = dictionary_string(&self_information, unsafe { kSecCodeInfoTeamIdentifier })?;
-        if !super::team_id_is_well_formed(&team_id) {
-            return Err(());
-        }
+        let team_id = self_team_id()?;
 
         let url = CFURL::from_path(path, false).ok_or(())?;
         let helper = SecStaticCode::from_path(&url, Flags::NONE).map_err(|_| ())?;
-        let requirement: SecRequirement = super::requirement_text(expected_identifier, &team_id)
+        let requirement: SecRequirement = super::requirement_text(expected_identifier, team_id)
             .parse()
             .map_err(|_| ())?;
         helper

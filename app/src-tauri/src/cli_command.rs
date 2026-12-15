@@ -5,6 +5,10 @@
 //! evidence, or come from a profile that explicitly enables CLI formatting.
 //! Text that does not activate is returned byte-for-byte unchanged.
 
+use aho_corasick::AhoCorasick;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CliFormattingMode {
     Auto,
@@ -21,9 +25,10 @@ struct Alias {
 /// Local, in-memory command lexicon. Built-ins cover common CLI spellings;
 /// project vocabulary and approved user mappings can extend it without adding
 /// whole-command templates to the formatter.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct CliLexicon {
     aliases: Vec<Alias>,
+    by_first: HashMap<String, Vec<usize>>,
 }
 
 const BUILTIN_ALIASES: &[(&str, &str)] = &[
@@ -111,7 +116,16 @@ impl CliLexicon {
         prompt: Option<&str>,
         approved_mappings: &[(String, String)],
     ) -> Self {
-        let mut aliases = Vec::new();
+        static BUILTIN_PARSED: OnceLock<Vec<Alias>> = OnceLock::new();
+        let builtins = BUILTIN_PARSED.get_or_init(|| {
+            let mut out = Vec::with_capacity(BUILTIN_ALIASES.len());
+            for (spoken, written) in BUILTIN_ALIASES {
+                add_alias(&mut out, spoken, written);
+            }
+            out
+        });
+
+        let mut aliases = Vec::with_capacity(approved_mappings.len() + builtins.len() + 64);
 
         // Approved mappings are supplied by the caller (live dictation passes
         // none; the evaluation harness passes its fixture aliases). Only
@@ -124,9 +138,7 @@ impl CliLexicon {
 
         // CLI-specific aliases win over generic project casing (for example the
         // project vocabulary writes `Tauri`, while an npm script is `tauri`).
-        for (spoken, written) in BUILTIN_ALIASES {
-            add_alias(&mut aliases, spoken, written);
-        }
+        aliases.extend(builtins.iter().cloned());
 
         // Project/code-vocabulary terms are already captured in the immutable
         // recording context. Derive a spoken form for structured identifiers.
@@ -137,9 +149,27 @@ impl CliLexicon {
         }
 
         aliases.sort_by_key(|alias| std::cmp::Reverse(alias.spoken.len()));
-        let mut seen = std::collections::HashSet::new();
-        aliases.retain(|alias| seen.insert(alias.spoken.clone()));
-        Self { aliases }
+        // Deduplicate by spoken form (first wins) using borrowed slice keys,
+        // avoiding O(N^2) collision checks when many terms share a first word.
+        let mut keep = vec![false; aliases.len()];
+        {
+            let mut seen: std::collections::HashSet<&[String]> =
+                std::collections::HashSet::with_capacity(aliases.len());
+            for (idx, alias) in aliases.iter().enumerate() {
+                if !alias.spoken.is_empty() && seen.insert(alias.spoken.as_slice()) {
+                    keep[idx] = true;
+                }
+            }
+        }
+        let mut keep_iter = keep.into_iter();
+        aliases.retain(|_| keep_iter.next().unwrap_or(false));
+        let mut by_first: HashMap<String, Vec<usize>> = HashMap::with_capacity(aliases.len());
+        for (idx, alias) in aliases.iter().enumerate() {
+            if let Some(first) = alias.spoken.first() {
+                by_first.entry(first.clone()).or_default().push(idx);
+            }
+        }
+        Self { aliases, by_first }
     }
 
     #[cfg(test)]
@@ -148,7 +178,15 @@ impl CliLexicon {
     }
 
     fn resolve(&self, words: &[String], start: usize) -> Option<(&str, usize)> {
-        self.aliases.iter().find_map(|alias| {
+        let first_word = words.get(start)?;
+        let indices = if first_word.bytes().all(|b| !b.is_ascii_uppercase()) {
+            self.by_first.get(first_word.as_str())?
+        } else {
+            let lower = first_word.to_ascii_lowercase();
+            self.by_first.get(lower.as_str())?
+        };
+        indices.iter().find_map(|&idx| {
+            let alias = &self.aliases[idx];
             let end = start.checked_add(alias.spoken.len())?;
             if end > words.len() {
                 return None;
@@ -313,6 +351,16 @@ struct InlineToken {
 }
 
 fn canonicalize_inline_slash_commands(input: &str, lexicon: &CliLexicon) -> String {
+    static SLASH_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    let ac = SLASH_AC.get_or_init(|| {
+        AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(["slash"])
+            .expect("slash trigger automaton builds")
+    });
+    if ac.find(input).is_none() {
+        return input.to_string();
+    }
     let tokens = inline_tokens(input);
     let words = tokens
         .iter()

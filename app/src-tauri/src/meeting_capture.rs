@@ -1763,6 +1763,26 @@ impl StreamingResampler {
             self.previous_sample = samples.last().copied();
             return Ok(samples.to_vec());
         }
+        // Fast path for exact integer downsampling (48 kHz -> 16 kHz, 32 kHz -> 16 kHz):
+        // linear interpolation lands on every `step`-th input sample with fraction == 0.
+        if sample_rate.is_multiple_of(WHISPER_SAMPLE_RATE) {
+            let step = (sample_rate / WHISPER_SAMPLE_RATE) as usize;
+            let mut output = Vec::with_capacity(samples.len() / step + 1);
+            let rem = (self.input_samples_seen % step as u64) as usize;
+            let first = if rem == 0 { 0 } else { step - rem };
+            let mut idx = first;
+            while idx < samples.len() {
+                output.push(samples[idx]);
+                idx += step;
+            }
+            self.input_samples_seen += samples.len() as u64;
+            self.previous_sample = samples.last().copied();
+            let emitted = ((self.input_samples_seen.saturating_sub(1)) / step as u64) + 1;
+            if self.input_samples_seen > 0 {
+                self.next_output_numerator = emitted.saturating_mul(sample_rate as u64);
+            }
+            return Ok(output);
+        }
         let mut output = Vec::with_capacity(
             samples.len() * WHISPER_SAMPLE_RATE as usize / sample_rate as usize + 2,
         );

@@ -355,6 +355,7 @@ impl DeliveryTiming {
             f(&mut a.record);
         }
     }
+    #[cfg(test)]
     pub(crate) fn snapshot(&self) -> DeliveryTimingV1 {
         self.0
             .lock()
@@ -546,9 +547,13 @@ pub(crate) fn posted_at(at: Instant) {
 }
 pub(crate) fn is_retry() -> bool {
     CURRENT.with(|c| {
-        c.borrow()
-            .as_ref()
-            .is_some_and(|t| t.snapshot().native_paste_retry_count > 0)
+        c.borrow().as_ref().is_some_and(|t| {
+            t.0.lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .record
+                .native_paste_retry_count
+                > 0
+        })
     })
 }
 pub(crate) fn add(value: &mut M<u64>, duration: u64) {

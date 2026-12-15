@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { memo, useState, useEffect, useMemo } from 'react';
 import {
   loadStats,
   getRecentDays,
@@ -27,7 +27,7 @@ interface UsageDashboardProps {
   initialMetric?: 'words' | 'wpm';
 }
 
-export function UsageDashboard({ statsVersion, displayMode = 'inline', initialMetric = 'words' }: UsageDashboardProps) {
+export const UsageDashboard = memo(function UsageDashboard({ statsVersion, displayMode = 'inline', initialMetric = 'words' }: UsageDashboardProps) {
   const [isCollapsed, setIsCollapsed] = useState(loadCollapsed);
   const [version, setVersion] = useState(0);
   const [metric, setMetric] = useState<'words' | 'wpm'>(initialMetric);
@@ -46,9 +46,9 @@ export function UsageDashboard({ statsVersion, displayMode = 'inline', initialMe
     [expanded, version, statsVersion],
   );
 
-  const streak = stats ? getCurrentStreak(stats) : 0;
-  const weeks = stats ? getHeatmapWeeks(stats, HEATMAP_WEEKS) : [];
-  const recent = stats ? getRecentDays(stats, RECENT_DAYS) : [];
+  const streak = useMemo(() => (stats ? getCurrentStreak(stats) : 0), [stats]);
+  const weeks = useMemo(() => (stats ? getHeatmapWeeks(stats, HEATMAP_WEEKS) : []), [stats]);
+  const recent = useMemo(() => (stats ? getRecentDays(stats, RECENT_DAYS) : []), [stats]);
 
   const toggle = () => {
     const next = !isCollapsed;
@@ -129,7 +129,7 @@ export function UsageDashboard({ statsVersion, displayMode = 'inline', initialMe
       </div>
     </DashboardSurface>
   );
-}
+});
 
 function Section({ title, kind, children }: {
   title: string;

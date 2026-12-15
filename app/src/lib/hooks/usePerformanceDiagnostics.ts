@@ -21,6 +21,26 @@ export function mergeRuns(
   current: PerformanceRunV1[],
   additions: PerformanceRunV1[],
 ): PerformanceRunV1[] {
+  if (additions.length === 0) return current;
+  // Fast path: single newly completed run prepended to an already-sorted list.
+  if (additions.length === 1 && current.length > 0) {
+    const incoming = additions[0];
+    const head = current[0];
+    if (
+      incoming.finishedAtMs > head.finishedAtMs
+      || (incoming.finishedAtMs === head.finishedAtMs && incoming.runId > head.runId)
+    ) {
+      let exists = false;
+      for (let i = 0; i < current.length; i += 1) {
+        if (current[i].runId === incoming.runId) { exists = true; break; }
+      }
+      if (!exists) {
+        return current.length >= MAX_RUNS
+          ? [incoming, ...current.slice(0, MAX_RUNS - 1)]
+          : [incoming, ...current];
+      }
+    }
+  }
   const byId = new Map(current.map(run => [run.runId, run]));
   for (const run of additions) byId.set(run.runId, run);
   return Array.from(byId.values())
@@ -33,6 +53,18 @@ export function mergeResourceSamples(
   current: ResourceSampleV1[],
   additions: ResourceSampleV1[],
 ): ResourceSampleV1[] {
+  if (additions.length === 0) return current;
+  // Fast path: 1 Hz live sample strictly newer than the tail (O(1) amortized instead of Map + O(N log N) sort).
+  if (additions.length === 1) {
+    const incoming = additions[0];
+    if (current.length === 0) return [incoming];
+    const tail = current[current.length - 1];
+    if (incoming.observedAtMs > tail.observedAtMs) {
+      return current.length >= MAX_SAMPLES
+        ? [...current.slice(current.length - MAX_SAMPLES + 1), incoming]
+        : [...current, incoming];
+    }
+  }
   const byTimestamp = new Map(current.map(sample => [sample.observedAtMs, sample]));
   for (const sample of additions) byTimestamp.set(sample.observedAtMs, sample);
   return Array.from(byTimestamp.values())

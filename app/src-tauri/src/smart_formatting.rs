@@ -3,6 +3,10 @@
 //! Rules in this module require explicit spoken structure. Ambiguous prose is
 //! returned unchanged, and no rule reads external context or performs I/O.
 
+use aho_corasick::AhoCorasick;
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
 const MAX_BACKTRACK_REPLACEMENT_WORDS: usize = 4;
 const MAX_BACKTRACK_REPLACEMENT_CHARS: usize = 64;
 const MAX_LIST_ITEMS: usize = 10;
@@ -24,13 +28,22 @@ pub(crate) fn format_smart_prose(input: &str) -> String {
         return input.to_string();
     }
 
-    let mut output = apply_bounded_backtrack(input);
-    output = format_explicit_email(&output);
-    output = format_explicit_url(&output);
-    format_spoken_enumeration(&output)
+    let s1 = apply_bounded_backtrack(input);
+    let s2 = match format_explicit_email(&s1) {
+        Cow::Borrowed(_) => s1,
+        Cow::Owned(v) => Cow::Owned(v),
+    };
+    let s3 = match format_explicit_url(&s2) {
+        Cow::Borrowed(_) => s2,
+        Cow::Owned(v) => Cow::Owned(v),
+    };
+    match format_spoken_enumeration(&s3) {
+        Cow::Borrowed(_) => s3.into_owned(),
+        Cow::Owned(v) => v,
+    }
 }
 
-fn apply_bounded_backtrack(input: &str) -> String {
+fn apply_bounded_backtrack(input: &str) -> Cow<'_, str> {
     const MARKERS: &[(&str, bool)] = &[
         ("actually, make that", false),
         // Without the spoken comma, require a separator before the cue. This
@@ -46,6 +59,17 @@ fn apply_bounded_backtrack(input: &str) -> String {
         ("or rather", true),
         ("rather", true),
     ];
+
+    static BACKTRACK_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    let ac = BACKTRACK_AC.get_or_init(|| {
+        AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(MARKERS.iter().map(|(m, _)| *m))
+            .expect("backtrack marker automaton builds")
+    });
+    if ac.find(input).is_none() {
+        return Cow::Borrowed(input);
+    }
 
     let lower = input.to_ascii_lowercase();
     let mut selected: Option<(usize, usize, bool)> = None;
@@ -65,7 +89,7 @@ fn apply_bounded_backtrack(input: &str) -> String {
     }
 
     let Some((marker_start, marker_end, _)) = selected else {
-        return input.to_string();
+        return Cow::Borrowed(input);
     };
     let replacement_raw = input[marker_end..]
         .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ':' | '-' | '—'))
@@ -80,13 +104,13 @@ fn apply_bounded_backtrack(input: &str) -> String {
         || replacement.to_ascii_lowercase().starts_with("that ")
         || replacement.to_ascii_lowercase().starts_with("than ")
     {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     let mut prefix = input[..marker_start].trim_end().to_string();
     trim_correction_separator(&mut prefix);
     let Some((mut word_start, word_end)) = last_word_range(&prefix) else {
-        return input.to_string();
+        return Cow::Borrowed(input);
     };
     let abandoned = &prefix[word_start..word_end];
 
@@ -101,21 +125,21 @@ fn apply_bounded_backtrack(input: &str) -> String {
         for _ in 1..replacement_words {
             let Some((previous_start, previous_end)) = last_word_range(&prefix[..word_start])
             else {
-                return input.to_string();
+                return Cow::Borrowed(input);
             };
             if !prefix[previous_end..word_start].trim().is_empty() {
-                return input.to_string();
+                return Cow::Borrowed(input);
             }
             word_start = previous_start;
         }
         if prefix[word_start..word_end].eq_ignore_ascii_case(replacement) {
-            return input.to_string();
+            return Cow::Borrowed(input);
         }
         prefix.replace_range(word_start..word_end, replacement);
-        return finish_backtrack_sentence(prefix);
+        return Cow::Owned(finish_backtrack_sentence(prefix));
     }
     if abandoned.eq_ignore_ascii_case(replacement) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     // This intentionally replaces only the final abandoned term. If a
@@ -128,13 +152,13 @@ fn apply_bounded_backtrack(input: &str) -> String {
             let previous = &before_abandoned[previous_start..previous_end];
             let replacement_first = replacement.split_whitespace().next().unwrap_or_default();
             if previous.eq_ignore_ascii_case(replacement_first) {
-                return input.to_string();
+                return Cow::Borrowed(input);
             }
         }
     }
 
     prefix.replace_range(word_start..word_end, replacement);
-    finish_backtrack_sentence(prefix)
+    Cow::Owned(finish_backtrack_sentence(prefix))
 }
 
 fn finish_backtrack_sentence(mut prefix: String) -> String {
@@ -181,7 +205,18 @@ fn last_word_range(input: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-fn format_spoken_enumeration(input: &str) -> String {
+fn format_spoken_enumeration(input: &str) -> Cow<'_, str> {
+    static FIRST_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    let ac = FIRST_AC.get_or_init(|| {
+        AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(["first"])
+            .expect("first trigger automaton builds")
+    });
+    if ac.find(input).is_none() {
+        return Cow::Borrowed(input);
+    }
+
     const ORDINALS: &[&str] = &[
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
         "tenth",
@@ -189,11 +224,11 @@ fn format_spoken_enumeration(input: &str) -> String {
 
     let words = word_spans(input);
     let Some(first_index) = words.iter().position(|word| word.lower == "first") else {
-        return input.to_string();
+        return Cow::Borrowed(input);
     };
     let prefix = input[..words[first_index].start].trim();
     if !valid_list_prefix(prefix) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     let mut markers = vec![(1usize, first_index)];
@@ -207,13 +242,13 @@ fn format_spoken_enumeration(input: &str) -> String {
             continue;
         };
         if rank != expected_rank || rank > MAX_LIST_ITEMS {
-            return input.to_string();
+            return Cow::Borrowed(input);
         }
         markers.push((rank, index));
         expected_rank += 1;
     }
     if markers.len() < 2 {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     let mut items = Vec::with_capacity(markers.len());
@@ -225,7 +260,7 @@ fn format_spoken_enumeration(input: &str) -> String {
         let item = trim_list_item(&input[start..end]);
         let word_count = item.split_whitespace().count();
         if item.is_empty() || !(1..=MAX_LIST_ITEM_WORDS).contains(&word_count) {
-            return input.to_string();
+            return Cow::Borrowed(input);
         }
         items.push(capitalize_first(item));
     }
@@ -244,7 +279,7 @@ fn format_spoken_enumeration(input: &str) -> String {
         output.push_str(". ");
         output.push_str(item);
     }
-    output
+    Cow::Owned(output)
 }
 
 fn valid_list_prefix(prefix: &str) -> bool {
@@ -287,7 +322,17 @@ fn capitalize_first(input: &str) -> String {
     output
 }
 
-fn format_explicit_email(input: &str) -> String {
+fn format_explicit_email(input: &str) -> Cow<'_, str> {
+    static EMAIL_AC: OnceLock<AhoCorasick> = OnceLock::new();
+    let ac = EMAIL_AC.get_or_init(|| {
+        AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .build(["email"])
+            .expect("email trigger automaton builds")
+    });
+    if ac.find(input).is_none() {
+        return Cow::Borrowed(input);
+    }
     let words = word_spans(input);
     let cue_indices = words
         .iter()
@@ -296,7 +341,7 @@ fn format_explicit_email(input: &str) -> String {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if cue_indices.is_empty() {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     for at_index in (1..words.len()).rev() {
@@ -346,9 +391,9 @@ fn format_explicit_email(input: &str) -> String {
         output.push_str(&input[..words[local_start].start]);
         output.push_str(&address);
         output.push_str(&input[words[end_index].end..]);
-        return output;
+        return Cow::Owned(output);
     }
-    input.to_string()
+    Cow::Borrowed(input)
 }
 
 fn build_email_address(words: &[WordSpan], at_index: usize) -> Option<String> {
@@ -403,15 +448,20 @@ fn append_address_token(output: &mut String, token: &str, local: bool) -> bool {
     true
 }
 
-fn format_explicit_url(input: &str) -> String {
+fn format_explicit_url(input: &str) -> Cow<'_, str> {
     let trimmed = input.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let body = if lower.starts_with("url ") {
-        &trimmed["url ".len()..]
-    } else if lower.starts_with("web address ") {
-        &trimmed["web address ".len()..]
+    let body = if trimmed.len() >= 4
+        && trimmed.is_char_boundary(4)
+        && trimmed[..4].eq_ignore_ascii_case("url ")
+    {
+        &trimmed[4..]
+    } else if trimmed.len() >= 12
+        && trimmed.is_char_boundary(12)
+        && trimmed[..12].eq_ignore_ascii_case("web address ")
+    {
+        &trimmed[12..]
     } else {
-        return input.to_string();
+        return Cow::Borrowed(input);
     };
     let body = body.trim_end_matches(['.', ',', ';', '!', '?']);
     let words = body
@@ -419,10 +469,10 @@ fn format_explicit_url(input: &str) -> String {
         .map(|word| word.to_ascii_lowercase())
         .collect::<Vec<_>>();
     if words.len() < 3 || words.len() > 20 || !words.iter().any(|word| word == "dot") {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
     let Some(last_dot) = words.iter().rposition(|word| word == "dot") else {
-        return input.to_string();
+        return Cow::Borrowed(input);
     };
     if last_dot + 1 >= words.len()
         || !words[last_dot + 1]
@@ -432,7 +482,7 @@ fn format_explicit_url(input: &str) -> String {
             .get(last_dot + 2)
             .is_some_and(|token| !matches!(token.as_str(), "slash" | "colon"))
     {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     let mut output = String::new();
@@ -455,14 +505,14 @@ fn format_explicit_url(input: &str) -> String {
             "colon" if !output.is_empty() && !output.ends_with(':') => output.push(':'),
             "dash" | "hyphen" if !output.is_empty() && !output.ends_with('-') => output.push('-'),
             token if token.chars().all(|ch| ch.is_ascii_alphanumeric()) => output.push_str(token),
-            _ => return input.to_string(),
+            _ => return Cow::Borrowed(input),
         }
         index += 1;
     }
     if dots == 0 || output.ends_with(['.', '/', ':', '-']) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
-    output
+    Cow::Owned(output)
 }
 
 fn word_spans(input: &str) -> Vec<WordSpan> {

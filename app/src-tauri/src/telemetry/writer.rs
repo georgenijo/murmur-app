@@ -80,12 +80,15 @@ fn write_batch<F>(
     }
     let lost = dropped.swap(0, Ordering::Relaxed) + state.failed;
     if lost > 0 || !batch.is_empty() {
-        let mut out = Vec::with_capacity(batch.len() + 128);
-        if lost > 0 {
+        let result = if lost == 0 {
+            sink(batch)
+        } else {
+            let mut out = Vec::with_capacity(batch.len() + 128);
             out.extend_from_slice(super::event_drop_note(lost).as_bytes());
-        }
-        out.extend_from_slice(batch);
-        if sink(&out).is_ok() {
+            out.extend_from_slice(batch);
+            sink(&out)
+        };
+        if result.is_ok() {
             state.failed = 0;
         } else {
             // The note was not written either: carry its count forward.
@@ -99,9 +102,21 @@ fn write_batch<F>(
 
 impl EventWriter {
     /// Start the writer thread. `sink` receives each batch of whole lines.
-    pub(super) fn spawn<F>(mut sink: F, capacity: usize) -> Self
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn spawn<F>(sink: F, capacity: usize) -> Self
     where
         F: FnMut(&[u8]) -> io::Result<()> + Send + 'static,
+    {
+        Self::spawn_with_observer(sink, |_| {}, capacity)
+    }
+
+    /// Start the writer thread with a per-event observer invoked in strict FIFO
+    /// order off the logging caller's thread (used to emit Tauri WebView events
+    /// without stalling the macOS main thread or dictation critical path).
+    pub(super) fn spawn_with_observer<F, O>(mut sink: F, mut observer: O, capacity: usize) -> Self
+    where
+        F: FnMut(&[u8]) -> io::Result<()> + Send + 'static,
+        O: FnMut(&AppEvent) + Send + 'static,
     {
         let (queue, receiver) = mpsc::sync_channel::<Message>(capacity);
         let dropped = Arc::new(AtomicU64::new(0));
@@ -118,6 +133,7 @@ impl EventWriter {
                     while let Some(message) = next.take() {
                         match message {
                             Message::Event(event) => {
+                                observer(&event);
                                 if let Ok(line) = super::serialize_persisted_event(&event) {
                                     batch.extend_from_slice(line.as_bytes());
                                     batch.push(b'\n');

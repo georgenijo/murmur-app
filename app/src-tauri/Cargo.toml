@@ -214,5 +214,5 @@ panic = "abort"
 # Tauri can still patch the updater bundle-type marker after compilation.
 codegen-units = 16
 lto = "off"
-opt-level = "s"
+opt-level = 3
 strip = false

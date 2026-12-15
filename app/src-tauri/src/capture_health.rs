@@ -340,7 +340,36 @@ fn replay_event_log(path: &Path, accumulator: &mut CaptureHealthAccumulator) {
     let Ok(contents) = fs::read_to_string(path) else {
         return;
     };
+    let has_unicode_escape = contents.contains("\\u");
+    if !has_unicode_escape {
+        // Fast path: jump directly to lines containing `"dictation"` using
+        // std's optimized substring search, skipping >99% of JSONL lines.
+        let bytes = contents.as_bytes();
+        let mut cursor = 0usize;
+        while cursor < contents.len() {
+            let Some(rel) = contents[cursor..].find("dictation") else {
+                break;
+            };
+            let hit = cursor + rel;
+            let line_start = bytes[..hit]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |idx| idx + 1);
+            let line_end = bytes[hit..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |off| hit + off);
+            if let Ok(event) = serde_json::from_str::<AppEvent>(&contents[line_start..line_end]) {
+                accumulator.observe(&event);
+            }
+            cursor = (line_end + 1).min(contents.len());
+        }
+        return;
+    }
     for line in contents.lines() {
+        if !line.contains("dictation") && !line.contains("\\u") {
+            continue;
+        }
         if let Ok(event) = serde_json::from_str::<AppEvent>(line) {
             accumulator.observe(&event);
         }

@@ -107,6 +107,65 @@ fn temp_path_for(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.murmur-tmp"))
 }
 
+struct JsonRootShapeVisitor {
+    expected: JsonShape,
+}
+
+impl<'de> serde::de::Visitor<'de> for JsonRootShapeVisitor {
+    type Value = bool;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(false)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::SeqAccess<'de>,
+    {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(matches!(self.expected, JsonShape::Array))
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::MapAccess<'de>,
+    {
+        while map
+            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+            .is_some()
+        {}
+        Ok(matches!(self.expected, JsonShape::Object))
+    }
+}
+
 fn validate_blob(spec: BlobSpec, blob: &str) -> Result<(), String> {
     if blob.len() > spec.max_bytes {
         return Err(format!(
@@ -116,7 +175,18 @@ fn validate_blob(spec: BlobSpec, blob: &str) -> Result<(), String> {
             spec.max_bytes
         ));
     }
-    let value = serde_json::from_str::<serde_json::Value>(blob).map_err(|error| {
+    let mut deserializer = serde_json::Deserializer::from_str(blob);
+    let valid_shape = serde::Deserializer::deserialize_any(
+        &mut deserializer,
+        JsonRootShapeVisitor {
+            expected: spec.shape,
+        },
+    )
+    .and_then(|valid| {
+        deserializer.end()?;
+        Ok(valid)
+    })
+    .map_err(|error| {
         format!(
             "{} blob is not valid JSON at line {}, column {}",
             spec.label,
@@ -124,11 +194,6 @@ fn validate_blob(spec: BlobSpec, blob: &str) -> Result<(), String> {
             error.column()
         )
     })?;
-    let valid_shape = matches!(
-        (spec.shape, value),
-        (JsonShape::Object, serde_json::Value::Object(_))
-            | (JsonShape::Array, serde_json::Value::Array(_))
-    );
     if valid_shape {
         Ok(())
     } else {

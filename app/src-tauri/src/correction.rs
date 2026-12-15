@@ -372,13 +372,39 @@ static BUILTIN_CONTEXT_RULES: LazyLock<Vec<ContextRule>> = LazyLock::new(|| {
 
 /// A single vocab entry: the written form the user wants, and the lowercase
 /// spoken form we expect the ASR to emit for it.
+/// Compute a bitmask of ASCII characters present in a lowercased string.
+/// Bits 0..26 = 'a'..='z', 26..36 = '0'..='9', 36 = ' ', 37 = other ASCII, 38 = non-ASCII.
+/// Exact edit-distance lower bound: if `a` has > d distinct chars absent from `b`
+/// (or vice versa), then `levenshtein(a, b) > d`.
+#[inline]
+fn char_presence_mask(s: &str) -> (u64, u8) {
+    let mut mask = 0_u64;
+    let mut spaces = 0_u8;
+    for b in s.bytes() {
+        let bit = match b {
+            b'a'..=b'z' => (b - b'a') as u32,
+            b'0'..=b'9' => 26 + (b - b'0') as u32,
+            b' ' => {
+                spaces = spaces.saturating_add(1);
+                36
+            }
+            0..=127 => 37,
+            _ => 38,
+        };
+        mask |= 1_u64 << bit;
+    }
+    (mask, spaces)
+}
+
+/// Pre-filtered Tier-2 fuzzy term with precomputed phonetic key and char bitmask.
 #[derive(Debug, Clone)]
-struct Term {
+struct FuzzyTerm {
     written: String,
     spoken: String,
-    /// Whether this term may be matched by Tier-2 fuzzy. Only *structured*
-    /// identifiers qualify (see [`is_fuzzy_eligible`]); plain words are exact-only.
-    fuzzy_eligible: bool,
+    phonetic_key: String,
+    cutoff: usize,
+    char_mask: u64,
+    space_count: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -386,6 +412,75 @@ struct ExplicitAlias {
     spoken: Vec<char>,
     written: String,
 }
+
+/// Fast index for explicit aliases: an ASCII Aho-Corasick automaton finds the
+/// leftmost candidate position in SIMD, and falls back to exact scanning only
+/// for non-ASCII aliases or rare boundary-rejected overlaps.
+struct ExplicitAliasSet {
+    aliases: Vec<ExplicitAlias>,
+    ascii_ac: Option<AhoCorasick>,
+    /// Maps each `ascii_ac` pattern id back to its index in `aliases`.
+    ascii_pattern_to_alias: Vec<usize>,
+    /// True if every alias in `aliases` is pure ASCII (enables direct SIMD jump).
+    all_ascii: bool,
+}
+
+impl ExplicitAliasSet {
+    fn build(aliases: Vec<ExplicitAlias>) -> Self {
+        if aliases.is_empty() {
+            return Self {
+                aliases,
+                ascii_ac: None,
+                ascii_pattern_to_alias: Vec::new(),
+                all_ascii: true,
+            };
+        }
+        let mut ascii_patterns: Vec<String> = Vec::with_capacity(aliases.len());
+        let mut ascii_pattern_to_alias: Vec<usize> = Vec::with_capacity(aliases.len());
+        let mut all_ascii = true;
+        for (idx, alias) in aliases.iter().enumerate() {
+            if alias.spoken.iter().all(|c| c.is_ascii()) {
+                let s: String = alias.spoken.iter().collect();
+                ascii_patterns.push(s);
+                ascii_pattern_to_alias.push(idx);
+            } else {
+                all_ascii = false;
+            }
+        }
+        let ascii_ac = if all_ascii && !ascii_patterns.is_empty() {
+            AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .ascii_case_insensitive(true)
+                .build(&ascii_patterns)
+                .ok()
+        } else {
+            None
+        };
+        Self {
+            aliases,
+            ascii_ac,
+            ascii_pattern_to_alias,
+            all_ascii,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.aliases.is_empty()
+    }
+}
+
+/// Fast trigger pre-check for `BUILTIN_CONTEXT_RULES` so ordinary dictations
+/// skip Unicode regex tokenization completely.
+static CONTEXT_RULE_TRIGGERS_AC: LazyLock<AhoCorasick> = LazyLock::new(|| {
+    let patterns: Vec<&str> = BUILTIN_CONTEXT_RULES
+        .iter()
+        .map(|rule| rule.spoken[0].as_str())
+        .collect();
+    AhoCorasick::builder()
+        .ascii_case_insensitive(true)
+        .build(patterns)
+        .expect("builtin context trigger automaton builds")
+});
 
 /// Match one normalized lowercase alias at an original UTF-8 byte boundary.
 /// Lowercase expansion (for example `İ` -> `i` + combining dot) is consumed per
@@ -411,7 +506,7 @@ fn explicit_alias_match_end(text: &str, start: usize, spoken: &[char]) -> Option
 pub struct CorrectionMatcher {
     /// User-authored exact aliases. Kept separate from generic fuzzy terms so
     /// an explicit alias never broadens correction beyond the entered phrase.
-    explicit_aliases: Vec<ExplicitAlias>,
+    explicit_aliases: ExplicitAliasSet,
     /// Tier-1 automaton over spoken phrases (case-insensitive, leftmost-longest).
     ac: Option<AhoCorasick>,
     /// Written replacement for each Tier-1 pattern, parallel to the automaton's
@@ -419,14 +514,16 @@ pub struct CorrectionMatcher {
     replacements: Vec<String>,
     /// Whether Tier 2 (fuzzy) is enabled.
     fuzzy: bool,
-    /// All terms, for Tier-2 distance checks.
-    terms: Vec<Term>,
+    /// Pre-filtered, length-sorted fuzzy-eligible terms with precomputed phonetic keys.
+    fuzzy_terms: Vec<FuzzyTerm>,
+    /// Whether any derived/builtin terms exist in this matcher.
+    has_terms: bool,
     /// Lowercased written forms, so Tier 2 never "corrects" an already-correct token.
     written_lower: std::collections::HashSet<String>,
     /// Explicit aliases whose spoken form contains a digit. Such an alias is
     /// naturally written against final text, where spoken numbers are already
     /// digits, so these are matched again after the spoken-numbers stage.
-    numeric_aliases: Vec<ExplicitAlias>,
+    numeric_aliases: ExplicitAliasSet,
     /// Single-word user vocabulary spellings, used only as sounds-like
     /// targets by the optional homophone context pass.
     homophone_terms: Vec<String>,
@@ -504,11 +601,13 @@ impl CorrectionMatcher {
                 .then_with(|| left.written.cmp(&right.written))
         });
         explicit_aliases.dedup_by(|left, right| left.spoken == right.spoken);
-        let numeric_aliases = explicit_aliases
+        let numeric_aliases_vec: Vec<ExplicitAlias> = explicit_aliases
             .iter()
             .filter(|alias| alias.spoken.iter().any(char::is_ascii_digit))
             .cloned()
             .collect();
+        let explicit_aliases = ExplicitAliasSet::build(explicit_aliases);
+        let numeric_aliases = ExplicitAliasSet::build(numeric_aliases_vec);
 
         // Tier-1 automaton: patterns are spoken forms that actually rewrite to
         // something different. Identical spoken==written pairs are skipped here
@@ -541,26 +640,36 @@ impl CorrectionMatcher {
                 .ok()
         };
 
-        // Tier-2 term list. Vocab is small (personal lists / capped code scans), so
-        // a direct bounded scan per token is sub-millisecond and avoids the recall
-        // gap of an exact-phonetic-key index (a 1-edit mishear changes the key).
-        let mut terms: Vec<Term> = Vec::new();
-        let mut written_lower = std::collections::HashSet::new();
+        // Tier-2 term list: pre-filter to fuzzy-eligible terms >= MIN_FUZZY_LEN,
+        // precompute phonetic keys once, and sort by byte length so lookup can
+        // binary-search directly to the length window [len - cutoff ..= len + cutoff].
+        let mut fuzzy_terms: Vec<FuzzyTerm> = Vec::new();
+        let mut written_lower = std::collections::HashSet::with_capacity(map.len());
         for (spoken, written) in &map {
             written_lower.insert(written.to_lowercase());
-            terms.push(Term {
-                written: written.clone(),
-                spoken: spoken.clone(),
-                fuzzy_eligible: is_fuzzy_eligible(written),
-            });
+            if fuzzy && spoken.len() >= MIN_FUZZY_LEN && is_fuzzy_eligible(written) {
+                let cutoff = FUZZY_MAX_DIST.min(1 + spoken.len() / 4);
+                let (char_mask, space_count) = char_presence_mask(spoken);
+                fuzzy_terms.push(FuzzyTerm {
+                    written: written.clone(),
+                    spoken: spoken.clone(),
+                    phonetic_key: phonetic_key_phrase(spoken),
+                    cutoff,
+                    char_mask,
+                    space_count,
+                });
+            }
         }
+        fuzzy_terms.sort_by_key(|term| term.spoken.len());
 
+        let has_terms = !map.is_empty();
         CorrectionMatcher {
             explicit_aliases,
             ac,
             replacements,
             fuzzy,
-            terms,
+            fuzzy_terms,
+            has_terms,
             written_lower,
             numeric_aliases,
             homophone_terms: Vec::new(),
@@ -579,7 +688,7 @@ impl CorrectionMatcher {
     }
 
     pub(crate) fn has_only_contextual_rules(&self) -> bool {
-        self.explicit_aliases.is_empty() && self.ac.is_none() && self.terms.is_empty()
+        self.explicit_aliases.is_empty() && self.ac.is_none() && !self.has_terms
     }
 
     /// The built-in contextual rules make every matcher actionable, even when
@@ -610,9 +719,15 @@ impl CorrectionMatcher {
         text: &str,
         context: CorrectionContext,
     ) -> (String, Vec<Range<usize>>) {
-        let tokens = context_tokens(text);
+        let has_context_trigger = CONTEXT_RULE_TRIGGERS_AC.find(text).is_some();
+        let tokens = if has_context_trigger {
+            context_tokens(text)
+        } else {
+            Vec::new()
+        };
         let mut output = String::with_capacity(text.len());
         let mut explicit = Vec::new();
+        let run_fuzzy = self.fuzzy && !self.fuzzy_terms.is_empty();
         for (range, protected) in explicit_segments(&self.explicit_aliases, text, |_| true) {
             match protected {
                 Some(written) => {
@@ -621,9 +736,16 @@ impl CorrectionMatcher {
                     explicit.push(start..output.len());
                 }
                 None => {
-                    let contextual = apply_context_rules(text, range, &tokens, context);
-                    let exact = self.apply_tier1(&contextual);
-                    if self.fuzzy {
+                    let slice = &text[range.clone()];
+                    let contextual_owned;
+                    let contextual = if has_context_trigger {
+                        contextual_owned = apply_context_rules(text, range, &tokens, context);
+                        contextual_owned.as_str()
+                    } else {
+                        slice
+                    };
+                    let exact = self.apply_tier1(contextual);
+                    if run_fuzzy {
                         output.push_str(&self.apply_tier2(&exact));
                     } else {
                         output.push_str(&exact);
@@ -691,6 +813,9 @@ impl CorrectionMatcher {
     /// term within the edit-distance cutoff (and isn't already a written form),
     /// rewrite it. Single left-to-right pass; longer (2-word) windows win.
     fn apply_tier2(&self, text: &str) -> String {
+        if self.fuzzy_terms.is_empty() {
+            return text.to_string();
+        }
         // Tokenize into (word, byte_start, byte_end), splitting on non-alphanumeric
         // so punctuation is preserved in the gaps.
         let tokens = tokenize(text);
@@ -713,7 +838,7 @@ impl CorrectionMatcher {
                 let phrase = &text[start..end];
                 if let Some(written) = self.fuzzy_lookup(phrase) {
                     out.push_str(&text[last..start]);
-                    out.push_str(&written);
+                    out.push_str(written);
                     last = end;
                     i += span;
                     applied = true;
@@ -724,78 +849,171 @@ impl CorrectionMatcher {
                 i += 1;
             }
         }
+        if last == 0 {
+            return text.to_string();
+        }
         out.push_str(&text[last..]);
         out
     }
 
     /// Return the written form if `phrase` is a sounds-like match for a vocab term.
-    ///
-    /// A direct bounded scan: skip terms whose length already exceeds the edit
-    /// cutoff, then accept a term only when it is within the cutoff AND either the
-    /// edit is tiny (≤1) or the phonetic keys agree — the phonetic gate keeps real
-    /// English (which won't sound like the vocab term) from being rewritten.
-    fn fuzzy_lookup(&self, phrase: &str) -> Option<String> {
-        let lower = phrase.to_lowercase();
-        // Never touch a token that is already a written form (case-insensitive).
-        if self.written_lower.contains(&lower) {
+    fn fuzzy_lookup(&self, phrase: &str) -> Option<&str> {
+        if phrase.len() < MIN_FUZZY_LEN && phrase.is_ascii() {
             return None;
         }
+        let lower_owned;
+        let lower: &str = if phrase.bytes().all(|b| !b.is_ascii_uppercase()) && phrase.is_ascii() {
+            phrase
+        } else {
+            lower_owned = phrase.to_lowercase();
+            lower_owned.as_str()
+        };
         // Short phrases collide too easily — skip them (Tier 1 still does exact).
         if lower.len() < MIN_FUZZY_LEN {
             return None;
         }
-        let phrase_key = phonetic_key_phrase(&lower);
-        let mut best: Option<(usize, &Term)> = None; // (distance, term)
-        for term in &self.terms {
+        // Never touch a token that is already a written form (case-insensitive).
+        if self.written_lower.contains(lower) {
+            return None;
+        }
+        // Binary search into the length-sorted fuzzy terms: only terms within
+        // `FUZZY_MAX_DIST` bytes of `lower.len()` can match.
+        let min_len = lower.len().saturating_sub(FUZZY_MAX_DIST);
+        let max_len = lower.len().saturating_add(FUZZY_MAX_DIST);
+        let lo = self
+            .fuzzy_terms
+            .partition_point(|term| term.spoken.len() < min_len);
+        let hi = self
+            .fuzzy_terms
+            .partition_point(|term| term.spoken.len() <= max_len);
+        if lo == hi {
+            return None;
+        }
+
+        let (phrase_mask, phrase_spaces) = char_presence_mask(lower);
+        let mut phrase_key: Option<String> = None;
+        let mut best: Option<(usize, &FuzzyTerm)> = None; // (distance, term)
+        for term in &self.fuzzy_terms[lo..hi] {
+            let cutoff = term.cutoff;
+            // If we already have a best distance, we only care about strictly better.
+            let max_dist = match best {
+                Some((best_d, _)) => {
+                    if best_d == 1 {
+                        // Can't beat dist=1 since dist=0 (exact) is skipped.
+                        break;
+                    }
+                    cutoff.min(best_d - 1)
+                }
+                None => cutoff,
+            };
+            if lower.len().abs_diff(term.spoken.len()) > max_dist {
+                continue;
+            }
+            if usize::from(phrase_spaces.abs_diff(term.space_count)) > max_dist {
+                continue;
+            }
+            if ((phrase_mask & !term.char_mask).count_ones() as usize) > max_dist
+                || ((term.char_mask & !phrase_mask).count_ones() as usize) > max_dist
+            {
+                continue;
+            }
             // Exact spoken match is Tier 1's job; skip here.
             if term.spoken == lower {
                 continue;
             }
-            // Only structured identifiers are fuzzy-eligible. Plain words (e.g.
-            // "Errorf", "kubectl") are exact-only: their spoken forms sit one edit
-            // from ordinary English ("error", "cube cuddle"), so fuzzy-matching them
-            // over-corrects. Structured terms (camelCase/snake_case/digit) derive to
-            // multi-word spoken forms that don't collide with single English words.
-            if !term.fuzzy_eligible {
+            let dist = levenshtein_bounded(lower, &term.spoken, max_dist);
+            if dist > max_dist {
                 continue;
             }
-            // Don't fuzzy-match against short vocab terms (same collision risk).
-            if term.spoken.len() < MIN_FUZZY_LEN {
-                continue;
-            }
-            // Cutoff scales with the term length so short words need a near-exact
-            // match while longer phrases tolerate up to FUZZY_MAX_DIST edits.
-            let cutoff = FUZZY_MAX_DIST.min(1 + term.spoken.len() / 4);
-            if lower.len().abs_diff(term.spoken.len()) > cutoff {
-                continue;
-            }
-            let dist = levenshtein(&lower, &term.spoken);
-            if dist > cutoff {
-                continue;
-            }
-            let phonetic_ok = dist <= 1 || phrase_key == phonetic_key_phrase(&term.spoken);
-            if phonetic_ok && best.is_none_or(|(d, _)| dist < d) {
+            let phonetic_ok = if dist <= 1 {
+                true
+            } else {
+                let key = phrase_key.get_or_insert_with(|| phonetic_key_phrase(lower));
+                *key == term.phonetic_key
+            };
+            if phonetic_ok {
                 best = Some((dist, term));
             }
         }
-        best.map(|(_, t)| t.written.clone())
+        best.map(|(_, t)| t.written.as_str())
     }
 }
 
 /// Split `text` into explicit-alias spans (`Some(written)`, protected from
 /// lower tiers) and mutable gaps (`None`). `accept` can refuse a match span.
 fn explicit_segments(
-    aliases: &[ExplicitAlias],
+    set: &ExplicitAliasSet,
     text: &str,
     accept: impl Fn(Range<usize>) -> bool,
 ) -> Vec<(Range<usize>, Option<String>)> {
-    if aliases.is_empty() {
+    if set.is_empty() {
         return vec![(0..text.len(), None)];
     }
 
+    let aliases = &set.aliases;
     let mut segments = Vec::new();
     let mut mutable_start = 0usize;
     let mut scan = 0usize;
+
+    if set.all_ascii {
+        if let Some(ac) = &set.ascii_ac {
+            while scan < text.len() {
+                let Some(m) = ac.find(&text[scan..]) else {
+                    break;
+                };
+                let match_start = scan + m.start();
+                let match_end = scan + m.end();
+                let before_ok = text[..match_start]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|character| !character.is_alphanumeric());
+                if before_ok {
+                    // Fast path: check the leftmost-longest AC match first.
+                    let alias = &aliases[set.ascii_pattern_to_alias[m.pattern().as_usize()]];
+                    let after_ok = text[match_end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|character| !character.is_alphanumeric());
+                    let matched = if after_ok && accept(match_start..match_end) {
+                        Some((match_end, alias.written.clone()))
+                    } else {
+                        // Rare fallback: a shorter alias at `match_start` might satisfy
+                        // word boundaries or `accept` even when the longest didn't.
+                        aliases.iter().find_map(|candidate| {
+                            let end =
+                                explicit_alias_match_end(text, match_start, &candidate.spoken)?;
+                            let a_ok = text[end..]
+                                .chars()
+                                .next()
+                                .is_none_or(|character| !character.is_alphanumeric());
+                            (a_ok && accept(match_start..end))
+                                .then(|| (end, candidate.written.clone()))
+                        })
+                    };
+                    if let Some((end, written)) = matched {
+                        if mutable_start < match_start {
+                            segments.push((mutable_start..match_start, None));
+                        }
+                        segments.push((match_start..end, Some(written)));
+                        scan = end;
+                        mutable_start = end;
+                        continue;
+                    }
+                }
+                scan = match_start
+                    + text[match_start..]
+                        .chars()
+                        .next()
+                        .expect("match_start always points at a character boundary")
+                        .len_utf8();
+            }
+            if mutable_start < text.len() {
+                segments.push((mutable_start..text.len(), None));
+            }
+            return segments;
+        }
+    }
+
     while scan < text.len() {
         let before_ok = text[..scan]
             .chars()
@@ -1061,6 +1279,72 @@ pub fn phonetic_key(word: &str) -> String {
         prev = k;
     }
     out
+}
+
+/// Banded Levenshtein distance with an upper bound `max_dist`. Returns a value
+/// `> max_dist` as soon as it can prove the true distance exceeds `max_dist`.
+/// Uses zero heap allocations for ASCII strings up to 128 bytes.
+pub(crate) fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
+    if a == b {
+        return 0;
+    }
+    if a.is_ascii() && b.is_ascii() {
+        let ab = a.as_bytes();
+        let bb = b.as_bytes();
+        let n = ab.len();
+        let m = bb.len();
+        if n.abs_diff(m) > max_dist {
+            return max_dist + 1;
+        }
+        if n == 0 {
+            return m;
+        }
+        if m == 0 {
+            return n;
+        }
+        if m < 128 {
+            let mut prev = [0_usize; 129];
+            let mut cur = [0_usize; 129];
+            let sentinel = max_dist + 1;
+            for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
+                *slot = j;
+            }
+            for i in 1..=n {
+                let lo = i.saturating_sub(max_dist).max(1);
+                let hi = (i + max_dist).min(m);
+                cur[0] = i;
+                if lo > 1 {
+                    cur[lo - 1] = sentinel;
+                }
+                let mut row_min = sentinel;
+                let ca = ab[i - 1];
+                for j in lo..=hi {
+                    let cost = usize::from(ca != bb[j - 1]);
+                    let above = if j <= i - 1 + max_dist {
+                        prev[j] + 1
+                    } else {
+                        sentinel
+                    };
+                    let left = cur[j - 1] + 1;
+                    let diag = prev[j - 1] + cost;
+                    let val = above.min(left).min(diag);
+                    cur[j] = val;
+                    if val < row_min {
+                        row_min = val;
+                    }
+                }
+                if hi < m {
+                    cur[hi + 1] = sentinel;
+                }
+                if row_min > max_dist {
+                    return sentinel;
+                }
+                std::mem::swap(&mut prev, &mut cur);
+            }
+            return prev[m];
+        }
+    }
+    levenshtein(a, b)
 }
 
 /// Classic Levenshtein edit distance (two-row DP). Used on short tokens only.

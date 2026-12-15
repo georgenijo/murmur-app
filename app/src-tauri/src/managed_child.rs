@@ -73,7 +73,59 @@ impl ManagedChild {
     }
 
     fn spawn_command(mut command: Command) -> std::io::Result<(Self, ChildStdin, ChildStdout)> {
-        #[cfg(unix)]
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::process::CommandExt;
+
+            // Enumerate currently open descriptors >= 3 before `fork()` so
+            // `pre_exec` stays strictly async-signal-safe and avoids looping
+            // `close()` up to `kern.maxfilesperproc` (184,320+ syscalls on macOS).
+            let mut high_open_fds: Vec<libc::c_int> = Vec::new();
+            let mut max_low_fd: libc::c_int = 255;
+            if let Ok(entries) = std::fs::read_dir("/dev/fd") {
+                for entry in entries.flatten() {
+                    if let Ok(fd) = entry.file_name().to_string_lossy().parse::<libc::c_int>() {
+                        if fd >= 3 {
+                            if fd < 1024 {
+                                if fd > max_low_fd {
+                                    max_low_fd = fd;
+                                }
+                            } else {
+                                high_open_fds.push(fd);
+                            }
+                        }
+                    }
+                }
+            }
+            let max_fd = unsafe { libc::getdtablesize() };
+            let low_scan_limit = (max_low_fd.saturating_add(64)).min(1024).min(max_fd);
+
+            unsafe {
+                command.pre_exec(move || {
+                    // A dedicated process group enables descendant cleanup
+                    // without setsid/fork/chdir daemonization that could weaken
+                    // the macOS responsible-code chain used for TCC attribution.
+                    if libc::setpgid(0, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    // Mark every descriptor in the low safety range (covering any
+                    // FD opened concurrently between `/dev/fd` scan and `fork`)
+                    // plus any high-numbered open FDs as FD_CLOEXEC. Using
+                    // `F_SETFD(FD_CLOEXEC)` keeps Rust's own exec-error pipe intact
+                    // while guaranteeing the exec'd helper inherits zero extra FDs.
+                    let mut fd: libc::c_int = 3;
+                    while fd < low_scan_limit {
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                        fd += 1;
+                    }
+                    for &high_fd in &high_open_fds {
+                        libc::fcntl(high_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                    }
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             use std::os::unix::process::CommandExt;
             unsafe {
@@ -140,6 +192,7 @@ impl ManagedChild {
                 .flatten()
                 .map(|status| self.confirmed(status));
         }
+        let mut poll = Duration::from_micros(100);
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => {
@@ -151,7 +204,8 @@ impl ManagedChild {
                     return None;
                 }
                 Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(EXIT_POLL_INTERVAL);
+                    std::thread::sleep(poll);
+                    poll = (poll * 2).min(EXIT_POLL_INTERVAL);
                 }
                 Ok(None) | Err(_) => return None,
             }
@@ -279,5 +333,43 @@ mod tests {
         assert!(!child.termination_armed);
         drop(child);
         assert_eq!(observer.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn child_leads_own_process_group_and_does_not_inherit_non_cloexec_fds() {
+        let mut fds = [-1_i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // Deliberately clear FD_CLOEXEC to verify the spawn path closes it.
+        assert_eq!(unsafe { libc::fcntl(fds[0], libc::F_SETFD, 0) }, 0);
+        assert_eq!(unsafe { libc::fcntl(fds[1], libc::F_SETFD, 0) }, 0);
+
+        let script = format!(
+            "if [ -e /dev/fd/{r} ] || [ -e /dev/fd/{w} ]; then echo LEAKED; else echo CLEAN; fi",
+            r = fds[0],
+            w = fds[1]
+        );
+        let (mut child, stdin, mut stdout) =
+            ManagedChild::spawn_with_arguments(Path::new("/bin/sh"), &["-c", &script], &[])
+                .unwrap();
+        let pid = child.pid() as libc::pid_t;
+        let pgid = unsafe { libc::getpgid(pid) };
+        drop(stdin);
+        let mut out = String::new();
+        std::io::Read::read_to_string(&mut stdout, &mut out).unwrap();
+        let termination = child
+            .wait_for_exit(Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        assert_eq!(termination.exit_code, Some(0));
+        // If child already exited before getpgid ran, getpgid returns -1 (ESRCH);
+        // otherwise pgid must equal child's pid.
+        assert!(
+            pgid == pid || pgid == -1,
+            "unexpected pgid={pgid} pid={pid}"
+        );
+        assert_eq!(out.trim(), "CLEAN", "child leaked non-CLOEXEC fd");
     }
 }

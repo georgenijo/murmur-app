@@ -432,21 +432,38 @@ const cohortDimensions: readonly [keyof CohortIdentity, CohortDimension][] = [
   ['outputSizeBucket', 'output size'],
 ];
 
+function dimensionValueKey(identity: CohortIdentity, key: keyof CohortIdentity): string {
+  const value = identity[key];
+  if (typeof value === 'string') return value;
+  return value.join('\u0001');
+}
+
 function dimensionDifferences(
   baseline: readonly EligibleRun[],
   candidate: readonly EligibleRun[],
 ): CohortDimension[] {
-  const differences = new Set<CohortDimension>();
-  for (const left of baseline) {
-    for (const right of candidate) {
-      for (const [key, label] of cohortDimensions) {
-        if (JSON.stringify(left.identity[key]) !== JSON.stringify(right.identity[key])) {
-          differences.add(label);
+  if (baseline.length === 0 || candidate.length === 0) return [];
+  const differences: CohortDimension[] = [];
+  for (const [key, label] of cohortDimensions) {
+    const first = dimensionValueKey(baseline[0].identity, key);
+    let differs = false;
+    for (let i = 1; i < baseline.length; i += 1) {
+      if (dimensionValueKey(baseline[i].identity, key) !== first) {
+        differs = true;
+        break;
+      }
+    }
+    if (!differs) {
+      for (let i = 0; i < candidate.length; i += 1) {
+        if (dimensionValueKey(candidate[i].identity, key) !== first) {
+          differs = true;
+          break;
         }
       }
     }
+    if (differs) differences.push(label);
   }
-  return [...differences];
+  return differences;
 }
 
 function observationValue(
@@ -567,9 +584,21 @@ export function compareProductionVersions(
         metricComparison(definition, baselineSuccess, candidateSuccess)),
     };
   });
+  const baselineExclusionCounts = new Map<ProductionExclusionReason, number>();
+  for (const run of baselineRuns) {
+    for (const reason of exclusionReasons(run)) {
+      baselineExclusionCounts.set(reason, (baselineExclusionCounts.get(reason) ?? 0) + 1);
+    }
+  }
+  const candidateExclusionCounts = new Map<ProductionExclusionReason, number>();
+  for (const run of candidateRuns) {
+    for (const reason of exclusionReasons(run)) {
+      candidateExclusionCounts.set(reason, (candidateExclusionCounts.get(reason) ?? 0) + 1);
+    }
+  }
   const exclusions = productionExclusionReasons.flatMap(reason => {
-    const baseline = baselineRuns.filter(run => exclusionReasons(run).includes(reason)).length;
-    const candidate = candidateRuns.filter(run => exclusionReasons(run).includes(reason)).length;
+    const baseline = baselineExclusionCounts.get(reason) ?? 0;
+    const candidate = candidateExclusionCounts.get(reason) ?? 0;
     return baseline > 0 || candidate > 0
       ? [{ reason, label: PRODUCTION_EXCLUSION_LABELS[reason], baseline, candidate }]
       : [];

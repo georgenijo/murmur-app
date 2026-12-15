@@ -13,107 +13,6 @@ use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
 
-/// rdev `Key` names (Debug form) that are unambiguous in any text. Modifiers
-/// and F1–F20 are absent: they are configurable hotkeys and reveal nothing
-/// the user typed. Other trigger keys (arrows, F21–F24) stay redacted here;
-/// the keyboard stream names a configured trigger only by its settings id.
-const DISTINCT_KEY_NAMES: &[&str] = &[
-    "KeyA",
-    "KeyB",
-    "KeyC",
-    "KeyD",
-    "KeyE",
-    "KeyF",
-    "KeyG",
-    "KeyH",
-    "KeyI",
-    "KeyJ",
-    "KeyK",
-    "KeyL",
-    "KeyM",
-    "KeyN",
-    "KeyO",
-    "KeyP",
-    "KeyQ",
-    "KeyR",
-    "KeyS",
-    "KeyT",
-    "KeyU",
-    "KeyV",
-    "KeyW",
-    "KeyX",
-    "KeyY",
-    "KeyZ",
-    "Num0",
-    "Num1",
-    "Num2",
-    "Num3",
-    "Num4",
-    "Num5",
-    "Num6",
-    "Num7",
-    "Num8",
-    "Num9",
-    "Kp0",
-    "Kp1",
-    "Kp2",
-    "Kp3",
-    "Kp4",
-    "Kp5",
-    "Kp6",
-    "Kp7",
-    "Kp8",
-    "Kp9",
-    "KpReturn",
-    "KpMinus",
-    "KpPlus",
-    "KpMultiply",
-    "KpDivide",
-    "KpDelete",
-    "SemiColon",
-    "BackQuote",
-    "BackSlash",
-    "IntlBackslash",
-    "LeftBracket",
-    "RightBracket",
-    "CapsLock",
-    "PageUp",
-    "PageDown",
-    "UpArrow",
-    "DownArrow",
-    "LeftArrow",
-    "RightArrow",
-    "PrintScreen",
-    "ScrollLock",
-    "NumLock",
-    "F21",
-    "F22",
-    "F23",
-    "F24",
-];
-
-/// rdev `Key` names that are also ordinary words. They count as key identity
-/// in the keyboard stream, or anywhere in parentheses such as `Some(Name)`.
-const WORD_KEY_NAMES: &[&str] = &[
-    "Backspace",
-    "Delete",
-    "End",
-    "Escape",
-    "Home",
-    "Return",
-    "Space",
-    "Tab",
-    "Pause",
-    "Minus",
-    "Equal",
-    "Quote",
-    "Comma",
-    "Dot",
-    "Slash",
-    "Insert",
-    "Function",
-];
-
 /// Replaces a key identity inside otherwise-retained text.
 const REDACTED_KEY: &str = "[key]";
 
@@ -123,10 +22,81 @@ fn is_token_delimiter(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | ',' | '=' | ':' | '"' | '\'')
 }
 
+fn is_distinct_key_name(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() < 3 || bytes.len() > 13 || !bytes[0].is_ascii_uppercase() {
+        return false;
+    }
+    match bytes {
+        [b'K', b'e', b'y', c] => c.is_ascii_uppercase(),
+        [b'N', b'u', b'm', c] => c.is_ascii_digit(),
+        [b'K', b'p', c] => c.is_ascii_digit(),
+        [b'F', b'2', b'1'..=b'4'] => true,
+        _ => matches!(
+            token,
+            "KpReturn"
+                | "KpMinus"
+                | "KpPlus"
+                | "KpMultiply"
+                | "KpDivide"
+                | "KpDelete"
+                | "SemiColon"
+                | "BackQuote"
+                | "BackSlash"
+                | "IntlBackslash"
+                | "LeftBracket"
+                | "RightBracket"
+                | "CapsLock"
+                | "PageUp"
+                | "PageDown"
+                | "UpArrow"
+                | "DownArrow"
+                | "LeftArrow"
+                | "RightArrow"
+                | "PrintScreen"
+                | "ScrollLock"
+                | "NumLock"
+        ),
+    }
+}
+
+fn is_word_key_name(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() < 3 || bytes.len() > 9 || !bytes[0].is_ascii_uppercase() {
+        return false;
+    }
+    matches!(
+        token,
+        "Backspace"
+            | "Delete"
+            | "End"
+            | "Escape"
+            | "Home"
+            | "Return"
+            | "Space"
+            | "Tab"
+            | "Pause"
+            | "Minus"
+            | "Equal"
+            | "Quote"
+            | "Comma"
+            | "Dot"
+            | "Slash"
+            | "Insert"
+            | "Function"
+    )
+}
+
 /// Byte ranges in `text` that name a non-hotkey key: a distinct rdev key name,
 /// a raw `Unknown(<code>)`, or a word-like key name in the keyboard stream or
 /// in parentheses such as `Some(End)` or `KeyPress(Return)`.
 fn key_identity_spans(text: &str, keyboard_stream: bool) -> Vec<Range<usize>> {
+    // Every distinct key name, word key name, and "Unknown" starts with an
+    // ASCII uppercase letter. Lowercase-only values (event codes, model ids,
+    // outcomes) cannot match.
+    if !text.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Vec::new();
+    }
     let mut spans = Vec::new();
     let mut start = 0;
     for (end, c) in text
@@ -147,8 +117,8 @@ fn key_identity_spans(text: &str, keyboard_stream: bool) -> Vec<Range<usize>> {
             {
                 spans.push(start..end + code.map_or(0, str::len) + 2);
             }
-        } else if DISTINCT_KEY_NAMES.contains(&token)
-            || (WORD_KEY_NAMES.contains(&token)
+        } else if is_distinct_key_name(token)
+            || (is_word_key_name(token)
                 && (keyboard_stream || (text[..start].ends_with('(') && rest.starts_with(')'))))
         {
             spans.push(start..end);
@@ -345,6 +315,71 @@ pub(crate) fn sanitize_persisted_line(line: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(line)
     }
+}
+
+/// Single-pass variant of `sanitize_persisted_line` that deserializes directly
+/// into `AppEvent` without re-serializing and re-parsing JSON or cloning `data`.
+pub(crate) fn sanitize_persisted_event(line: &str) -> Option<super::AppEvent> {
+    let serde_json::Value::Object(mut event) = serde_json::from_str(line).ok()? else {
+        return None;
+    };
+    if is_retired_event(&event) {
+        return None;
+    }
+    let stream = event
+        .get("stream")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let had_content = super::strip_content_object(&mut event);
+    let mut strict = had_content || super::content_stream(&stream);
+    event.remove("privacy_version");
+    if let Some(data) = event.get_mut("data") {
+        strict |= super::sanitize_content_and_fields(&stream, data, had_content);
+    }
+    let summary_before = event
+        .get("summary")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let bounded = if strict && summary_before.as_deref() != Some("Structured event") {
+        Some(super::sanitized_summary(
+            &stream,
+            None,
+            event.get("data").unwrap_or(&serde_json::Value::Null),
+            false,
+        ))
+    } else {
+        summary_before
+            .as_deref()
+            .map(|text| bounded_summary(&stream, text.to_string()))
+    };
+    let timestamp = match event.remove("timestamp") {
+        Some(serde_json::Value::String(s)) => s,
+        _ => return None,
+    };
+    let stream_val = match event.remove("stream") {
+        Some(serde_json::Value::String(s)) => s,
+        _ => return None,
+    };
+    let level = match event.remove("level") {
+        Some(serde_json::Value::String(s)) => s,
+        _ => return None,
+    };
+    let summary = match bounded {
+        Some(s) => s,
+        None => match event.remove("summary") {
+            Some(serde_json::Value::String(s)) => s,
+            _ => return None,
+        },
+    };
+    let data = event.remove("data")?;
+    Some(super::AppEvent {
+        timestamp,
+        stream: stream_val,
+        level,
+        summary,
+        data,
+    })
 }
 
 /// `app.log` formatter: the default layout, with the key-identity boundary

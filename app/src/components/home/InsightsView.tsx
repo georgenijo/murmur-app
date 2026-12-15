@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { loadStats } from '../../lib/stats';
 import { ASSUMED_TYPING_WPM, getActivityInsights } from '../../lib/activityStats';
@@ -36,7 +36,7 @@ interface InsightsViewProps {
 
 const NO_ENTRIES: readonly HistoryEntry[] = [];
 
-export function InsightsView({ statsVersion, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange }: InsightsViewProps) {
+export const InsightsView = memo(function InsightsView({ statsVersion, initialMetric = 'words', defaultMoreOpen = false, dailyWordGoal = 0, onDailyWordGoalChange, showPersonalBests = false, onShowPersonalBestsChange, historyEntries = NO_ENTRIES, showDictationHours = false, onShowDictationHoursChange, showPaceTrend = false, onShowPaceTrendChange }: InsightsViewProps) {
   const stats = useMemo(() => loadStats(), [statsVersion]);
   const usage = useMemo(() => getUsageOverview(stats), [stats]);
   const activity = useMemo(() => getActivityInsights(stats), [stats]);
@@ -89,4 +89,4 @@ export function InsightsView({ statsVersion, initialMetric = 'words', defaultMor
       )}
     </div>
   );
-}
+});

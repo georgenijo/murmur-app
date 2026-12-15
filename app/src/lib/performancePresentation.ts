@@ -184,14 +184,17 @@ export function formatMeasurement<T>(
   };
 }
 
+let cachedTimestampFormatter: Intl.DateTimeFormat | null = null;
+
 export function formatTimestamp(timestampMs: number): string {
-  return new Intl.DateTimeFormat(undefined, {
+  const formatter = (cachedTimestampFormatter ??= new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
     second: '2-digit',
-  }).format(new Date(timestampMs));
+  }));
+  return formatter.format(new Date(timestampMs));
 }
 
 export function runLatencyMs(run: PerformanceRunV1): number {

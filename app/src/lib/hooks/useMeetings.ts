@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { applyMeetingCalendarEvent } from '../calendar';
 import { smartAutoMicrophoneRequest, type Settings } from '../settings';
@@ -562,7 +562,7 @@ export function useMeetings(settings: Settings) {
     }
   }, []);
 
-  return {
+  return useMemo(() => ({
     status,
     permission,
     access,
@@ -591,5 +591,34 @@ export function useMeetings(settings: Settings) {
     renameRemoteSpeaker,
     remove,
     clear,
-  };
+  }), [
+    status,
+    permission,
+    access,
+    page, appliedQuery,
+    detail,
+    liveSegments,
+    loading,
+    loadingMore,
+    hasMore,
+    loadMore,
+    error,
+    refresh,
+    select,
+    start,
+    stop,
+    requestPermission,
+    openPreferences,
+    copy,
+    copyTranscript,
+    exportReview,
+    previewBundle,
+    exportBundle,
+    saveReview,
+    saveMetadata,
+    applyCalendarEvent,
+    renameRemoteSpeaker,
+    remove,
+    clear,
+  ]);
 }

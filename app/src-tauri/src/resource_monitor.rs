@@ -33,9 +33,12 @@ impl ProcessCpuSampler {
     }
 
     fn sample(&mut self) -> (Option<f32>, Option<u64>) {
-        use sysinfo::ProcessesToUpdate;
-        self.system
-            .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), true);
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[self.pid]),
+            false,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        );
         let process = self.system.process(self.pid);
         let cpu = process.map(|process| process.cpu_usage());
         let rss = process.map(|process| process.memory());
@@ -102,20 +105,23 @@ pub fn sample_resources() -> crate::performance_metrics::ResourceSampleV1 {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .sample()
         .0;
-    let rust_heap = if cfg!(target_os = "macos") {
-        MeasurementV1::measured(crate::rust_heap_bytes())
-    } else {
+    #[cfg(target_os = "macos")]
+    let (rust_heap, ffi_native_heap) = {
+        let (rust_bytes, ffi_bytes) = crate::alloc::memory_breakdown();
+        (
+            MeasurementV1::measured(rust_bytes as u64),
+            MeasurementV1::measured(ffi_bytes as u64),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (rust_heap, ffi_native_heap) = (
         MeasurementV1::Unavailable {
             reason: UnavailableReasonV1::UnsupportedPlatform,
-        }
-    };
-    let ffi_native_heap = if cfg!(target_os = "macos") {
-        MeasurementV1::measured(crate::ffi_heap_bytes())
-    } else {
+        },
         MeasurementV1::Unavailable {
             reason: UnavailableReasonV1::UnsupportedPlatform,
-        }
-    };
+        },
+    );
 
     ResourceSampleV1 {
         schema_version: RESOURCE_SAMPLE_SCHEMA_VERSION,

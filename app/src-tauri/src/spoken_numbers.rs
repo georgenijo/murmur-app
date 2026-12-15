@@ -366,11 +366,14 @@ pub(crate) fn render_spoken_numbers(
         .iter()
         .map(|word| overlaps_literal(word.start..word.end))
         .collect::<Vec<_>>();
-    let mut output = String::with_capacity(input.len());
+    let mut output = String::new();
     // (input range, output range) of every rewrite, in order.
     let mut rewrites: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     let mut copied_through = 0;
     let mut rewrite = |output: &mut String, from: Range<usize>, rendered: &str| {
+        if output.is_empty() {
+            output.reserve(input.len());
+        }
         output.push_str(&input[copied_through..from.start]);
         let output_start = output.len();
         output.push_str(rendered);
@@ -462,23 +465,21 @@ fn next_number_span(
     start: usize,
     policy: NumberPolicy,
 ) -> Option<NumberSpan> {
-    let structured = parse_labelled(words, input, start, policy)
-        .or_else(|| parse_dotted(words, input, start, policy, false))
-        .or_else(|| {
-            (policy == NumberPolicy::Technical)
-                .then(|| {
-                    parse_digit_run(
-                        words,
-                        input,
-                        start,
-                        true,
-                        false,
-                        MAX_NUMBER_WORDS,
-                        usize::MAX,
-                    )
-                })
-                .flatten()
-        });
+    let structured = parse_labelled(words, input, start, policy).or_else(|| {
+        (policy == NumberPolicy::Technical)
+            .then(|| {
+                parse_digit_run(
+                    words,
+                    input,
+                    start,
+                    true,
+                    false,
+                    MAX_NUMBER_WORDS,
+                    usize::MAX,
+                )
+            })
+            .flatten()
+    });
     if let Some(parsed) = structured {
         return Some(NumberSpan::Digits(parsed));
     }

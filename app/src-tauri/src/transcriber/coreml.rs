@@ -251,7 +251,7 @@ impl CoreMlBackend {
         })?;
         let text = normalize_result_text(&result.text);
         let output = if smart_punctuation {
-            text.clone()
+            text
         } else {
             strip_punctuation(&text)
         };
@@ -266,7 +266,12 @@ impl CoreMlBackend {
         );
 
         if output.trim().is_empty() {
-            report_empty_output(pass, samples.len(), &result.text, &text);
+            let normalized = if smart_punctuation {
+                std::borrow::Cow::Borrowed(output.as_str())
+            } else {
+                std::borrow::Cow::Owned(normalize_result_text(&result.text))
+            };
+            report_empty_output(pass, samples.len(), &result.text, &normalized);
         }
         Ok(output)
     }

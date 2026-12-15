@@ -753,9 +753,13 @@ pub(crate) fn delivery_target_is_active(_expected: &DeliveryTargetSnapshot) -> b
 /// compatibility bundle detector is intentionally not used: auto-paste needs a
 /// complete bundle/PID/process-instance tuple from the same application
 /// object. If activation or Space changes during that sample, fail closed.
+///
+/// Window evidence never authorizes normal delivery and delivery verification
+/// always leaves `window_token` as `None`, so we skip the diagnostic-only
+/// cross-process `AXFocusedWindow` IPC on the hotkey-start and stop hot path.
 #[cfg(target_os = "macos")]
 pub(crate) fn capture_delivery_target_snapshot() -> DeliveryTargetSnapshot {
-    capture_delivery_snapshot(true)
+    capture_delivery_snapshot(false)
 }
 
 /// Smart preparation uses this only for process identity. The mandatory
@@ -1370,6 +1374,7 @@ fn query_identity(process_id: i32, bundle_id: Option<String>) -> FrontmostAppIde
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 fn ax_window_token(process_id: i32) -> Option<WindowToken> {
     use std::ffi::{c_char, c_void, CString};
 

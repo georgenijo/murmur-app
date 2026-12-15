@@ -221,19 +221,33 @@ fn match_run(
         return None;
     }
     let heard = timed_words(segment, run);
-    let rank = |matched: Match| {
-        (
-            matched.len,
-            Reverse(heard[matched.first].start_error),
-            matched.source,
-        )
-    };
+    #[inline(always)]
+    fn pick_better(a: Match, b: Match, heard: &[HeardWord<'_>]) -> Match {
+        if a.len != b.len {
+            return if a.len > b.len { a } else { b };
+        }
+        if a.len == 0 {
+            return a;
+        }
+        let a_err = heard[a.first].start_error;
+        let b_err = heard[b.first].start_error;
+        if a_err != b_err {
+            // Smaller start_error wins (Reverse(start_error)).
+            return if a_err < b_err { a } else { b };
+        }
+        if a.source >= b.source {
+            a
+        } else {
+            b
+        }
+    }
     let mut previous = vec![Match::default(); heard.len() + 1];
-    let mut current = previous.clone();
+    let mut current = vec![Match::default(); heard.len() + 1];
     let mut best = None;
     for word in spoken {
+        current[0] = Match::default();
         for (index, candidate) in heard.iter().enumerate() {
-            let mut choices = [previous[index + 1], current[index], Match::default()];
+            let mut winner = pick_better(previous[index + 1], current[index], &heard);
             if same_word(word, candidate.text) {
                 let prefix = previous[index];
                 let matched = if prefix.len > 0 {
@@ -251,28 +265,29 @@ fn match_run(
                 } else {
                     Match::default()
                 };
-                choices[2] = matched;
-                if candidate.can_end && matched.len * 5 >= spoken.len() * 4 {
-                    let start = &heard[matched.first];
-                    if start.start_ms < candidate.end_ms
-                        && overlap_ms(segment, start.start_ms, candidate.end_ms) * 5
-                            >= longer_span_ms(segment, start.start_ms, candidate.end_ms) * 3
-                    {
-                        let error = start.start_error + segment.end_ms.abs_diff(candidate.end_ms);
-                        best = best.max(Some((matched.len, Reverse(error), matched.source.1)));
+                if matched.len > 0 {
+                    winner = pick_better(winner, matched, &heard);
+                    if candidate.can_end && matched.len * 5 >= spoken.len() * 4 {
+                        let start = &heard[matched.first];
+                        if start.start_ms < candidate.end_ms
+                            && overlap_ms(segment, start.start_ms, candidate.end_ms) * 5
+                                >= longer_span_ms(segment, start.start_ms, candidate.end_ms) * 3
+                        {
+                            let error =
+                                start.start_error + segment.end_ms.abs_diff(candidate.end_ms);
+                            best = best.max(Some((matched.len, Reverse(error), matched.source.1)));
+                        }
                     }
                 }
             }
-            current[index + 1] = choices
-                .into_iter()
-                .max_by_key(|&matched| rank(matched))
-                .unwrap();
+            current[index + 1] = winner;
         }
         std::mem::swap(&mut previous, &mut current);
     }
     best
 }
 
+#[inline]
 fn same_word(left: &str, right: &str) -> bool {
     if left == right {
         return true;
@@ -282,8 +297,12 @@ fn same_word(left: &str, right: &str) -> bool {
     } else {
         (right, left)
     };
+    // Fast byte-length and prefix check before any UTF-8 char counting.
     // A split compound such as "check list" still lines up with "checklist".
-    short.chars().count() >= 4 && long.starts_with(short)
+    if short.len() < 4 || !long.starts_with(short) {
+        return false;
+    }
+    short.is_ascii() || short.chars().count() >= 4
 }
 
 #[cfg(test)]

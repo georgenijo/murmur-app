@@ -29,8 +29,13 @@ use std::path::{Path, PathBuf};
 /// Relative path under the platform data directory for app models.
 const APP_MODELS_REL: &[&str] = &["local-dictation", "models"];
 
-/// CPU inference threads for the recognizer.
-const NUM_THREADS: i32 = 4;
+/// CPU inference threads for the recognizer: scales with available cores
+/// (capped to [4, 8] to avoid ONNX thread oversubscription on Apple Silicon).
+fn parakeet_num_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|cores| (cores.get() / 2).clamp(4, 8) as i32)
+        .unwrap_or(4)
+}
 
 /// Bundle directory name (sherpa-onnx release folder name) for the fp16 model.
 const FP16_DIR: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16";
@@ -186,7 +191,7 @@ impl TranscriptionBackend for ParakeetBackend {
         };
         config.model_config.tokens = Some(to_str(model_dir.join("tokens.txt"))?);
         config.model_config.model_type = Some("nemo_transducer".to_string());
-        config.model_config.num_threads = NUM_THREADS;
+        config.model_config.num_threads = parakeet_num_threads();
         config.model_config.provider = Some("cpu".to_string());
         config.decoding_method = Some(variant.decoding_method.to_string());
 

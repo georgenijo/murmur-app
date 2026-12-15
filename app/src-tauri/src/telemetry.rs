@@ -246,11 +246,9 @@ impl TauriEmitterLayer {
             buf.push_back(app_event.clone());
         }
 
-        // Emit to all windows
-        let _ = self.app_handle.emit("app-event", &app_event);
-
-        // Hand the event to the writer thread, which serialises it and writes
-        // whole lines in order. A full queue drops and counts, never blocks.
+        // Hand the event to the writer thread, which emits `app-event` to
+        // windows and serializes/writes whole JSONL lines in strict FIFO order
+        // off the caller's thread. A full queue drops and counts, never blocks.
         self.jsonl.send(app_event);
     }
 }
@@ -2059,45 +2057,49 @@ fn is_safe_transform_string(key: &str, value: &str) -> bool {
     }
 }
 
+fn is_private_meeting_metadata_key(key: &str) -> bool {
+    matches!(
+        key,
+        "title"
+            | "title_source"
+            | "titleSource"
+            | "attendees"
+            | "calendar_event"
+            | "calendarEvent"
+            | "calendar_events"
+            | "calendarEvents"
+            | "calendar_title"
+            | "calendarTitle"
+            | "calendar_attendees"
+            | "calendarAttendees"
+            | "event_identifier"
+            | "eventIdentifier"
+            | "calendar_identifier"
+            | "calendarIdentifier"
+            | "selection_token"
+            | "selectionToken"
+            | "calendar_notes"
+            | "calendarNotes"
+            | "calendar_location"
+            | "calendarLocation"
+            | "calendar_url"
+            | "calendarUrl"
+            | "meeting_suggestion"
+            | "meetingSuggestion"
+            | "suggestion_token"
+            | "suggestionToken"
+            | "occurrence_key"
+            | "occurrenceKey"
+            | "token"
+    )
+}
+
 pub(crate) fn strip_private_meeting_metadata(data: &mut serde_json::Value) -> bool {
     match data {
         serde_json::Value::Object(object) => {
-            let mut changed = false;
-            for key in [
-                "title",
-                "title_source",
-                "titleSource",
-                "attendees",
-                "calendar_event",
-                "calendarEvent",
-                "calendar_events",
-                "calendarEvents",
-                "calendar_title",
-                "calendarTitle",
-                "calendar_attendees",
-                "calendarAttendees",
-                "event_identifier",
-                "eventIdentifier",
-                "calendar_identifier",
-                "calendarIdentifier",
-                "selection_token",
-                "selectionToken",
-                "calendar_notes",
-                "calendarNotes",
-                "calendar_location",
-                "calendarLocation",
-                "calendar_url",
-                "calendarUrl",
-                "meeting_suggestion",
-                "meetingSuggestion",
-                "suggestion_token",
-                "suggestionToken",
-                "occurrence_key",
-                "occurrenceKey",
-                "token",
-            ] {
-                changed |= object.remove(key).is_some();
-            }
+            let before_len = object.len();
+            object.retain(|key, _| !is_private_meeting_metadata_key(key));
+            let mut changed = object.len() != before_len;
             for value in object.values_mut() {
                 changed |= strip_private_meeting_metadata(value);
             }
@@ -2798,18 +2800,87 @@ fn reset_writers(writers: &[SizeRotatingFile]) -> Vec<PathBuf> {
 /// between a rotation's rename and re-create still restores the generations
 /// that remain. This is the single restore read path.
 fn read_recent_events(paths: &[PathBuf], n: usize) -> Vec<AppEvent> {
-    let mut newest_first: Vec<AppEvent> = Vec::new();
+    use std::io::{Read, Seek, SeekFrom};
+
+    if n == 0 {
+        return Vec::new();
+    }
+    const CHUNK_SIZE: usize = 64 * 1024;
+    let mut newest_first: Vec<AppEvent> = Vec::with_capacity(n.min(512));
+    let mut chunk_buf = Vec::new();
+    let mut carry: Vec<u8> = Vec::new();
+
     for path in paths.iter().rev() {
-        let Ok(content) = std::fs::read_to_string(path) else {
+        let Ok(mut file) = std::fs::File::open(path) else {
             continue;
         };
-        for line in content.lines().rev() {
-            // Lines written before an upgrade predate the key-identity boundary.
-            if let Ok(event) = serde_json::from_str::<AppEvent>(&sanitize_persisted_line(line)) {
-                newest_first.push(event);
-                if newest_first.len() >= n {
+        let Ok(file_len) = file.metadata().map(|m| m.len()) else {
+            continue;
+        };
+        if file_len == 0 {
+            continue;
+        }
+        carry.clear();
+        let mut pos = file_len;
+
+        while pos > 0 && newest_first.len() < n {
+            let read_len = (pos as usize).min(CHUNK_SIZE);
+            pos -= read_len as u64;
+            if file.seek(SeekFrom::Start(pos)).is_err() {
+                break;
+            }
+            chunk_buf.resize(read_len, 0);
+            if file.read_exact(&mut chunk_buf).is_err() {
+                break;
+            }
+            // Append previously carried prefix (bytes from the start of the later
+            // chunk up to its first newline) so lines split across chunk boundaries
+            // are reassembled cleanly.
+            if !carry.is_empty() {
+                chunk_buf.extend_from_slice(&carry);
+                carry.clear();
+            }
+
+            let mut end = chunk_buf.len();
+            // If we are not at the start of the file, the leading bytes before the
+            // first '\n' belong to a line that started in an earlier chunk.
+            let stop_at = if pos > 0 {
+                match chunk_buf.iter().position(|&b| b == b'\n') {
+                    Some(idx) => {
+                        carry.extend_from_slice(&chunk_buf[..idx]);
+                        idx + 1
+                    }
+                    None => {
+                        carry.extend_from_slice(&chunk_buf);
+                        continue;
+                    }
+                }
+            } else {
+                0
+            };
+
+            while end > stop_at && newest_first.len() < n {
+                let slice = &chunk_buf[stop_at..end];
+                let line_start_rel = match slice.iter().rposition(|&b| b == b'\n') {
+                    Some(idx) => idx + 1,
+                    None => 0,
+                };
+                let mut line_bytes = &slice[line_start_rel..];
+                if line_bytes.ends_with(b"\r") {
+                    line_bytes = &line_bytes[..line_bytes.len() - 1];
+                }
+                if !line_bytes.is_empty() {
+                    if let Ok(line) = std::str::from_utf8(line_bytes) {
+                        // Lines written before an upgrade predate the key-identity boundary.
+                        if let Some(event) = key_identity::sanitize_persisted_event(line) {
+                            newest_first.push(event);
+                        }
+                    }
+                }
+                if line_start_rel == 0 {
                     break;
                 }
+                end = stop_at + line_start_rel - 1;
             }
         }
         if newest_first.len() >= n {
@@ -2983,11 +3054,19 @@ pub fn init(app_handle: tauri::AppHandle) {
             pretty_log_admits(*meta.level(), level::debug_enabled())
         }));
 
-    // The file write happens on its own thread; the rotating writer is shared
-    // with Clear logs, which resets it under its own lock.
+    // The file write and WebView `app-event` emission happen on the writer
+    // thread in strict FIFO order so `tracing::info!` on the macOS main thread
+    // or stop-to-paste path never stalls on WebView IPC.
     let events_writer = {
         let mut file = jsonl_writer;
-        writer::EventWriter::spawn(move |bytes| file.write_all(bytes), writer::QUEUE_CAPACITY)
+        let emit_handle = app_handle.clone();
+        writer::EventWriter::spawn_with_observer(
+            move |bytes| file.write_all(bytes),
+            move |event| {
+                let _ = emit_handle.emit("app-event", event);
+            },
+            writer::QUEUE_CAPACITY,
+        )
     };
     let _ = EVENT_WRITER.set(events_writer.clone());
 
@@ -3039,10 +3118,70 @@ pub fn read_pretty_log_tail(n: usize) -> String {
 }
 
 fn read_pretty_log_tail_in(dir: &Path, n: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if n == 0 {
+        return String::new();
+    }
     let path = dir.join(SAFE_PRETTY_LOG);
-    let content = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
+    let mut file = match std::fs::File::open(&path) {
+        Ok(f) => f,
         Err(_) => return String::new(),
+    };
+    let file_len = match file.metadata() {
+        Ok(m) => m.len(),
+        Err(_) => return String::new(),
+    };
+    if file_len == 0 {
+        return String::new();
+    }
+
+    // Read backwards in 64 KiB chunks until we have seen at least `n + 1` newlines
+    // (one extra in case the file ends with a trailing newline).
+    const CHUNK_SIZE: u64 = 64 * 1024;
+    let mut pos = file_len;
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    let mut newlines = 0usize;
+    let target_newlines = n.saturating_add(1);
+
+    while pos > 0 && newlines < target_newlines {
+        let read_size = pos.min(CHUNK_SIZE);
+        pos -= read_size;
+        if file.seek(SeekFrom::Start(pos)).is_err() {
+            return String::new();
+        }
+        let mut buf = vec![0_u8; read_size as usize];
+        if file.read_exact(&mut buf).is_err() {
+            return String::new();
+        }
+        newlines += buf.iter().filter(|&&b| b == b'\n').count();
+        chunks.push(buf);
+    }
+
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    let mut bytes = Vec::with_capacity(total);
+    for chunk in chunks.into_iter().rev() {
+        bytes.extend_from_slice(&chunk);
+    }
+    // If we started mid-file, skip any partial leading UTF-8 bytes up to the first '\n'.
+    let slice = if pos > 0 {
+        match bytes.iter().position(|&b| b == b'\n') {
+            Some(idx) => &bytes[idx + 1..],
+            None => &bytes[..],
+        }
+    } else {
+        &bytes[..]
+    };
+    let content = match std::str::from_utf8(slice) {
+        Ok(s) => s,
+        Err(_) => match std::fs::read_to_string(&path) {
+            Ok(s) => {
+                let lines: Vec<&str> = s.lines().collect();
+                let start = lines.len().saturating_sub(n);
+                return lines[start..].join("\n");
+            }
+            Err(_) => return String::new(),
+        },
     };
     let lines: Vec<&str> = content.lines().collect();
     let start = lines.len().saturating_sub(n);

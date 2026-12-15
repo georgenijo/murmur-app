@@ -63,6 +63,10 @@ export function HomeDashboard({
   const latestDictationId = useMemo(() => historyEntries.reduce<HistoryEntry | null>(
     (latest, entry) => (latest === null || entry.timestamp > latest.timestamp ? entry : latest), null)?.id ?? null,
   [historyEntries]);
+  const pinnedCount = useMemo(
+    () => historyEntries.reduce((count, entry) => count + (entry.pinned === true ? 1 : 0), 0),
+    [historyEntries],
+  );
 
   return (
     <div onKeyDown={defaultButtonKeyDown} className="daybook-home">
@@ -95,7 +99,7 @@ export function HomeDashboard({
             dictationTrashCount={dictationTrashCount}
             onOpenTrash={onOpenTrash}
             onTogglePinned={onToggleHistoryPinned}
-            pinnedCount={historyEntries.filter((entry) => entry.pinned === true).length}
+            pinnedCount={pinnedCount}
             focusSearchToken={focusSearchToken}
             historyTools={historyTools}
             triggerKey={triggerKey}

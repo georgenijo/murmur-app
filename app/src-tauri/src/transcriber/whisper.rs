@@ -123,6 +123,15 @@ impl WhisperBackend {
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(whisper_language_param(language));
+        let single_window =
+            single_segment || samples.len() <= 30 * super::WHISPER_SAMPLE_RATE as usize;
+        params.set_n_threads(
+            std::thread::available_parallelism()
+                .map(|cores| (cores.get() / 2).clamp(4, 8) as i32)
+                .unwrap_or(4),
+        );
+        params.set_no_timestamps(single_window);
+        params.set_no_context(single_window);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -210,6 +219,7 @@ impl WhisperPreviewBackend {
         params.set_language(whisper_language_param(language));
         params.set_n_threads(2);
         params.set_no_context(true);
+        params.set_no_timestamps(true);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);

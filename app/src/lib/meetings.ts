@@ -402,9 +402,38 @@ export function echoCancellationNotice(status: MeetingEchoCancellationRuntime): 
 }
 
 export function orderedMeetingSegments(segments: MeetingSegment[], limit = 200): MeetingSegment[] {
+  const maxItems = Math.max(1, limit);
+  // Fast path: already strictly sorted with unique IDs (the common case when
+  // streaming monotonic segments in live meeting capture).
+  if (segments.length >= 2) {
+    let strictlyOrdered = true;
+    for (let i = 1; i < segments.length; i += 1) {
+      const prev = segments[i - 1];
+      const curr = segments[i];
+      if (curr.startMs < prev.startMs || (curr.startMs === prev.startMs && curr.id <= prev.id)) {
+        strictlyOrdered = false;
+        break;
+      }
+    }
+    if (strictlyOrdered) {
+      // Ensure no duplicate IDs exist (IDs can differ in ordering only if startMs differed).
+      const seen = new Set<number>();
+      let unique = true;
+      for (let i = 0; i < segments.length; i += 1) {
+        const id = segments[i].id;
+        if (seen.has(id)) { unique = false; break; }
+        seen.add(id);
+      }
+      if (unique) {
+        return segments.length > maxItems ? segments.slice(-maxItems) : segments;
+      }
+    }
+  } else if (segments.length <= 1) {
+    return segments;
+  }
   return [...new Map(segments.map((segment) => [segment.id, segment])).values()]
     .sort((left, right) => left.startMs - right.startMs || left.id - right.id)
-    .slice(-Math.max(1, limit));
+    .slice(-maxItems);
 }
 
 export function meetingSegmentDisplayLabel(

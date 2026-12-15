@@ -688,6 +688,13 @@ fn inject_text_with_policy(
         let preflight = first_paste_preflight(
             || crate::frontmost::verify_delivery_target(delivery_target, true),
             || {
+                // Outside Finder, when neither secure-field refusal nor prose
+                // caret spacing is active, `scope_non_editable_to_finder` and
+                // `secure_field_policy` allow every possible focus state.
+                // Skip cross-process AX IPC (and its osascript fallback) entirely.
+                if !target_is_finder && !refuse_secure && spacing != SpacingPolicy::Prose {
+                    return FocusedFieldState::Unknown;
+                }
                 let started = Instant::now();
                 let mut observed = CaretContext::Unavailable;
                 let reading = (spacing == SpacingPolicy::Prose).then_some(&mut observed);
@@ -765,6 +772,9 @@ fn inject_text_with_policy(
 
                 let (retry_outcome, retry_verification) = retry_paste_if_safe(
                     || {
+                        if !target_is_finder && !refuse_secure {
+                            return FocusedFieldState::Unknown;
+                        }
                         let started = Instant::now();
                         let state = secure_field_policy(
                             scope_non_editable_to_finder(focused_field_state(), target_is_finder),
@@ -1456,40 +1466,6 @@ fn focused_role_native(
         record_focus_ax_status(role_status);
         crate::commands::permissions::note_ax_query_status(role_status);
         unsafe { CFRelease(role_attribute) };
-        // Browser password inputs report AXTextField with an AXSecureTextField
-        // subrole. Surface that as the secure role so the Smart destination
-        // fallback can veto it; a failed subrole query leaves the role in charge.
-        let mut secure_subrole = false;
-        if role_status == AX_SUCCESS && !role.is_null() {
-            let subrole_attribute = unsafe {
-                CFStringCreateWithCString(std::ptr::null(), c"AXSubrole".as_ptr(), UTF8_ENCODING)
-            };
-            if !subrole_attribute.is_null() {
-                let mut subrole: CFTypeRef = std::ptr::null();
-                let subrole_status = unsafe {
-                    AXUIElementCopyAttributeValue(focused, subrole_attribute, &mut subrole)
-                };
-                subrole_diagnostics.observe(subrole_status);
-                unsafe { CFRelease(subrole_attribute) };
-                if !subrole.is_null() {
-                    if subrole_status == AX_SUCCESS {
-                        let mut buffer = [0 as c_char; 128];
-                        let converted = unsafe {
-                            CFStringGetCString(
-                                subrole,
-                                buffer.as_mut_ptr(),
-                                buffer.len() as isize,
-                                UTF8_ENCODING,
-                            )
-                        };
-                        secure_subrole = converted
-                            && unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_bytes()
-                                == b"AXSecureTextField";
-                    }
-                    unsafe { CFRelease(subrole) };
-                }
-            }
-        }
         if role_status != AX_SUCCESS || role.is_null() {
             unsafe { CFRelease(focused) };
             if !role.is_null() {
@@ -1515,6 +1491,40 @@ fn focused_role_native(
         let role = unsafe { CStr::from_ptr(buffer.as_ptr()) }
             .to_string_lossy()
             .into_owned();
+        // Browser password inputs report AXTextField with an AXSecureTextField
+        // subrole. Only query AXSubrole when AXRole is AXTextField so text areas,
+        // web areas, and other controls avoid an unnecessary cross-process AX IPC.
+        let mut secure_subrole = false;
+        if role == "AXTextField" {
+            let subrole_attribute = unsafe {
+                CFStringCreateWithCString(std::ptr::null(), c"AXSubrole".as_ptr(), UTF8_ENCODING)
+            };
+            if !subrole_attribute.is_null() {
+                let mut subrole: CFTypeRef = std::ptr::null();
+                let subrole_status = unsafe {
+                    AXUIElementCopyAttributeValue(focused, subrole_attribute, &mut subrole)
+                };
+                subrole_diagnostics.observe(subrole_status);
+                unsafe { CFRelease(subrole_attribute) };
+                if !subrole.is_null() {
+                    if subrole_status == AX_SUCCESS {
+                        let mut sub_buffer = [0 as c_char; 128];
+                        let sub_converted = unsafe {
+                            CFStringGetCString(
+                                subrole,
+                                sub_buffer.as_mut_ptr(),
+                                sub_buffer.len() as isize,
+                                UTF8_ENCODING,
+                            )
+                        };
+                        secure_subrole = sub_converted
+                            && unsafe { CStr::from_ptr(sub_buffer.as_ptr()) }.to_bytes()
+                                == b"AXSecureTextField";
+                    }
+                    unsafe { CFRelease(subrole) };
+                }
+            }
+        }
         if let Some(caret) = caret {
             // Same element and messaging timeout as the role query; only
             // plain text controls are read, never a secure field.

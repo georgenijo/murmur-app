@@ -366,7 +366,7 @@ pub fn run_cli_if_requested() -> Option<i32> {
         return Some(65);
     }
     let stdout = std::io::stdout();
-    let mut stdout = std::io::BufWriter::new(stdout.lock());
+    let mut stdout = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
     if write_response(&mut stdout, &result)
         .and_then(|()| stdout.flush())
         .is_err()
@@ -385,8 +385,22 @@ fn write_response(
         Ok(samples) => {
             out.write_all(&[STATUS_DECODED])?;
             out.write_all(&(samples.len() as u64).to_le_bytes())?;
-            for sample in samples {
-                out.write_all(&sample.to_le_bytes())?;
+            #[cfg(target_endian = "little")]
+            {
+                // SAFETY: `f32` has no padding and matches little-endian wire layout.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts(
+                        samples.as_ptr().cast::<u8>(),
+                        std::mem::size_of_val(samples.as_slice()),
+                    )
+                };
+                out.write_all(bytes)?;
+            }
+            #[cfg(not(target_endian = "little"))]
+            {
+                for sample in samples {
+                    out.write_all(&sample.to_le_bytes())?;
+                }
             }
         }
         Err(failure) => out.write_all(&[*failure as u8])?,

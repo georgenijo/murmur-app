@@ -38,32 +38,79 @@ export function diffTranscript(raw: string, delivered: string): TranscriptDiffSe
   const b = tokenize(delivered);
   if ((a.length + 1) * (b.length + 1) > MAX_DIFF_CELLS) return null;
 
-  const width = b.length + 1;
-  const lcs = new Uint32Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    for (let j = b.length - 1; j >= 0; j -= 1) {
-      lcs[i * width + j] = a[i] === b[j]
-        ? lcs[(i + 1) * width + j + 1] + 1
-        : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+  if (raw === delivered) {
+    return raw.length === 0 ? [] : [{ kind: 'same', text: delivered }];
+  }
+
+  // Trim matching leading and trailing tokens so the DP table only covers the
+  // changed middle span. Identical tie-breaking is preserved because any LCS
+  // can match shared prefix/suffix tokens greedily.
+  let prefix = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (prefix < minLen && a[prefix] === b[prefix]) prefix += 1;
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix
+    && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  const midALen = a.length - prefix - suffix;
+  const midBLen = b.length - prefix - suffix;
+  const raws: TranscriptDiffSegment[] = [];
+
+  if (prefix > 0) {
+    raws.push({ kind: 'same', text: b.slice(0, prefix).join('') });
+  }
+
+  if (midALen === 0 && midBLen > 0) {
+    for (let j = 0; j < midBLen; j += 1) {
+      raws.push({ kind: 'added', text: b[prefix + j] });
+    }
+  } else if (midBLen === 0 && midALen > 0) {
+    for (let i = 0; i < midALen; i += 1) {
+      raws.push({ kind: 'removed', text: a[prefix + i] });
+    }
+  } else if (midALen > 0 && midBLen > 0) {
+    const width = midBLen + 1;
+    const lcs = new Uint32Array((midALen + 1) * width);
+    for (let i = midALen - 1; i >= 0; i -= 1) {
+      const aTok = a[prefix + i];
+      const row = i * width;
+      const nextRow = (i + 1) * width;
+      for (let j = midBLen - 1; j >= 0; j -= 1) {
+        if (aTok === b[prefix + j]) {
+          lcs[row + j] = lcs[nextRow + j + 1] + 1;
+        } else {
+          const down = lcs[nextRow + j];
+          const right = lcs[row + j + 1];
+          lcs[row + j] = down >= right ? down : right;
+        }
+      }
+    }
+
+    let i = 0;
+    let j = 0;
+    while (i < midALen || j < midBLen) {
+      if (i < midALen && j < midBLen && a[prefix + i] === b[prefix + j]) {
+        raws.push({ kind: 'same', text: b[prefix + j] });
+        i += 1;
+        j += 1;
+      } else if (i < midALen && (j === midBLen || lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) {
+        // Ties take the removal first so a replacement reads "old → new".
+        raws.push({ kind: 'removed', text: a[prefix + i] });
+        i += 1;
+      } else {
+        raws.push({ kind: 'added', text: b[prefix + j] });
+        j += 1;
+      }
     }
   }
 
-  const raws: TranscriptDiffSegment[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      raws.push({ kind: 'same', text: b[j] });
-      i += 1;
-      j += 1;
-    } else if (i < a.length && (j === b.length || lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) {
-      // Ties take the removal first so a replacement reads "old → new".
-      raws.push({ kind: 'removed', text: a[i] });
-      i += 1;
-    } else {
-      raws.push({ kind: 'added', text: b[j] });
-      j += 1;
-    }
+  if (suffix > 0) {
+    raws.push({ kind: 'same', text: b.slice(b.length - suffix).join('') });
   }
 
   // Merge first so spaces between removed or added words stay inside their

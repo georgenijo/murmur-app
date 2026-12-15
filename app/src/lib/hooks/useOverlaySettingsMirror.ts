@@ -46,6 +46,8 @@ export function useOverlaySettingsMirror({
   setShowHotkeyMiss,
   hotkeyMissFeedbackRef,
 }: UseOverlaySettingsMirrorArgs): OverlaySettingsMirror {
+  const initialSettingsRef = useRef<Settings | null>(null);
+  const getInitialSettings = () => (initialSettingsRef.current ??= loadSettings());
   const [autoPaste, setAutoPaste] = useState(false);
   const durableSnapshot = useRef<Settings | null>(null);
   const refreshDurableRef = useRef<() => Promise<Settings | null>>(async () => null);
@@ -53,12 +55,12 @@ export function useOverlaySettingsMirror({
   const disabledOperation = useRef(0);
   const [fileOutputEnabled, setFileOutputEnabled] = useState(false);
   const [overlayVerticalOffset, setOverlayVerticalOffset] = useState(
-    () => loadSettings().overlayVerticalOffset,
+    () => getInitialSettings().overlayVerticalOffset,
   );
-  const [overlayPlacement, setOverlayPlacement] = useState(() => loadSettings().overlayPlacement);
+  const [overlayPlacement, setOverlayPlacement] = useState(() => getInitialSettings().overlayPlacement);
   const [overlayLiveWords, setOverlayLiveWords] = useState(false);
   const [smartAuto, setSmartAuto] = useState<SmartAutoMicrophoneRequest | null>(
-    () => smartAutoMicrophoneRequest(loadSettings()),
+    () => smartAutoMicrophoneRequest(getInitialSettings()),
   );
 
   const applySettingsSnapshot = useCallback((settings: Settings) => {

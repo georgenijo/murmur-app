@@ -31,6 +31,19 @@ import {
 
 export type DiagnosticsTab = 'events' | 'performance' | 'latency' | 'runs' | 'dictation' | 'reports';
 const MAX_RENDERED_EVENTS = 100;
+
+let nextEventKey = 1;
+const eventKeyMap = new WeakMap<object, number>();
+
+function getEventStableKey(event: object): number {
+  let key = eventKeyMap.get(event);
+  if (key === undefined) {
+    key = nextEventKey;
+    nextEventKey += 1;
+    eventKeyMap.set(event, key);
+  }
+  return key;
+}
 const TABS: { id: DiagnosticsTab; label: string }[] = [
   { id: 'events', label: 'Events' },
   { id: 'runs', label: 'Runs' },
@@ -112,7 +125,6 @@ export function DiagnosticsWorkspace({
     () => filteredEvents.slice(-MAX_RENDERED_EVENTS),
     [filteredEvents],
   );
-  const renderedEventOffset = filteredEvents.length - renderedEvents.length;
 
   // Auto-scroll to bottom when new events arrive
   useEffect(() => {
@@ -272,9 +284,9 @@ export function DiagnosticsWorkspace({
                   Showing the newest {renderedEvents.length} of {filteredEvents.length} events. Copy includes every filtered event.
                 </div>
               )}
-              {renderedEvents.map((event, index) => (
+              {renderedEvents.map((event) => (
                 <EventRow
-                  key={`${event.timestamp}-${renderedEventOffset + index}`}
+                  key={getEventStableKey(event)}
                   event={event}
                 />
               ))}
