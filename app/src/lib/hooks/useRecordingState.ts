@@ -25,6 +25,10 @@ interface UseRecordingStateProps {
   canStart?: () => boolean;
   /** True while a meeting capture owns audio so a meeting-conflict error can clear when it ends. */
   meetingBusy?: boolean;
+  /** Keep React `audioLevel` state updated on every `audio-level` event (47 Hz).
+   * Set to `false` when consumers read `audioLevelRef` inside rAF loops so the
+   * whole `<App />` tree does not re-render 47 times/sec during dictation. */
+  emitAudioLevelState?: boolean;
 }
 
 type RecordingErrorKind = 'cleanup' | 'delivery' | 'busy_meeting' | 'other';
@@ -53,13 +57,14 @@ function isStallNotice(error: RecordingErrorPresentation | null): boolean {
   return error?.kind === 'cleanup' && error.recordingId !== undefined;
 }
 
-export function useRecordingState({ addEntry, microphone, smartAuto = null, canStart, meetingBusy = false }: UseRecordingStateProps) {
+export function useRecordingState({ addEntry, microphone, smartAuto = null, canStart, meetingBusy = false, emitAudioLevelState = true }: UseRecordingStateProps) {
   const [status, setStatus] = useState<DictationStatus>('idle');
   const [transcription, setTranscription] = useState('');
   const [errorPresentation, setErrorPresentation] = useState<RecordingErrorPresentation | null>(null);
   const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
+  const audioLevelRef = useRef(0);
   const [lockedMode, setLockedMode] = useState(false);
   const [statsVersion, setStatsVersion] = useState(0);
   const [smartDestinationSelection, setSmartDestinationSelection] =
@@ -85,7 +90,10 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
   useEffect(() => () => {
     if (refusalNoticeTimerRef.current) clearTimeout(refusalNoticeTimerRef.current);
   }, []);
-  useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => {
+    statusRef.current = status;
+    if (status !== 'recording') audioLevelRef.current = 0;
+  }, [status]);
   useEffect(() => { microphoneRef.current = microphone; }, [microphone]);
   useEffect(() => { smartAutoRef.current = smartAuto; }, [smartAuto]);
   // Smart Auto requests are rebuilt every render; sync only real changes.
@@ -407,17 +415,18 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     listen<number>('audio-level', (event) => {
+      audioLevelRef.current = event.payload;
       // The level only moves the main window's recording bar. While that
-      // window is hidden (the normal state while dictating into another app)
-      // each sample would re-render all of App ~47 times a second for nothing.
-      // Stop on Silence has its own listener and is unaffected.
-      if (document.visibilityState === 'hidden') return;
+      // window is hidden (or when callers read `audioLevelRef` directly from
+      // rAF) each sample would re-render all of App ~47 times a second for
+      // nothing. Stop on Silence has its own listener and is unaffected.
+      if (!emitAudioLevelState || document.visibilityState === 'hidden') return;
       setAudioLevel(event.payload);
     }).then((fn) => {
       if (cancelled) { fn(); } else { unlisten = fn; }
     });
     return () => { cancelled = true; unlisten?.(); };
-  }, []);
+  }, [emitAudioLevelState]);
 
   // Listen for auto-paste failures and surface a hint to the user
   const pasteErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -702,6 +711,7 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
     handleStop,
     toggleRecording,
     audioLevel,
+    audioLevelRef,
     smartDestinationStatus: smartDestinationSelection?.status ?? null,
     smartDestinationAppName: smartDestinationSelection?.appName ?? null,
     lockedMode,

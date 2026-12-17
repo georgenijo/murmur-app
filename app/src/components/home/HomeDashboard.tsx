@@ -1,6 +1,6 @@
 import type { MicPermissionStatus } from '../../lib/dictation';
 import { defaultButtonKeyDown } from '../../lib/defaultButton';
-import { useMemo } from 'react';
+import { useMemo, type MutableRefObject } from 'react';
 import type { useMeetings } from '../../lib/hooks/useMeetings';
 import type { SaveTranscriptEdit } from '../../lib/transcriptEdit';
 import type { HistoryEntry } from '../../lib/history';
@@ -30,7 +30,8 @@ interface HomeDashboardProps {
   microphonePermission?: MicPermissionStatus;
   initialized: boolean;
   recordingDuration: number;
-  audioLevel: number;
+  audioLevel?: number;
+  audioLevelRef?: MutableRefObject<number>;
   smartDestinationStatus?: SmartDestinationStatus | null;
   smartDestinationAppName?: string | null;
   settings: Settings;
@@ -60,7 +61,8 @@ export function HomeDashboard({
   initialized,
   microphonePermission,
   recordingDuration,
-  audioLevel,
+  audioLevel = 0,
+  audioLevelRef,
   smartDestinationStatus = null,
   smartDestinationAppName = null,
   settings,
@@ -87,6 +89,7 @@ export function HomeDashboard({
         microphonePermission={microphonePermission}
         recordingDuration={recordingDuration}
         audioLevel={audioLevel}
+        audioLevelRef={audioLevelRef}
         smartDestinationStatus={smartDestinationStatus}
         smartDestinationAppName={smartDestinationAppName}
         triggerKey={triggerKey}

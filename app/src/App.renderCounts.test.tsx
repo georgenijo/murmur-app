@@ -156,9 +156,10 @@ describe('App render counts while recording with the window visible', () => {
       });
     }
     const delta = Object.fromEntries(Object.keys(native.counts).map((k) => [k, native.counts[k] - (before[k] ?? 0)]));
-    // Components fed the level itself must follow every sample.
-    expect(delta.MainHeader).toBe(SAMPLES);
-    expect(delta.HomeRecordingBar).toBe(SAMPLES);
+    // Audio levels flow through `audioLevelRef` directly into rAF loops so
+    // neither App nor its recording meters re-render at 47 Hz during dictation.
+    expect(delta.MainHeader ?? 0).toBe(0);
+    expect(delta.HomeRecordingBar ?? 0).toBe(0);
     // Components with no dependency on the level must stay out of its way.
     expect(delta.PermissionsBanner ?? 0).toBe(0);
     expect(delta.HistoryPanel ?? 0).toBe(0);

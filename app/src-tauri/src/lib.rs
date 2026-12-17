@@ -584,6 +584,7 @@ pub fn run() {
 
             if let Some(main_window) = app.get_webview_window("main") {
                 commands::native_window::hide_titlebar_separator(&main_window);
+                commands::native_window::install_main_window_visibility_observers(&main_window);
             }
 
             let app_data_root = app.path().app_data_dir()?;

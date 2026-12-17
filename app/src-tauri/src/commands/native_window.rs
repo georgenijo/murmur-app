@@ -132,9 +132,26 @@ pub(crate) fn trim_shared_url_cache() {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn trim_shared_url_cache() {}
 
-/// Monotonic generation guarding the brief hide handoff so a fast reopen
-/// always cancels an in-flight delayed `window.hide()`.
+/// Monotonic generation guarding hide and occlusion-hibernation handoffs so a
+/// reveal always cancels any in-flight delayed hibernation or `window.hide()`.
 static MAIN_VISIBILITY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// True while the `main` window's React visual tree is unmounted and its
+/// `WKWebView` subview is collapsed to `1x1` (either closed to the menu bar,
+/// minimized, `Cmd+H` hidden, or fully occluded on another Space / behind
+/// another window).
+static MAIN_HIBERNATED: AtomicBool = AtomicBool::new(false);
+
+/// Set once `window_state::reveal_once` (or an explicit `show_main_window`) has
+/// shown `main` for the first time, preventing pre-first-paint occlusion
+/// notifications from collapsing the webview before initial layout completes.
+#[cfg(target_os = "macos")]
+static MAIN_REVEALED_ONCE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+const OCCLUSION_HIBERNATE_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(target_os = "macos")]
+const IMMEDIATE_HIDE_HIBERNATE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[cfg(target_os = "macos")]
 fn set_ns_window_alpha(window: &tauri::WebviewWindow, alpha: f64) {
@@ -144,11 +161,35 @@ fn set_ns_window_alpha(window: &tauri::WebviewWindow, alpha: f64) {
     }
 }
 
+/// True when `main` has zero visible pixels on screen (closed/ordered-out,
+/// minimized, app hidden via `Cmd+H`, on another macOS Space, or 100% covered
+/// by other windows). Partial visibility still counts as visible.
+#[cfg(target_os = "macos")]
+fn main_window_occlusion_state(window: &tauri::WebviewWindow) -> (bool, bool) {
+    use objc2_app_kit::{NSApplication, NSWindow, NSWindowOcclusionState};
+    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else {
+        return (false, false);
+    };
+    let app_hidden = NSApplication::sharedApplication(mtm).isHidden();
+    let Ok(ptr) = window.ns_window() else {
+        return (app_hidden, app_hidden);
+    };
+    let ns_window: &NSWindow = unsafe { &*(ptr.cast()) };
+    let ordered_in = ns_window.isVisible();
+    let miniaturized = ns_window.isMiniaturized();
+    let screen_visible = ns_window
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible);
+    let immediate = app_hidden || miniaturized || !ordered_in;
+    let occluded = immediate || !screen_visible;
+    (occluded, immediate)
+}
+
 /// Shrink or restore the `WKWebView` subview frame without touching the parent
 /// `NSWindow` bounds (so saved window geometry is untouched and no `NSWindow`
-/// resize event fires). Shrinking to `1x1` while the window is still ordered-in
-/// at `alpha = 0` lets WebKit commit a 1x1 layer tree and drop the ~40 MB of
-/// Retina tile IOSurfaces (`owned unmapped (graphics)`) before `window.hide()`.
+/// resize event fires). Shrinking to `1x1` lets WebKit commit a 1x1 layer tree
+/// and drop the ~40-75 MB of Retina tile IOSurfaces (`owned unmapped (graphics)`)
+/// while the window is hidden or occluded.
 #[cfg(target_os = "macos")]
 fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
     use objc2::msg_send;
@@ -168,6 +209,7 @@ fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
                 let _: () = msg_send![wk, setAutoresizingMask: 0usize];
                 let tiny = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
                 let _: () = msg_send![wk, setFrame: tiny];
+                let _: () = msg_send![wk, layoutSubtreeIfNeeded];
             } else {
                 let superview: *mut AnyObject = msg_send![wk, superview];
                 if !superview.is_null() {
@@ -175,6 +217,7 @@ fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
                     let _: () = msg_send![wk, setFrame: bounds];
                 }
                 let _: () = msg_send![wk, setAutoresizingMask: AUTORESIZE_WIDTH_HEIGHT];
+                let _: () = msg_send![wk, layoutSubtreeIfNeeded];
             }
         }
     });
@@ -182,11 +225,227 @@ fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
 
 /// Notify the `main` webview whether its native window is visible so it can
 /// unmount heavy visual surfaces (DOM, compositor layers, decoded images) while
-/// hidden in the background and remount them immediately on reveal.
+/// hidden or occluded and remount them immediately on reveal.
 pub(crate) fn emit_main_window_visibility(window: &tauri::WebviewWindow, visible: bool) {
     use tauri::Emitter;
     let _ = window.emit_to("main", "main-window-visibility", visible);
 }
+
+#[cfg(target_os = "macos")]
+fn resume_main_window_on_main(window: &tauri::WebviewWindow) {
+    MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let was_hibernated = MAIN_HIBERNATED.swap(false, Ordering::SeqCst);
+    set_webview_frame_collapsed(window, false);
+    set_ns_window_alpha(window, 1.0);
+    if was_hibernated {
+        emit_main_window_visibility(window, true);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_occlusion_hibernation(handle: tauri::AppHandle, delay: std::time::Duration) {
+    use tauri::Manager;
+    if MAIN_HIBERNATED.load(Ordering::SeqCst) {
+        return;
+    }
+    let generation = MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        if MAIN_VISIBILITY_GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let main_handle = handle.clone();
+        let _ = handle.run_on_main_thread(crate::main_thread_watch::job(
+            "native_window.occlusion_hibernate",
+            move || {
+                if MAIN_VISIBILITY_GENERATION.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let Some(win) = main_handle.get_webview_window("main") else {
+                    return;
+                };
+                let (occluded, _) = main_window_occlusion_state(&win);
+                if !occluded {
+                    return;
+                }
+                if !MAIN_HIBERNATED.swap(true, Ordering::SeqCst) {
+                    emit_main_window_visibility(&win, false);
+                    set_webview_frame_collapsed(&win, true);
+                    trim_shared_url_cache();
+                    crate::alloc::release_unused_memory();
+                }
+            },
+        ));
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn handle_main_window_occlusion_on_main(window: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    if !MAIN_REVEALED_ONCE.load(Ordering::SeqCst) {
+        return;
+    }
+    let (occluded, immediate) = main_window_occlusion_state(window);
+    if !occluded {
+        resume_main_window_on_main(window);
+    } else if !MAIN_HIBERNATED.load(Ordering::SeqCst) {
+        let delay = if immediate {
+            IMMEDIATE_HIDE_HIBERNATE_DELAY
+        } else {
+            OCCLUSION_HIBERNATE_DELAY
+        };
+        schedule_occlusion_hibernation(window.app_handle().clone(), delay);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hibernate_main_window_immediately_on_main(window: &tauri::WebviewWindow) {
+    if !MAIN_REVEALED_ONCE.load(Ordering::SeqCst) {
+        return;
+    }
+    MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    if !MAIN_HIBERNATED.swap(true, Ordering::SeqCst) {
+        emit_main_window_visibility(window, false);
+        set_webview_frame_collapsed(window, true);
+        trim_shared_url_cache();
+        crate::alloc::release_unused_memory();
+    }
+}
+
+/// Observe macOS window occlusion, minimize, and `Cmd+H` hide transitions on
+/// `main` so Murmur sheds its Retina backing tiles and visual DOM whenever the
+/// window has zero visible pixels on screen (another Space, covered behind
+/// other apps, minimized, or hidden), not only on red-X close.
+#[cfg(target_os = "macos")]
+pub(crate) fn install_main_window_visibility_observers(window: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    let handle = window.app_handle().clone();
+    let _ = run_on_main_now_or_dispatch(
+        window.app_handle(),
+        "native_window.install_visibility_observers",
+        move || {
+            use objc2::runtime::AnyObject;
+            use objc2_app_kit::{
+                NSApplicationDidHideNotification, NSApplicationDidUnhideNotification,
+                NSApplicationWillHideNotification, NSWindowDidChangeOcclusionStateNotification,
+                NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification,
+                NSWindowWillMiniaturizeNotification,
+            };
+            use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
+
+            let Some(win) = handle.get_webview_window("main") else {
+                return;
+            };
+            let Ok(ptr) = win.ns_window() else {
+                return;
+            };
+            let ns_window_obj: &AnyObject = unsafe { &*(ptr.cast()) };
+            let center = NSNotificationCenter::defaultCenter();
+
+            let register_observer =
+                |name: &objc2_foundation::NSNotificationName,
+                 label: &'static str,
+                 obj: Option<&AnyObject>,
+                 immediate_hibernate: bool| {
+                    let h = handle.clone();
+                    let block =
+                        block2::RcBlock::new(move |_note: std::ptr::NonNull<NSNotification>| {
+                            crate::main_thread_watch::callback(label, || {
+                                if let Some(w) = h.get_webview_window("main") {
+                                    if immediate_hibernate {
+                                        hibernate_main_window_immediately_on_main(&w);
+                                    } else {
+                                        handle_main_window_occlusion_on_main(&w);
+                                    }
+                                }
+                            });
+                        });
+                    unsafe {
+                        let observer = center.addObserverForName_object_queue_usingBlock(
+                            Some(name),
+                            obj,
+                            Some(&NSOperationQueue::mainQueue()),
+                            &block,
+                        );
+                        std::mem::forget(observer);
+                    }
+                };
+
+            unsafe {
+                register_observer(
+                    NSWindowDidChangeOcclusionStateNotification,
+                    "native_window.occlusion_changed",
+                    Some(ns_window_obj),
+                    false,
+                );
+                register_observer(
+                    NSWindowWillMiniaturizeNotification,
+                    "native_window.will_miniaturize",
+                    Some(ns_window_obj),
+                    true,
+                );
+                register_observer(
+                    NSWindowDidMiniaturizeNotification,
+                    "native_window.miniaturized",
+                    Some(ns_window_obj),
+                    false,
+                );
+                register_observer(
+                    NSWindowDidDeminiaturizeNotification,
+                    "native_window.deminiaturized",
+                    Some(ns_window_obj),
+                    false,
+                );
+                register_observer(
+                    NSApplicationWillHideNotification,
+                    "native_window.app_will_hide",
+                    None,
+                    true,
+                );
+                register_observer(
+                    NSApplicationDidHideNotification,
+                    "native_window.app_hidden",
+                    None,
+                    false,
+                );
+                register_observer(
+                    NSApplicationDidUnhideNotification,
+                    "native_window.app_unhidden",
+                    None,
+                    false,
+                );
+            }
+        },
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn install_main_window_visibility_observers(_window: &tauri::WebviewWindow) {}
+
+/// Periodic backstop called from the 60 s idle heartbeat in case an initial
+/// hidden/occluded launch missed an occlusion transition notification.
+#[cfg(target_os = "macos")]
+pub(crate) fn check_main_window_occlusion(app_handle: &tauri::AppHandle) {
+    use tauri::Manager;
+    if MAIN_HIBERNATED.load(Ordering::SeqCst) {
+        return;
+    }
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(crate::main_thread_watch::job(
+        "native_window.check_occlusion",
+        move || {
+            if let Some(win) = handle.get_webview_window("main") {
+                let (occluded, _) = main_window_occlusion_state(&win);
+                if occluded {
+                    handle_main_window_occlusion_on_main(&win);
+                }
+            }
+        },
+    ));
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn check_main_window_occlusion(_app_handle: &tauri::AppHandle) {}
 
 /// Safety net: if macOS reveals/focuses `main` outside `show_main_window`
 /// (e.g. Window menu, Mission Control, or Exposé), ensure the window alpha,
@@ -194,6 +453,7 @@ pub(crate) fn emit_main_window_visibility(window: &tauri::WebviewWindow, visible
 pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
     use tauri::Manager;
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     if let Some(webview_window) = window.app_handle().get_webview_window("main") {
         #[cfg(target_os = "macos")]
         {
@@ -204,11 +464,26 @@ pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
     }
 }
 
+/// Called by `window_state::reveal_once` once `main` is shown on launch.
+pub(crate) fn mark_main_window_revealed(window: &tauri::WebviewWindow) {
+    MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    MAIN_HIBERNATED.store(false, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    {
+        MAIN_REVEALED_ONCE.store(true, Ordering::SeqCst);
+        set_webview_frame_collapsed(window, false);
+        set_ns_window_alpha(window, 1.0);
+    }
+    emit_main_window_visibility(window, true);
+}
+
 /// Show and focus the `main` window and tell its webview to remount its UI.
 pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
+        MAIN_REVEALED_ONCE.store(true, Ordering::SeqCst);
         set_webview_frame_collapsed(window, false);
         set_ns_window_alpha(window, 1.0);
     }
@@ -220,14 +495,15 @@ pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<(
 /// Hide the `main` window on close request. Immediately conceals the window
 /// visually (`alpha = 0`), tells the webview to unmount its DOM, collapses the
 /// `WKWebView` subview to `1x1` while still ordered-in so WebKit commits the
-/// 1x1 layer tree and releases ~40 MB of Retina backing tiles before `orderOut:`
-/// freezes the layer tree, then hides the window and trims caches. Any reopen
-/// cancels the pending hide via generation.
+/// 1x1 layer tree and releases ~40-75 MB of Retina backing tiles before
+/// `orderOut:` freezes the layer tree, then hides the window and trims caches.
+/// Any reopen cancels the pending hide via generation.
 pub(crate) fn hide_main_window(window: &tauri::Window) {
     use tauri::Emitter;
     #[cfg(target_os = "macos")]
     use tauri::Manager;
     let generation = MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    MAIN_HIBERNATED.store(true, Ordering::SeqCst);
     #[cfg(not(target_os = "macos"))]
     let _ = generation;
     let _ = window.emit_to("main", "main-window-visibility", false);

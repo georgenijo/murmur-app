@@ -206,7 +206,7 @@ fn check_idle_timeout() {
     // (including `Never` / `NeverOnExternalPower`), release transient decoder
     // scratch state, expired IDE indexes, SQLite page caches, and URL caches.
     const SOFT_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
-    const AUX_RELEASE_DEFAULT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+    const AUX_RELEASE_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60);
     if !should_release && dictation_status == crate::state::DictationStatus::Idle {
         if idle_elapsed.is_some_and(|e| e >= SOFT_TRIM_AFTER) {
             state.app_state.model_runtime.release_working_state();
@@ -220,10 +220,11 @@ fn check_idle_timeout() {
             crate::commands::native_window::trim_shared_url_cache();
             crate::release_unused_memory();
         }
-        // Even if the user opted to keep the primary ASR model loaded on AC
-        // power, release idle auxiliary ML sessions (Smart Turn / VAD / preview
-        // WebView) after 5 minutes of inactivity.
-        let aux_after = release_after.unwrap_or(AUX_RELEASE_DEFAULT);
+        // Release idle auxiliary ML sessions (Smart Turn / VAD) and any hidden
+        // preview WebView after 2 minutes of inactivity even while the primary
+        // ASR model stays warm (0 ms visible latency since VAD loads off the
+        // critical path while the user speaks).
+        let aux_after = release_after.map_or(AUX_RELEASE_AFTER, |r| r.min(AUX_RELEASE_AFTER));
         if idle_elapsed.is_some_and(|e| e >= aux_after) {
             crate::smart_turn::unload();
             crate::vad_stream::unload();
@@ -477,6 +478,7 @@ pub fn start_heartbeat(app_handle: tauri::AppHandle) {
 
                 check_idle_timeout();
                 maybe_repair_coreml_e5_cache(&app_handle, "idle_heartbeat");
+                crate::commands::native_window::check_main_window_occlusion(&app_handle);
             }
         }
     });
