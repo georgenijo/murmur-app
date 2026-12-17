@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-17
+
+<!-- Release notes generated using configuration in .github/release.yml at 3a6000ecffd5949eb42ddc01aba5f94a6258b259 -->
+
+## What's Changed
+### Other Changes
+* Float the Dictations dock and add transcript editing with optional spelling corrections by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1386
+* perf: hibernate main WebView on macOS occlusion and eliminate 47Hz audio-level App re-renders by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1387
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.75.1...v0.76.0
+
 ## [0.75.1] - 2026-12-15
 
 <!-- Release notes generated using configuration in .github/release.yml at 6fd2260dc582526987b7240ebf9dbeffedb88c31 -->
