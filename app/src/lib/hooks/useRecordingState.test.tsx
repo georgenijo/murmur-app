@@ -907,5 +907,31 @@ describe('useRecordingState transition ordering', () => {
       expect(renders).toBe(baseline + 1);
       await act(async () => countingRoot.unmount());
     });
+
+    it('updates audioLevelRef with zero React re-renders when emitAudioLevelState is false', async () => {
+      setVisibility('visible');
+      let renders = 0;
+      let latestRef: { current: number } | null = null;
+      const refContainer = document.createElement('div');
+      const refRoot = createRoot(refContainer);
+      function RefConsumer() {
+        const state = useRecordingState({
+          addEntry: mocks.addEntry,
+          microphone: 'system_default',
+          emitAudioLevelState: false,
+        });
+        latestRef = state.audioLevelRef;
+        renders += 1;
+        return null;
+      }
+      await act(async () => refRoot.render(<RefConsumer />));
+      const baseline = renders;
+      await act(async () => {
+        for (let i = 1; i <= 20; i += 1) mocks.listeners.get('audio-level')?.({ payload: 0.01 * i });
+      });
+      expect(renders).toBe(baseline);
+      expect(latestRef!.current).toBeCloseTo(0.2);
+      await act(async () => refRoot.unmount());
+    });
   });
 });

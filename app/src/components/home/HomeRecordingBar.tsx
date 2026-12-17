@@ -1,6 +1,6 @@
 import { DockMicrophone, type DockInputProps } from './DockMicrophone';
 import { MurmurWave } from '../ui/MurmurWave';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { openMicrophoneSettings, type MicPermissionStatus } from '../../lib/dictation';
 import { DashboardAction } from '../ui/DashboardPrimitives';
 import { FileUp, Mic, Square } from 'lucide-react';
@@ -22,7 +22,8 @@ interface HomeRecordingBarProps {
   status: DictationStatus;
   initialized: boolean;
   recordingDuration: number;
-  audioLevel: number;
+  audioLevel?: number;
+  audioLevelRef?: MutableRefObject<number>;
   smartDestinationStatus?: SmartDestinationStatus | null;
   smartDestinationAppName?: string | null;
   triggerKey: DictationKey;
@@ -90,7 +91,8 @@ export function HomeRecordingBar({
   status,
   initialized,
   recordingDuration,
-  audioLevel,
+  audioLevel = 0,
+  audioLevelRef,
   smartDestinationStatus = null,
   smartDestinationAppName = null,
   triggerKey,
@@ -109,10 +111,11 @@ export function HomeRecordingBar({
   const busy = status === 'processing' || status === 'recovering';
   const meetingBusy = meetingPhase !== 'idle' && meetingPhase !== 'failed';
   // Read the level once per frame without re-rendering the dock.
-  const levelRef = useRef(0);
-  levelRef.current = status === 'recording' ? audioLevel : 0;
+  const localLevelRef = useRef(0);
+  localLevelRef.current = status === 'recording' ? audioLevel : 0;
+  const effectiveLevelRef = audioLevelRef ?? localLevelRef;
   const waveRef = useRef<(HTMLElement | null)[]>([]);
-  useVoiceBars(waveRef, levelRef, status === 'recording', { count: 1, rest: WAVE_REST });
+  useVoiceBars(waveRef, effectiveLevelRef, status === 'recording', { count: 1, rest: WAVE_REST });
   const done = useDoneCheck(status, latestDictationId) && !isCapturing && !busy;
   const destinationLabel = (status === 'recording' || status === 'processing')
     && smartDestinationStatus

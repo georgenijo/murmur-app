@@ -7,7 +7,7 @@ import {
 import type { DictationStatus } from '../lib/types';
 import { MainNavItem } from './ui/DashboardPrimitives';
 import type { MainDestination } from '../lib/homeDashboard';
-import type { ReactNode, Ref } from 'react';
+import { useEffect, useRef, type MutableRefObject, type ReactNode, type Ref } from 'react';
 import { WindowHeader } from './ui/WindowHeader';
 import { DevBadge } from './DevBadge';
 import type { MeetingRuntimePhase } from '../lib/meetings';
@@ -23,6 +23,7 @@ interface MainHeaderProps {
   initialized: boolean;
   recordingDuration: number;
   audioLevel?: number;
+  audioLevelRef?: MutableRefObject<number>;
   triggerKey: DictationKey;
   recordingMode: RecordingMode;
   onRecord: () => void;
@@ -65,6 +66,7 @@ export function MainHeader({
   initialized,
   recordingDuration,
   audioLevel = 0,
+  audioLevelRef,
   triggerKey,
   recordingMode,
   onRecord,
@@ -95,6 +97,22 @@ export function MainHeader({
   // A ready app says nothing: the chip appears only while something is happening or not yet possible.
   const chipVisible = showStatusChip && (status !== 'idle' || !initialized || (meetingPhase !== 'idle' && meetingPhase !== 'failed'));
   const normalizedAudioLevel = Math.min(1, Math.max(0, audioLevel) * 16);
+  const chipWaveWrapRef = useRef<HTMLSpanElement | null>(null);
+  const chipRecording = mode === 'main' && chipVisible && (status === 'recording' || meetingPhase === 'recording');
+  useEffect(() => {
+    if (!chipRecording || !audioLevelRef) return;
+    let frame = 0;
+    const step = () => {
+      const el = chipWaveWrapRef.current?.firstElementChild as HTMLElement | null;
+      if (el) {
+        const level = Math.min(1, Math.max(0, audioLevelRef.current) * 16);
+        el.style.transform = `scaleY(${0.25 + 0.75 * level})`;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [chipRecording, audioLevelRef]);
 
   return (
     <WindowHeader
@@ -129,11 +147,13 @@ export function MainHeader({
           {meetingPhase === 'starting' || meetingPhase === 'stopping' || meetingPhase === 'processing' || status === 'processing' || status === 'starting' ? (
             <span className="h-2 w-2 animate-spin rounded-full border border-primary/25 border-t-primary" aria-hidden="true" />
           ) : status === 'recording' || meetingPhase === 'recording' ? (
-            <MurmurWave
-              data-testid="main-recording-waveform"
-              className="h-4 w-4 shrink-0 text-error"
-              style={{ transform: `scaleY(${0.25 + 0.75 * normalizedAudioLevel})` }}
-            />
+            <span ref={chipWaveWrapRef} className="inline-flex shrink-0">
+              <MurmurWave
+                data-testid="main-recording-waveform"
+                className="h-4 w-4 shrink-0 text-error"
+                style={{ transform: `scaleY(${0.25 + 0.75 * normalizedAudioLevel})` }}
+              />
+            </span>
           ) : (
             <span
               aria-hidden="true"

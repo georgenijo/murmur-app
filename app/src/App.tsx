@@ -336,7 +336,7 @@ function App() {
     status, isCaptureBusy, recordingDuration, error: recordingError,
     canRetryDelivery: recordingCanRetryDelivery,
     dismissError: dismissRecordingError,
-    handleStart, handleHoldStart, handleStop, toggleRecording, audioLevel,
+    handleStart, handleHoldStart, handleStop, toggleRecording, audioLevelRef,
     smartDestinationStatus, smartDestinationAppName,
   } = useRecordingState({
     addEntry,
@@ -344,6 +344,7 @@ function App() {
     smartAuto: smartAutoMicrophoneRequest(settings),
     canStart: canStartRecording,
     meetingBusy: !['idle', 'failed'].includes(meetings.status.phase),
+    emitAudioLevelState: false,
   });
   const microphonePermission = useMicrophonePermission();
   const combinedStatsVersion = useLocalStats();
@@ -594,6 +595,7 @@ function App() {
   }, [mainAppReady, focusHistorySearch, openSettings, openSettingsPage]);
 
   const commands = useMemo<PaletteCommand[]>(() => {
+    if (!isPaletteOpen) return [];
     const isRecording = status === 'recording' || status === 'starting';
     const meetingBusy = !['idle', 'failed'].includes(meetings.status.phase);
     const meetingCanStop = ['starting', 'recording'].includes(meetings.status.phase);
@@ -777,7 +779,7 @@ function App() {
     ];
     return items;
   }, [
-    status, historyEntries, settings.disabled, livePasteLast.shortcut, settings.microphone,
+    isPaletteOpen, status, historyEntries, settings.disabled, livePasteLast.shortcut, settings.microphone,
     settings.recordingMode, liveTriggerKey,
     settings.smartAutoMicrophoneEnabled, settings.smartAutoApprovedDeviceIds,
     settings.smartAutoPreferredDeviceIds, settings.smartAutoAllowContinuity,
@@ -902,7 +904,7 @@ function App() {
         status={status}
         initialized={initialized}
         recordingDuration={recordingDuration}
-        audioLevel={audioLevel}
+        audioLevelRef={audioLevelRef}
         triggerKey={liveTriggerKey}
         recordingMode={settings.recordingMode}
         onRecord={handleStart}
@@ -966,7 +968,7 @@ function App() {
                   microphonePermission={microphonePermission}
                   initialized={initialized}
                   recordingDuration={recordingDuration}
-                  audioLevel={audioLevel}
+                  audioLevelRef={audioLevelRef}
                   smartDestinationStatus={smartDestinationStatus}
                   smartDestinationAppName={smartDestinationAppName}
                   settings={settings}
