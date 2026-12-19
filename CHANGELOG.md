@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-19
+
+<!-- Release notes generated using configuration in .github/release.yml at a83cf60162a4a9e4674ba26ba10d0b853f7d3fb0 -->
+
+## What's Changed
+### Other Changes
+* Give Meetings a weekly Almanac and copy transcripts from the list by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1388
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.76.0...v0.77.0
+
 ## [0.76.0] - 2026-12-17
 
 <!-- Release notes generated using configuration in .github/release.yml at 3a6000ecffd5949eb42ddc01aba5f94a6258b259 -->
