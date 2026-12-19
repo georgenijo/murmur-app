@@ -491,3 +491,21 @@ export function meetingErrorMessage(code: string | null): string | null {
   };
   return messages[code] ?? 'Meeting capture stopped unexpectedly.';
 }
+
+/** Start the clipboard write in the menu gesture. WebKit drops user activation
+ * across the asynchronous IPC read, but accepts a promised ClipboardItem. */
+export async function copySavedTranscript(id: string, current: () => boolean): Promise<void> {
+  const text = async () => {
+    const detail = await getMeeting(id);
+    if (!current() || detail.session.id !== id) throw new Error('Meeting selection changed.');
+    return formatMeetingTranscript(detail.session.title,
+      detail.segments.filter(segment => segment.echoOfSegmentId == null), detail.labels, detail.remoteSpeakers);
+  };
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    const item = new ClipboardItem({ 'text/plain': text().then(value => new Blob([value], { type: 'text/plain' })) });
+    await navigator.clipboard.write([item]);
+  } else {
+    const value = await text();
+    if (current()) await copyMeetingTranscript(value);
+  }
+}

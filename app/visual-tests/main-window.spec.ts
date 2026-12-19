@@ -140,7 +140,7 @@ test('Daybook groups the timeline by date and preserves access to filters and de
   await page.setViewportSize({ width: 880, height: 720 });
   const home = page.getByRole('button', { name: 'Dictations', exact: true });
   await page.getByRole('button', { name: 'Meetings', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Notetaker', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Meeting dates' })).toBeVisible();
   await home.click();
   await expect(home).toHaveAttribute('aria-current', 'page');
   await expect(home).toBeFocused();

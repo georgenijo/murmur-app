@@ -15,7 +15,7 @@ const ALLOWED_EXTENSIONS: [&str; 5] = ["json", "md", "txt", "srt", "vtt"];
 
 /// Hard ceiling on one export payload. Transcript history is capped well below
 /// this; the bound exists so a malformed caller cannot write an unbounded blob.
-const MAX_EXPORT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Reject anything that isn't an absolute path to a writable document with an
 /// allow-listed extension inside an existing directory.

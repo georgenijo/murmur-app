@@ -534,23 +534,44 @@ pub fn get_meeting_review_export(
 }
 
 #[tauri::command]
-pub fn save_meeting_review_export(
+pub async fn save_meeting_review_export(
+    window: tauri::WebviewWindow,
     id: String,
     format: MeetingReviewExportFormat,
     path: String,
     state: tauri::State<'_, State>,
 ) -> Result<u64, String> {
-    let expected = format.extension();
-    if std::path::Path::new(&path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_none_or(|extension| !extension.eq_ignore_ascii_case(expected))
-    {
-        return Err(format!("Choose a .{expected} file for this export format."));
-    }
-    let workspace = state.meeting_store.repository()?.workspace(id.trim())?;
-    let contents = crate::meeting_review::render_export(&workspace, format)?;
-    crate::commands::export::write_text_export(std::path::Path::new(&path), &contents)
+    require_main_window(window.label())?;
+    let repository = state.meeting_store.repository()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let expected = format.extension();
+        if std::path::Path::new(&path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_none_or(|extension| !extension.eq_ignore_ascii_case(expected))
+        {
+            return Err(format!("Choose a .{expected} file for this export format."));
+        }
+        let workspace = repository.workspace(id.trim())?;
+        let contents = crate::meeting_review::render_export(&workspace, format)?;
+        let path = std::path::Path::new(&path);
+        super::export::validate_export_path(path)?;
+        if contents.len() > super::export::MAX_EXPORT_BYTES {
+            return Err("This meeting export exceeds the size limit.".into());
+        }
+        super::meeting_exports::publish(
+            path,
+            |file| {
+                use std::io::Write;
+                file.write_all(contents.as_bytes())
+                    .map_err(|_| "Could not write the meeting export.")?;
+                Ok(contents.len() as u64)
+            },
+            || Ok(()),
+        )
+    })
+    .await
+    .map_err(|_| "Could not save the meeting export.".to_string())?
 }
 
 #[tauri::command]

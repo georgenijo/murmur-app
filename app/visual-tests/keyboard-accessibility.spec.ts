@@ -45,12 +45,12 @@ test('Tab reaches the dock before the timeline and restores focus after row acti
 test('Notetaker tabs from saved meetings to review controls and dismisses the speaker popover', async ({ page }) => {
   await open(page, 'meetings-list');
   const meeting = page.locator('.meetings-row').first();
-  await tabThrough(page, [
-    ...mainNavigation(page), button(page, 'Start meeting'), button(page, 'More meeting history actions'),
-    page.getByRole('searchbox', { name: 'Search meetings' }), meeting,
-  ]);
+  await page.locator('.almanac-date').last().focus();
+  await tabThrough(page, [button(page, 'Next week'), meeting]);
   await page.keyboard.press('Space');
-  await expect(meeting).toHaveAttribute('aria-current', 'true');
+  await expect(button(page, 'All meetings')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Start meeting')).toBeFocused();
   const review = page.getByRole('region', { name: 'Meeting detail', exact: true });
   const name = button(review, 'Name this meeting');
   const speakers = review.locator('summary').filter({ hasText: /^Speakers:/ });

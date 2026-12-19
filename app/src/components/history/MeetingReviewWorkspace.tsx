@@ -25,6 +25,7 @@ interface MeetingReviewWorkspaceProps {
   captureBusy: boolean;
   meetingAudio?: MeetingAudioController;
   onNotice: (message: string) => void;
+  onExportSaved?: (message: string, path: string) => void;
   /** Session facts shown under the meeting title. */
   headerMeta?: string;
   onDelete?: () => void;
@@ -88,7 +89,7 @@ function isSpeakerEcho(segment: MeetingSegment): boolean {
   return segment.echoOfSegmentId != null;
 }
 
-export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, headerMeta, onDelete }: MeetingReviewWorkspaceProps) {
+export function MeetingReviewWorkspace({ meetings, segments: allSegments, captureBusy, meetingAudio, onNotice, onExportSaved, headerMeta, onDelete }: MeetingReviewWorkspaceProps) {
   const detail = meetings.detail!;
   const capture = meetingCapturePresentation(detail.session.id, meetings.status);
   // A Me line the microphone re-recorded from the speakers stays hidden unless
@@ -223,7 +224,11 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
     const activation = activeWorkspace.current;
     const sessionId = detail.session.id;
     const path = await meetings.exportReview(sessionId, detail.session.startedAtMs, selectedFormat);
-    if (path && isCurrentWorkspace(activation)) onNotice(`Meeting ${selectedFormat === 'srt' || selectedFormat === 'vtt' ? 'captions' : 'transcript'} exported as ${selectedFormat}.`);
+    if (path && isCurrentWorkspace(activation)) {
+      const message = `Meeting ${selectedFormat === 'srt' || selectedFormat === 'vtt' ? 'captions' : 'transcript'} exported as ${selectedFormat}.`;
+      if (onExportSaved) onExportSaved(message, path);
+      else onNotice(message);
+    }
   };
 
   const planBundle = async () => {
@@ -244,9 +249,11 @@ export function MeetingReviewWorkspace({ meetings, segments: allSegments, captur
     if (!saved || !isCurrentWorkspace(activation)) return;
     setBundlePlan(null);
     const { includedSegments, omittedSegments } = saved.receipt;
-    onNotice(omittedSegments > 0
+    const message = omittedSegments > 0
       ? `Meeting exported with ${includedSegments} audio segments; ${omittedSegments} unavailable segments are listed in manifest.json.`
-      : `Meeting exported with ${includedSegments} audio segments.`);
+      : `Meeting exported with ${includedSegments} audio segments.`;
+    if (onExportSaved) onExportSaved(message, saved.path);
+    else onNotice(message);
   };
 
   const continuations = useMemo(() => meetingTurnContinuations(segments), [segments]);

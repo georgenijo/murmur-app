@@ -47,7 +47,7 @@ function meetingsController(remove: (id: string) => Promise<boolean>): ReturnTyp
       generation: 0, sessionId: null, phase: 'idle', elapsedMs: 0, microphoneActive: false,
       systemAudioActive: false, echoCancellation: { state: 'off' }, errorCode: null,
     },
-    permission: 'granted', access: null,
+    permission: 'granted', access: null, recentExports: [], calendarDay: null, setCalendarDay: vi.fn(),
     page: { sessions: [detail.session], searchMatches: {}, total: 1, offset: 0, limit: 50 },
     detail, appliedQuery: '', liveSegments: [], loading: false, loadingMore: false, hasMore: false, loadMore: vi.fn(), error: null,
     refresh: vi.fn(), select: vi.fn(), start: vi.fn(), stop: vi.fn(), requestPermission: vi.fn(),
@@ -75,17 +75,19 @@ describe('MeetingsPanel retained audio deletion', () => {
 
   it('shows content-free matching field labels and keeps the result selectable', async () => {
     const meetings = meetingsController(vi.fn());
+    meetings.detail = null;
     meetings.appliedQuery = 'reviewonly';
     meetings.page.searchMatches = { [detail.session.id]: ['decision', 'action_item'] };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.textContent).toContain('Matches: Decision, Action item');
-    const result = container.querySelector<HTMLButtonElement>('button[aria-current="true"]')!;
+    const result = container.querySelector<HTMLButtonElement>('button.meetings-row')!;
     await act(async () => result.click());
     expect(meetings.select).toHaveBeenCalledWith(detail.session.id);
   });
 
   it('distinguishes an empty search from an empty meeting history', async () => {
     const meetings = meetingsController(vi.fn());
+    meetings.detail = null;
     meetings.appliedQuery = 'missing';
     meetings.page = { sessions: [], searchMatches: {}, total: 0, offset: 0, limit: 50 };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
@@ -93,7 +95,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(container.textContent).not.toContain('No meetings yet.');
     meetings.appliedQuery = '';
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.textContent).toContain('No meetings yet.');
+    expect(container.textContent).toContain('No meetings yet');
   });
 
   it('shows one first-meeting action without an empty list or detail pane', async () => {
@@ -142,7 +144,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(meetings.start).toHaveBeenCalledOnce();
   });
 
-  it('checks access only on activation and uses real recording state in all three timers', async () => {
+  it('checks access only on activation and uses real recording state in the reader', async () => {
     const meetings = meetingsController(vi.fn());
     meetings.permission = 'unknown';
     meetings.requestPermission = vi.fn().mockResolvedValue('granted');
@@ -155,8 +157,8 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.sessions = [meetings.detail.session];
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.querySelector('.meetings-elapsed')?.textContent).toBe('4:32');
-    expect(container.querySelector('.meetings-row-preview')?.textContent).toBe('Recording · 4:32');
-    expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe('Recording · 4:32');
+    expect(container.querySelector('.meetings-list')).toBeNull();
+    expect(container.textContent?.match(/4:32/g)).toHaveLength(1);
     expect(container.querySelector('.meeting-more')).toBeNull();
     expect(container.querySelector('.meeting-detail-title')?.hasAttribute('disabled')).toBe(true);
     await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Stop meeting')!.click());
@@ -177,15 +179,17 @@ describe('MeetingsPanel retained audio deletion', () => {
       // Keep persisted status active even after idle, as it can lag the runtime receipt.
       meetings.status = { ...meetings.status, phase, sessionId: phase === 'idle' ? null : session.id, elapsedMs: 272_000 };
       await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-      expect(container.querySelector('.meetings-row-preview')?.textContent).toBe(summary ?? session.preview);
-      expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe(summary ?? [formatDayTime(session.startedAtMs), '4 sec', 'Audio kept'].join(' · '));
+      await act(async () => root.render(<MeetingsPanel meetings={{ ...meetings, detail: null }} playbackBusy={false} />));
+      if (summary) expect(container.querySelector('.meetings-row-preview')?.textContent).toBe(summary.split(' · ')[0]);
+      else expect(container.querySelector('.meetings-row-duration')?.textContent).toBe('4 sec');
+      await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+      expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe(summary ? formatDayTime(session.startedAtMs) : [formatDayTime(session.startedAtMs), '4 sec', 'Audio kept'].join(' · '));
       const transcript = container.querySelector('.meeting-transcript')!;
       if (footer) expect(transcript.textContent).toContain(footer);
       else {
         expect(transcript.textContent).not.toContain('Listening…');
         expect(transcript.textContent).not.toContain('Stopping capture…');
         expect(transcript.textContent).not.toContain('Finishing pending');
-        expect(container.querySelector('.meetings-row-duration')).not.toBeNull();
         if (empty) expect(transcript.textContent).toContain('No speech segments were saved.');
       }
       if (phase !== 'recording') expect(transcript.textContent).not.toContain('Listening…');
@@ -198,8 +202,10 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.sessions = [meetings.detail.session];
     meetings.status = { ...meetings.status, phase: 'starting', sessionId: detail.session.id, elapsedMs: 0 };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.querySelector('.meetings-row-preview')?.textContent).toBe('Connecting… · 0:00');
-    expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe('Connecting… · 0:00');
+    await act(async () => root.render(<MeetingsPanel meetings={{ ...meetings, detail: null }} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-row-preview')?.textContent).toBe('Connecting…');
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe(formatDayTime(detail.session.startedAtMs));
     expect(container.querySelector('.meeting-transcript')?.textContent).toContain('Connecting both channels…');
     expect(container.querySelector('.meeting-transcript')?.textContent).not.toContain('Listening…');
   });
@@ -220,8 +226,10 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.sessions = [meetings.detail.session];
     meetings.status = { ...meetings.status, phase: 'failed', sessionId: detail.session.id, elapsedMs: 272_000, errorCode: 'worker_failed' };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.querySelector('.meetings-row-preview')?.textContent).toBe(detail.session.preview);
+    await act(async () => root.render(<MeetingsPanel meetings={{ ...meetings, detail: null }} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-row-preview')).toBeNull();
     expect(container.querySelector('.meetings-row-duration')?.textContent).toBe('4 sec');
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.querySelector('.meeting-detail-meta p')?.textContent).toBe([
       formatDayTime(detail.session.startedAtMs), '4 sec', 'Audio kept',
     ].join(' · '));
@@ -236,7 +244,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     meetings.page.sessions = [meetings.detail.session];
     meetings.status = { ...meetings.status, phase: 'recording', sessionId: 'another-meeting', elapsedMs: 999_000 };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.querySelector('.meetings-row-preview')?.textContent).toBe(detail.session.preview);
+    expect(container.querySelector('.meetings-list')).toBeNull();
     expect(container.querySelector('.meeting-detail-meta p')?.textContent).not.toContain('Recording');
     expect(container.querySelector('.meeting-detail-meta p')?.textContent).not.toContain('16:39');
     expect(container.querySelector('.meeting-transcript')?.textContent).not.toContain('Listening…');
@@ -244,6 +252,7 @@ describe('MeetingsPanel retained audio deletion', () => {
 
   it('exposes a named load-more button with loading and search-pending states', async () => {
     const meetings = meetingsController(vi.fn());
+    meetings.detail = null;
     Object.assign(meetings, { hasMore: true, loadingMore: false, loadMore: vi.fn() });
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     const more = () => container.querySelector<HTMLButtonElement>('button[data-placement="list-end"]');
@@ -256,6 +265,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Loading more meetings');
     Object.assign(meetings, { loadingMore: false });
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Search meetings"]')!.click());
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     expectNoTextAssist(search);
     await act(async () => {
@@ -269,6 +279,7 @@ describe('MeetingsPanel retained audio deletion', () => {
     vi.useFakeTimers();
     try {
       const meetings = meetingsController(vi.fn());
+      meetings.detail = null;
       meetings.appliedQuery = 'existing';
       await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
       const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -289,6 +300,7 @@ describe('MeetingsPanel retained audio deletion', () => {
 
   it('puts title truncation on its own span, beside the interrupted badge', async () => {
     const meetings = meetingsController(vi.fn());
+    meetings.detail = null;
     meetings.page.sessions = [{ ...detail.session, title: 'A very long synthetic meeting title', status: 'interrupted' }];
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     const title = container.querySelector('.meetings-row-title-text');
@@ -299,6 +311,7 @@ describe('MeetingsPanel retained audio deletion', () => {
 
   it('names an untitled meeting row by its opening line, said once', async () => {
     const meetings = meetingsController(vi.fn());
+    meetings.detail = null;
     meetings.page.sessions = [
       { ...detail.session, id: 'untitled', title: null, preview: 'Thanks for joining the launch sync.' },
       { ...detail.session, id: 'silent', title: null, preview: '' },
@@ -485,13 +498,18 @@ describe('MeetingsPanel retained audio deletion', () => {
       unavailableReason: 'noAudio',
     };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.querySelector('aside [role="status"]')?.textContent).toBe('1 meeting shown');
+    meetings.detail = null;
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
+    expect(container.querySelector('.meetings-list [role="status"]')?.textContent).toBe('1 meeting shown');
+    meetings.detail = detail;
+    await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
     expect(container.querySelector('.meeting-detail-meta p')?.textContent).toContain('No retained audio');
     expect(container.querySelector('.meeting-detail-meta p')?.textContent).not.toContain('Audio kept');
 
+    meetings.detail = null;
     const secondSession = { ...detail.session, id: 'second-meeting', title: 'Second meeting' };
     meetings.page = { ...meetings.page, sessions: [detail.session, secondSession], total: 2 };
     await act(async () => root.render(<MeetingsPanel meetings={meetings} playbackBusy={false} />));
-    expect(container.querySelector('aside [role="status"]')?.textContent).toBe('2 meetings shown');
+    expect(container.querySelector('.meetings-list [role="status"]')?.textContent).toBe('2 meetings shown');
   });
 });

@@ -435,6 +435,7 @@ pub fn run() {
             commands::meeting::save_meeting_review,
             commands::meeting::get_meeting_review_export,
             commands::meeting::save_meeting_review_export,
+            commands::meeting_exports::open_meeting_export,
             meeting_bundle::get_meeting_bundle_preview,
             meeting_bundle::save_meeting_bundle_export,
             commands::meeting::delete_meeting,

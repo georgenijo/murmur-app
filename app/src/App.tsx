@@ -920,7 +920,7 @@ function App() {
         meetingPhase={meetings.status.phase}
         meetingElapsedMs={meetings.status.elapsedMs}
         showRecordControls={false}
-        showStatusChip={mainDestination !== 'home'}
+        showStatusChip={mainDestination !== 'home' && (mainDestination !== 'meetings' || !['starting', 'recording', 'stopping', 'processing'].includes(meetings.status.phase))}
         updateIndicator={!INTERNAL_BENCHMARK_BUILD ? (
           <UpdateIndicator
             status={updateStatus}
@@ -979,7 +979,9 @@ function App() {
                 />
               ) : mainDestination === 'meetings' ? (
                 <section className="main-secondary-view" aria-labelledby="meetings-view-title">
-                  <MeetingsPanel meetings={meetings} playbackBusy={status !== 'idle'}
+                  <MeetingsPanel meetings={meetings} historyTools={historyTools}
+                    onInputSettings={() => openSettingsTarget({ page: 'recording', target: 'microphone' })}
+                    playbackBusy={status !== 'idle'}
                     trashCount={trash.items.length} meetingTrashCount={trash.meetingCount}
                     onOpenTrash={trash.openFromMeetings}
                     onTrashMeeting={trash.moveMeeting} onClearMeetings={trash.clearMeetings} />

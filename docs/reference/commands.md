@@ -1,6 +1,6 @@
 # Tauri Commands Reference
 
-The API reference covers 172 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
+The API reference covers 173 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
 
 Parameters are listed with their Rust names; the frontend passes them camelCased (`model_name` → `modelName`). `app_handle` / `state` / `window` injections are omitted — they are supplied by Tauri, not by the caller.
 
@@ -78,6 +78,7 @@ For Rust → frontend events see [events.md](events.md). For the hooks that call
 | `save_meeting_review` | `request` | `Result<MeetingWorkspace, String>` | Revision-checks and saves speaker labels only; document edits and new claims are rejected. |
 | `get_meeting_review_export` | `id`, `format` | `Result<String, String>` | Renders the meeting transcript for explicit clipboard copy as Markdown, plain text, JSON, SRT, or VTT. |
 | `save_meeting_review_export` | `id`, `format`, `path` | `Result<u64, String>` | Renders and atomically saves the same meeting transcript after enforcing the matching `.md`, `.txt`, `.json`, `.srt`, or `.vtt` extension. |
+| `open_meeting_export` | `path`, `reveal` | `Result<(), String>` | Main window only. Opens a document or bundle saved by Murmur, or reveals it in Finder. Only the last eight distinct export paths from this process are eligible. Missing, replaced or modified files require a new export. |
 | `delete_meeting` | `id` | `Result<(), String>` | Main-window-only move of one inactive session to Trash: the row, segments and chunk audio stay on disk and every read path hides it. Refused while that meeting is active. Invalidates its playback. |
 | `list_meeting_trash` | `purgeExpired: bool` | `Result<Vec<TrashedMeeting>, String>` | Main-window-only list of trashed sessions (id, start, deletion time, title and preview), newest deletion first. With `purgeExpired`, first permanently deletes sessions trashed more than 30 days ago. |
 | `restore_trashed_meeting` | `id` | `Result<(), String>` | Main-window-only restore of a session trashed within the last 30 days. Records the restore time so count-based pruning treats it as new. |

@@ -249,7 +249,7 @@ const meetingCapturing = meetingCapturePhase !== 'idle';
 const meetingRecording = meetingCapturePhase === 'recording';
 const meetingDenied = requestedState === 'meetings-permission-denied';
 const meetingMenu = requestedState === 'meetings-export-menu' ? 'export-menu' : requestedState === 'meetings-more-menu' ? 'more-menu' : query.get('proposal');
-const manyMeetings = ['meetings-many', 'meetings-recording', 'meetings-stopping', 'meetings-finishing', 'meetings-permission-denied', 'meetings-export-menu', 'meetings-more-menu'].includes(requestedState);
+const manyMeetings = ['meetings-almanac', 'meetings-many', 'meetings-recording', 'meetings-stopping', 'meetings-finishing', 'meetings-permission-denied', 'meetings-export-menu', 'meetings-more-menu'].includes(requestedState);
 const manyMeetingLines = [
   'Thanks for jumping on. I wanted to walk through the launch checklist before Friday.',
   'Sounds good. I pulled the latest numbers this morning, so we can start there.',
@@ -267,7 +267,9 @@ const manyMeetingLines = [
 // Who says each line: people often speak two lines in a row, which the transcript reads as one paragraph.
 const manyMeetingSpeakers = ['me', 'them', 'them', 'me', 'me', 'them', 'me', 'me', 'them', 'them', 'me', 'them'] as const;
 const manyMeetingSessions: MeetingSession[] = Array.from({ length: 14 }, (_, index) => {
-  const startedAtMs = Date.UTC(2026, 8, 4, 18, 0) - index * 19 * 60 * 60 * 1000;
+  const startedAtMs = requestedState === 'meetings-almanac'
+    ? new Date(2026, 8, 4, 18 - index, 0).getTime()
+    : Date.UTC(2026, 8, 4, 18, 0) - index * 19 * 60 * 60 * 1000;
   const titles: Record<number, string> = { 1: 'Launch checklist sync', 4: 'Design review', 9: 'Weekly planning' };
   return {
     id: `meeting-${index}`,
@@ -859,7 +861,7 @@ function VisualFixture() {
 
   React.useEffect(() => {
     if (requestedState.startsWith('meetings-review')) void meetings.select('meeting-fixture');
-    if (manyMeetings) void meetings.select(meetingCapturing ? 'meeting-live' : 'meeting-0');
+    if (manyMeetings && requestedState !== 'meetings-almanac') void meetings.select(meetingCapturing ? 'meeting-live' : 'meeting-0');
   }, [meetings.select]);
 
   const openedMeetingMenu = React.useRef(false);
@@ -908,7 +910,7 @@ function VisualFixture() {
         triggerKey="shift_l"
         mode={settingsOpen ? 'settings' : 'main'}
         showRecordControls={false}
-        showStatusChip={destination !== 'home'}
+        showStatusChip={destination !== 'home' && (destination !== 'meetings' || !['starting', 'recording', 'stopping', 'processing'].includes(meetings.status.phase))}
         updateIndicator={requestedState === 'home-update-check' ? (
           <UpdateIndicator status={{ phase: 'idle' }} onOpen={() => {}} onDownload={() => {}} onRestart={() => {}} onRetryCheck={() => {}} />
         ) : requestedState === 'update-recovering' ? (
@@ -986,7 +988,7 @@ function VisualFixture() {
               />
             ) : destination === 'meetings' ? (
               <section className="main-secondary-view" aria-labelledby="meetings-view-title">
-                <MeetingsPanel meetings={meetings} playbackBusy={false} />
+                <MeetingsPanel meetings={meetings} historyTools={historyTools} onInputSettings={() => {}} playbackBusy={false} />
               </section>
             ) : (
               <HomeDashboard
