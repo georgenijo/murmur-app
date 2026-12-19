@@ -9,14 +9,14 @@ test('Notetaker state geometry across desktop and compact widths', async ({ page
     await page.goto(`/visual-fixtures.html?state=${state}&appearance=${appearance}`);
     for (const [width, height] of [[1100, 780], [840, 620]] as const) {
       await page.setViewportSize({ width, height });
-      await expect(page.getByRole('heading', { name: 'Notetaker', exact: true })).toBeVisible();
+      await expect(page.locator('#meetings-view-title')).toHaveCount(1);
       const overflow = await page.locator('.meetings-panel').evaluate((panel) => [...panel.querySelectorAll('.meetings-list,.meeting-workspace'), panel].some((element) => element.scrollWidth > element.clientWidth + 1));
       expect(overflow, `${state} ${width}`).toBe(false);
       // Idle capture says nothing; the bar only carries live capture, a denial or an access check.
       const statusbar = page.locator('.meetings-statusbar');
       if (await statusbar.count()) {
         const live = await page.locator('.meetings-phase').count() > 0;
-        await expect(statusbar).toHaveCSS('height', live && width === 840 ? '56px' : '40px');
+        if (live && state !== 'meetings-permission-denied') await expect(page.locator('.almanac-dock .meetings-statusbar')).toBeVisible();
         const status = (await statusbar.boundingBox())!;
         for (const part of await statusbar.locator('.meetings-phase, .meetings-statusbar-detail').all()) {
           const box = (await part.boundingBox())!;
@@ -42,8 +42,8 @@ test('Notetaker state geometry across desktop and compact widths', async ({ page
       if (state === 'meetings-stopping' || state === 'meetings-finishing') {
         const label = state === 'meetings-stopping' ? 'Stopping…' : 'Finishing…';
         await expect(page.getByRole('button', { name: label, exact: true })).toBeDisabled();
-        await expect(page.locator('.meetings-row[data-live="true"] .meetings-row-preview')).toContainText(label);
-        await expect(page.locator('.meeting-detail-meta')).toContainText(label);
+        await expect(page.locator('.almanac-dock')).toContainText(label);
+        await expect(page.locator('.meetings-elapsed')).toHaveCount(1);
         await expect(page.locator('.meeting-listening')).toContainText(state === 'meetings-stopping' ? 'Stopping capture…' : 'Finishing pending transcript chunks…');
         await expect(page.locator('.meetings-row-preview, .meeting-detail-meta, .meeting-listening').filter({ hasText: /Recording|Listening/ })).toHaveCount(0);
       }
@@ -65,13 +65,13 @@ test('Notetaker notice leaves the last saved meeting and transcript row visible'
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
   const copy = page.getByRole('button', { name: 'Copy transcript', exact: true });
   await expect(copy).toBeVisible();
-  const split = page.locator('.meetings-split');
+  const split = page.locator('.meetings-detail-column');
   const before = (await split.boundingBox())!;
   await copy.click();
   const notice = page.locator('.meetings-notice');
   await expect(notice).toHaveText(/copied/);
 
-  for (const [scrollport, row] of [['.meetings-list', '.meetings-row'], ['.meeting-workspace', '.meeting-transcript-row']]) {
+  for (const [scrollport, row] of [['.meeting-workspace', '.meeting-transcript-row']]) {
     const bounds = await page.locator(scrollport).evaluate((element) => {
       const overflow = element.scrollHeight - element.clientHeight;
       element.scrollTop = element.scrollHeight;
@@ -94,6 +94,10 @@ test('Notetaker notice leaves the last saved meeting and transcript row visible'
 test(`Notetaker says a meeting is transcript-only once, and transcript header items never start with a separator ${appearance}`, async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 780 });
   await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
+  await page.getByRole('button', { name: 'All meetings' }).click();
+  await page.getByRole('button', { name: 'Search meetings' }).click();
+  await page.getByRole('searchbox').fill('sync');
+  await page.getByRole('searchbox').press('Enter');
   await page.locator('.meetings-row').nth(1).click();
   // The header meta carries "Transcript only"; no sentence under Transcript repeats it.
   await expect(page.locator('.meeting-detail-meta')).toContainText('Transcript only');
@@ -154,42 +158,32 @@ test('Notetaker play affordance and keyboard menus', async ({ page }) => {
   expect(panel!.x + panel!.width).toBeLessThanOrEqual(detail!.x + detail!.width);
 });
 
-test('Notetaker shares the app rhythm: title line, row columns, quiet status', async ({ page }) => {
-  await page.setViewportSize({ width: 880, height: 720 });
-  await page.goto(`/visual-fixtures.html?state=insights&appearance=${appearance}`);
-  const insightsTitle = (await page.getByRole('heading', { level: 1, name: 'Insights' }).boundingBox())!;
-  await page.goto(`/visual-fixtures.html?state=meetings-many&appearance=${appearance}`);
-  const title = (await page.getByRole('heading', { level: 1, name: 'Notetaker' }).boundingBox())!;
-  // Page titles start on the same line on every main-window page.
-  expect(Math.abs(title.y - insightsTitle.y)).toBeLessThanOrEqual(0.5);
-  expect(title.height).toBeCloseTo(insightsTitle.height, 0);
-
-  // Untitled meetings keep their time in the same right-hand column as named ones.
-  const titled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="false"]') }).first();
-  const untitled = page.locator('.meetings-row').filter({ has: page.locator('.meetings-row-title[data-untitled="true"]') }).first();
-  const titledTime = (await titled.locator('.meetings-row-time').boundingBox())!;
-  const untitledTime = (await untitled.locator('.meetings-row-time').boundingBox())!;
-  expect(Math.abs(titledTime.x + titledTime.width - (untitledTime.x + untitledTime.width))).toBeLessThanOrEqual(0.5);
-  for (const selector of ['.meetings-row-time', '.meetings-row-duration', '.meetings-row-preview']) {
-    await expect(titled.locator(selector)).toHaveCSS('font-size', '12px');
+test('Almanac keeps daily columns aligned, even for untitled meetings', async ({ page }) => {
+  await page.goto(`/visual-fixtures.html?state=meetings-almanac&appearance=${appearance}`);
+  for (const [width, height] of [[1100, 780], [840, 620]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('.almanac-date')).toHaveCount(7);
+    await expect(page.locator('.almanac-date[aria-pressed=true]')).toHaveCount(1);
+    await expect(page.locator('.meetings-row')).toHaveCount(14);
+    const geometry = await page.locator('.almanac-row').evaluateAll(rows => rows.map(row =>
+      ['.meetings-row-time', '.meetings-row-title', '.meetings-row-duration', '.almanac-more'].map(selector => {
+        const box = row.querySelector(selector)!.getBoundingClientRect();
+        return [box.left, box.right];
+      })));
+    for (const row of geometry) {
+      expect(row).toEqual(geometry[0]);
+      expect(row[0][1]).toBeLessThanOrEqual(row[1][0]);
+      expect(row[1][1]).toBeLessThanOrEqual(row[2][0]);
+      expect(row[2][1]).toBeLessThanOrEqual(row[3][0]);
+    }
+    const first = page.locator('.meetings-row').first();
+    await expect(first.locator('[data-lead]')).toBeVisible();
+    await expect(first.locator('.meetings-row-preview')).toHaveCount(0);
+    const dock = await page.locator('.almanac-dock').boundingBox();
+    const list = await page.locator('.meetings-list').boundingBox();
+    expect(list!.y + list!.height).toBeLessThanOrEqual(dock!.y);
+    expect(dock!.y + dock!.height).toBeLessThan(height);
   }
-
-  // No column of identical "Meeting" titles: an untitled meeting leads with its opening line,
-  // once, at reading weight, and its length sits under its time on the right.
-  await expect(page.locator('.meetings-row-title-text').filter({ hasText: /^Meeting$/ })).toHaveCount(0);
-  const lead = untitled.locator('.meetings-row-title-text');
-  await expect(lead).toHaveText(/\S{4,}.*\S{4,}/);
-  await expect(untitled.locator('.meetings-row-preview')).toHaveCount(0);
-  await expect(untitled.locator('.meetings-row-title')).toHaveCSS('font-weight', '400');
-  await expect(lead).toHaveCSS('font-size', '13px');
-  const leadBox = (await lead.boundingBox())!;
-  const lineHeight = parseFloat(await lead.evaluate((element) => getComputedStyle(element).lineHeight));
-  expect(leadBox.height).toBeLessThanOrEqual(lineHeight * 2 + 0.5);
-  const untitledDuration = (await untitled.locator('.meetings-row-duration').boundingBox())!;
-  expect(Math.abs(untitledDuration.x + untitledDuration.width - (untitledTime.x + untitledTime.width))).toBeLessThanOrEqual(0.5);
-  expect(untitledDuration.y).toBeGreaterThanOrEqual(untitledTime.y + untitledTime.height - 0.5);
-  expect(leadBox.x + leadBox.width).toBeLessThanOrEqual(Math.min(untitledTime.x, untitledDuration.x));
-
   // A state word is quiet coloured text, not a tinted capsule.
   await page.evaluate(() => {
     const status = Object.assign(document.createElement('span'), { className: 'meetings-row-status', textContent: 'Interrupted' });
@@ -228,7 +222,7 @@ test('Notetaker transcript reads in paragraphs: one label per speaker turn', asy
         expect(row.speakerText).toBe('');
         expect(row.textTop - geometry[index - 1].textBottom).toBeLessThanOrEqual(4);
       } else {
-        expect(row.border).toBe('1px');
+        expect(row.border).toBe('0px');
         expect(row.speakerText).not.toBe('');
         expect(row.textTop - geometry[index - 1].textBottom).toBeGreaterThanOrEqual(12);
       }
@@ -256,4 +250,56 @@ test('Notetaker empty state says how to start in one calm block', async ({ page 
     expect(blockBox.y + blockBox.height).toBeLessThan(panel.y + panel.height);
     expect(blockBox.width).toBeLessThanOrEqual(360);
   }
+});
+
+test('Almanac copies the chosen row without changing dates or opening the reader', async ({ page }) => {
+  await page.addInitScript(() => {
+    let writes = 0;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      async write(items: ClipboardItem[]) {
+        const value = await (await items[0].getType('text/plain')).text();
+        document.body.dataset.correctMeeting = String(value.startsWith('Launch checklist sync\n\n') && value.split('\n').length > 12);
+        document.body.dataset.copyCount = String(++writes);
+      },
+    } });
+  });
+  await page.goto('/visual-fixtures.html?state=meetings-almanac');
+  const trigger = page.locator('.almanac-more').nth(1);
+  await trigger.focus();
+  await page.keyboard.press('Space');
+  const first = page.getByRole('menuitem').first();
+  await expect(first).toHaveText('Copy transcript');
+  await first.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('body')).toHaveAttribute('data-correct-meeting', 'true');
+  await expect(page.locator('body')).toHaveAttribute('data-copy-count', '1');
+  await expect(page.locator('.meetings-notice')).toHaveText('Meeting transcript copied.');
+  await expect(page.locator('.meeting-workspace')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await page.locator('.meetings-row').nth(1).click();
+  await expect(page.locator('.meeting-detail-title')).toContainText('Launch checklist sync');
+  await page.getByRole('button', { name: 'All meetings' }).click();
+  await expect(page.locator('.meetings-row').nth(1)).toBeFocused();
+  await page.locator('.almanac-date').first().click();
+  await expect(page.getByText('No meetings on this day.')).toBeVisible();
+  await page.locator('.almanac-date').nth(4).click();
+  await expect(page.locator('.meetings-row')).toHaveCount(14);
+});
+
+test('closing meeting search returns focus to the originating control', async ({ page }) => {
+  await page.goto('/visual-fixtures.html?state=meetings-almanac');
+  const search = page.getByRole('searchbox', { name: 'Search meetings' });
+  const dock = page.getByRole('button', { name: 'Find meeting' });
+  const header = page.getByRole('button', { name: 'Search meetings' });
+  await dock.click();
+  await expect(search).toBeFocused();
+  await search.fill('sample');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await search.press('Escape');
+  await expect(dock).toBeFocused();
+  await header.click();
+  await expect(search).toBeFocused();
+  await page.getByRole('button', { name: 'Close search' }).click();
+  await expect(header).toBeFocused();
 });

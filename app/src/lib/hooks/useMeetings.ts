@@ -47,6 +47,12 @@ export function useMeetings(settings: Settings) {
   const [page, setPage] = useState<MeetingPage>(EMPTY_PAGE);
   const pageRef = useRef<MeetingPage>(EMPTY_PAGE);
   const loadedWindowRef = useRef<{ query: string; pageSize: number; pages: number } | null>(null);
+  // The native window can unmount its visible panels while occluded.
+  const [calendarDay, setCalendarDay] = useState<number | null>(null);
+  const [recentExports, setRecentExports] = useState<string[]>([]);
+  const rememberExport = useCallback((path: string) => {
+    setRecentExports(paths => [path, ...paths.filter(item => item !== path)].slice(0, 8));
+  }, []);
   const [detail, setDetail] = useState<MeetingDetail | null>(null);
   const [liveSegments, setLiveSegments] = useState<MeetingSegment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -453,12 +459,14 @@ export function useMeetings(settings: Settings) {
   ) => {
     setError(null);
     try {
-      return await saveMeetingExport(id, startedAtMs, format);
+      const path = await saveMeetingExport(id, startedAtMs, format);
+      if (path) rememberExport(path);
+      return path;
     } catch (cause) {
       setError(String(cause));
       return null;
     }
-  }, []);
+  }, [rememberExport]);
 
   const previewBundle = useCallback(async (id: string) => {
     setError(null);
@@ -477,12 +485,14 @@ export function useMeetings(settings: Settings) {
   ) => {
     setError(null);
     try {
-      return await saveMeetingBundle(id, startedAtMs, format);
+      const saved = await saveMeetingBundle(id, startedAtMs, format);
+      if (saved) rememberExport(saved.path);
+      return saved;
     } catch (cause) {
       setError(String(cause));
       return null;
     }
-  }, []);
+  }, [rememberExport]);
 
   const saveReview = useCallback(async (request: SaveMeetingReviewRequest) => {
     setError(null);
@@ -566,7 +576,7 @@ export function useMeetings(settings: Settings) {
     status,
     permission,
     access,
-    page, appliedQuery,
+    page, appliedQuery, recentExports, calendarDay, setCalendarDay,
     detail,
     liveSegments,
     loading,
@@ -595,7 +605,7 @@ export function useMeetings(settings: Settings) {
     status,
     permission,
     access,
-    page, appliedQuery,
+    page, appliedQuery, recentExports, calendarDay, setCalendarDay,
     detail,
     liveSegments,
     loading,

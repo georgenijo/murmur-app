@@ -8,13 +8,18 @@ review the durable transcript and speaker labels.
 
 ## Review workspace
 
-Notetaker lists saved sessions with their durable transcripts and speaker labels.
+The Meetings tab opens a weekly calendar. Dots mark dates with meetings. Select a
+date, then a row to read its transcript. The row’s More menu can copy the
+transcript without opening it. Find meeting searches across dates. The
+recording dock remains available while browsing.
 Users can rename a meeting, name it from Calendar, change per-session speaker
 display labels, copy or export the transcript, and play retained audio.
+After export, select the filename or Open to open the file, or Show in Finder
+to locate it. Recent exports remembers up to eight destinations until quit.
 
 ## User contract
 
-- Start or stop from **Notetaker**, or with the command palette.
+- Start or stop from **Meetings**, or with the command palette.
 - **Me** is microphone audio. **Them** is system playback. Optional
   local remote-speaker labels can refine unambiguous
   Them passages after transcription. Experimental speaker-echo reduction is off by

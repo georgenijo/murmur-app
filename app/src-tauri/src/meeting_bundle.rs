@@ -448,7 +448,7 @@ fn publish_bundle(
     path: &std::path::Path,
 ) -> Result<BundleReceipt, String> {
     let mut receipt = None;
-    crate::commands::export::publish_with(
+    crate::commands::meeting_exports::publish(
         path,
         |file| {
             let mut buffered = std::io::BufWriter::with_capacity(64 * 1024, &mut *file);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
-import { formatBundleSize, meetingLocalDateStamp, previewMeetingBundle, saveMeetingBundle, saveMeetingExport } from './meetings';
+import { copySavedTranscript, formatBundleSize, meetingLocalDateStamp, previewMeetingBundle, saveMeetingBundle, saveMeetingExport } from './meetings';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
@@ -103,5 +103,29 @@ describe('meeting bundle export', () => {
     expect(formatBundleSize(1)).toBe('1 KB');
     expect(formatBundleSize(5 * 1024 * 1024)).toBe('5.0 MB');
     expect(formatBundleSize(3 * 1024 * 1024 * 1024)).toBe('3.00 GB');
+  });
+});
+
+describe('calendar transcript copy', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('uses the selected meeting’s labels, omits echoes, and rejects stale reads', async () => {
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.mocked(invoke).mockResolvedValue({
+      session: { id: 'selected', title: 'Synthetic' },
+      labels: { me: 'Local', them: 'Remote' },
+      remoteSpeakers: [{ speakerId: 3, label: 'Named' }],
+      segments: [
+        { status: 'final', speaker: 'them', remoteSpeakerId: 3, text: 'One', startMs: 1000 },
+        { status: 'final', speaker: 'me', text: 'One', startMs: 1200, echoOfSegmentId: 1 },
+      ],
+    });
+    await copySavedTranscript('selected', () => true);
+    expect(invoke).toHaveBeenCalledWith('get_meeting', { id: 'selected' });
+    expect(writeText).toHaveBeenCalledWith('Synthetic\n\n[0:01] Named: One\n');
+    await expect(copySavedTranscript('selected', () => false)).rejects.toThrow('selection changed');
+    await expect(copySavedTranscript('other', () => true)).rejects.toThrow('selection changed');
+    expect(writeText).toHaveBeenCalledOnce();
   });
 });

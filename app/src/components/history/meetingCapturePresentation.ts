@@ -1,4 +1,4 @@
-import { formatMeetingTimestamp, type MeetingRuntimeStatus } from '../../lib/meetings';
+import type { MeetingRuntimeStatus } from '../../lib/meetings';
 
 /** Persisted `active` can outlive capture while native transcription drains. */
 export function meetingCapturePresentation(sessionId: string, status: MeetingRuntimeStatus) {
@@ -11,5 +11,5 @@ export function meetingCapturePresentation(sessionId: string, status: MeetingRun
   const footer = phase === 'starting' ? 'Connecting both channels…'
     : phase === 'recording' ? 'Listening…'
     : phase === 'stopping' ? 'Stopping capture…' : 'Finishing pending transcript chunks…';
-  return { phase, summary: `${label} · ${formatMeetingTimestamp(status.elapsedMs)}`, footer };
+  return { phase, label, footer };
 }

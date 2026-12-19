@@ -552,6 +552,7 @@ const COMMAND_LABELS: &[&str] = &[
     "log_frontend",
     "open_benchmark_output_folder",
     "open_calendar_preferences",
+    "open_meeting_export",
     "open_system_audio_preferences",
     "open_system_preferences",
     "overlay_pointer_sample",

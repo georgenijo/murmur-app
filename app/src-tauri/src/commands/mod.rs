@@ -10,6 +10,7 @@ pub mod logging;
 pub mod main_thread_watch;
 pub mod meeting;
 pub mod meeting_calendar;
+pub mod meeting_exports;
 pub mod microphone_preview;
 pub mod microphone_startup_benchmark;
 pub mod models;
