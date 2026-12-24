@@ -223,6 +223,37 @@ fn set_webview_frame_collapsed(window: &tauri::WebviewWindow, collapsed: bool) {
     });
 }
 
+/// Draw a small overlay webview on the CPU. The first repaint of any text makes
+/// WebKit set up a ~73 MB GPU drawing context, which it then holds throughout a
+/// dictation; for a pill-sized surface CPU drawing costs no measurable extra
+/// time. Transforms and opacity still animate on the compositor. Uses the
+/// private `_setAcceleratedDrawingEnabled:`, skipped if Apple removes it.
+#[cfg(target_os = "macos")]
+pub(crate) fn draw_overlay_on_cpu<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    let _ = window.with_webview(|webview| {
+        let wk: *mut AnyObject = webview.inner().cast();
+        if wk.is_null() {
+            return;
+        }
+        // SAFETY: `with_webview` runs on the main thread with the live
+        // `WKWebView`, whose configuration always has preferences.
+        unsafe {
+            let configuration: *mut AnyObject = msg_send![wk, configuration];
+            let preferences: *mut AnyObject = msg_send![configuration, preferences];
+            let setter = sel!(_setAcceleratedDrawingEnabled:);
+            let responds: bool = msg_send![preferences, respondsToSelector: setter];
+            if responds {
+                let _: () = msg_send![preferences, _setAcceleratedDrawingEnabled: false];
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn draw_overlay_on_cpu<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}
+
 /// Notify the `main` webview whether its native window is visible so it can
 /// unmount heavy visual surfaces (DOM, compositor layers, decoded images) while
 /// hidden or occluded and remount them immediately on reveal.

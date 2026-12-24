@@ -692,6 +692,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(overlay_win) = app.get_webview_window("overlay") {
                 tracing::info!(target: "system", "setup: overlay window found, enabling cursor events");
+                commands::native_window::draw_overlay_on_cpu(&overlay_win);
                 commands::overlay::position_overlay_default(&overlay_win, notch, "startup");
                 let _ = main_thread_watch::section("overlay.show", || overlay_win.show());
                 if let Err(e) = main_thread_watch::queued_section(
