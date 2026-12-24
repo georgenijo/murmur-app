@@ -509,7 +509,8 @@ fn build_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) {
     };
     let built = tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build());
     match built {
-        Ok(_) => {
+        Ok(window) => {
+            super::native_window::draw_overlay_on_cpu(&window);
             apply_initial_size(app);
             tracing::info!(target: "system", "dictation preview window created");
         }

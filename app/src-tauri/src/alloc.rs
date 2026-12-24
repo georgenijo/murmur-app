@@ -54,6 +54,29 @@ unsafe fn mmap_dealloc(ptr: *mut u8, size: usize) {
     }
 }
 
+/// Relaunch this process in place with macOS's space-efficient malloc.
+///
+/// Loading a model peaks near 500 MB and leaves the default zone fragmented:
+/// ~40 MB dirty for ~16 MB live, for as long as the app runs. The
+/// space-efficient mode holds the same data in ~20 MB. libmalloc reads the
+/// variable only at process start, and the login LaunchAgent starts the binary
+/// directly (no `LSEnvironment`), so the process execs itself once. If the exec
+/// fails the app simply continues with the default mode.
+pub fn relaunch_with_space_efficient_malloc() {
+    use std::os::unix::process::CommandExt;
+    const MODE: &str = "MallocSpaceEfficient";
+    if std::env::var_os(MODE).is_some() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let error = std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .env(MODE, "1")
+            .exec();
+        eprintln!("space-efficient malloc relaunch failed: {error}");
+    }
+}
+
 // --- macOS malloc zone FFI ---
 
 #[repr(C)]
