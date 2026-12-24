@@ -22,6 +22,8 @@ pub mod permissions;
 pub mod recording;
 pub mod settings_store;
 pub mod smart_turn;
+#[cfg(target_os = "macos")]
+pub(crate) mod space_visit;
 pub mod streaming_vad;
 pub mod theme;
 pub mod tray;

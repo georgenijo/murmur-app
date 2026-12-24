@@ -233,6 +233,8 @@ pub(crate) fn emit_main_window_visibility(window: &tauri::WebviewWindow, visible
 
 #[cfg(target_os = "macos")]
 fn resume_main_window_on_main(window: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    super::space_visit::end(window.app_handle());
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
     let was_hibernated = MAIN_HIBERNATED.swap(false, Ordering::SeqCst);
     set_webview_frame_collapsed(window, false);
@@ -273,6 +275,10 @@ fn schedule_occlusion_hibernation(handle: tauri::AppHandle, delay: std::time::Du
                     set_webview_frame_collapsed(&win, true);
                     trim_shared_url_cache();
                     crate::alloc::release_unused_memory();
+                    super::space_visit::schedule(main_handle.clone(), move || {
+                        MAIN_HIBERNATED.load(Ordering::SeqCst)
+                            && MAIN_VISIBILITY_GENERATION.load(Ordering::SeqCst) == generation
+                    });
                 }
             },
         ));
@@ -282,7 +288,7 @@ fn schedule_occlusion_hibernation(handle: tauri::AppHandle, delay: std::time::Du
 #[cfg(target_os = "macos")]
 fn handle_main_window_occlusion_on_main(window: &tauri::WebviewWindow) {
     use tauri::Manager;
-    if !MAIN_REVEALED_ONCE.load(Ordering::SeqCst) {
+    if !MAIN_REVEALED_ONCE.load(Ordering::SeqCst) || super::space_visit::in_progress() {
         return;
     }
     let (occluded, immediate) = main_window_occlusion_state(window);
@@ -452,6 +458,8 @@ pub(crate) fn check_main_window_occlusion(_app_handle: &tauri::AppHandle) {}
 /// webview frame, and React UI are immediately restored.
 pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
     use tauri::Manager;
+    #[cfg(target_os = "macos")]
+    super::space_visit::end(window.app_handle());
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
     MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     if let Some(webview_window) = window.app_handle().get_webview_window("main") {
@@ -479,6 +487,14 @@ pub(crate) fn mark_main_window_revealed(window: &tauri::WebviewWindow) {
 
 /// Show and focus the `main` window and tell its webview to remount its UI.
 pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        let handle = window.app_handle().clone();
+        let _ = run_on_main_now_or_dispatch(window.app_handle(), "space_visit.end", move || {
+            super::space_visit::end(&handle);
+        });
+    }
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
     MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     #[cfg(target_os = "macos")]

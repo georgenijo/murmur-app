@@ -27,6 +27,7 @@ mod audio;
 mod audio_decode;
 mod audio_graph_snapshot;
 mod audio_inventory;
+mod audio_level;
 mod audio_lifecycle;
 // Stage 2b-1: the whole-file pins and citations of the property harness's supervisor mirror.
 #[cfg(test)]
@@ -294,6 +295,9 @@ pub(crate) fn ensure_rustls_provider() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First: `exec` replaces the whole process image.
+    #[cfg(target_os = "macos")]
+    alloc::relaunch_with_space_efficient_malloc();
     if cfg!(target_os = "linux") {
         panic!("Murmur app runs on macOS only");
     }
