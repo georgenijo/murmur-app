@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.77.1] - 2026-12-24
+
+<!-- Release notes generated using configuration in .github/release.yml at 4873ebb43ff919ca419389b3ce1eb7284a71751f -->
+
+## What's Changed
+### Other Changes
+* perf: cut Murmur's idle and dictation memory by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1389
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.77.0...v0.77.1
+
 ## [0.77.0] - 2026-12-19
 
 <!-- Release notes generated using configuration in .github/release.yml at a83cf60162a4a9e4674ba26ba10d0b853f7d3fb0 -->
