@@ -112,6 +112,7 @@ mod output_quieting;
 mod performance_metrics;
 mod platform;
 mod resource_monitor;
+mod silero_ggml;
 mod smart_auto_probe;
 mod smart_destination;
 mod smart_formatting;
@@ -134,6 +135,7 @@ mod vad;
 mod vad_stream;
 mod vocab;
 mod vocabulary_alias;
+mod window_decode;
 mod window_state;
 
 #[cfg(all(target_os = "macos", not(test)))]

@@ -168,8 +168,8 @@ targeted partial event. The preview webview requests `shown` only after React
 commits non-empty text for the current recording. Both schemas strip transcript
 text, paths, and raw errors in debug and release builds.
 
-`pipeline.vad_stream_outcome` (streaming speech detection, off by default)
-records how the Stop-time VAD was obtained for one recording: `recording_id`,
+`pipeline.vad_stream_outcome` (streaming or incremental speech detection, both
+off by default) records how the Stop-time VAD was obtained for one recording: `recording_id`,
 `outcome` (`used`, `no_speech_recheck`, or a fallback reason: `not_started`,
 `model_load`, `inference`, `contended`, `buffer_reset`, `length_mismatch`,
 `prefix_mismatch`, `backlog`),
@@ -186,6 +186,14 @@ clip was decoded: `inactive`, `no_commit`, `decode_error`, `overlap_mismatch`,
 `decoded_ms` (audio decoded at Stop; on a fallback the whole clip plus any discarded tail decode) and `overlap_words`. Exact-schema
 sanitized in every build; no audio, text or paths. The preview tick outcome
 `stop_pending` marks a tick skipped because the stop gesture had begun (for every dictation, whatever the setting).
+
+`pipeline.window_decode_outcome` (`decodeDuringSpeechEnabled`, off by default)
+records, once per dictation whose setting was on, whether Stop reused the Core ML
+windows decoded during recording: `recording_id`, `outcome` (`used`, or the
+reason the whole clip was decoded: `inactive`, `no_windows` (under about 16 s of
+speech), `decode_error`, `buffer_reset`, `audio_mismatch`, `final_decode_error`)
+and numeric `window_count` (windows reused). Exact-schema sanitized in every
+build; no audio, text or paths.
 
 The weekly reliability contract is opt-in per request through numeric
 `slo_contract: 1` on `pipeline.dictation_requested`; older requests never enter

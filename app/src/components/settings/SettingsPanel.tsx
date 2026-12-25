@@ -1154,6 +1154,22 @@ export const SettingsPanel = memo(function SettingsPanel({
               isRecording={isRecording}
               onEnabledChange={(smartAutoStopEnabled) => onUpdateSettings({ smartAutoStopEnabled })}
             />
+            <SettingToggle
+              targetId="incremental-vad"
+              title="Detect speech while recording"
+              description="Shortens the wait after long dictations"
+              hint="Runs the usual speech detection as you talk instead of all at once when you stop. The result is the same, and short dictations barely change. Streaming speech detection replaces this when both are on. Applies to the next recording."
+              checked={settings.incrementalVadEnabled} defaultChecked={DEFAULT_SETTINGS.incrementalVadEnabled}
+              onChange={() => onUpdateSettings({ incrementalVadEnabled: !settings.incrementalVadEnabled })}
+            />
+            <SettingToggle
+              targetId="decode-during-speech"
+              title="Transcribe while recording"
+              description="Shortens the wait after dictations over 15 seconds"
+              hint="Transcribes finished parts of a long dictation as you talk, so only the last part is left when you stop. The text is the same, and shorter dictations do not change. Works with the default Core ML model and includes detecting speech while recording. Streaming speech detection replaces this when both are on. Applies to the next recording."
+              checked={settings.decodeDuringSpeechEnabled} defaultChecked={DEFAULT_SETTINGS.decodeDuringSpeechEnabled}
+              onChange={() => onUpdateSettings({ decodeDuringSpeechEnabled: !settings.decodeDuringSpeechEnabled })}
+            />
             <StreamingVadSettings
               enabled={settings.streamingPipelineEnabled}
               isRecording={isRecording}

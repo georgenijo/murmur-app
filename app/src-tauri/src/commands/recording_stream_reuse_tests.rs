@@ -76,6 +76,8 @@ fn settings(streaming: bool) -> dictation_context::TranscriptionSettings {
         prompt: None,
         smart_punctuation: true,
         streaming_pipeline_enabled: streaming,
+        incremental_vad_enabled: false,
+        decode_during_speech_enabled: false,
     }
 }
 

@@ -13,6 +13,8 @@ members = [
     "sidecars/capture",
 ]
 default-members = ["."]
+# Builds a Swift package, so it is only compiled as an Apple Silicon dependency.
+exclude = ["crates/fluidaudio-rs"]
 resolver = "2"
 
 [lib]
@@ -80,7 +82,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "fs", "time", "macros"] }
 base64 = "0.22"
-whisper-rs = { version = "0.15", features = ["log_backend"] }
+# raw-api: `silero_ggml.rs` builds the VAD graph from the ggml functions already linked.
+whisper-rs = { version = "0.15", features = ["log_backend", "raw-api"] }
 sherpa-onnx = "1.13"
 # Parakeet model bundles ship as .tar.bz2 (sherpa-onnx releases); used to extract them.
 tar = "0.4"
@@ -207,7 +210,7 @@ objc2-core-audio = { version = "0.3", default-features = false, features = [
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFString"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-fluidaudio-rs = { git = "https://github.com/FluidInference/fluidaudio-rs", rev = "2d1083314104c812944b5150866d1e334db8eed7", default-features = false, features = ["asr"] }
+fluidaudio-rs = { path = "crates/fluidaudio-rs" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rdev = { git = "https://github.com/georgenijo/rdev", rev = "9f510e406327b797eaf2acdc30adcda3dc1e1bb3", features = ["x11"] }

@@ -131,6 +131,8 @@ export interface ConfigureOptions {
   correctionFuzzy?: boolean;
   homophoneContextEnabled?: boolean;
   streamingPipelineEnabled?: boolean;
+  incrementalVadEnabled?: boolean;
+  decodeDuringSpeechEnabled?: boolean;
   muteSpeakersWhileDictating?: boolean;
 }
 
@@ -209,6 +211,8 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     correctionFuzzy: s.correctionFuzzy,
     homophoneContextEnabled: s.homophoneContextEnabled,
     streamingPipelineEnabled: s.streamingPipelineEnabled,
+    incrementalVadEnabled: s.incrementalVadEnabled,
+    decodeDuringSpeechEnabled: s.decodeDuringSpeechEnabled,
     muteSpeakersWhileDictating: s.muteSpeakersWhileDictating,
   };
 }

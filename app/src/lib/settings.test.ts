@@ -1007,6 +1007,17 @@ describe('loadSettings', () => {
     }
   });
 
+  it.each(['incrementalVadEnabled', 'decodeDuringSpeechEnabled'] as const)(
+    'keeps %s off for old and malformed settings, preserving explicit opt-in',
+    (key) => {
+      expect(DEFAULT_SETTINGS[key]).toBe(false);
+      for (const value of [undefined, 'true', 1, null, false, true]) {
+        localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, [key]: value }));
+        expect(loadSettings()[key]).toBe(value === true);
+      }
+    },
+  );
+
   it('keeps mute speakers while dictating off for old and malformed settings, preserving explicit opt-in', () => {
     expect(DEFAULT_SETTINGS.muteSpeakersWhileDictating).toBe(false);
     for (const value of [undefined, 'true', 1, null, false, true]) {

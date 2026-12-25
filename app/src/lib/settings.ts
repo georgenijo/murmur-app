@@ -359,6 +359,19 @@ export interface Settings {
    */
   streamingPipelineEnabled: boolean;
   /**
+   * Score speech with the regular VAD model while recording, so Stop scores only
+   * the tail. Same result as the regular VAD, which stays the fallback. Off by
+   * default; streamingPipelineEnabled wins when both are on.
+   */
+  incrementalVadEnabled: boolean;
+  /**
+   * Decode finished stretches of a long dictation while recording, so Stop
+   * decodes only the last one. Same text as before. Off by default; Core ML
+   * model only, detects speech while recording too, and
+   * streamingPipelineEnabled wins when both are on.
+   */
+  decodeDuringSpeechEnabled: boolean;
+  /**
    * Mute the Mac's speakers while a dictation records, then unmute them when it
    * ends, so playback stays out of the transcript. Off by default because it
    * also silences calls. Skipped for headphones and Bluetooth outputs, never
@@ -585,6 +598,8 @@ export const DEFAULT_SETTINGS: Settings = {
   correctionFuzzy: true,
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
+  incrementalVadEnabled: false,
+  decodeDuringSpeechEnabled: false,
   muteSpeakersWhileDictating: false,
 };
 
@@ -1230,6 +1245,12 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       // Experimental and opt-in: absent or malformed values stay off.
       if (typeof parsed.streamingPipelineEnabled !== 'boolean') {
         parsed.streamingPipelineEnabled = DEFAULT_SETTINGS.streamingPipelineEnabled;
+      }
+      if (typeof parsed.incrementalVadEnabled !== 'boolean') {
+        parsed.incrementalVadEnabled = DEFAULT_SETTINGS.incrementalVadEnabled;
+      }
+      if (typeof parsed.decodeDuringSpeechEnabled !== 'boolean') {
+        parsed.decodeDuringSpeechEnabled = DEFAULT_SETTINGS.decodeDuringSpeechEnabled;
       }
 
       // Opt-in: absent or malformed values leave the speakers alone.
