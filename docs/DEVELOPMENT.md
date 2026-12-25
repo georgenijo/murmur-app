@@ -48,6 +48,7 @@ cd app/src-tauri && cargo nextest run --workspace --lib  # Rust unit tests, one 
 cd app/src-tauri && cargo test -- --test-threads=1   # Rust, full: also the tests/ integration targets and doc tests (slower)
 cd app && npm test                                   # frontend vitest
 cd app && npx tsc --noEmit                           # TypeScript
+cd app && npm run test:visual                        # Playwright geometry and interaction checks
 python3 -m pytest tests -q -n auto --dist worksteal  # Python script/policy tests, in parallel (what CI runs)
 ```
 
@@ -75,6 +76,12 @@ CI runs clippy, the nextest unit suite, `npx tsc --noEmit`, **and** `npm test`
 on PRs and on pushes to main (see [CI and merging](#ci-and-merging)). A
 tsc-only check is not sufficient verification — several regressions have
 shipped past it.
+
+`npm run test:visual` builds the fixture page once and runs the main Playwright
+project against that bundle, on `MURMUR_VISUAL_PORT` + 1000 (2420 by default). The
+projects that import source modules use the Vite dev server on `MURMUR_VISUAL_PORT`.
+Set `MURMUR_VISUAL_PREVIEW=0` to run everything on the dev server, for example to
+edit a component while `--ui` is open.
 
 Model-backed integration tests are opt-in so CI never downloads hundreds of
 megabytes:
