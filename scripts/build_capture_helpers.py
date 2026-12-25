@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import functools
 import json
 import os
 from pathlib import Path
@@ -13,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from typing import Iterator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,10 +27,30 @@ CAPTURE_WORKER_NAME = "murmur-capture-worker"
 TARGET = "aarch64-apple-darwin"
 
 
+@functools.cache
 def cargo_target_dir() -> Path:
-    """Where cargo wrote build output (honours a user-level target-dir override)."""
-    configured = os.environ.get("CARGO_TARGET_DIR")
-    return (TAURI_ROOT / configured) if configured else TAURI_ROOT / "target"
+    """Where cargo writes build output.
+
+    Cargo resolves it: besides ``CARGO_TARGET_DIR``, a ``build.target-dir`` in
+    any cargo config file, such as ``~/.cargo/config.toml``, can move it.
+    """
+    metadata = run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=TAURI_ROOT)
+    return Path(json.loads(metadata.stdout)["target_directory"])
+
+
+@contextmanager
+def exclusive_target_dir() -> Iterator[None]:
+    """Serialize helper builds that share a target directory.
+
+    Every checkout writes its binaries to the same ``<profile>/<name>`` path
+    there. Cargo's own lock ends with the build, so without this one another
+    checkout could replace a binary before this one copies it.
+    """
+    target = cargo_target_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    with (target / ".murmur-capture-helpers.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 EMPTY_PKG_CONFIG_DIR = "/var/empty"
@@ -150,24 +174,25 @@ def main() -> int:
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "MURMUR_APP_VERSION": app_version,
     }
-    if not args.stage_only:
-        # The helper and the worker are two thin binaries over one library; the
-        # package build script links each one's own Info.plist. One build
-        # compiles the dependency graph and the implementation exactly once.
-        capture_command = ["cargo", "build", "-p", CAPTURE_HELPER_NAME, "--bins"]
-        if args.release:
-            capture_command.append("--release")
-        capture_env = env.copy()
-        capture_env.pop("PKG_CONFIG_PATH", None)
-        # A fixed, always-empty directory keeps system pkg-config out of the
-        # build. Cargo tracks this variable, so a checkout-relative path would
-        # rerun every native build script whenever the target directory moves.
-        capture_env["PKG_CONFIG_LIBDIR"] = EMPTY_PKG_CONFIG_DIR
-        subprocess.run(capture_command, cwd=TAURI_ROOT, env=capture_env, check=True)
-    capture_worker_destination = publish_binary(CAPTURE_WORKER_NAME, profile)
-    capture_destination = publish_binary(CAPTURE_HELPER_NAME, profile)
-    build_capture_agent(profile, env)
-    capture_agent_destination = publish_binary(CAPTURE_AGENT_NAME, profile)
+    with exclusive_target_dir():
+        if not args.stage_only:
+            # The helper and the worker are two thin binaries over one library; the
+            # package build script links each one's own Info.plist. One build
+            # compiles the dependency graph and the implementation exactly once.
+            capture_command = ["cargo", "build", "-p", CAPTURE_HELPER_NAME, "--bins"]
+            if args.release:
+                capture_command.append("--release")
+            capture_env = env.copy()
+            capture_env.pop("PKG_CONFIG_PATH", None)
+            # A fixed, always-empty directory keeps system pkg-config out of the
+            # build. Cargo tracks this variable, so a checkout-relative path would
+            # rerun every native build script whenever the target directory moves.
+            capture_env["PKG_CONFIG_LIBDIR"] = EMPTY_PKG_CONFIG_DIR
+            subprocess.run(capture_command, cwd=TAURI_ROOT, env=capture_env, check=True)
+        capture_worker_destination = publish_binary(CAPTURE_WORKER_NAME, profile)
+        capture_destination = publish_binary(CAPTURE_HELPER_NAME, profile)
+        build_capture_agent(profile, env)
+        capture_agent_destination = publish_binary(CAPTURE_AGENT_NAME, profile)
     if args.print_output:
         print(capture_destination)
         print(capture_agent_destination)
