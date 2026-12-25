@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-25
+
+<!-- Release notes generated using configuration in .github/release.yml at b928f67fd4aa25fba25a3235d39dcaee7f5ce531 -->
+
+## What's Changed
+### Other Changes
+* Score voice activity while recording with the batch VAD's own model by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1398
+* Decode finished Core ML windows while recording (off by default) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1403
+* Merge train: #1392 #1393 #1394 #1395 #1396 #1397 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1405
+* perf(test): run local Playwright specs against a prebuilt bundle by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1393
+* fix(scripts): build capture helpers in the target directory cargo uses by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1397
+* ci: skip the macOS job on main when its inputs already passed by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1392
+* perf(test): cap Vitest at four workers by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1394
+* docs: stop repeating the Rust unit suite to reach integration tests by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1395
+* perf(test): optimize the capture crate in dev builds by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1396
+* Integrate the performance and test-speed batch (#1390-#1402) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1406
+* Resume the default Core ML model install instead of starting over (off by default) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1390
+* perf: count each meeting's segments from its own index range by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1391
+* perf: open, rename and trash meetings without rechecking the whole database by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1399
+* Skip the launch meeting backup when nothing changed (off by default) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1400
+* perf: optionally mount only the meeting transcript lines near the viewport by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1401
+* perf: keep long imported audio on disk instead of in memory (off by default) by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1402
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.77.1...v0.78.0
+
 ## [0.77.1] - 2026-12-24
 
 <!-- Release notes generated using configuration in .github/release.yml at 4873ebb43ff919ca419389b3ce1eb7284a71751f -->
