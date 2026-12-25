@@ -118,10 +118,13 @@ CI_NATIVE_STEP = """      - name: Select native macOS work
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          NATIVE_VERIFIED: ${{ steps.verified.outputs.native_verified }}
         run: |
           # A shared signature change can break an untouched macOS-only caller.
-          # Run the native check on every main push to cover that case.
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          # Run the native check on main unless its inputs already passed it.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$NATIVE_VERIFIED" == true ]]; then
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
             python3 scripts/ci_native_changes.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
@@ -703,7 +706,7 @@ def validate_ci(ci: str) -> None:
     assert "fetch-depth: 0" in changes, "the PR-head diff needs its merge base"
     assert changes.count("run:") == 4, "changes must only filter paths and inspect the verified tree"
     assert CI_MODE_STEP in changes, "verified and release-bump pushes only refresh Linux caches"
-    assert CI_NATIVE_STEP in changes, "native checks must run for changed Apple code and every main push"
+    assert CI_NATIVE_STEP in changes, "native checks must run for changed Apple code and every main push not already checked"
     assert re.search(
         r"^    strategy:\n      fail-fast: false\n      matrix:\n"
         r"        suite: \$\{\{ fromJSON\(needs\.changes\.outputs\.rust_suites\) \}\}\n",

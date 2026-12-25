@@ -462,6 +462,11 @@ while another adds a required field to it.
   suite. When the push changes Cargo manifests or `ci.yml`, the Rust jobs still
   build, without running tests, to refresh the Rust caches. Only `main` saves
   those caches.
+- **A verified push can skip the macOS job too.** It does when `rust-macos` passed
+  on that PR head and no macOS cache input changed, or when the push changes only
+  frontend, docs, or site files that Rust does not read and `ci-pass` succeeded on
+  the previous `main` commit. Release bumps always run the macOS job, which keeps
+  its cache fresh.
 - **Merge trains instead of a rerun cascade.** Every merge makes the other open
   PRs `BEHIND`. Instead of updating and retesting each one, combine the green
   PRs: `scripts/merge_train.sh 918 919 921` merges their heads onto current
