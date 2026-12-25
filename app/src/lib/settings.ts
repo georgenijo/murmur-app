@@ -305,6 +305,8 @@ export interface Settings {
    * meeting store opens, so a change applies at the next launch.
    */
   skipUnchangedMeetingBackup: boolean;
+  /** Experimental: keep only the lines near the viewport of a long meeting transcript in the page. Display-only. */
+  meetingWindowedTranscript: boolean;
   /** Opt in to bounded Calendar checks that can suggest starting Notetaker. */
   meetingSuggestionsEnabled: boolean;
   /** Delete completed meetings older than this many days; 0 keeps them by age. */
@@ -591,6 +593,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
   skipUnchangedMeetingBackup: false,
+  meetingWindowedTranscript: false,
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
@@ -1188,6 +1191,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
       if (typeof parsed.skipUnchangedMeetingBackup !== 'boolean') {
         parsed.skipUnchangedMeetingBackup = DEFAULT_SETTINGS.skipUnchangedMeetingBackup;
+      }
+      if (typeof parsed.meetingWindowedTranscript !== 'boolean') {
+        parsed.meetingWindowedTranscript = DEFAULT_SETTINGS.meetingWindowedTranscript;
       }
       if (typeof parsed.meetingSuggestionsEnabled !== 'boolean') {
         parsed.meetingSuggestionsEnabled = DEFAULT_SETTINGS.meetingSuggestionsEnabled;

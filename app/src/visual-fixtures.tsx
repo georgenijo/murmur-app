@@ -216,6 +216,21 @@ const cumulativeNotes = getUpdateReleaseNotes({ release_history: [
   { version: '0.63.3', notes: olderNotes },
 ] }, '0.63.2', '0.63.4', latestNotes);
 
+// A long meeting for the windowed transcript: `lines`, `long` (uneven and
+// unbroken text), `echo`, `audio`, `windowed`.
+const longMeeting = requestedState === 'meetings-review-long';
+const longMeetingAudio = longMeeting && query.has('audio');
+const LONG_MEETING_WORDS = 'the launch checklist needs another look before we ship this build to everyone on friday and I want a week of data first so please confirm the export formats'.split(' ');
+const longMeetingText = (index: number, count: number) => Array.from({ length: count }, (_, word) => LONG_MEETING_WORDS[(index * 7 + word * 5) % LONG_MEETING_WORDS.length]).join(' ');
+const longMeetingLine = (index: number) => ({
+  id: index + 1, sessionId: 'meeting-fixture', speaker: Math.floor(index / 3) % 2 ? 'them' : 'me', remoteSpeakerId: null, sequence: index,
+  startMs: index * 4_300, endMs: index * 4_300 + 4_000, status: 'final',
+  text: query.has('long') && index % 9 === 4 ? 'x'.repeat(200 + (index * 37) % 900)
+    : longMeetingText(index, query.has('long') ? 1 + (index * 7) % 60 : 9 + (index * 5) % 13),
+  audioAvailable: longMeetingAudio, errorCode: null,
+  echoOfSegmentId: query.has('echo') && index % 11 === 5 ? index : null,
+});
+
 const meetingFixture = {
   session: {
     title: requestedState === 'meetings-review-audio' ? 'Synthetic retained-audio review' : null,
@@ -223,10 +238,10 @@ const meetingFixture = {
     attendees: [],
     id: 'meeting-fixture', startedAtMs: Date.UTC(2026, 7, 31, 14, 30), endedAtMs: Date.UTC(2026, 7, 31, 14, 48),
     status: 'complete', modelName: 'base.en', language: 'en', smartPunctuation: true,
-    retainAudio: requestedState === 'meetings-review-audio', durationMs: 1_080_000, segmentCount: longSpeakerLabels ? 3 : 2,
+    retainAudio: requestedState === 'meetings-review-audio' || longMeetingAudio, durationMs: 1_080_000, segmentCount: longSpeakerLabels ? 3 : 2,
     preview: 'We agreed to ship the local review workspace.', errorCode: null,
   },
-  segments: longSpeakerLabels ? [
+  segments: longMeeting ? Array.from({ length: Number(query.get('lines') ?? 1_200) }, (_, index) => longMeetingLine(index)) : longSpeakerLabels ? [
     { id: 101, sessionId: 'meeting-fixture', speaker: 'me', remoteSpeakerId: null, sequence: 0, startMs: 12_000, endMs: 18_000, status: 'final', text: 'The compact speaker column stays aligned across the transcript.', audioAvailable: false, errorCode: null },
     { id: 102, sessionId: 'meeting-fixture', speaker: 'them', remoteSpeakerId: 1, sequence: 0, startMs: 27_000, endMs: 35_000, status: 'final', text: 'A medium speaker label shares that same text start.', audioAvailable: false, errorCode: null },
     { id: 103, sessionId: 'meeting-fixture', speaker: 'them', remoteSpeakerId: null, sequence: 1, startMs: 42_000, endMs: 51_000, status: 'final', text: 'A deliberately long label wraps without clipping or moving this text column.', audioAvailable: false, errorCode: null },
@@ -541,7 +556,7 @@ mockIPC((command, payload) => {
   if (command === 'cancel_audio_initialization') document.documentElement.dataset.audioCancelled = 'true';
   if (command === 'get_meeting_audio_capture_busy') return query.has('dockStandby');
   if (command === 'get_meeting_audio_manifest' && query.get('audio') === 'error') throw new Error('Retained meeting audio could not be loaded.');
-  if (command === 'get_meeting_audio_manifest') return requestedState === 'meetings-review-audio'
+  if (command === 'get_meeting_audio_manifest') return requestedState === 'meetings-review-audio' || longMeetingAudio
     ? {
       kind: 'available',
       sessionId: 'meeting-fixture',
@@ -551,6 +566,10 @@ mockIPC((command, payload) => {
     }
     : { kind: 'unavailable', reason: 'notRetained' };
   if (command === 'get_meeting_review_export') return '# Meeting review\n';
+  if (command === 'save_meeting_review' && longMeeting) {
+    meetingFixture.labels = (payload as { request: { labels: typeof meetingFixture.labels } }).request.labels;
+    return { ...meetingFixture };
+  }
   if (command === 'save_meeting_review' || command === 'restore_meeting_review_from_generated') return meetingFixture;
   if (command === 'save_meeting_review_export') return 20;
   if (command === 'get_meeting_bundle_preview') return { audioSegments: 1, audioBytes: 192_044, unavailableSegments: 0, maxAudioBytes: 2_147_483_648 };
@@ -988,7 +1007,7 @@ function VisualFixture() {
               />
             ) : destination === 'meetings' ? (
               <section className="main-secondary-view" aria-labelledby="meetings-view-title">
-                <MeetingsPanel meetings={meetings} historyTools={historyTools} onInputSettings={() => {}} playbackBusy={false} />
+                <MeetingsPanel meetings={meetings} historyTools={historyTools} windowedTranscript={query.has('windowed')} onInputSettings={() => {}} playbackBusy={false} />
               </section>
             ) : (
               <HomeDashboard
