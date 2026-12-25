@@ -448,6 +448,10 @@ pub async fn download_model(
     resumable_coreml: Option<bool>,
 ) -> Result<(), String> {
     // Opt-in (Settings, off by default); absent means today's installer.
+    #[cfg_attr(
+        not(all(target_os = "macos", target_arch = "aarch64")),
+        allow(unused_variables)
+    )]
     let resumable_coreml = resumable_coreml.unwrap_or(false);
     if model_name == crate::diarization_model::MODEL_ID {
         return crate::diarization_model::download(&app_handle).await;
