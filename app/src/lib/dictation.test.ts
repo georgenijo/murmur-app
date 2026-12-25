@@ -16,6 +16,8 @@ describe('buildConfigureOptions', () => {
     expect(buildConfigureOptions(DEFAULT_SETTINGS).streamingPipelineEnabled).toBe(false);
     expect(buildConfigureOptions(DEFAULT_SETTINGS).incrementalVadEnabled).toBe(false);
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, incrementalVadEnabled: true }).incrementalVadEnabled).toBe(true);
+    expect(buildConfigureOptions(DEFAULT_SETTINGS).decodeDuringSpeechEnabled).toBe(false);
+    expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, decodeDuringSpeechEnabled: true }).decodeDuringSpeechEnabled).toBe(true);
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, streamingPipelineEnabled: true }).streamingPipelineEnabled).toBe(true);
   });
 

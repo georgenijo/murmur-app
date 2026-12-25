@@ -81,6 +81,9 @@ pub struct TranscriptionSettings {
     pub streaming_pipeline_enabled: bool,
     /// Same-model incremental VAD setting frozen at recording start.
     pub incremental_vad_enabled: bool,
+    /// Whether finished Core ML windows are decoded while recording, frozen at
+    /// recording start. Never set with streaming on or for another backend.
+    pub decode_during_speech_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -252,6 +255,10 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
         smart_formatting_enabled,
     );
 
+    let decode_during_speech_enabled = global.decode_during_speech_enabled
+        && !global.streaming_pipeline_enabled
+        && crate::transcriber::is_coreml_model(&global.model_name);
+
     DictationContextSnapshot {
         homophone_engine: None,
         app: ActiveAppIdentity {
@@ -268,7 +275,9 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             prompt: inputs.prompt,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
-            incremental_vad_enabled: global.incremental_vad_enabled,
+            // Windows are cut from the incremental VAD's segments.
+            incremental_vad_enabled: global.incremental_vad_enabled || decode_during_speech_enabled,
+            decode_during_speech_enabled,
         },
         transformations: TransformationSettings {
             cleanup_enabled,

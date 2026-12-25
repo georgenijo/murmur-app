@@ -1,0 +1,7 @@
+[package]
+name = "fluidaudio-rs"
+version = "0.14.1"
+edition = "2021"
+description = "The parts of FluidInference/fluidaudio-rs that Murmur uses, plus decoding one window at a time"
+license = "MIT"
+publish = false
