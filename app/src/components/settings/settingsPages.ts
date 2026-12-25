@@ -76,6 +76,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'ai-transcription', target: 'model-idle-timeout', title: 'Release model after inactivity', detail: 'Free idle model memory', keywords: 'timeout power adapter' },
   { page: 'meetings', target: 'meeting-calendar', title: 'Calendar suggestion access', detail: 'Manage permission for meeting suggestions', keywords: 'calendar settings permission' },
   { page: 'meetings', target: 'meeting-echo-cancellation', title: 'Reduce speaker echo', detail: 'Experimental meeting echo removal', keywords: 'audio processing' },
+  { page: 'meetings', target: 'meeting-windowed-transcript', title: 'Faster long transcripts', detail: 'Experimental: load only the lines near the screen', keywords: 'windowed virtual performance slow transcript' },
   { page: 'general', target: 'overlay-placement', title: 'Recording overlay', detail: 'Notch island or floating pill', keywords: 'placement external display pretend notch waveform bottom' },
   { page: 'general', target: 'overlay-live-words', title: 'Live words', detail: 'Ephemeral provisional words while recording', keywords: 'preview transcript island' },
   { page: 'general', target: 'daily-goal', title: 'Daily goal', detail: 'Set a daily word goal for Insights', keywords: 'insights word target progress ring stats' },

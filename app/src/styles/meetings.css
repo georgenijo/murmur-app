@@ -70,6 +70,12 @@
 .meeting-transcript-row:has(+ .meeting-transcript-row[data-continues]) { padding-bottom: 2px; }
 .meeting-transcript-row + .meeting-transcript-row[data-continues] { border-top: 0; padding-top: 0; }
 .meeting-transcript-row:is([data-continues], :has(+ .meeting-transcript-row[data-continues])) > .meeting-transcript-time { min-height: var(--ui-leading-body); }
+/* Windowed transcript: the neighbouring row may not be mounted, so the row carries the grouping itself.
+   Same values as the three rules above. It keeps its own scroll anchor. */
+.meeting-transcript-window { overflow-anchor: none; }
+.meeting-transcript-window > .meeting-transcript-row[data-continued] { padding-bottom: 2px; }
+.meeting-transcript-window > .meeting-transcript-row[data-continues] { border-top: 0; padding-top: 0; }
+.meeting-transcript-window > .meeting-transcript-row[data-continued] > .meeting-transcript-time { min-height: var(--ui-leading-body); }
 .meeting-transcript-row[data-continues] .meeting-transcript-time-text { visibility: hidden; }
 .meeting-transcript-row[data-continues]:is(:hover, :focus-within) .meeting-transcript-time:not(:disabled) .meeting-transcript-time-text { visibility: visible; }
 @media (max-width: 760px) {

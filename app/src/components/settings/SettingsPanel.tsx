@@ -1480,6 +1480,14 @@ export const SettingsPanel = memo(function SettingsPanel({
                   checked={settings.meetingEchoCancellationEnabled} defaultChecked={DEFAULT_SETTINGS.meetingEchoCancellationEnabled}
                   onChange={() => onUpdateSettings({ meetingEchoCancellationEnabled: !settings.meetingEchoCancellationEnabled })}
                 />
+                <SettingToggle
+                  targetId="meeting-windowed-transcript"
+                  title="Faster long transcripts"
+                  description="Experimental"
+                  hint="Opens meetings of 1,000 lines or more faster by loading only the lines near the ones on screen."
+                  checked={settings.meetingWindowedTranscript} defaultChecked={DEFAULT_SETTINGS.meetingWindowedTranscript}
+                  onChange={() => onUpdateSettings({ meetingWindowedTranscript: !settings.meetingWindowedTranscript })}
+                />
                 <SettingsRow
                   targetId="meeting-retention"
                   title="Keep transcripts by age"

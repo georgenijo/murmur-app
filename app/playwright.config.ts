@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
 const port = Number(process.env.MURMUR_VISUAL_PORT ?? 1420);
-const webkitSpec = '**/insights-tooltip-geometry.spec.ts';
+// The app runs in WebKit, so geometry that depends on the engine is checked there.
+const webkitSpecs = ['**/insights-tooltip-geometry.spec.ts', '**/windowed-transcript.spec.ts'];
 // These specs need the container's font metrics, CSS source, or window geometry.
 const containerSpecs = [
   '**/first-run-interaction.spec.ts',
@@ -19,10 +20,10 @@ export default defineConfig({
   testDir: './visual-tests',
   fullyParallel: true,
   projects: [
-    { name: 'chromium', testIgnore: [webkitSpec, ...containerSpecs, ...devSpecs], use: { browserName: 'chromium' } },
+    { name: 'chromium', testIgnore: [...webkitSpecs, ...containerSpecs, ...devSpecs], use: { browserName: 'chromium' } },
     { name: 'chromium-dev', testMatch: devSpecs, use: { browserName: 'chromium' } },
     { name: 'chromium-container', testMatch: containerSpecs, use: { browserName: 'chromium' } },
-    { name: 'webkit', testMatch: webkitSpec, use: { browserName: 'webkit' } },
+    { name: 'webkit', testMatch: webkitSpecs, use: { browserName: 'webkit' } },
   ],
   reporter: 'line',
   use: {
