@@ -46,6 +46,12 @@ opt-level = 3
 [profile.dev.package.quote]
 opt-level = 3
 
+# The echo-canceller tests (`sidecars/capture/src/aec/eval.rs`) synthesize and score audio
+# sample by sample. Unoptimized, this one crate took about a quarter of the nextest suite's
+# CPU; at level 1 its tests need about 3 s of CPU instead of 23 s. Dev/test profile only.
+[profile.dev.package.murmur-capture-helper]
+opt-level = 1
+
 [features]
 # Test-only capture helper executable injection.
 capture-test-support = []
