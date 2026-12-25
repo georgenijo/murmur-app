@@ -140,6 +140,8 @@ pub struct MeetingRepository {
     /// Opt-in: [`Self::with_checked`] reuses `conn` instead of checking the
     /// whole database on every call.
     pub(super) reuse_checked: Arc<AtomicBool>,
+    /// Experimental `skipUnchangedMeetingBackup` setting, read once at launch.
+    skip_unchanged_backup: bool,
 }
 
 struct InitializationLease {
@@ -286,6 +288,13 @@ fn initialize_root(root: &Path) -> Result<PathBuf, String> {
 
 impl MeetingRepository {
     pub fn initialize(root: PathBuf) -> Result<(Self, InitializationOutcome), String> {
+        Self::initialize_with(root, false)
+    }
+
+    pub fn initialize_with(
+        root: PathBuf,
+        skip_unchanged_backup: bool,
+    ) -> Result<(Self, InitializationOutcome), String> {
         // The app-data location may have a system or user-managed symlinked
         // ancestor (for example macOS `/tmp`). Resolve only that parent, then
         // prove the meeting-store directory itself has no symlink before any
@@ -301,6 +310,7 @@ impl MeetingRepository {
             root,
             conn: Arc::default(),
             reuse_checked: Arc::default(),
+            skip_unchanged_backup,
         };
         let mut outcome = InitializationOutcome::Opened;
         let mut reusable_connection: Option<Connection> = None;
@@ -361,6 +371,13 @@ impl MeetingRepository {
                 )
                 .map_err(db_error)?;
         }
+        // The app exits without closing SQLite, so any session that wrote leaves
+        // a WAL and the fingerprint below cannot vouch for the file. Only after
+        // the integrity check above. If this fails, the WAL stays and the
+        // fingerprint refuses, so the backup is made as usual.
+        if skip_unchanged_backup {
+            truncate_wal(&connection);
+        }
         let needs_startup_backup = outcome != InitializationOutcome::Opened
             || old_version != MEETING_STORE_SCHEMA_VERSION
             || has_active_session
@@ -387,6 +404,19 @@ impl MeetingRepository {
             let _ = cached
                 .connection
                 .execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+        }
+    }
+
+    /// Fold the WAL into the database at quit. Never waits: a store still in
+    /// use keeps its WAL, and the next launch deals with it.
+    pub fn checkpoint_on_exit(&self) {
+        if !self.skip_unchanged_backup {
+            return;
+        }
+        if let Ok(guard) = self.conn.try_lock() {
+            if let Some(cached) = guard.as_ref() {
+                truncate_wal(&cached.connection);
+            }
         }
     }
 
@@ -1414,6 +1444,21 @@ impl MeetingRepository {
     /// its write transaction so a concurrent restore cannot lose its audio.
     pub fn purge_trash(&self, now: Option<u64>) -> Result<(), String> {
         let cutoff = now.map(trash_cutoff).transpose()?.unwrap_or(i64::MAX);
+        // Usually nothing has expired. Ask the already validated connection
+        // before paying for a second full integrity check.
+        if self.skip_unchanged_backup
+            && !self.with_connection(|connection| {
+                connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM meeting_sessions WHERE deleted_at_ms<=?)",
+                        [cutoff],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)
+            })?
+        {
+            return Ok(());
+        }
         let mut connection = self.open_checked()?;
         let ids = {
             let mut statement = connection
@@ -1722,6 +1767,9 @@ impl MeetingRepository {
             now_ms(),
             uuid::Uuid::new_v4()
         ));
+        let source_before = self
+            .skip_unchanged_backup
+            .then(|| self.source_fingerprint());
         source.backup(MAIN_DB, &path, None).map_err(db_error)?;
         let check = Connection::open(&path).map_err(db_error)?;
         check
@@ -1744,7 +1792,11 @@ impl MeetingRepository {
             let _ = fs::remove_file(&old);
             remove_sidecars(&old);
         }
-        if version == MEETING_STORE_SCHEMA_VERSION {
+        // Another instance may commit and checkpoint during the copy. Only vouch
+        // for a backup whose source stayed the same throughout.
+        let source_unchanged = source_before
+            .is_none_or(|before| before.is_some() && before == self.source_fingerprint());
+        if version == MEETING_STORE_SCHEMA_VERSION && source_unchanged {
             if let Some(fingerprint) = self.compute_backup_fingerprint(&path) {
                 let _ = fs::write(self.backup_fingerprint_path(), fingerprint);
             }
@@ -1757,6 +1809,19 @@ impl MeetingRepository {
     }
 
     fn compute_backup_fingerprint(&self, backup_path: &Path) -> Option<Vec<u8>> {
+        let mut out = self.source_fingerprint()?;
+        out.extend_from_slice(backup_path.file_name()?.to_str()?.as_bytes());
+        // Skipping is now the common case, so notice a damaged newest backup too.
+        if self.skip_unchanged_backup {
+            let backup = fs::metadata(backup_path).ok()?;
+            out.extend_from_slice(&backup.len().to_le_bytes());
+            out.extend_from_slice(&modified_nanos(&backup).to_le_bytes());
+        }
+        Some(out)
+    }
+
+    /// Identifies the database file's content, or `None` while a WAL holds more.
+    fn source_fingerprint(&self) -> Option<Vec<u8>> {
         use std::io::Read;
         let wal_path = crate::sqlite_support::sidecar_path(&self.db_path, "-wal");
         if let Ok(meta) = fs::metadata(&wal_path) {
@@ -1768,18 +1833,11 @@ impl MeetingRepository {
         let mut header = [0_u8; 100];
         let mut file = fs::File::open(&self.db_path).ok()?;
         file.read_exact(&mut header).ok()?;
-        let backup_name = backup_path.file_name()?.to_str()?;
-        let mtime = db_meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0_u128, |d| d.as_nanos());
-        let mut out = Vec::with_capacity(140 + backup_name.len());
+        let mut out = Vec::with_capacity(256);
         out.extend_from_slice(&MEETING_STORE_SCHEMA_VERSION.to_le_bytes());
         out.extend_from_slice(&db_meta.len().to_le_bytes());
-        out.extend_from_slice(&mtime.to_le_bytes());
+        out.extend_from_slice(&modified_nanos(&db_meta).to_le_bytes());
         out.extend_from_slice(&header);
-        out.extend_from_slice(backup_name.as_bytes());
         Some(out)
     }
 
@@ -1874,6 +1932,30 @@ fn configure_connection(connection: &Connection) -> rusqlite::Result<()> {
         connection,
         &crate::sqlite_support::PragmaOptions::STANDARD,
     )
+}
+
+fn modified_nanos(metadata: &fs::Metadata) -> u128 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos())
+}
+
+/// Best effort: move every committed WAL frame into the database file and empty
+/// the WAL. Gives up at once if another connection is in the way. The drive
+/// cache is flushed before the WAL goes away, because plain `fsync` on macOS
+/// does not order the two across a power loss.
+fn truncate_wal(connection: &Connection) {
+    let _ = connection.busy_timeout(std::time::Duration::ZERO);
+    if connection
+        .pragma_update(None, "checkpoint_fullfsync", true)
+        .is_ok()
+    {
+        let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    }
+    let _ = connection.pragma_update(None, "checkpoint_fullfsync", false);
+    let _ = connection.busy_timeout(crate::sqlite_support::PragmaOptions::STANDARD.busy_timeout);
 }
 
 fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<MeetingSession> {
@@ -4044,3 +4126,7 @@ mod tests {
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod search_tests;
+
+#[cfg(test)]
+#[path = "launch_backup_tests.rs"]
+mod launch_backup_tests;

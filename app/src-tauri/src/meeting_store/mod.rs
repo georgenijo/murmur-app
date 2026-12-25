@@ -27,9 +27,9 @@ struct MeetingStoreInner {
 }
 
 impl MeetingStore {
-    pub fn initialize(&self, root: PathBuf) -> MeetingStoreStatus {
+    pub fn initialize(&self, root: PathBuf, skip_unchanged_backup: bool) -> MeetingStoreStatus {
         let mut inner = self.inner.lock_or_recover();
-        match MeetingRepository::initialize(root) {
+        match MeetingRepository::initialize_with(root, skip_unchanged_backup) {
             Ok((mut repository, outcome)) => {
                 repository.reuse_checked = self.reuse_checked.clone();
                 let now = crate::sqlite_support::now_ms().try_into().unwrap_or(0);
@@ -81,6 +81,15 @@ impl MeetingStore {
                 status
             }
             None => inner.status.clone(),
+        }
+    }
+
+    /// Quit path: skipped rather than waited for if the store is busy.
+    pub fn checkpoint_on_exit(&self) {
+        if let Ok(inner) = self.inner.try_lock() {
+            if let Some(repository) = inner.repository.as_ref() {
+                repository.checkpoint_on_exit();
+            }
         }
     }
 
