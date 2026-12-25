@@ -9,9 +9,10 @@
 //! Verified files live in `STAGING_DIR` until the worker has succeeded, because
 //! FluidAudio also deletes its cache when a load fails.
 //!
-//! The manifest pins contents, not a repository revision: like FluidAudio, the
-//! URLs follow `main`. If the files there change, `SourceChanged` tells the
-//! caller to use FluidAudio's own installer instead of failing for good.
+//! The URLs name the repository revision whose files match the manifest, so a
+//! later upstream change cannot break a resume. If a file is missing or differs
+//! anyway, `SourceChanged` tells the caller to use FluidAudio's own installer
+//! instead of failing for good.
 
 use crate::diarization_model::file_matches;
 use crate::model_download::{self, transfer_pinned, Cancellation, PinnedError};
@@ -21,7 +22,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const REPO: &str = "FluidInference/parakeet-tdt-0.6b-v3-coreml/resolve/main";
+const REPO: &str = concat!(
+    "FluidInference/parakeet-tdt-0.6b-v3-coreml/resolve/",
+    "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+);
 const STAGING_DIR: &str = ".murmur-coreml-download-v1";
 const PUBLISH_DIR: &str = ".murmur-coreml-publish-v1";
 const LOCK_FILE: &str = ".murmur-coreml-download.lock";
