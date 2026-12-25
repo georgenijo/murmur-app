@@ -661,6 +661,9 @@ fn run_path(path: &Path) -> Outcome {
     };
     let mut received_bytes = 0;
     let (problem, verdict) = match outcome {
+        WorkerOutcome::Scratch(_) | WorkerOutcome::ScratchFailed => {
+            unreachable!("only a streaming worker uses a scratch file")
+        }
         WorkerOutcome::Decoded(samples) => {
             received_bytes = samples.len() * 4;
             let good = !samples.is_empty()

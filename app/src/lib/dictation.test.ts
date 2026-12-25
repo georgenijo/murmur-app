@@ -3,13 +3,44 @@ import { describe, expect, it, vi } from 'vitest';
 const invoke = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-import { buildConfigureOptions, cancelRecording, startRecording, stopRecording } from './dictation';
+import { buildConfigureOptions, cancelRecording, downloadModel, startRecording, stopRecording, transcribeFile } from './dictation';
 import { DEFAULT_SETTINGS } from './settings';
+
+describe('downloadModel', () => {
+  it('asks for the resumable Core ML install only after opt-in', async () => {
+    localStorage.setItem('dictation-settings', JSON.stringify(DEFAULT_SETTINGS));
+    await downloadModel('parakeet-tdt-0.6b-v3-coreml', 'r1');
+    expect(invoke).toHaveBeenLastCalledWith('download_model', { modelName: 'parakeet-tdt-0.6b-v3-coreml', requestId: 'r1' });
+    localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, resumableCoremlInstall: true }));
+    await downloadModel('parakeet-tdt-0.6b-v3-coreml', 'r2');
+    expect(invoke).toHaveBeenLastCalledWith('download_model', { modelName: 'parakeet-tdt-0.6b-v3-coreml', requestId: 'r2', resumableCoreml: true });
+    localStorage.clear();
+    invoke.mockClear();
+  });
+});
+
+describe('transcribeFile', () => {
+  it('asks for a disk-backed import only after opt-in', async () => {
+    localStorage.setItem('dictation-settings', JSON.stringify(DEFAULT_SETTINGS));
+    await transcribeFile('/a.wav');
+    expect(invoke).toHaveBeenLastCalledWith('transcribe_file', { filePath: '/a.wav' });
+    localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, diskBackedImport: true }));
+    await transcribeFile('/a.wav');
+    expect(invoke).toHaveBeenLastCalledWith('transcribe_file', { filePath: '/a.wav', diskBacked: true });
+    localStorage.clear();
+    invoke.mockClear();
+  });
+});
 
 describe('buildConfigureOptions', () => {
   it('sends the opt-in homophone tier to the recording configuration', () => {
     expect(buildConfigureOptions(DEFAULT_SETTINGS).homophoneContextEnabled).toBe(false);
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, homophoneContextEnabled: true }).homophoneContextEnabled).toBe(true);
+  });
+
+  it('sends the faster meeting opening setting, off by default', () => {
+    expect(buildConfigureOptions(DEFAULT_SETTINGS).meetingFastOpenEnabled).toBe(false);
+    expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, meetingFastOpenEnabled: true }).meetingFastOpenEnabled).toBe(true);
   });
 
   it('sends the experimental streaming pipeline setting, off by default', () => {

@@ -299,12 +299,27 @@ export interface Settings {
   meetingDiarization: boolean;
   /** Opt in to helper-side acoustic echo cancellation for Meeting Capture. */
   meetingEchoCancellationEnabled: boolean;
+  /**
+   * Experimental: at launch, make no new meeting backup when nothing changed
+   * since the last one. Native code reads it from `settings.json` before the
+   * meeting store opens, so a change applies at the next launch.
+   */
+  skipUnchangedMeetingBackup: boolean;
+  /** Experimental: keep only the lines near the viewport of a long meeting transcript in the page. Display-only. */
+  meetingWindowedTranscript: boolean;
   /** Opt in to bounded Calendar checks that can suggest starting Notetaker. */
   meetingSuggestionsEnabled: boolean;
   /** Delete completed meetings older than this many days; 0 keeps them by age. */
   meetingRetentionDays: number;
   /** Maximum completed/interrupted meeting sessions retained in SQLite. */
   meetingMaxSessions: number;
+  /**
+   * Open, rename, trash, restore, count and prune meetings on one database connection
+   * that was already checked for damage, and repeat the check in the background
+   * at most every 10 minutes. Off by default: each of those actions checks the
+   * whole meeting database first.
+   */
+  meetingFastOpenEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
   /** Mirror each final transcript to a local file NotchPill can show in the notch. */
@@ -364,6 +379,16 @@ export interface Settings {
    * default; streamingPipelineEnabled wins when both are on.
    */
   incrementalVadEnabled: boolean;
+  /**
+   * Experimental: download the Parakeet (Core ML) model with per-file resume
+   * instead of FluidAudio's all-or-nothing download. Off by default.
+   */
+  resumableCoremlInstall: boolean;
+  /**
+   * Experimental: keep the decoded audio of a long imported file in private
+   * temporary files instead of memory. Off by default: audio touches the disk.
+   */
+  diskBackedImport: boolean;
   /**
    * Decode finished stretches of a long dictation while recording, so Stop
    * decodes only the last one. Same text as before. Off by default; Core ML
@@ -574,9 +599,12 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingRetainAudio: false,
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
+  skipUnchangedMeetingBackup: false,
+  meetingWindowedTranscript: false,
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
+  meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
   mirrorToNotchPill: false,
@@ -599,6 +627,8 @@ export const DEFAULT_SETTINGS: Settings = {
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
   incrementalVadEnabled: false,
+  resumableCoremlInstall: false,
+  diskBackedImport: false,
   decodeDuringSpeechEnabled: false,
   muteSpeakersWhileDictating: false,
 };
@@ -1167,6 +1197,12 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       if (typeof parsed.meetingEchoCancellationEnabled !== 'boolean') {
         parsed.meetingEchoCancellationEnabled = DEFAULT_SETTINGS.meetingEchoCancellationEnabled;
       }
+      if (typeof parsed.skipUnchangedMeetingBackup !== 'boolean') {
+        parsed.skipUnchangedMeetingBackup = DEFAULT_SETTINGS.skipUnchangedMeetingBackup;
+      }
+      if (typeof parsed.meetingWindowedTranscript !== 'boolean') {
+        parsed.meetingWindowedTranscript = DEFAULT_SETTINGS.meetingWindowedTranscript;
+      }
       if (typeof parsed.meetingSuggestionsEnabled !== 'boolean') {
         parsed.meetingSuggestionsEnabled = DEFAULT_SETTINGS.meetingSuggestionsEnabled;
       }
@@ -1243,6 +1279,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
 
       // Experimental and opt-in: absent or malformed values stay off.
+      if (typeof parsed.meetingFastOpenEnabled !== 'boolean') {
+        parsed.meetingFastOpenEnabled = DEFAULT_SETTINGS.meetingFastOpenEnabled;
+      }
       if (typeof parsed.streamingPipelineEnabled !== 'boolean') {
         parsed.streamingPipelineEnabled = DEFAULT_SETTINGS.streamingPipelineEnabled;
       }
@@ -1251,6 +1290,14 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
       if (typeof parsed.decodeDuringSpeechEnabled !== 'boolean') {
         parsed.decodeDuringSpeechEnabled = DEFAULT_SETTINGS.decodeDuringSpeechEnabled;
+      }
+
+      if (typeof parsed.resumableCoremlInstall !== 'boolean') {
+        parsed.resumableCoremlInstall = DEFAULT_SETTINGS.resumableCoremlInstall;
+      }
+
+      if (typeof parsed.diskBackedImport !== 'boolean') {
+        parsed.diskBackedImport = DEFAULT_SETTINGS.diskBackedImport;
       }
 
       // Opt-in: absent or malformed values leave the speakers alone.

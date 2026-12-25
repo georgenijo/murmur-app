@@ -979,7 +979,7 @@ function App() {
                 />
               ) : mainDestination === 'meetings' ? (
                 <section className="main-secondary-view" aria-labelledby="meetings-view-title">
-                  <MeetingsPanel meetings={meetings} historyTools={historyTools}
+                  <MeetingsPanel meetings={meetings} historyTools={historyTools} windowedTranscript={settings.meetingWindowedTranscript}
                     onInputSettings={() => openSettingsTarget({ page: 'recording', target: 'microphone' })}
                     playbackBusy={status !== 'idle'}
                     trashCount={trash.items.length} meetingTrashCount={trash.meetingCount}

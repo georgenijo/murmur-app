@@ -18,6 +18,13 @@ extern "C" {
         out_confidence: *mut f32,
         out_processing_time: *mut f64,
     ) -> i32;
+    fn fluidaudio_transcribe_file(
+        bridge: *mut c_void,
+        path: *const c_char,
+        out_text: *mut *mut c_char,
+        out_confidence: *mut f32,
+        out_processing_time: *mut f64,
+    ) -> i32;
     fn fluidaudio_decode_window(
         bridge: *mut c_void,
         index: isize,
@@ -117,6 +124,25 @@ impl FluidAudio {
                     self.bridge,
                     samples.as_ptr(),
                     samples.len() as isize,
+                    text,
+                    confidence,
+                    processing_time,
+                )
+            }
+        })
+    }
+
+    /// [`Self::transcribe_samples`] for an audio file, without holding all of it
+    /// in memory.
+    pub fn transcribe_file(&self, path: impl AsRef<Path>) -> Result<AsrResult, String> {
+        let path = path.as_ref().to_string_lossy().into_owned();
+        let path = CString::new(path).map_err(|_| "Invalid path".to_string())?;
+        read_result(|text, confidence, processing_time| {
+            // SAFETY: `path` outlives the synchronous call.
+            unsafe {
+                fluidaudio_transcribe_file(
+                    self.bridge,
+                    path.as_ptr(),
                     text,
                     confidence,
                     processing_time,

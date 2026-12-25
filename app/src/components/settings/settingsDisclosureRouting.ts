@@ -6,8 +6,8 @@ export const ADVANCED_TARGETS: Record<string, readonly string[]> = {
   recording: ['standby', 'standby-window', 'pre-roll', 'sound-cues', 'sound-volume', 'sound-preview', 'meeting-cues', 'smart-auto-stop'],
   text: ['developer-terms', 'project-scan', 'smart-correction', 'fuzzy-correction', 'homophone-context', 'smart-formatting', 'voice-commands'],
   delivery: ['app-overrides'],
-  meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation'],
-  'ai-transcription': ['model-idle-timeout'],
+  meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation', 'meeting-fast-open', 'skip-unchanged-meeting-backup', 'meeting-windowed-transcript'],
+  'ai-transcription': ['model-idle-timeout', 'resumable-coreml-install', 'disk-backed-import'],
 };
 
 export function visibleSettingsTarget(target: string, settings: Settings): string {

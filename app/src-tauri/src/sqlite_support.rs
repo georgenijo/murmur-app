@@ -82,6 +82,24 @@ pub fn open_raw(db_path: &Path) -> rusqlite::Result<Connection> {
     Connection::open(db_path)
 }
 
+/// Whether the file behind `connection` is no longer the one at its path,
+/// because it was replaced, renamed or deleted since the connection opened it.
+/// Costs one `stat`. A connection that cannot answer counts as moved.
+pub fn has_moved(connection: &Connection) -> bool {
+    let mut moved: std::os::raw::c_int = 0;
+    // SAFETY: the handle is valid for the borrow, `MAIN_DB` is NUL-terminated,
+    // and this opcode writes one `int` through the pointer.
+    let result = unsafe {
+        rusqlite::ffi::sqlite3_file_control(
+            connection.handle(),
+            rusqlite::MAIN_DB.as_ptr(),
+            rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,
+            (&raw mut moved).cast(),
+        )
+    };
+    result != rusqlite::ffi::SQLITE_OK || moved != 0
+}
+
 /// Build the sidecar (or main-file) path for `suffix` (`"-wal"`, `"-shm"`,
 /// or `""` for the main database file itself).
 pub fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {

@@ -6065,6 +6065,13 @@ pub async fn configure_dictation(
         dictation.mute_speakers_while_dictating = v;
     }
 
+    if let Some(v) = options
+        .get("meetingFastOpenEnabled")
+        .and_then(|v| v.as_bool())
+    {
+        state.meeting_store.set_reuse_checked(v);
+    }
+
     // Streaming setting (E1 incremental VAD). Applies to the next recording.
     // Configure runs at every launch and settings change, so it never fetches
     // the model: the toggle's own Download/Retry actions do, on user request.
@@ -9278,10 +9285,13 @@ async fn run_file_vad(
 /// in the UI. It decodes, downmixes to mono, resamples to 16kHz, applies VAD,
 /// transcribes, and returns the text plus the decoded audio duration (seconds).
 #[tauri::command]
+// `disk_backed` is read on macOS only.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub async fn transcribe_file(
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, State>,
     file_path: String,
+    disk_backed: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let stopped = crate::commands::microphone_preview::transition_after_stopping_preview(
         &app_handle,
@@ -9332,22 +9342,34 @@ pub async fn transcribe_file(
     // worker keeps damaged files from crashing, hanging or exhausting the app.
     let t_decode = std::time::Instant::now();
     let path_for_decode = file_path.clone();
-    let samples =
-        tokio::task::spawn_blocking(move || audio_decode::decode_file_isolated(&path_for_decode))
-            .await
-            .map_err(|e| {
-                format!(
-                    "File audio decoding: {}",
-                    crate::telemetry::task_failure_kind(&e)
-                )
-            })??;
-    if samples.is_empty() {
+    let decoded = tokio::task::spawn_blocking(move || {
+        // Opt-in (Settings, off by default); absent means the in-memory import.
+        #[cfg(target_os = "macos")]
+        if disk_backed == Some(true) {
+            return audio_decode::decode_file_to_scratch(&path_for_decode);
+        }
+        audio_decode::decode_file_isolated(&path_for_decode).map(audio_decode::Decoded::Memory)
+    })
+    .await
+    .map_err(|e| {
+        format!(
+            "File audio decoding: {}",
+            crate::telemetry::task_failure_kind(&e)
+        )
+    })??;
+    // `scratch` replaces `samples` for a long file with the opt-in setting on.
+    let (samples, scratch) = match decoded {
+        audio_decode::Decoded::Memory(samples) => (samples, None),
+        audio_decode::Decoded::Scratch(pcm) => (Vec::new(), Some(Arc::new(pcm))),
+    };
+    let sample_count = scratch.as_ref().map_or(samples.len(), |pcm| pcm.len());
+    if sample_count == 0 {
         return Err("No audio samples decoded from file".to_string());
     }
     // Precise seconds (f64): integer division floors sub-second clips to 0.
-    let duration_secs = samples.len() as f64 / 16_000.0;
+    let duration_secs = sample_count as f64 / 16_000.0;
     let file_decode_ms = t_decode.elapsed().as_millis() as u64;
-    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_decoded", file_run_id, sample_count = samples.len(), file_decode_ms, "File audio decoded");
+    tracing::info!(target: "pipeline", event_code = "pipeline.file_transcription_decoded", file_run_id, sample_count, file_decode_ms, "File audio decoded");
     performance_guard.record(StageTimingV1::measured(
         PerformanceStageV1::FileDecode,
         file_decode_ms,
@@ -9375,6 +9397,7 @@ pub async fn transcribe_file(
     performance_guard.enter(PerformanceStageV1::Vad);
     let vad_started = std::time::Instant::now();
     let samples = Arc::new(samples);
+    let mut scratch_speech = None;
     let filtered_samples = if !vad::is_enabled(vad_sensitivity) {
         tracing::info!(target: "pipeline", "transcribe_file: VAD disabled for lowest-latency transcription");
         None
@@ -9384,10 +9407,26 @@ pub async fn transcribe_file(
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
                 let samples_for_vad = Arc::clone(&samples);
-                let vad_result = run_file_vad(&samples, move |_| {
-                    vad::filter_speech_shared(&vad_path_str, samples_for_vad, vad_threshold)
-                })
-                .await;
+                let vad_result = if let Some(pcm) = &scratch {
+                    let pcm = Arc::clone(pcm);
+                    tokio::task::spawn_blocking(move || {
+                        vad::speech_ranges_shared(&vad_path_str, pcm, vad_threshold)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(crate::telemetry::task_failure_kind(&error).into()))
+                    .map(|ranges| {
+                        if ranges.is_empty() {
+                            return vad::VadResult::NoSpeech;
+                        }
+                        scratch_speech = Some(ranges);
+                        vad::VadResult::Speech(Vec::new())
+                    })
+                } else {
+                    run_file_vad(&samples, move |_| {
+                        vad::filter_speech_shared(&vad_path_str, samples_for_vad, vad_threshold)
+                    })
+                    .await
+                };
 
                 match vad_result {
                     Ok(vad::VadResult::NoSpeech) => {
@@ -9459,6 +9498,19 @@ pub async fn transcribe_file(
         PreparationReason::FileTranscription,
         |backend| {
             let decode_started = std::time::Instant::now();
+            if let Some(pcm) = &scratch {
+                let result = crate::import_scratch::transcribe(
+                    backend,
+                    &model_name,
+                    pcm,
+                    scratch_speech.as_deref(),
+                    &language,
+                    prompt.as_deref(),
+                    smart_punctuation,
+                );
+                decode_ms = decode_started.elapsed().as_millis() as u64;
+                return result;
+            }
             let samples_for_transcription: &[f32] = match (&filtered_samples, &original_samples) {
                 (Some(trimmed), _) => trimmed.as_slice(),
                 (None, Some(orig)) => orig.as_slice(),
@@ -9484,6 +9536,7 @@ pub async fn transcribe_file(
     let model_load_ms = load_report.load_ms;
     drop(filtered_samples);
     drop(original_samples);
+    drop(scratch);
     crate::release_unused_memory();
     // An imported file has no destination app, so it takes the global settings
     // (no per-app profile, no project context). Which stages then run is the

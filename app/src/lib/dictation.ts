@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { HistoryStageResult } from './history';
-import { microphoneDeviceNameArg, Settings, AppProfile, VocabularyEntry, type SmartAutoMicrophoneRequest } from './settings';
+import { loadSettings, microphoneDeviceNameArg, Settings, AppProfile, VocabularyEntry, type SmartAutoMicrophoneRequest } from './settings';
 
 export interface DictationResponse {
   type: string;
@@ -131,6 +131,7 @@ export interface ConfigureOptions {
   correctionFuzzy?: boolean;
   homophoneContextEnabled?: boolean;
   streamingPipelineEnabled?: boolean;
+  meetingFastOpenEnabled?: boolean;
   incrementalVadEnabled?: boolean;
   decodeDuringSpeechEnabled?: boolean;
   muteSpeakersWhileDictating?: boolean;
@@ -211,6 +212,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     correctionFuzzy: s.correctionFuzzy,
     homophoneContextEnabled: s.homophoneContextEnabled,
     streamingPipelineEnabled: s.streamingPipelineEnabled,
+    meetingFastOpenEnabled: s.meetingFastOpenEnabled,
     incrementalVadEnabled: s.incrementalVadEnabled,
     decodeDuringSpeechEnabled: s.decodeDuringSpeechEnabled,
     muteSpeakersWhileDictating: s.muteSpeakersWhileDictating,
@@ -231,7 +233,12 @@ export async function previewVocabularyAliases(
 
 /** Download a local transcription model by its catalog name. */
 export async function downloadModel(modelName: string, requestId?: string): Promise<void> {
-  await invoke('download_model', { modelName, ...(requestId ? { requestId } : {}) });
+  await invoke('download_model', {
+    modelName,
+    ...(requestId ? { requestId } : {}),
+    // Sent only when opted in, so the default call is unchanged.
+    ...(loadSettings().resumableCoremlInstall ? { resumableCoreml: true } : {}),
+  });
 }
 
 /** Resolves only when this owner's native install has stopped. */
@@ -245,7 +252,11 @@ export async function cancelModelDownload(modelName: string, requestId: string):
  */
 export async function transcribeFile(filePath: string): Promise<DictationResponse> {
   try {
-    return await invoke('transcribe_file', { filePath });
+    return await invoke('transcribe_file', {
+      filePath,
+      // Sent only when opted in, so the default call is unchanged.
+      ...(loadSettings().diskBackedImport ? { diskBacked: true } : {}),
+    });
   } catch (err) {
     return {
       type: 'error',

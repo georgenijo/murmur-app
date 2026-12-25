@@ -1254,6 +1254,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             <SettingsRow title={<>Language</>} targetId="language" disabled={isRecording || englishOnly} onReset={settings.language !== DEFAULT_SETTINGS.language ? () => onUpdateSettings({ language: DEFAULT_SETTINGS.language }) : undefined} control={<Select value={settings.language} onChange={(language) => onUpdateSettings({ language })} disabled={isRecording || englishOnly} items={LANGUAGE_OPTIONS} />}><p className="text-xs text-on-surface-variant">{englishOnly ? 'English only — use Whisper Large Turbo for others' : 'Auto-detect picks the language each time'}</p></SettingsRow>
             <SettingsDisclosure title="Advanced" layout="rows">
             <SettingsRow targetId="model-idle-timeout" title={<>Release model after inactivity</>} disabled={isRecording} onReset={settings.idleTimeoutMinutes !== DEFAULT_SETTINGS.idleTimeoutMinutes ? () => onUpdateSettings({ idleTimeoutMinutes: DEFAULT_SETTINGS.idleTimeoutMinutes }) : undefined} control={<Select value={String(settings.idleTimeoutMinutes)} onChange={(value) => onUpdateSettings({ idleTimeoutMinutes: Number(value) })} disabled={isRecording} items={IDLE_TIMEOUT_OPTIONS.map((option) => ({ value: String(option.value), label: option.label }))} />}><p className="text-xs text-on-surface-variant">Unload an idle model to free memory</p></SettingsRow>
+            <SettingToggle targetId="resumable-coreml-install" title="Resumable Core ML download (experimental)" description="Keep finished parts if the download stops" hint="Applies the next time Parakeet (Core ML) is downloaded. A dropped connection, Cancel or quitting Murmur continues where it stopped." checked={settings.resumableCoremlInstall} defaultChecked={DEFAULT_SETTINGS.resumableCoremlInstall} onChange={() => onUpdateSettings({ resumableCoremlInstall: !settings.resumableCoremlInstall })} />
+            <SettingToggle targetId="disk-backed-import" title="Low-memory file import (experimental)" description="Use temporary files for long recordings" hint="For imported files over 5 minutes. The decoded audio goes to private temporary files instead of memory and is deleted when the import ends. Needs 4 GB of free disk space." checked={settings.diskBackedImport} defaultChecked={DEFAULT_SETTINGS.diskBackedImport} onChange={() => onUpdateSettings({ diskBackedImport: !settings.diskBackedImport })} />
             </SettingsDisclosure>
           </SettingsSection>
 
@@ -1496,6 +1498,14 @@ export const SettingsPanel = memo(function SettingsPanel({
                   checked={settings.meetingEchoCancellationEnabled} defaultChecked={DEFAULT_SETTINGS.meetingEchoCancellationEnabled}
                   onChange={() => onUpdateSettings({ meetingEchoCancellationEnabled: !settings.meetingEchoCancellationEnabled })}
                 />
+                <SettingToggle
+                  targetId="meeting-windowed-transcript"
+                  title="Faster long transcripts"
+                  description="Experimental"
+                  hint="Opens meetings of 1,000 lines or more faster by loading only the lines near the ones on screen."
+                  checked={settings.meetingWindowedTranscript} defaultChecked={DEFAULT_SETTINGS.meetingWindowedTranscript}
+                  onChange={() => onUpdateSettings({ meetingWindowedTranscript: !settings.meetingWindowedTranscript })}
+                />
                 <SettingsRow
                   targetId="meeting-retention"
                   title="Keep transcripts by age"
@@ -1512,6 +1522,22 @@ export const SettingsPanel = memo(function SettingsPanel({
                   title="Session limit"
                   description="Meetings over the limit move to Trash for 30 days."
                   control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
+                />
+                <SettingToggle
+                  targetId="meeting-fast-open"
+                  title="Open meetings faster"
+                  description="Experimental"
+                  hint="Checks the meeting database for damage in the background, at most every 10 minutes, instead of before every open, rename and move to Trash. Damage that appears while Murmur is running can be noticed later."
+                  checked={settings.meetingFastOpenEnabled} defaultChecked={DEFAULT_SETTINGS.meetingFastOpenEnabled}
+                  onChange={() => onUpdateSettings({ meetingFastOpenEnabled: !settings.meetingFastOpenEnabled })}
+                />
+                <SettingToggle
+                  targetId="skip-unchanged-meeting-backup"
+                  title="Skip unchanged meeting backups (experimental)"
+                  description="Faster launch with many meetings"
+                  hint="Murmur backs up meetings at launch. With this on, it makes a new backup only when something changed. Applies at the next launch."
+                  checked={settings.skipUnchangedMeetingBackup} defaultChecked={DEFAULT_SETTINGS.skipUnchangedMeetingBackup}
+                  onChange={() => onUpdateSettings({ skipUnchangedMeetingBackup: !settings.skipUnchangedMeetingBackup })}
                 />
               </SettingsDisclosure>
               </SettingsGroup>

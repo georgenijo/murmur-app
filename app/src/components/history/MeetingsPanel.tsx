@@ -32,6 +32,7 @@ interface MeetingsPanelProps {
   onOpenTrash?: () => void;
   onTrashMeeting?: (id: string) => Promise<unknown>;
   onClearMeetings?: () => Promise<boolean>;
+  windowedTranscript?: boolean;
 }
 
 const CHANNEL_EXPLAINER = 'Me comes from your microphone; Them comes from Mac playback. If your own voice is played through speakers, it can also appear as Them.';
@@ -51,7 +52,7 @@ function phaseLabel(phase: ReturnType<typeof useMeetings>['status']['phase'], el
 }
 
 
-export function MeetingsPanel({ meetings, playbackBusy, historyTools, onInputSettings, trashCount = 0, meetingTrashCount = 0, onOpenTrash, onTrashMeeting, onClearMeetings }: MeetingsPanelProps) {
+export function MeetingsPanel({ meetings, playbackBusy, historyTools, onInputSettings, trashCount = 0, meetingTrashCount = 0, onOpenTrash, onTrashMeeting, onClearMeetings, windowedTranscript }: MeetingsPanelProps) {
   const [query, setQuery] = useState(meetings.appliedQuery);
   const { calendarDay: day, setCalendarDay: setDay } = meetings;
   const [searching, setSearching] = useState(Boolean(meetings.appliedQuery));
@@ -308,6 +309,7 @@ export function MeetingsPanel({ meetings, playbackBusy, historyTools, onInputSet
                     ? 'No retained audio'
                     : 'Audio kept'].filter(Boolean).join(' · ')}
             onDelete={() => void deleteSelected()}
+            windowedTranscript={windowedTranscript}
           />
         </section>
       ) : (

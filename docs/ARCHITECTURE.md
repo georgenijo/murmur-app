@@ -222,6 +222,7 @@ stay local and never reach logs or telemetry.
 | `audio_inventory.rs` | App-lifetime versioned microphone inventory; supervised passive-worker invalidation, coalesced startup/five-minute fallback refresh, idle-HAL deferral, stale-cache policy, local-only change events, and privacy-safe shipper aggregate |
 | `audio_lifecycle.rs` | App-lifetime single-owner supervisor; async start, generation cancellation, deadlines, generation-gated publication, and strict worker ownership through exit. Also owns the Fn / Globe speculative capture phase (`AudioOwner::Speculative`): adopted by the matching confirmed start, or discarded through confirmed teardown with a 1.5 s backstop (`audio_speculative.rs`). Hands a flowing visible Settings microphone test (`AudioOwner::Preview`) on the same input and topology to that key-down capture or to a confirmed dictation start in place (`audio.preview_handed_off`); the worker keeps running and only post-handoff PCM is retained. Any other test is stopped first and the start queues behind its exit (`audio.preview_yielded`) |
 | `audio_decode.rs` | Decoding imported audio files for `transcribe_file` |
+| `import_scratch.rs` | Private temporary files for the opt-in disk-backed import (`diskBackedImport`) |
 | `audio_graph_snapshot.rs` | Deadline-bounded Core Audio HAL snapshots for armed capture-hang reports, plus content-free graph counts and Murmur audio-owner state |
 | `capture_helper_probe.rs` | Probe-only capture-helper handshake, callback-health observation, cancel, and confirmed termination evidence |
 | `code_signing.rs` / `managed_child.rs` | Runtime helper identity validation and direct-child/process-group ownership primitives |
@@ -524,6 +525,12 @@ Earlier versions also kept a `knowledge/` folder here (`knowledge.sqlite3` with
 deletes it; the folder can be removed by hand.
 
 Core ML models are managed by FluidAudio under `~/Library/Application Support/FluidAudio/Models/`.
+With the experimental `resumableCoremlInstall` setting on, `coreml_fetch.rs`
+downloads the Parakeet files itself (pinned revision, per-file resume, SHA-256
+from `coreml-model-manifest.json`), keeps them in `.murmur-coreml-download-v1/` until
+the model has loaded, and publishes them there with one rename. Update the
+revision and manifest when the pinned `fluidaudio-rs` or the upstream model changes; a stale
+manifest falls back to FluidAudio's own download.
 
 ---
 

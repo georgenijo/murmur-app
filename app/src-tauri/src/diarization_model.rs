@@ -118,28 +118,34 @@ fn regular_file(root: &Path, relative: &str) -> bool {
     path.is_file()
 }
 
+/// True when `relative` is a regular file under `root` (no symlinks on the way)
+/// with exactly this size and SHA-256.
+pub(crate) fn file_matches(root: &Path, relative: &str, bytes: u64, sha256: &str) -> bool {
+    if !regular_file(root, relative) {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(root.join(relative)) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|meta| meta.len() == bytes) {
+        return false;
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => digest.update(&buffer[..count]),
+            Err(_) => return false,
+        }
+    }
+    format!("{:x}", digest.finalize()) == sha256
+}
+
 pub(crate) fn validate_at(root: &Path) -> bool {
-    manifest().iter().all(|entry| {
-        if !regular_file(root, &entry.path) {
-            return false;
-        }
-        let Ok(mut file) = fs::File::open(root.join(&entry.path)) else {
-            return false;
-        };
-        if !file.metadata().is_ok_and(|meta| meta.len() == entry.bytes) {
-            return false;
-        }
-        let mut digest = Sha256::new();
-        let mut buffer = [0; 64 * 1024];
-        loop {
-            match file.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => digest.update(&buffer[..count]),
-                Err(_) => return false,
-            }
-        }
-        format!("{:x}", digest.finalize()) == entry.sha256
-    })
+    manifest()
+        .iter()
+        .all(|entry| file_matches(root, &entry.path, entry.bytes, &entry.sha256))
 }
 
 /// Full validation: hashes every manifest file. Use this before the model is

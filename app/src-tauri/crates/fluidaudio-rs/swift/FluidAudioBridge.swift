@@ -57,6 +57,17 @@ final class Bridge {
         }
     }
 
+    /// `transcribe(samples)` for an audio file, which FluidAudio reads from disk
+    /// instead of holding it all in memory.
+    func transcribe(path: String) throws -> ASRResult {
+        let manager = try ready()
+        return try blocking {
+            var decoderState = try TdtDecoderState()
+            return try await manager.transcribe(
+                URL(fileURLWithPath: path), decoderState: &decoderState)
+        }
+    }
+
     func decodeWindow(index: Int, samples: [Float]) throws -> [WindowToken] {
         guard samples.count == WindowDecoder.inputCount(index: index) else {
             throw BridgeError.badWindow
@@ -167,6 +178,24 @@ public func fluidaudio_transcribe_samples(
         return 0
     } catch {
         print("Transcribe samples error: \(error)")
+        return -1
+    }
+}
+
+@_cdecl("fluidaudio_transcribe_file")
+public func fluidaudio_transcribe_file(
+    _ pointer: UnsafeMutableRawPointer,
+    _ path: UnsafePointer<CChar>,
+    _ outText: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>,
+    _ outConfidence: UnsafeMutablePointer<Float>,
+    _ outProcessingTime: UnsafeMutablePointer<Double>
+) -> Int32 {
+    do {
+        let result = try bridge(pointer).transcribe(path: String(cString: path))
+        write(result, outText, outConfidence, outProcessingTime)
+        return 0
+    } catch {
+        print("Transcribe file error")
         return -1
     }
 }

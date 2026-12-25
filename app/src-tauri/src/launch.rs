@@ -57,8 +57,7 @@ struct Preparation {
 /// Do not duplicate the frontend's migrations or guess at unknown settings.
 /// Older installations acquire the durable onboarding mirror on their next
 /// frontend boot and use the existing frontend-driven path for this launch.
-fn preparation(blob: &str, accessibility: bool) -> Option<Preparation> {
-    let value: serde_json::Value = serde_json::from_str(blob).ok()?;
+fn preparation(value: &serde_json::Value, accessibility: bool) -> Option<Preparation> {
     if value.get("settingsVersion")?.as_u64()? != 7
         || !value.get("launchOnboardingComplete")?.as_bool()?
         || !accessibility
@@ -85,11 +84,36 @@ fn preparation(blob: &str, accessibility: bool) -> Option<Preparation> {
     })
 }
 
-pub(crate) fn prepare(app: &tauri::AppHandle) {
-    let Ok(Some(blob)) = crate::commands::settings_store::read_settings_blob(app) else {
-        return;
+/// Settings native setup needs before the frontend exists. They come from the
+/// one `settings.json` read and parse that `prepare` already does.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct LaunchSettings {
+    pub(crate) skip_unchanged_meeting_backup: bool,
+}
+
+impl LaunchSettings {
+    /// Anything but an explicit `true` leaves the experiment off.
+    fn from_value(value: &serde_json::Value) -> Self {
+        Self {
+            skip_unchanged_meeting_backup: value["skipUnchangedMeetingBackup"] == true,
+        }
+    }
+}
+
+pub(crate) fn prepare(app: &tauri::AppHandle) -> LaunchSettings {
+    let Some(value) = crate::commands::settings_store::read_settings_blob(app)
+        .ok()
+        .flatten()
+        .and_then(|blob| serde_json::from_str::<serde_json::Value>(&blob).ok())
+    else {
+        return LaunchSettings::default();
     };
-    let Some(plan) = preparation(&blob, crate::injector::is_accessibility_enabled()) else {
+    start_preparation(app, &value);
+    LaunchSettings::from_value(&value)
+}
+
+fn start_preparation(app: &tauri::AppHandle, value: &serde_json::Value) {
+    let Some(plan) = preparation(value, crate::injector::is_accessibility_enabled()) else {
         return;
     };
     crate::keyboard::set_app_disabled(plan.disabled);
@@ -143,9 +167,9 @@ mod tests {
     #[test]
     fn rust_start_requires_the_same_gates_and_valid_persisted_settings() {
         let settings = settings();
-        assert!(preparation(&settings.to_string(), true).is_some());
-        assert!(preparation(&settings.to_string(), false).is_none());
-        assert!(preparation("invalid", true).is_none());
+        assert!(preparation(&settings, true).is_some());
+        assert!(preparation(&settings, false).is_none());
+        assert!(preparation(&serde_json::json!("invalid"), true).is_none());
         for (key, value) in [
             ("launchOnboardingComplete", serde_json::json!(false)),
             ("launchOnboardingComplete", serde_json::Value::Null),
@@ -158,8 +182,31 @@ mod tests {
         ] {
             let mut invalid = settings.clone();
             invalid[key] = value;
-            assert!(preparation(&invalid.to_string(), true).is_none(), "{key}");
+            assert!(preparation(&invalid, true).is_none(), "{key}");
         }
+    }
+    #[test]
+    fn unchanged_backup_skip_needs_an_explicit_true() {
+        use serde_json::json;
+        assert!(!LaunchSettings::from_value(&settings()).skip_unchanged_meeting_backup);
+        for value in [
+            json!(false),
+            json!("true"),
+            json!(1),
+            json!(null),
+            json!(true),
+        ] {
+            let mut settings = settings();
+            settings["skipUnchangedMeetingBackup"] = value.clone();
+            assert_eq!(
+                LaunchSettings::from_value(&settings).skip_unchanged_meeting_backup,
+                value == json!(true)
+            );
+        }
+        assert_eq!(
+            LaunchSettings::from_value(&json!([])),
+            LaunchSettings::default()
+        );
     }
     #[test]
     fn rust_start_obeys_disabled_and_catalog_warm_policy() {
@@ -169,7 +216,7 @@ mod tests {
         let mut settings = settings();
         settings["model"] = serde_json::json!("parakeet-tdt-0.6b-v3-coreml");
         settings["disabled"] = serde_json::json!(true);
-        let disabled = preparation(&settings.to_string(), true).unwrap();
+        let disabled = preparation(&settings, true).unwrap();
         assert!(disabled.disabled);
         disabled.start_resources(
             || listeners.set(listeners.get() + 1),
@@ -177,20 +224,16 @@ mod tests {
         );
         assert_eq!((listeners.get(), models.get()), (0, 0));
         settings["disabled"] = serde_json::json!(false);
-        preparation(&settings.to_string(), true)
-            .unwrap()
-            .start_resources(
-                || listeners.set(listeners.get() + 1),
-                |_| models.set(models.get() + 1),
-            );
+        preparation(&settings, true).unwrap().start_resources(
+            || listeners.set(listeners.get() + 1),
+            |_| models.set(models.get() + 1),
+        );
         assert_eq!((listeners.get(), models.get()), (1, 1));
         settings["model"] = serde_json::json!("base.en");
-        preparation(&settings.to_string(), true)
-            .unwrap()
-            .start_resources(
-                || listeners.set(listeners.get() + 1),
-                |_| models.set(models.get() + 1),
-            );
+        preparation(&settings, true).unwrap().start_resources(
+            || listeners.set(listeners.get() + 1),
+            |_| models.set(models.get() + 1),
+        );
         assert_eq!((listeners.get(), models.get()), (2, 1));
     }
 }

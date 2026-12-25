@@ -1007,6 +1007,26 @@ describe('loadSettings', () => {
     }
   });
 
+  it('keeps faster meeting opening off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.meetingFastOpenEnabled).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, meetingFastOpenEnabled: value,
+      }));
+      expect(loadSettings().meetingFastOpenEnabled).toBe(value === true);
+    }
+  });
+
+  it('keeps unchanged meeting backups on for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.skipUnchangedMeetingBackup).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, skipUnchangedMeetingBackup: value,
+      }));
+      expect(loadSettings().skipUnchangedMeetingBackup).toBe(value === true);
+    }
+  });
+
   it.each(['incrementalVadEnabled', 'decodeDuringSpeechEnabled'] as const)(
     'keeps %s off for old and malformed settings, preserving explicit opt-in',
     (key) => {
@@ -1017,6 +1037,36 @@ describe('loadSettings', () => {
       }
     },
   );
+
+  it('keeps the resumable Core ML install off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.resumableCoremlInstall).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, resumableCoremlInstall: value,
+      }));
+      expect(loadSettings().resumableCoremlInstall).toBe(value === true);
+    }
+  });
+
+  it('keeps disk-backed import off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.diskBackedImport).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, diskBackedImport: value,
+      }));
+      expect(loadSettings().diskBackedImport).toBe(value === true);
+    }
+  });
+
+  it('keeps the windowed meeting transcript off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.meetingWindowedTranscript).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, meetingWindowedTranscript: value,
+      }));
+      expect(loadSettings().meetingWindowedTranscript).toBe(value === true);
+    }
+  });
 
   it('keeps mute speakers while dictating off for old and malformed settings, preserving explicit opt-in', () => {
     expect(DEFAULT_SETTINGS.muteSpeakersWhileDictating).toBe(false);

@@ -111,9 +111,12 @@ interface Settings {
   meetingRetainAudio: boolean;
   meetingDiarization: boolean;
   meetingEchoCancellationEnabled: boolean;
+  skipUnchangedMeetingBackup: boolean;     // experimental; Settings → Meetings → Advanced
+  meetingWindowedTranscript: boolean;     // display-only; experimental
   meetingSuggestionsEnabled: boolean;
   meetingRetentionDays: number;            // 0 = no age limit
   meetingMaxSessions: number;
+  meetingFastOpenEnabled: boolean;         // experimental; Settings → Meetings → Advanced
   soundCuesEnabled: boolean;
   soundCueVolume: number;
   meetingSoundCuesEnabled: boolean;
@@ -133,6 +136,8 @@ interface Settings {
   homophoneContextEnabled: boolean;
   streamingPipelineEnabled: boolean;       // experimental; Settings → Recording → Advanced
   incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
+  resumableCoremlInstall: boolean;         // experimental; Settings → AI & models → Transcription → Advanced
+  diskBackedImport: boolean;               // experimental; Settings → AI & models → Transcription → Advanced
   decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
@@ -213,9 +218,12 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingRetainAudio: false,
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
+  skipUnchangedMeetingBackup: false,
+  meetingWindowedTranscript: false,
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
+  meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
   mirrorToNotchPill: false,
@@ -238,6 +246,8 @@ export const DEFAULT_SETTINGS: Settings = {
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
   incrementalVadEnabled: false,
+  resumableCoremlInstall: false,
+  diskBackedImport: false,
   decodeDuringSpeechEnabled: false,
   muteSpeakersWhileDictating: false,
 };
@@ -294,8 +304,11 @@ model-selection side effects.
 | `meetingRetainAudio` | `boolean` | `false` | `true` / `false` | Keeps each meeting chunk WAV after its transcript commits. Off deletes the WAV only after the corresponding SQLite transaction succeeds. |
 | `meetingDiarization` | `boolean` | `false` | `true` / `false` | Captures a private bounded copy of the Them channel and runs local post-meeting speaker refinement when the auxiliary model is installed. The temporary WAV is independent of `meetingRetainAudio` and is removed after every terminal path. |
 | `meetingEchoCancellationEnabled` | `boolean` | `false` | `true` / `false` | Experimental helper-side speaker-echo reduction for the Me channel. Processing failures bypass to the original microphone stream; Them remains unchanged. |
+| `skipUnchangedMeetingBackup` | `boolean` | `false` | `true` / `false` | Experimental. Launch checkpoints the meeting store after its integrity check and makes a new backup only when the database changed since the newest one. Read natively from `settings.json` before the store opens, so a change applies at the next launch. |
+| `meetingWindowedTranscript` | `boolean` | `false` | `true` / `false` | Experimental and display-only. Meetings of 1,000 lines or more mount only the lines near the viewport, plus any line holding the selection, caret or keyboard focus. |
 | `meetingRetentionDays` | `number` | `0` | 0–3650; UI offers No age limit, 30 days, 90 days, and 1 year | Older meetings move to Trash for 30 days when retention runs before a new meeting. `0` turns off age-based moves. A restore restarts the age clock. |
 | `meetingMaxSessions` | `number` | `100` | 1–10,000 | Pruning before a new meeting moves excess non-active sessions to Trash for 30 days. Restored meetings are ordered by restore time for this limit. |
+| `meetingFastOpenEnabled` | `boolean` | `false` | `true` / `false` | Experimental. Opening, renaming, trashing, restoring, counting Trash and pruning reuse one meeting database connection that already passed the full integrity check, instead of repeating that check each time. The check still runs at launch, after any SQLite error and when the database file is replaced, and in the background when one of these actions comes 10 minutes or more after the last check. Permanent deletion always checks first. |
 | `meetingSuggestionsEnabled` | `boolean` | `false` | `true` / `false` | Offers to start Notetaker for supported Calendar calls. Capture starts only after you accept. |
 | `soundCuesEnabled` | `boolean` | `true` | `true` / `false` | Plays output-only start, stop, delivery-success, and failure cues for dictation. |
 | `soundCueVolume` | `number` | `45` | Integer 0–100 | Volume used for runtime cues and Settings previews. |

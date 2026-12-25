@@ -228,6 +228,14 @@ where
     )
 }
 
+enum Input<'a> {
+    Samples(&'a [f32]),
+    /// Samples whose first windows were decoded beforehand.
+    Windows(&'a [f32], &'a [WindowTokens]),
+    /// A WAV and its sample count.
+    Wav(&'a Path, usize),
+}
+
 #[derive(Default)]
 pub struct CoreMlBackend {
     engine: Option<FluidAudio>,
@@ -241,21 +249,24 @@ impl CoreMlBackend {
             .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())
     }
 
-    /// `windows` are the clip's first windows when they were decoded beforehand.
     fn transcribe_pass(
         &mut self,
-        samples: &[f32],
-        windows: &[WindowTokens],
+        input: Input<'_>,
         smart_punctuation: bool,
         pass: Option<PreviewPass>,
     ) -> Result<String, String> {
         let pass_kind = if pass.is_some() { "preview" } else { "final" };
         let recording_id = pass.and_then(PreviewPass::recording_id);
         let engine = self.engine()?;
-        let result = if windows.is_empty() {
-            engine.transcribe_samples(samples)
-        } else {
-            engine.transcribe_with_windows(samples, windows)
+        let (sample_count, result) = match input {
+            Input::Samples(samples) | Input::Windows(samples, []) => {
+                (samples.len(), engine.transcribe_samples(samples))
+            }
+            Input::Windows(samples, windows) => (
+                samples.len(),
+                engine.transcribe_with_windows(samples, windows),
+            ),
+            Input::Wav(path, sample_count) => (sample_count, engine.transcribe_file(path)),
         };
         let result = result.map_err(|error| {
             tracing::warn!(target: "pipeline", pass_kind, recording_id, "coreml_transcription_failed");
@@ -283,7 +294,7 @@ impl CoreMlBackend {
             } else {
                 std::borrow::Cow::Owned(normalize_result_text(&result.text))
             };
-            report_empty_output(pass, samples.len(), &result.text, &normalized);
+            report_empty_output(pass, sample_count, &result.text, &normalized);
         }
         Ok(output)
     }
@@ -349,7 +360,7 @@ impl TranscriptionBackend for CoreMlBackend {
         _initial_prompt: Option<&str>,
         smart_punctuation: bool,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, &[], smart_punctuation, None)
+        self.transcribe_pass(Input::Samples(samples), smart_punctuation, None)
     }
 
     fn transcribe_preview(
@@ -360,7 +371,16 @@ impl TranscriptionBackend for CoreMlBackend {
         smart_punctuation: bool,
         pass: PreviewPass,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, &[], smart_punctuation, Some(pass))
+        self.transcribe_pass(Input::Samples(samples), smart_punctuation, Some(pass))
+    }
+
+    fn transcribe_wav_file(
+        &mut self,
+        path: &Path,
+        sample_count: usize,
+        smart_punctuation: bool,
+    ) -> Result<String, String> {
+        self.transcribe_pass(Input::Wav(path, sample_count), smart_punctuation, None)
     }
 
     fn decode_window(&mut self, index: usize, samples: &[f32]) -> Result<WindowTokens, String> {
@@ -373,7 +393,7 @@ impl TranscriptionBackend for CoreMlBackend {
         windows: &[WindowTokens],
         smart_punctuation: bool,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, windows, smart_punctuation, None)
+        self.transcribe_pass(Input::Windows(samples, windows), smart_punctuation, None)
     }
 
     fn token_count(&self, _text: &str) -> Option<usize> {
