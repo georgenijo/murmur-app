@@ -1497,6 +1497,14 @@ export const SettingsPanel = memo(function SettingsPanel({
                   description="Meetings over the limit move to Trash for 30 days."
                   control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
+                <SettingToggle
+                  targetId="meeting-fast-open"
+                  title="Open meetings faster"
+                  description="Experimental"
+                  hint="Checks the meeting database for damage in the background, at most every 10 minutes, instead of before every open, rename and move to Trash. Damage that appears while Murmur is running can be noticed later."
+                  checked={settings.meetingFastOpenEnabled} defaultChecked={DEFAULT_SETTINGS.meetingFastOpenEnabled}
+                  onChange={() => onUpdateSettings({ meetingFastOpenEnabled: !settings.meetingFastOpenEnabled })}
+                />
               </SettingsDisclosure>
               </SettingsGroup>
               <SettingsGroup title="Speaker labels">

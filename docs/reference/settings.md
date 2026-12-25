@@ -114,6 +114,7 @@ interface Settings {
   meetingSuggestionsEnabled: boolean;
   meetingRetentionDays: number;            // 0 = no age limit
   meetingMaxSessions: number;
+  meetingFastOpenEnabled: boolean;         // experimental; Settings → Meetings → Advanced
   soundCuesEnabled: boolean;
   soundCueVolume: number;
   meetingSoundCuesEnabled: boolean;
@@ -214,6 +215,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
+  meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
   mirrorToNotchPill: false,
@@ -292,6 +294,7 @@ model-selection side effects.
 | `meetingEchoCancellationEnabled` | `boolean` | `false` | `true` / `false` | Experimental helper-side speaker-echo reduction for the Me channel. Processing failures bypass to the original microphone stream; Them remains unchanged. |
 | `meetingRetentionDays` | `number` | `0` | 0–3650; UI offers No age limit, 30 days, 90 days, and 1 year | Older meetings move to Trash for 30 days when retention runs before a new meeting. `0` turns off age-based moves. A restore restarts the age clock. |
 | `meetingMaxSessions` | `number` | `100` | 1–10,000 | Pruning before a new meeting moves excess non-active sessions to Trash for 30 days. Restored meetings are ordered by restore time for this limit. |
+| `meetingFastOpenEnabled` | `boolean` | `false` | `true` / `false` | Experimental. Opening, renaming, trashing, restoring, counting Trash and pruning reuse one meeting database connection that already passed the full integrity check, instead of repeating that check each time. The check still runs at launch, after any SQLite error and when the database file is replaced, and in the background when one of these actions comes 10 minutes or more after the last check. Permanent deletion always checks first. |
 | `meetingSuggestionsEnabled` | `boolean` | `false` | `true` / `false` | Offers to start Notetaker for supported Calendar calls. Capture starts only after you accept. |
 | `soundCuesEnabled` | `boolean` | `true` | `true` / `false` | Plays output-only start, stop, delivery-success, and failure cues for dictation. |
 | `soundCueVolume` | `number` | `45` | Integer 0–100 | Volume used for runtime cues and Settings previews. |

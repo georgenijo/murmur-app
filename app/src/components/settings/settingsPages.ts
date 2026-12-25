@@ -110,6 +110,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'meetings', target: 'meeting-speakers', title: 'Label remote speakers', detail: 'Install and enable local per-speaker meeting labels', keywords: 'diarization speaker names model local system audio' },
   { page: 'meetings', target: 'meeting-retention', title: 'Keep transcripts by age', detail: 'Move older meetings to Trash before the next meeting', keywords: 'delete meeting retention history days' },
   { page: 'meetings', target: 'meeting-session-limit', title: 'Session limit', detail: 'Move excess meetings to Trash before the next meeting', keywords: 'meeting retention count sessions' },
+  { page: 'meetings', target: 'meeting-fast-open', title: 'Open meetings faster', detail: 'Check the meeting database in the background', keywords: 'experimental speed integrity check rename trash slow' },
   { page: 'meetings', target: 'meeting-speaker-model', title: 'Remote speaker model', detail: 'Download or remove the local speaker labeling model', keywords: 'diarization install' },
   { page: 'meetings', target: 'meeting-suggestions', title: 'Suggest Notetaker for Calendar meetings', detail: 'Offer to take notes when a calendar meeting starts', keywords: 'calendar notetaker suggestion' },
   { page: 'ai-transcription', target: 'transcription-model', title: 'Transcription model', detail: 'Select and manage the local recognition model', keywords: 'speech to text whisper parakeet core ml download speech model' },

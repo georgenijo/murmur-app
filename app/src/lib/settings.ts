@@ -305,6 +305,13 @@ export interface Settings {
   meetingRetentionDays: number;
   /** Maximum completed/interrupted meeting sessions retained in SQLite. */
   meetingMaxSessions: number;
+  /**
+   * Open, rename, trash, restore, count and prune meetings on one database connection
+   * that was already checked for damage, and repeat the check in the background
+   * at most every 10 minutes. Off by default: each of those actions checks the
+   * whole meeting database first.
+   */
+  meetingFastOpenEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
   /** Mirror each final transcript to a local file NotchPill can show in the notch. */
@@ -564,6 +571,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
+  meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
   mirrorToNotchPill: false,
@@ -1228,6 +1236,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
 
       // Experimental and opt-in: absent or malformed values stay off.
+      if (typeof parsed.meetingFastOpenEnabled !== 'boolean') {
+        parsed.meetingFastOpenEnabled = DEFAULT_SETTINGS.meetingFastOpenEnabled;
+      }
       if (typeof parsed.streamingPipelineEnabled !== 'boolean') {
         parsed.streamingPipelineEnabled = DEFAULT_SETTINGS.streamingPipelineEnabled;
       }

@@ -5914,6 +5914,13 @@ pub async fn configure_dictation(
         dictation.mute_speakers_while_dictating = v;
     }
 
+    if let Some(v) = options
+        .get("meetingFastOpenEnabled")
+        .and_then(|v| v.as_bool())
+    {
+        state.meeting_store.set_reuse_checked(v);
+    }
+
     // Streaming setting (E1 incremental VAD). Applies to the next recording.
     // Configure runs at every launch and settings change, so it never fetches
     // the model: the toggle's own Download/Retry actions do, on user request.

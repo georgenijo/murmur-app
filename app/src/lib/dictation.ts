@@ -131,6 +131,7 @@ export interface ConfigureOptions {
   correctionFuzzy?: boolean;
   homophoneContextEnabled?: boolean;
   streamingPipelineEnabled?: boolean;
+  meetingFastOpenEnabled?: boolean;
   muteSpeakersWhileDictating?: boolean;
 }
 
@@ -209,6 +210,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     correctionFuzzy: s.correctionFuzzy,
     homophoneContextEnabled: s.homophoneContextEnabled,
     streamingPipelineEnabled: s.streamingPipelineEnabled,
+    meetingFastOpenEnabled: s.meetingFastOpenEnabled,
     muteSpeakersWhileDictating: s.muteSpeakersWhileDictating,
   };
 }
