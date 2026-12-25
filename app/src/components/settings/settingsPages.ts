@@ -74,6 +74,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'text', target: 'smart-formatting', title: 'Structured writing', detail: 'Format spoken lists and symbols', keywords: 'smart formatting' },
   { page: 'text', target: 'voice-commands', title: 'Spoken formatting', detail: 'Say “new line,” “period,” or “scratch that”', keywords: 'spoken formatting voice commands punctuation new line period scratch that' },
   { page: 'ai-transcription', target: 'model-idle-timeout', title: 'Release model after inactivity', detail: 'Free idle model memory', keywords: 'timeout power adapter' },
+  { page: 'ai-transcription', target: 'disk-backed-import', title: 'Low-memory file import', labels: ['Low-memory file import (experimental)'], detail: 'Experimental: temporary files for long recordings', keywords: 'experimental memory ram disk import transcribe file' },
   { page: 'meetings', target: 'meeting-calendar', title: 'Calendar suggestion access', detail: 'Manage permission for meeting suggestions', keywords: 'calendar settings permission' },
   { page: 'meetings', target: 'meeting-echo-cancellation', title: 'Reduce speaker echo', detail: 'Experimental meeting echo removal', keywords: 'audio processing' },
   { page: 'general', target: 'overlay-placement', title: 'Recording overlay', detail: 'Notch island or floating pill', keywords: 'placement external display pretend notch waveform bottom' },

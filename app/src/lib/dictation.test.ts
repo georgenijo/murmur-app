@@ -3,8 +3,21 @@ import { describe, expect, it, vi } from 'vitest';
 const invoke = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-import { buildConfigureOptions, cancelRecording, startRecording, stopRecording } from './dictation';
+import { buildConfigureOptions, cancelRecording, startRecording, stopRecording, transcribeFile } from './dictation';
 import { DEFAULT_SETTINGS } from './settings';
+
+describe('transcribeFile', () => {
+  it('asks for a disk-backed import only after opt-in', async () => {
+    localStorage.setItem('dictation-settings', JSON.stringify(DEFAULT_SETTINGS));
+    await transcribeFile('/a.wav');
+    expect(invoke).toHaveBeenLastCalledWith('transcribe_file', { filePath: '/a.wav' });
+    localStorage.setItem('dictation-settings', JSON.stringify({ ...DEFAULT_SETTINGS, diskBackedImport: true }));
+    await transcribeFile('/a.wav');
+    expect(invoke).toHaveBeenLastCalledWith('transcribe_file', { filePath: '/a.wav', diskBacked: true });
+    localStorage.clear();
+    invoke.mockClear();
+  });
+});
 
 describe('buildConfigureOptions', () => {
   it('sends the opt-in homophone tier to the recording configuration', () => {

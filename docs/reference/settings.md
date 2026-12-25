@@ -132,6 +132,7 @@ interface Settings {
   correctionFuzzy: boolean;
   homophoneContextEnabled: boolean;
   streamingPipelineEnabled: boolean;       // experimental; Settings → Recording → Advanced
+  diskBackedImport: boolean;               // experimental; Settings → AI & models → Transcription → Advanced
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -235,6 +236,7 @@ export const DEFAULT_SETTINGS: Settings = {
   correctionFuzzy: true,
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
+  diskBackedImport: false,
   muteSpeakersWhileDictating: false,
 };
 ```

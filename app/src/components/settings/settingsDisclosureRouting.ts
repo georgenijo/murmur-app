@@ -7,7 +7,7 @@ export const ADVANCED_TARGETS: Record<string, readonly string[]> = {
   text: ['developer-terms', 'project-scan', 'smart-correction', 'fuzzy-correction', 'homophone-context', 'smart-formatting', 'voice-commands'],
   delivery: ['app-overrides'],
   meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation'],
-  'ai-transcription': ['model-idle-timeout'],
+  'ai-transcription': ['model-idle-timeout', 'disk-backed-import'],
 };
 
 export function visibleSettingsTarget(target: string, settings: Settings): string {

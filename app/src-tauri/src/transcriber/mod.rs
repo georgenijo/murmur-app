@@ -60,6 +60,17 @@ pub trait TranscriptionBackend: Send + Sync {
         smart_punctuation: bool,
     ) -> Result<String, String>;
 
+    /// Transcribe a 16 kHz mono WAV of `sample_count` samples without holding it
+    /// in memory. Only Core ML can; the others take samples.
+    fn transcribe_wav_file(
+        &mut self,
+        _path: &std::path::Path,
+        _sample_count: usize,
+        _smart_punctuation: bool,
+    ) -> Result<String, String> {
+        Err("This backend does not read files".to_string())
+    }
+
     /// Display-only inference. Backends may lower expected empty-output diagnostics.
     fn transcribe_preview(
         &mut self,

@@ -26,7 +26,7 @@ use symphonia::core::probe::Hint;
 pub(crate) mod worker;
 
 #[cfg(target_os = "macos")]
-pub(crate) use worker::decode_file_isolated;
+pub(crate) use worker::{decode_file_isolated, decode_file_to_scratch};
 
 // Non-macOS builds do not ship the sandboxed desktop importer.
 #[cfg(not(target_os = "macos"))]
@@ -37,6 +37,13 @@ pub(crate) use decode_to_mono_16k as decode_file_isolated;
 /// header that declares a tiny sample rate cannot inflate the output.
 pub(crate) const MAX_IMPORT_SECONDS: usize = 4 * 60 * 60;
 pub(crate) const MAX_IMPORT_SAMPLES: usize = MAX_IMPORT_SECONDS * WHISPER_SAMPLE_RATE as usize;
+
+/// A decoded file: in memory, or on disk for a long disk-backed import.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) enum Decoded {
+    Memory(Vec<f32>),
+    Scratch(crate::import_scratch::ScratchPcm),
+}
 
 /// Why a file could not be imported. Each variant has one fixed message the UI
 /// shows as-is; nothing from the file or the parser reaches the user.
@@ -186,6 +193,17 @@ pub(crate) fn decode_file(
     extension: Option<&str>,
     max_samples: usize,
 ) -> Result<Vec<f32>, DecodeFailure> {
+    decode_file_with(file, extension, max_samples, |_| Ok(()))
+}
+
+/// [`decode_file`], offering the samples decoded so far to `drain` after every
+/// packet. What `drain` leaves in the vector stays part of the result.
+pub(crate) fn decode_file_with(
+    file: File,
+    extension: Option<&str>,
+    max_samples: usize,
+    mut drain: impl FnMut(&mut Vec<f32>) -> Result<(), DecodeFailure>,
+) -> Result<Vec<f32>, DecodeFailure> {
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
     let mut hint = Hint::new();
@@ -269,6 +287,9 @@ pub(crate) fn decode_file(
                 };
                 buffer.copy_interleaved_ref(decoded);
                 output.push_interleaved(buffer.samples(), channels, spec.rate)?;
+                let before = output.samples.len();
+                drain(&mut output.samples)?;
+                output.drained += before - output.samples.len();
             }
             // A single bad packet is non-fatal; skip it.
             Err(SymphoniaError::DecodeError(_)) => continue,
@@ -276,8 +297,9 @@ pub(crate) fn decode_file(
         }
     }
 
+    let drained = output.drained;
     let samples = output.finish()?;
-    if samples.is_empty() {
+    if drained == 0 && samples.is_empty() {
         return Err(DecodeFailure::NoDecodableAudio);
     }
     Ok(samples)
@@ -312,6 +334,8 @@ fn frame_buffer_is_plausible(params: &symphonia::core::codecs::CodecParameters) 
 /// Accumulates downmixed, resampled 16 kHz output under a sample cap.
 struct MonoOutput {
     samples: Vec<f32>,
+    /// Samples already taken out of `samples`; they count against the cap.
+    drained: usize,
     max_samples: usize,
     resampler: Option<StreamingResampler>,
 }
@@ -320,6 +344,7 @@ impl MonoOutput {
     fn new(max_samples: usize) -> Self {
         Self {
             samples: Vec::new(),
+            drained: 0,
             max_samples,
             resampler: None,
         }
@@ -357,7 +382,7 @@ impl MonoOutput {
                 self.max_samples,
             );
         }
-        if self.samples.len() > self.max_samples {
+        if self.drained + self.samples.len() > self.max_samples {
             return Err(DecodeFailure::TooLong);
         }
         Ok(())
@@ -367,7 +392,7 @@ impl MonoOutput {
         if let Some(resampler) = self.resampler.take() {
             resampler.finish(&mut self.samples, self.max_samples);
         }
-        if self.samples.len() > self.max_samples {
+        if self.drained + self.samples.len() > self.max_samples {
             return Err(DecodeFailure::TooLong);
         }
         Ok(self.samples)

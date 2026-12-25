@@ -9,13 +9,23 @@
 //! "MRMRDEC1" 0 count:u64le samples:f32le*count
 //! ```
 //!
+//! For a disk-backed import the request sets `stream` and the child sends the
+//! samples while it decodes, so neither side holds the whole file:
+//!
+//! ```text
+//! "MRMRDEC2" (count:u32le samples:f32le*count)* 0:u32le status:u8
+//! ```
+//!
 //! The child opens the file, then sandboxes itself (no network, no file
 //! writes, no process creation) before any parser runs. The parent kills the
 //! child's process group when it misses the deadline or its memory footprint
 //! passes the ceiling, and turns a crash, a kill or a malformed response into
 //! a fixed [`DecodeFailure`]. Nothing the child says reaches the user as text.
 
-use super::{decode_file, open_source, DecodeFailure, MAX_IMPORT_SAMPLES};
+use super::{
+    decode_file, decode_file_with, open_source, DecodeFailure, Decoded, MAX_IMPORT_SAMPLES,
+};
+use crate::import_scratch::{PcmWriter, ScratchPcm, MEMORY_SAMPLES};
 use crate::managed_child::ManagedChild;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
@@ -26,7 +36,10 @@ use std::time::{Duration, Instant};
 
 pub(crate) const WORKER_ARGUMENT: &str = "--murmur-audio-decode-worker-v1";
 const MAGIC: &[u8; 8] = b"MRMRDEC1";
+const STREAM_MAGIC: &[u8; 8] = b"MRMRDEC2";
 const STATUS_DECODED: u8 = 0;
+/// Samples the child collects before it sends them, and the most one frame holds.
+const FRAME_SAMPLES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 
 /// A tiny damaged file must not block the importer (and live dictation, which
@@ -49,7 +62,7 @@ pub(crate) struct WorkerLimits {
 }
 
 impl WorkerLimits {
-    fn for_file(path: &Path) -> Self {
+    pub(crate) fn for_file(path: &Path) -> Self {
         let mebibytes = std::fs::metadata(path).map(|m| m.len() >> 20).unwrap_or(0);
         let scaled = DEADLINE_PER_MIB.saturating_mul(mebibytes.min(u32::MAX as u64) as u32);
         Self {
@@ -64,6 +77,10 @@ impl WorkerLimits {
 #[derive(Debug)]
 pub(crate) enum WorkerOutcome {
     Decoded(Vec<f32>),
+    /// Streaming only: a long file, in an unlinked scratch file.
+    Scratch(ScratchPcm),
+    /// Streaming only: the scratch file could not be created or written.
+    ScratchFailed,
     Failed(DecodeFailure),
     /// The child exited without a complete response: a panic (abort), a signal
     /// or a refused start.
@@ -86,7 +103,9 @@ impl WorkerOutcome {
         match self {
             Self::Decoded(samples) => Ok(samples),
             Self::Failed(failure) => Err(failure),
-            Self::Crashed { .. } | Self::Malformed => Err(DecodeFailure::WorkerCrashed),
+            Self::Crashed { .. } | Self::Malformed | Self::Scratch(_) | Self::ScratchFailed => {
+                Err(DecodeFailure::WorkerCrashed)
+            }
             Self::TimedOut => Err(DecodeFailure::TimedOut),
             Self::TooMuchMemory => Err(DecodeFailure::TooMuchMemory),
             Self::Unavailable => Err(DecodeFailure::WorkerUnavailable),
@@ -98,17 +117,46 @@ impl WorkerOutcome {
 #[serde(deny_unknown_fields)]
 struct WorkerRequest {
     path: PathBuf,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stream: bool,
+}
+
+/// [`decode_file_isolated`] for a disk-backed import. Files up to
+/// [`MEMORY_SAMPLES`] stay in memory. When the scratch file fails, a second
+/// decode takes the in-memory path, so a transcript never misses audio.
+pub(crate) fn decode_file_to_scratch(path: &str) -> Result<Decoded, String> {
+    match decode_isolated(path, true)? {
+        WorkerOutcome::Scratch(pcm) => Ok(Decoded::Scratch(pcm)),
+        WorkerOutcome::ScratchFailed => {
+            crate::import_scratch::warn_fallback("decode");
+            decode_file_isolated(path).map(Decoded::Memory)
+        }
+        outcome => outcome
+            .into_result()
+            .map(Decoded::Memory)
+            .map_err(|failure| failure.user_message().to_string()),
+    }
 }
 
 /// Decode a file the user picked, in a worker child. See the module docs.
 pub(crate) fn decode_file_isolated(path: &str) -> Result<Vec<f32>, String> {
+    decode_isolated(path, false)?
+        .into_result()
+        .map_err(|failure| failure.user_message().to_string())
+}
+
+fn decode_isolated(path: &str, stream: bool) -> Result<WorkerOutcome, String> {
     let message = |failure: DecodeFailure| failure.user_message().to_string();
     // The worker runs with "/" as its working directory.
     let path = std::path::absolute(path).map_err(|_| message(DecodeFailure::NotFound))?;
     let executable =
         std::env::current_exe().map_err(|_| message(DecodeFailure::WorkerUnavailable))?;
     let limits = WorkerLimits::for_file(&path);
-    let outcome = run_worker(&executable, &[], &path, limits);
+    let outcome = if stream {
+        run_streaming_worker(&executable, &[], &path, limits)
+    } else {
+        run_worker(&executable, &[], &path, limits)
+    };
     if let WorkerOutcome::Crashed {
         exit_code,
         exit_signal,
@@ -118,7 +166,24 @@ pub(crate) fn decode_file_isolated(path: &str) -> Result<Vec<f32>, String> {
         // Content-free: how the worker ended, never the file or its path.
         tracing::warn!(target: "pipeline", ?exit_code, ?exit_signal, "audio decode worker ended without a result");
     }
-    outcome.into_result().map_err(message)
+    Ok(outcome)
+}
+
+/// [`run_worker`] for a disk-backed import: long audio ends in a scratch file.
+pub(crate) fn run_streaming_worker(
+    executable: &Path,
+    test_environment: &[(String, String)],
+    path: &Path,
+    limits: WorkerLimits,
+) -> WorkerOutcome {
+    run_worker_with_reader(
+        executable,
+        test_environment,
+        path,
+        true,
+        limits,
+        read_stream,
+    )
 }
 
 /// Run one worker: `executable` must answer [`WORKER_ARGUMENT`] through
@@ -129,7 +194,14 @@ pub(crate) fn run_worker(
     path: &Path,
     limits: WorkerLimits,
 ) -> WorkerOutcome {
-    run_worker_with_reader(executable, test_environment, path, limits, read_response)
+    run_worker_with_reader(
+        executable,
+        test_environment,
+        path,
+        false,
+        limits,
+        read_response,
+    )
 }
 
 #[cfg(test)]
@@ -149,6 +221,7 @@ pub(crate) fn run_worker_measured(
             executable,
             test_environment,
             path,
+            false,
             limits,
             move |output, cap| {
                 let (response, report) = crate::alloc_watch::watch(|| read_response(output, cap));
@@ -169,6 +242,7 @@ fn run_worker_with_reader(
     executable: &Path,
     test_environment: &[(String, String)],
     path: &Path,
+    stream: bool,
     limits: WorkerLimits,
     read: impl FnOnce(ChildStdout, usize) -> Result<WorkerOutcome, ()> + Send + 'static,
 ) -> WorkerOutcome {
@@ -180,6 +254,7 @@ fn run_worker_with_reader(
     };
     let request = WorkerRequest {
         path: path.to_path_buf(),
+        stream,
     };
     // A child that died at once is classified by its exit status below.
     let _ = serde_json::to_writer(&mut input, &request)
@@ -299,6 +374,75 @@ fn read_response(mut output: impl Read, max_samples: usize) -> Result<WorkerOutc
     }
 }
 
+/// Read a streamed response, moving it to a scratch file once it is long. Only
+/// the final status makes it a result: a stream that ends early is an error.
+fn read_stream(mut output: impl Read, max_samples: usize) -> Result<WorkerOutcome, ()> {
+    let mut magic = [0u8; 8];
+    output.read_exact(&mut magic).map_err(|_| ())?;
+    if &magic != STREAM_MAGIC {
+        return Err(());
+    }
+    let mut memory: Vec<f32> = Vec::new();
+    let mut scratch: Option<PcmWriter> = None;
+    let mut total = 0usize;
+    let mut bytes = vec![0u8; FRAME_SAMPLES * 4];
+    let mut frame: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES);
+    loop {
+        let mut count = [0u8; 4];
+        output.read_exact(&mut count).map_err(|_| ())?;
+        let count = u32::from_le_bytes(count) as usize;
+        if count == 0 {
+            break;
+        }
+        total += count;
+        if count > FRAME_SAMPLES || total > max_samples {
+            return Err(());
+        }
+        let bytes = &mut bytes[..count * 4];
+        output.read_exact(bytes).map_err(|_| ())?;
+        frame.clear();
+        frame.extend(
+            bytes
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        );
+        if !frame.iter().all(|sample| (-1.0..=1.0).contains(sample)) {
+            return Err(());
+        }
+        if scratch.is_none() && total > MEMORY_SAMPLES {
+            let Ok(writer) = PcmWriter::new() else {
+                return Ok(WorkerOutcome::ScratchFailed);
+            };
+            // Release the vector: from here on only the file holds samples.
+            let start = std::mem::take(&mut memory);
+            if scratch.insert(writer).push(&start).is_err() {
+                return Ok(WorkerOutcome::ScratchFailed);
+            }
+        }
+        match &mut scratch {
+            Some(writer) => {
+                if writer.push(&frame).is_err() {
+                    return Ok(WorkerOutcome::ScratchFailed);
+                }
+            }
+            None => memory.extend_from_slice(&frame),
+        }
+    }
+    let mut status = Vec::new();
+    // One status byte, and nothing after it.
+    output.take(2).read_to_end(&mut status).map_err(|_| ())?;
+    match (status.as_slice(), scratch) {
+        ([STATUS_DECODED], Some(writer)) => Ok(writer
+            .finish()
+            .map_or(WorkerOutcome::ScratchFailed, WorkerOutcome::Scratch)),
+        ([STATUS_DECODED], None) if !memory.is_empty() => Ok(WorkerOutcome::Decoded(memory)),
+        ([code], _) => DecodeFailure::from_worker_code(*code)
+            .map(WorkerOutcome::Failed)
+            .ok_or(()),
+        _ => Err(()),
+    }
+}
+
 /// The child's physical memory footprint, as Activity Monitor reports it.
 fn footprint(pid: u32) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
@@ -359,6 +503,9 @@ pub fn run_cli_if_requested() -> Option<i32> {
         }
     });
 
+    if request.stream {
+        return Some(serve_stream(path));
+    }
     let result = open_source(path).and_then(|(file, extension)| {
         if !restrict_worker() {
             return Err(DecodeFailure::WorkerUnavailable);
@@ -377,6 +524,57 @@ pub fn run_cli_if_requested() -> Option<i32> {
         return Some(74);
     }
     Some(0)
+}
+
+/// The child side of a streamed response.
+fn serve_stream(path: &str) -> i32 {
+    let stdout = std::io::stdout();
+    let mut stdout = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
+    if stdout.write_all(STREAM_MAGIC).is_err() {
+        return 74;
+    }
+    let mut write_failed = false;
+    let result = open_source(path).and_then(|(file, extension)| {
+        if !restrict_worker() {
+            return Err(DecodeFailure::WorkerUnavailable);
+        }
+        let rest = decode_file_with(file, extension.as_deref(), MAX_IMPORT_SAMPLES, |samples| {
+            if samples.len() >= FRAME_SAMPLES {
+                if write_frames(&mut stdout, samples).is_err() {
+                    write_failed = true;
+                    return Err(DecodeFailure::Unreadable);
+                }
+                samples.clear();
+            }
+            Ok(())
+        })?;
+        write_frames(&mut stdout, &rest).map_err(|_| {
+            write_failed = true;
+            DecodeFailure::Unreadable
+        })
+    });
+    if result == Err(DecodeFailure::WorkerUnavailable) {
+        return 65;
+    }
+    let status = result.map_or_else(|failure| failure as u8, |()| STATUS_DECODED);
+    if write_failed
+        || stdout.write_all(&0u32.to_le_bytes()).is_err()
+        || stdout.write_all(&[status]).is_err()
+        || stdout.flush().is_err()
+    {
+        return 74;
+    }
+    0
+}
+
+fn write_frames(out: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
+    for frame in samples.chunks(FRAME_SAMPLES) {
+        out.write_all(&(frame.len() as u32).to_le_bytes())?;
+        for sample in frame {
+            out.write_all(&sample.to_le_bytes())?;
+        }
+    }
+    Ok(())
 }
 
 fn write_response(
@@ -421,6 +619,16 @@ fn restrict_worker() -> bool {
             error: *mut *mut std::ffi::c_char,
         ) -> i32;
         fn sandbox_free_error(error: *mut std::ffi::c_char);
+    }
+    // Sandboxes do not nest: a test run inside one keeps that one.
+    #[cfg(test)]
+    {
+        unsafe extern "C" {
+            fn sandbox_check(pid: i32, operation: *const std::ffi::c_char, kind: i32) -> i32;
+        }
+        if unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) } == 1 {
+            return true;
+        }
     }
     let profile = c"(version 1) (allow default) (deny network*) (deny file-write*) (deny process-exec*) (deny process-fork)";
     let mut error = std::ptr::null_mut();

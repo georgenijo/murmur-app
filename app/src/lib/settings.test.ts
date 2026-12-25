@@ -1007,6 +1007,16 @@ describe('loadSettings', () => {
     }
   });
 
+  it('keeps disk-backed import off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.diskBackedImport).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, diskBackedImport: value,
+      }));
+      expect(loadSettings().diskBackedImport).toBe(value === true);
+    }
+  });
+
   it('keeps mute speakers while dictating off for old and malformed settings, preserving explicit opt-in', () => {
     expect(DEFAULT_SETTINGS.muteSpeakersWhileDictating).toBe(false);
     for (const value of [undefined, 'true', 1, null, false, true]) {

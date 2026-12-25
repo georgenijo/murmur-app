@@ -12,6 +12,13 @@ enum VadRequest {
         collect_bounds: bool,
         reply: mpsc::SyncSender<VadFilterResult>,
     },
+    /// Which samples to keep, without copying them (disk-backed import).
+    Ranges {
+        model_path: String,
+        samples: Arc<crate::import_scratch::ScratchPcm>,
+        threshold: f32,
+        reply: mpsc::SyncSender<Result<Vec<(usize, usize)>, String>>,
+    },
     HasSpeech {
         model_path: String,
         samples: Vec<f32>,
@@ -79,6 +86,16 @@ fn vad_worker() -> &'static mpsc::Sender<VadRequest> {
                                     )
                                 }
                             })();
+                            let _ = reply.send(result);
+                        }
+                        VadRequest::Ranges {
+                            model_path,
+                            samples,
+                            threshold,
+                            reply,
+                        } => {
+                            let result = ensure_context(&mut cached, model_path)
+                                .and_then(|context| speech_ranges(context, &samples, threshold));
                             let _ = reply.send(result);
                         }
                         VadRequest::HasSpeech {
@@ -194,6 +211,26 @@ pub fn filter_speech_shared(
     filter_speech_impl::<false>(model_path, samples, threshold).map(|(result, _)| result)
 }
 
+/// The ranges [`filter_speech_shared`] would keep, empty for no speech.
+pub(crate) fn speech_ranges_shared(
+    model_path: &str,
+    samples: Arc<crate::import_scratch::ScratchPcm>,
+    threshold: f32,
+) -> Result<Vec<(usize, usize)>, String> {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    vad_worker()
+        .send(VadRequest::Ranges {
+            model_path: model_path.to_string(),
+            samples,
+            threshold,
+            reply: reply_tx,
+        })
+        .map_err(|_| "VAD worker stopped".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "VAD worker dropped reply".to_string())?
+}
+
 /// Fast boolean speech check without copying/allocating trimmed output PCM.
 pub fn has_speech(model_path: &str, samples: &[f32], threshold: f32) -> Result<bool, String> {
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -245,6 +282,14 @@ fn has_speech_with_context(
     samples: &[f32],
     threshold: f32,
 ) -> Result<bool, String> {
+    speech_ranges(ctx, samples, threshold).map(|ranges| !ranges.is_empty())
+}
+
+fn speech_ranges(
+    ctx: &mut WhisperVadContext,
+    samples: &[f32],
+    threshold: f32,
+) -> Result<Vec<(usize, usize)>, String> {
     let mut vad_params = WhisperVadParams::default();
     vad_params.set_threshold(threshold);
     vad_params.set_speech_pad(SPEECH_PAD_MS);
@@ -253,10 +298,11 @@ fn has_speech_with_context(
         .segments_from_samples(vad_params, samples)
         .map_err(|e| format!("VAD inference failed: {}", e))?;
 
-    Ok(segments.into_iter().any(|seg| {
-        let (start_idx, end_idx) = segment_sample_bounds(seg.start, seg.end, samples.len());
-        start_idx < end_idx
-    }))
+    Ok(segments
+        .into_iter()
+        .map(|seg| segment_sample_bounds(seg.start, seg.end, samples.len()))
+        .filter(|(start_idx, end_idx)| start_idx < end_idx)
+        .collect())
 }
 
 fn filter_speech_with_context<const COLLECT_BOUNDS: bool>(

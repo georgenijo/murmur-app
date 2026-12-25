@@ -228,6 +228,12 @@ where
     )
 }
 
+enum Input<'a> {
+    Samples(&'a [f32]),
+    /// A WAV and its sample count.
+    Wav(&'a Path, usize),
+}
+
 #[derive(Default)]
 pub struct CoreMlBackend {
     engine: Option<FluidAudio>,
@@ -237,7 +243,7 @@ pub struct CoreMlBackend {
 impl CoreMlBackend {
     fn transcribe_pass(
         &mut self,
-        samples: &[f32],
+        input: Input<'_>,
         smart_punctuation: bool,
         pass: Option<PreviewPass>,
     ) -> Result<String, String> {
@@ -247,7 +253,11 @@ impl CoreMlBackend {
             .engine
             .as_ref()
             .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())?;
-        let result = engine.transcribe_samples(samples).map_err(|error| {
+        let (sample_count, result) = match input {
+            Input::Samples(samples) => (samples.len(), engine.transcribe_samples(samples)),
+            Input::Wav(path, sample_count) => (sample_count, engine.transcribe_file(path)),
+        };
+        let result = result.map_err(|error| {
             tracing::warn!(target: "pipeline", pass_kind, recording_id, "coreml_transcription_failed");
             format!("Core ML transcription failed: {error}")
         })?;
@@ -273,7 +283,7 @@ impl CoreMlBackend {
             } else {
                 std::borrow::Cow::Owned(normalize_result_text(&result.text))
             };
-            report_empty_output(pass, samples.len(), &result.text, &normalized);
+            report_empty_output(pass, sample_count, &result.text, &normalized);
         }
         Ok(output)
     }
@@ -339,7 +349,7 @@ impl TranscriptionBackend for CoreMlBackend {
         _initial_prompt: Option<&str>,
         smart_punctuation: bool,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, smart_punctuation, None)
+        self.transcribe_pass(Input::Samples(samples), smart_punctuation, None)
     }
 
     fn transcribe_preview(
@@ -350,7 +360,16 @@ impl TranscriptionBackend for CoreMlBackend {
         smart_punctuation: bool,
         pass: PreviewPass,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, smart_punctuation, Some(pass))
+        self.transcribe_pass(Input::Samples(samples), smart_punctuation, Some(pass))
+    }
+
+    fn transcribe_wav_file(
+        &mut self,
+        path: &Path,
+        sample_count: usize,
+        smart_punctuation: bool,
+    ) -> Result<String, String> {
+        self.transcribe_pass(Input::Wav(path, sample_count), smart_punctuation, None)
     }
 
     fn token_count(&self, _text: &str) -> Option<usize> {

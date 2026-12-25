@@ -81,6 +81,30 @@ mod hang_diagnostics;
 mod homophone_context;
 mod hotkey_release;
 mod ide_context;
+#[cfg(target_os = "macos")]
+mod import_scratch;
+// Disk-backed import is macOS only: elsewhere no scratch file can exist.
+#[cfg(not(target_os = "macos"))]
+mod import_scratch {
+    pub(crate) enum ScratchPcm {}
+    impl std::ops::Deref for ScratchPcm {
+        type Target = [f32];
+        fn deref(&self) -> &[f32] {
+            match *self {}
+        }
+    }
+    pub(crate) fn transcribe(
+        _backend: &mut dyn crate::transcriber::TranscriptionBackend,
+        _model_name: &str,
+        pcm: &ScratchPcm,
+        _kept: Option<&[(usize, usize)]>,
+        _language: &str,
+        _prompt: Option<&str>,
+        _smart_punctuation: bool,
+    ) -> Result<String, String> {
+        match *pcm {}
+    }
+}
 mod injector;
 mod insertion_spacing;
 mod keyboard;
@@ -586,6 +610,8 @@ pub fn run() {
             // on its own thread. Without a data directory it never mutes.
             output_quieting::initialize(settings_dir.ok());
             log_shipper::start(app.handle());
+            #[cfg(target_os = "macos")]
+            import_scratch::sweep_in_background();
 
             if let Some(main_window) = app.get_webview_window("main") {
                 commands::native_window::hide_titlebar_separator(&main_window);
@@ -837,6 +863,8 @@ pub fn run() {
                 window_state::flush(_app_handle);
                 smart_destination::set_enabled(false);
                 audio_inventory::shutdown();
+                #[cfg(target_os = "macos")]
+                import_scratch::remove_named();
                 // App-exit teardown: stop resident native helpers so none outlive
                 // the app (all no-op when no child is running).
                 #[cfg(target_os = "macos")]
