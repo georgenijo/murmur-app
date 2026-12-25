@@ -25,6 +25,10 @@
 //! previous audio. Probabilities then depend only on the window and the LSTM
 //! state, so a prefix scored during recording equals the whole-clip prefix.
 //!
+//! With `incrementalVadEnabled` on instead, the same machinery scores with the
+//! batch VAD's own ggml model (`silero_ggml`), so the probabilities, and
+//! therefore the segments, are bit-identical to the batch VAD's.
+//!
 //! Threading: inference runs on the `murmur-vad-stream` thread (and on the
 //! Stop path's blocking worker for the tail). Nothing here runs on the
 //! real-time audio callback.
@@ -43,7 +47,7 @@ pub const SAMPLE_RATE: usize = 16_000;
 /// Silero v5 scores 512-sample (32 ms) windows at 16 kHz.
 pub const WINDOW_SAMPLES: usize = 512;
 const CONTEXT_SAMPLES: usize = 64;
-const STATE_LEN: usize = 2 * 128;
+pub(crate) const STATE_LEN: usize = 2 * 128;
 /// The capture buffer is polled at this interval while recording.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Every `FINGERPRINT_STRIDE`th sample feeds the buffer-identity check.
@@ -496,6 +500,34 @@ impl WindowScorer for OnnxScorer {
     }
 }
 
+/// The scorer a recording streams with, chosen by its settings.
+pub enum StreamScorer {
+    /// `streamingPipelineEnabled`: the separate ONNX model.
+    Onnx(OnnxScorer),
+    /// `incrementalVadEnabled`: the batch VAD's own model.
+    SameModel(crate::silero_ggml::GgmlScorer),
+}
+
+impl WindowScorer for StreamScorer {
+    fn set_blocking(&mut self, blocking: bool) {
+        match self {
+            Self::Onnx(scorer) => scorer.set_blocking(blocking),
+            Self::SameModel(scorer) => scorer.set_blocking(blocking),
+        }
+    }
+
+    fn score(
+        &mut self,
+        window: &[f32; WINDOW_SAMPLES],
+        state: &mut [f32; STATE_LEN],
+    ) -> Result<f32, ScoreError> {
+        match self {
+            Self::Onnx(scorer) => scorer.score(window, state),
+            Self::SameModel(scorer) => scorer.score(window, state),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Incremental scoring state.
 // ---------------------------------------------------------------------------
@@ -738,8 +770,8 @@ struct SlotInner<S: WindowScorer> {
 
 /// Holds the one incremental VAD that belongs to the current recording.
 /// Every method is keyed by recording id; another recording's id never reads
-/// or changes the state. `S` is the scorer; production uses [`OnnxScorer`].
-pub struct StreamSlot<S: WindowScorer = OnnxScorer> {
+/// or changes the state. `S` is the scorer; production uses [`StreamScorer`].
+pub struct StreamSlot<S: WindowScorer = StreamScorer> {
     inner: Mutex<SlotInner<S>>,
     /// Recording id whose `take` is waiting for the lock; its worker yields.
     taking_id: std::sync::atomic::AtomicU64,
@@ -757,16 +789,9 @@ impl<S: WindowScorer> Default for StreamSlot<S> {
     }
 }
 
-impl StreamSlot<OnnxScorer> {
+impl<S: WindowScorer> StreamSlot<S> {
     /// Start a fresh stream for `recording_id`. Returns false, changing
     /// nothing, when this id (or a newer one) has already begun.
-    pub fn begin(&self, recording_id: u64) -> bool {
-        self.begin_with(recording_id, OnnxScorer::default())
-    }
-}
-
-impl<S: WindowScorer> StreamSlot<S> {
-    /// [`StreamSlot::begin`] with an explicit scorer.
     pub fn begin_with(&self, recording_id: u64, scorer: S) -> bool {
         let mut inner = self.inner.lock_or_recover();
         if recording_id <= inner.highest_begun {
@@ -883,7 +908,7 @@ impl<S: WindowScorer> StreamSlot<S> {
 }
 
 /// A stream taken out of the slot at Stop, ready to finish on any thread.
-pub struct StreamHandoff<S: WindowScorer = OnnxScorer> {
+pub struct StreamHandoff<S: WindowScorer = StreamScorer> {
     vad: IncrementalVad<S>,
     failed: Option<FallbackReason>,
 }
@@ -914,17 +939,43 @@ pub fn start<R: tauri::Runtime>(
     recording_id: u64,
     is_current: impl Fn(&crate::state::AppState, u64) -> bool + Send + 'static,
 ) -> bool {
-    use tauri::Manager;
     #[cfg(test)]
     test_starts::note(recording_id);
     if !model_installed() {
         return false;
     }
+    let scorer = StreamScorer::Onnx(OnnxScorer::default());
+    let load = || load_session().is_ok();
+    spawn_worker(app, recording_id, scorer, load, is_current)
+}
+
+/// [`start`] with the batch VAD's own model at `model_path`, which the scorer
+/// loads for this recording alone.
+pub fn start_same_model<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    recording_id: u64,
+    model_path: PathBuf,
+    is_current: impl Fn(&crate::state::AppState, u64) -> bool + Send + 'static,
+) -> bool {
+    let scorer = StreamScorer::SameModel(crate::silero_ggml::GgmlScorer::new(model_path));
+    spawn_worker(app, recording_id, scorer, || true, is_current)
+}
+
+/// Begin the slot, then poll on a dedicated thread. `load` runs first on that
+/// thread; false marks the stream failed.
+fn spawn_worker<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    recording_id: u64,
+    scorer: StreamScorer,
+    load: impl FnOnce() -> bool + Send + 'static,
+    is_current: impl Fn(&crate::state::AppState, u64) -> bool + Send + 'static,
+) -> bool {
+    use tauri::Manager;
     if !app
         .state::<crate::State>()
         .app_state
         .vad_stream
-        .begin(recording_id)
+        .begin_with(recording_id, scorer)
     {
         return false;
     }
@@ -934,7 +985,7 @@ pub fn start<R: tauri::Runtime>(
         .spawn(move || {
             let state = app.state::<crate::State>();
             let slot = &state.app_state.vad_stream;
-            if load_session().is_err() {
+            if !load() {
                 slot.mark_failed(recording_id, FallbackReason::ModelLoad);
                 return;
             }

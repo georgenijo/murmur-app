@@ -568,8 +568,10 @@ fn handoff_defects(source: &str) -> Vec<String> {
         }
     }
 
-    // The VAD spawner skips only a recording that did not ask for streaming, a disabled VAD
-    // or a missing model, and otherwise executes `vad_stream::start` for the recording.
+    // The VAD spawner first hands a recording that asked only for the incremental setting to
+    // `start_same_model` (`recording_incremental_vad_tests.rs` runs that choice). Then it skips
+    // only a recording that did not ask for streaming, a disabled VAD or a missing model, and
+    // otherwise executes `vad_stream::start` for the recording.
     let vads = functions(&file, "spawn_vad_stream");
     if vads.len() != 1 {
         defects.push(format!(
@@ -696,7 +698,7 @@ const PINS: [(&str, &str); 4] = [
         "the ticker spawner (`spawn_dictation_partial_ticker`)",
         "87634db0678714d8",
     ),
-    ("the VAD spawner (`spawn_vad_stream`)", "8e8a87889467da65"),
+    ("the VAD spawner (`spawn_vad_stream`)", "0585b0cfd2a475f9"),
     (
         "the bridge `Ready` ready callback (`handle_audio_lifecycle`)",
         "f9e709a6da9034c2",

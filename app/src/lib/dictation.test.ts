@@ -14,6 +14,8 @@ describe('buildConfigureOptions', () => {
 
   it('sends the experimental streaming pipeline setting, off by default', () => {
     expect(buildConfigureOptions(DEFAULT_SETTINGS).streamingPipelineEnabled).toBe(false);
+    expect(buildConfigureOptions(DEFAULT_SETTINGS).incrementalVadEnabled).toBe(false);
+    expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, incrementalVadEnabled: true }).incrementalVadEnabled).toBe(true);
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, streamingPipelineEnabled: true }).streamingPipelineEnabled).toBe(true);
   });
 

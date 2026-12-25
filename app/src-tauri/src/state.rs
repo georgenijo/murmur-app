@@ -211,6 +211,11 @@ pub struct DictationState {
     /// batch VAD remains the fallback. Resolved once at recording start.
     #[serde(default)]
     pub streaming_pipeline_enabled: bool,
+    /// Score speech with the batch VAD's own model while recording, so Stop
+    /// scores only the tail. Same result as the batch VAD, which remains the
+    /// fallback. `streaming_pipeline_enabled` wins when both are on.
+    #[serde(default)]
+    pub incremental_vad_enabled: bool,
     /// Opt-in: mute the speakers while a live dictation records. Read once at
     /// the Idle -> Starting transition (`output_quieting`).
     #[serde(default)]
@@ -287,6 +292,7 @@ impl Default for DictationState {
             vocabulary_entries: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: false,
+            incremental_vad_enabled: false,
             mute_speakers_while_dictating: false,
             save_transcript: false,
             save_audio: false,
