@@ -133,6 +133,7 @@ export interface ConfigureOptions {
   streamingPipelineEnabled?: boolean;
   meetingFastOpenEnabled?: boolean;
   incrementalVadEnabled?: boolean;
+  decodeDuringSpeechEnabled?: boolean;
   muteSpeakersWhileDictating?: boolean;
 }
 
@@ -213,6 +214,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     streamingPipelineEnabled: s.streamingPipelineEnabled,
     meetingFastOpenEnabled: s.meetingFastOpenEnabled,
     incrementalVadEnabled: s.incrementalVadEnabled,
+    decodeDuringSpeechEnabled: s.decodeDuringSpeechEnabled,
     muteSpeakersWhileDictating: s.muteSpeakersWhileDictating,
   };
 }

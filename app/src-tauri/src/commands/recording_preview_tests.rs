@@ -147,6 +147,7 @@ fn disabled_reuse_passes_identical_pcm_settings_and_output_to_whole_clip_decoder
         smart_punctuation: false,
         streaming_pipeline_enabled: false,
         incremental_vad_enabled: false,
+        decode_during_speech_enabled: false,
     };
     for fail_first in [false, true] {
         let mut baseline = ExactDecoder {

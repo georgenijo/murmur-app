@@ -8,6 +8,7 @@ Rust bindings from FluidInference, licensed under the MIT License.
 
 - Source: https://github.com/FluidInference/fluidaudio-rs
 - License: https://github.com/FluidInference/fluidaudio-rs/blob/main/LICENSE
+- Modified: `app/src-tauri/crates/fluidaudio-rs` keeps only the calls Murmur uses and adds window decoding
 
 ## FluidAudio 0.14.1
 
@@ -15,6 +16,7 @@ Swift/Core ML runtime from FluidInference, licensed under the Apache License 2.0
 
 - Source: https://github.com/FluidInference/FluidAudio
 - License: https://github.com/FluidInference/FluidAudio/blob/main/LICENSE
+- Ported: `app/src-tauri/crates/fluidaudio-rs/swift/WindowDecoder.swift` adapts its `ChunkProcessor.swift`
 
 ## Parakeet TDT 0.6B v3 Core ML
 

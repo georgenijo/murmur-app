@@ -138,6 +138,7 @@ interface Settings {
   incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
   resumableCoremlInstall: boolean;         // experimental; Settings → AI & models → Transcription → Advanced
   diskBackedImport: boolean;               // experimental; Settings → AI & models → Transcription → Advanced
+  decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -247,6 +248,7 @@ export const DEFAULT_SETTINGS: Settings = {
   incrementalVadEnabled: false,
   resumableCoremlInstall: false,
   diskBackedImport: false,
+  decodeDuringSpeechEnabled: false,
   muteSpeakersWhileDictating: false,
 };
 ```

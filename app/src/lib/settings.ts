@@ -390,6 +390,13 @@ export interface Settings {
    */
   diskBackedImport: boolean;
   /**
+   * Decode finished stretches of a long dictation while recording, so Stop
+   * decodes only the last one. Same text as before. Off by default; Core ML
+   * model only, detects speech while recording too, and
+   * streamingPipelineEnabled wins when both are on.
+   */
+  decodeDuringSpeechEnabled: boolean;
+  /**
    * Mute the Mac's speakers while a dictation records, then unmute them when it
    * ends, so playback stays out of the transcript. Off by default because it
    * also silences calls. Skipped for headphones and Bluetooth outputs, never
@@ -622,6 +629,7 @@ export const DEFAULT_SETTINGS: Settings = {
   incrementalVadEnabled: false,
   resumableCoremlInstall: false,
   diskBackedImport: false,
+  decodeDuringSpeechEnabled: false,
   muteSpeakersWhileDictating: false,
 };
 
@@ -1279,6 +1287,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
       if (typeof parsed.incrementalVadEnabled !== 'boolean') {
         parsed.incrementalVadEnabled = DEFAULT_SETTINGS.incrementalVadEnabled;
+      }
+      if (typeof parsed.decodeDuringSpeechEnabled !== 'boolean') {
+        parsed.decodeDuringSpeechEnabled = DEFAULT_SETTINGS.decodeDuringSpeechEnabled;
       }
 
       if (typeof parsed.resumableCoremlInstall !== 'boolean') {

@@ -216,6 +216,11 @@ pub struct DictationState {
     /// fallback. `streaming_pipeline_enabled` wins when both are on.
     #[serde(default)]
     pub incremental_vad_enabled: bool,
+    /// Decode finished Core ML windows while recording, so Stop decodes only the
+    /// last (`window_decode`). Uses the incremental VAD whatever its own setting
+    /// says. `streaming_pipeline_enabled` wins when both are on.
+    #[serde(default)]
+    pub decode_during_speech_enabled: bool,
     /// Opt-in: mute the speakers while a live dictation records. Read once at
     /// the Idle -> Starting transition (`output_quieting`).
     #[serde(default)]
@@ -293,6 +298,7 @@ impl Default for DictationState {
             smart_punctuation: true,
             streaming_pipeline_enabled: false,
             incremental_vad_enabled: false,
+            decode_during_speech_enabled: false,
             mute_speakers_while_dictating: false,
             save_transcript: false,
             save_audio: false,
@@ -393,6 +399,9 @@ pub struct AppState {
     /// Decode-while-speaking session for the current recording (streaming
     /// setting, workstream E2). Inactive unless the recording asked for it.
     pub stream_reuse: Mutex<crate::stream_reuse::StreamReuse>,
+    /// Core ML windows decoded so far for the current recording. Inactive unless
+    /// the recording asked for it.
+    pub window_decode: Mutex<crate::window_decode::WindowDecode>,
     /// Incremental Silero VAD for the current recording (streaming setting).
     pub vad_stream: crate::vad_stream::StreamSlot,
     /// Last generation with a nonempty display-only decode; contains no text.
@@ -544,6 +553,7 @@ impl AppState {
             *active = None;
             self.vad_stream.clear(recording_id);
             self.stream_reuse.lock_or_recover().clear(recording_id);
+            self.window_decode.lock_or_recover().clear(recording_id);
             true
         } else {
             false
@@ -581,6 +591,7 @@ impl Default for AppState {
             recording_id: AtomicU64::new(0),
             dictation_partial_in_flight_id: AtomicU64::new(0),
             stream_reuse: Mutex::new(crate::stream_reuse::StreamReuse::default()),
+            window_decode: Mutex::new(crate::window_decode::WindowDecode::default()),
             vad_stream: crate::vad_stream::StreamSlot::default(),
             dictation_nonempty_preview_id: AtomicU64::new(0),
             dictation_telemetry: crate::dictation_telemetry::DictationTelemetry::default(),

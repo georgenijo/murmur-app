@@ -5,7 +5,7 @@
 //! this the new-install default while keeping the existing Whisper and
 //! sherpa-onnx paths selectable.
 
-use super::{PreviewPass, TranscriptionBackend};
+use super::{PreviewPass, TranscriptionBackend, WindowTokens};
 use fluidaudio_rs::FluidAudio;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -230,6 +230,8 @@ where
 
 enum Input<'a> {
     Samples(&'a [f32]),
+    /// Samples whose first windows were decoded beforehand.
+    Windows(&'a [f32], &'a [WindowTokens]),
     /// A WAV and its sample count.
     Wav(&'a Path, usize),
 }
@@ -241,6 +243,12 @@ pub struct CoreMlBackend {
 }
 
 impl CoreMlBackend {
+    fn engine(&self) -> Result<&FluidAudio, String> {
+        self.engine
+            .as_ref()
+            .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())
+    }
+
     fn transcribe_pass(
         &mut self,
         input: Input<'_>,
@@ -249,12 +257,15 @@ impl CoreMlBackend {
     ) -> Result<String, String> {
         let pass_kind = if pass.is_some() { "preview" } else { "final" };
         let recording_id = pass.and_then(PreviewPass::recording_id);
-        let engine = self
-            .engine
-            .as_ref()
-            .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())?;
+        let engine = self.engine()?;
         let (sample_count, result) = match input {
-            Input::Samples(samples) => (samples.len(), engine.transcribe_samples(samples)),
+            Input::Samples(samples) | Input::Windows(samples, []) => {
+                (samples.len(), engine.transcribe_samples(samples))
+            }
+            Input::Windows(samples, windows) => (
+                samples.len(),
+                engine.transcribe_with_windows(samples, windows),
+            ),
             Input::Wav(path, sample_count) => (sample_count, engine.transcribe_file(path)),
         };
         let result = result.map_err(|error| {
@@ -370,6 +381,19 @@ impl TranscriptionBackend for CoreMlBackend {
         smart_punctuation: bool,
     ) -> Result<String, String> {
         self.transcribe_pass(Input::Wav(path, sample_count), smart_punctuation, None)
+    }
+
+    fn decode_window(&mut self, index: usize, samples: &[f32]) -> Result<WindowTokens, String> {
+        self.engine()?.decode_window(index, samples)
+    }
+
+    fn transcribe_with_windows(
+        &mut self,
+        samples: &[f32],
+        windows: &[WindowTokens],
+        smart_punctuation: bool,
+    ) -> Result<String, String> {
+        self.transcribe_pass(Input::Windows(samples, windows), smart_punctuation, None)
     }
 
     fn token_count(&self, _text: &str) -> Option<usize> {

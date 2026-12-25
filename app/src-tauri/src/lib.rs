@@ -161,6 +161,7 @@ mod vad;
 mod vad_stream;
 mod vocab;
 mod vocabulary_alias;
+mod window_decode;
 mod window_state;
 
 #[cfg(all(target_os = "macos", not(test)))]
