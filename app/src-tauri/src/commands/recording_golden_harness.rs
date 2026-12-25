@@ -54,7 +54,7 @@ type MockHandle = tauri::AppHandle<tauri::test::MockRuntime>;
 
 /// Serializes runs: the keyboard flag, the hide ownership and the begin ledger
 /// are process-global.
-static GOLDEN_LOCK: StdMutex<()> = StdMutex::new(());
+pub(super) static GOLDEN_LOCK: StdMutex<()> = StdMutex::new(());
 
 /// The ids a scenario may use. Global stores are cleared for all of them.
 const MAX_ID: u64 = 16;

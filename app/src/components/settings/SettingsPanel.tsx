@@ -1154,6 +1154,14 @@ export const SettingsPanel = memo(function SettingsPanel({
               isRecording={isRecording}
               onEnabledChange={(smartAutoStopEnabled) => onUpdateSettings({ smartAutoStopEnabled })}
             />
+            <SettingToggle
+              targetId="incremental-vad"
+              title="Detect speech while recording"
+              description="Shortens the wait after long dictations"
+              hint="Runs the usual speech detection as you talk instead of all at once when you stop. The result is the same, and short dictations barely change. Streaming speech detection replaces this when both are on. Applies to the next recording."
+              checked={settings.incrementalVadEnabled} defaultChecked={DEFAULT_SETTINGS.incrementalVadEnabled}
+              onChange={() => onUpdateSettings({ incrementalVadEnabled: !settings.incrementalVadEnabled })}
+            />
             <StreamingVadSettings
               enabled={settings.streamingPipelineEnabled}
               isRecording={isRecording}

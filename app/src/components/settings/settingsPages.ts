@@ -61,6 +61,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'recording', target: 'sound-preview', title: 'Preview sound cues', labels: ['Preview'], detail: 'Play each local cue', keywords: 'sound test listen start stop success failure' },
   { page: 'recording', target: 'meeting-cues', title: 'Meeting cues', detail: 'Play sound cues during meetings', keywords: 'notetaker sound' },
   { page: 'recording', target: 'hotkey-feedback', title: 'Hotkey timing feedback', detail: 'Flash when a double tap misses', keywords: 'shortcut timing' },
+  { page: 'recording', target: 'incremental-vad', title: 'Detect speech while recording', labels: ['Detect speech while recording'], detail: 'Shorten the wait after long dictations', keywords: 'incremental vad stop latency' },
   { page: 'recording', target: 'streaming-pipeline', title: 'Streaming speech detection', labels: ['Streaming speech detection (experimental)'], detail: 'Experimental: detect speech while recording', keywords: 'experimental streaming vad stop latency' },
   { page: 'recording', target: 'smart-auto-stop', title: 'Smart Auto-Stop', labels: ['Smart Auto-Stop (experimental)'], detail: 'Manage the optional local end-of-turn model', keywords: 'experimental smart turn' },
   { page: 'delivery', target: 'paste-delay', title: 'Paste delay', detail: 'Wait before automatic paste', keywords: 'milliseconds delivery' },

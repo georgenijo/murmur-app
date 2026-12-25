@@ -79,6 +79,8 @@ pub struct TranscriptionSettings {
     pub smart_punctuation: bool,
     /// Streaming setting frozen at recording start (E1 incremental VAD).
     pub streaming_pipeline_enabled: bool,
+    /// Same-model incremental VAD setting frozen at recording start.
+    pub incremental_vad_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -266,6 +268,7 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             prompt: inputs.prompt,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
+            incremental_vad_enabled: global.incremental_vad_enabled,
         },
         transformations: TransformationSettings {
             cleanup_enabled,
