@@ -23,6 +23,9 @@ const settled = (page: Page) => page.evaluate(() => new Promise((resolve) => req
 const visibleRows = (page: Page) => page.evaluate((selector) => {
   const area = document.querySelector('.meeting-workspace')!.getBoundingClientRect();
   const round = (value: number) => Math.round(value * 4) / 4;
+  // With every line mounted, a narrow continuation's hidden play button does not
+  // scroll with its line, so only its presence compares. `strayControls` checks where it is.
+  const hidden = (child: Element) => child.matches('button') && getComputedStyle(child).position === 'absolute';
   return [...document.querySelectorAll<HTMLElement>(selector)].flatMap((row) => {
     const box = row.getBoundingClientRect();
     if (box.bottom <= area.top || box.top >= area.bottom) return [];
@@ -31,12 +34,20 @@ const visibleRows = (page: Page) => page.evaluate((selector) => {
       top: round(box.top - area.top),
       height: round(box.height),
       inner: [...row.children].map((child) => {
+        if (hidden(child)) return [-1, -1, -1, -1];
         const inner = child.getBoundingClientRect();
         return [inner.left, inner.top - box.top, inner.width, inner.height].map(round);
       }),
     }];
   });
 }, ROW);
+
+/** Play buttons laid out anywhere but inside their own line. */
+const strayControls = (page: Page) => page.evaluate((selector) => [...document.querySelectorAll(selector)].flatMap((row) => {
+  const box = row.getBoundingClientRect();
+  const control = row.querySelector('button')?.getBoundingClientRect();
+  return control && (control.top < box.top - 1 || control.bottom > box.bottom + 1) ? [row.id] : [];
+}), ROW);
 
 /** Every mounted row's height, those next to a gap included. */
 const mountedHeights = (page: Page) => page.evaluate((selector) => Object.fromEntries(
@@ -65,7 +76,11 @@ const placeOf = (page: Page, id: string) => page.evaluate((row) => {
 }, id);
 
 test('the setting changes nothing when off, or for a meeting below the threshold', async ({ page }) => {
-  const markup = () => page.locator('.meeting-transcript').evaluate((element) => element.outerHTML);
+  const markup = async () => {
+    // Play buttons are disabled until the meeting's audio has loaded.
+    await expect(page.locator(`${ROW} button`).first()).toBeEnabled();
+    return page.locator('.meeting-transcript').evaluate((element) => element.outerHTML);
+  };
   await open(page, 'lines=1200&audio');
   expect(await counts(page)).toMatchObject({ rows: 1_200 });
   expect(await markup()).not.toMatch(/meeting-transcript-(window|gap)|data-continued|aria-posinset/);
@@ -117,6 +132,7 @@ for (const [name, params, viewport] of [
       // Speaker grouping must not depend on whether the neighbouring row is mounted.
       const mounted = await mountedHeights(page);
       expect(mounted).toEqual(Object.fromEntries(Object.keys(mounted).map((id) => [id, heights[id]])));
+      expect(await strayControls(page)).toEqual([]);
       const rows = await shown();
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.map((row) => row.id)).toEqual(full[index].map((row) => row.id));
@@ -249,30 +265,41 @@ test('select all, and a selection across lines that were not mounted, copy the f
     document.execCommand('copy');
     return { copied, text: document.getSelection()!.toString() };
   });
-  // Press in line 2, wheel most of the way down with the button held, let go.
+  // Linux WebKit binds no key to Select All, so CI runs the command the key and
+  // the Edit menu run. On a Mac the real Cmd+A has to select the same text too.
+  const selectAll = async () => {
+    await page.evaluate(() => document.execCommand('selectAll'));
+    if (!await page.evaluate(() => navigator.platform.startsWith('Mac'))) return;
+    const { text } = await selected();
+    await page.evaluate(() => document.getSelection()!.removeAllRanges());
+    await page.keyboard.press('Meta+a');
+    expect((await selected()).text).toBe(text);
+  };
+  // Press in line 2, scroll to the end with the button held, let go. Set
+  // positions, not wheel events: engines turn those into different distances.
   const across = async () => {
     const from = (await page.locator('#meeting-segment-2 p').boundingBox())!;
     await page.mouse.move(from.x + 2, from.y + 10);
     await page.mouse.down();
     await page.mouse.move(from.x + 60, 400, { steps: 3 });
-    for (let turn = 0; turn < 10; turn += 1) {
-      await page.mouse.wheel(0, 2_500);
-      await settled(page);
+    for (const [turn, top] of [3_000, 9_000, 20_000, 1e7].entries()) {
+      await scrollTo(page, top);
       await page.mouse.move(from.x + 61 + turn, 400);
     }
     await page.mouse.up();
     return selected();
   };
   await open(page, 'lines=1200');
-  await page.keyboard.press('Meta+a');
+  await selectAll();
   const everything = await selected();
+  expect(everything.text.length).toBeGreaterThan(50_000);
   await page.reload();
   const span = await across();
   expect(everything.copied.length).toBeGreaterThan(50_000);
-  expect(span.copied.length).toBeGreaterThan(30_000);
+  expect(span.copied.length).toBeGreaterThan(50_000);
 
   await open(page, 'lines=1200&windowed');
-  await page.keyboard.press('Meta+a');
+  await selectAll();
   expect(await selected()).toEqual(everything);
   expect(await counts(page)).toMatchObject({ rows: 1_200 });
   // Letting go of the selection lets go of the lines.

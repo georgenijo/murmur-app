@@ -73,6 +73,9 @@
 /* Windowed transcript: the neighbouring row may not be mounted, so the row carries the grouping itself.
    Same values as the three rules above. It keeps its own scroll anchor. */
 .meeting-transcript-window { overflow-anchor: none; }
+/* A continuation's hidden play button is absolute in the narrow layout. Without this it is placed against
+   the panel, does not scroll with its line, and reports the wrong place to assistive technology. */
+.meeting-transcript-window > .meeting-transcript-row { position: relative; }
 .meeting-transcript-window > .meeting-transcript-row[data-continued] { padding-bottom: 2px; }
 .meeting-transcript-window > .meeting-transcript-row[data-continues] { border-top: 0; padding-top: 0; }
 .meeting-transcript-window > .meeting-transcript-row[data-continued] > .meeting-transcript-time { min-height: var(--ui-leading-body); }
