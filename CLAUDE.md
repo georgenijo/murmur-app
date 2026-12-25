@@ -13,7 +13,8 @@ into a check before adding prose.
 python3 scripts/build_capture_helpers.py   # once, before the first Rust build
 (cd app && npx tsc --noEmit && npm test && npm run test:visual)
 (cd app/src-tauri && cargo nextest run --workspace --lib)   # what CI runs
-(cd app/src-tauri && cargo test -- --test-threads=1)        # adds integration and doc tests
+# only after changing tests/ targets or doc tests; the line above already ran the unit tests
+(cd app/src-tauri && cargo nextest run --workspace --test '*' && cargo test --workspace --doc)
 (cd app/src-tauri && cargo test -p murmur-dictation-core)
 ```
 

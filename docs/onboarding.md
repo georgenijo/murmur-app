@@ -43,8 +43,8 @@ cd app && npm run tauri build
 ## Tests
 
 ```bash
-# Rust unit tests (single-threaded — timing-sensitive tests use sleep)
-(cd app/src-tauri && cargo test --lib -- --test-threads=1)
+# Rust unit tests (one process per test, in parallel)
+(cd app/src-tauri && cargo nextest run --workspace --lib)
 
 # Whisper integration tests (requires models on disk, skips if absent)
 (cd app/src-tauri && cargo test --test transcription_integration -- --test-threads=1)
