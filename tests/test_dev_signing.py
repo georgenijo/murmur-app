@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 from pathlib import Path
 import plistlib
 import subprocess
@@ -135,18 +136,25 @@ class BundleSettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(dev.DevSigningError, "production identifier"):
             dev.bundle_settings(tauri / "tauri.conf.json")
 
-    def test_bundle_path_honours_cargo_target_dir(self) -> None:
+    def test_bundle_path_follows_the_target_dir_cargo_reports(self) -> None:
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 0, '{"target_directory": "/shared/t"}', "")
+
+        target = dev.target_dir(run, {"PATH": "/usr/bin"})
+        (command, kwargs), = calls
+        self.assertEqual(command[:2], ["cargo", "metadata"])
+        # Cargo reads config files and a relative override from Tauri's directory.
+        self.assertEqual(kwargs["cwd"], ROOT / "app/src-tauri")
+        self.assertEqual(kwargs["env"], {"PATH": "/usr/bin"})
         self.assertEqual(
-            dev.bundle_path("Local Dictation Dev", debug=False, env={}),
-            ROOT / "app/src-tauri/target/release/bundle/macos/Local Dictation Dev.app",
+            dev.bundle_path(target, "Local Dictation Dev", debug=False),
+            Path("/shared/t/release/bundle/macos/Local Dictation Dev.app"),
         )
         self.assertEqual(
-            dev.bundle_path("X", debug=True, env={"CARGO_TARGET_DIR": "/tmp/t"}),
-            Path("/tmp/t/debug/bundle/macos/X.app"),
-        )
-        self.assertEqual(
-            dev.bundle_path("X", debug=False, env={"CARGO_TARGET_DIR": "out"}),
-            ROOT / "app/src-tauri/out/release/bundle/macos/X.app",
+            dev.bundle_path(target, "X", debug=True), Path("/shared/t/debug/bundle/macos/X.app")
         )
 
 
@@ -220,6 +228,9 @@ class FakeRunner:
     def __call__(self, command, **kwargs) -> subprocess.CompletedProcess[str]:
         self.commands.append(list(command))
         self.envs.append(kwargs.get("env"))
+        if command[:2] == ["cargo", "metadata"]:
+            target = json.dumps({"target_directory": kwargs["env"]["CARGO_TARGET_DIR"]})
+            return subprocess.CompletedProcess(command, 0, target, "")
         if command[0] == "security":
             if self.keychain is None:
                 raise FileNotFoundError("security")
@@ -271,7 +282,7 @@ class MainFlowTests(unittest.TestCase):
             [Path(path).name for path in signed], ["murmur", *dev.BUNDLED_EXECUTABLES]
         )
 
-    def test_helper_build_runs_without_the_custom_target_dir(self) -> None:
+    def test_helper_build_shares_the_custom_target_dir(self) -> None:
         runner = FakeRunner(keychain=FIND_IDENTITY, team="P2U3P8B923")
         env = {**self.env, "PATH": "/usr/bin", dev.IDENTITY_ENV: DEVELOPMENT}
         code, _, err = self.run_main(runner, env=env)
@@ -279,10 +290,7 @@ class MainFlowTests(unittest.TestCase):
         index = next(
             i for i, c in enumerate(runner.commands) if c[1].endswith("build_capture_helpers.py")
         )
-        helper_env = runner.envs[index]
-        self.assertIsNotNone(helper_env)
-        self.assertNotIn("CARGO_TARGET_DIR", helper_env)
-        self.assertEqual(helper_env["PATH"], "/usr/bin")
+        self.assertEqual(runner.envs[index], env)
 
     def test_unset_variable_builds_ad_hoc_and_warns_after_the_build(self) -> None:
         for keychain in (FIND_IDENTITY, None):
