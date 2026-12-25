@@ -250,7 +250,11 @@ export async function cancelModelDownload(modelName: string, requestId: string):
  */
 export async function transcribeFile(filePath: string): Promise<DictationResponse> {
   try {
-    return await invoke('transcribe_file', { filePath });
+    return await invoke('transcribe_file', {
+      filePath,
+      // Sent only when opted in, so the default call is unchanged.
+      ...(loadSettings().diskBackedImport ? { diskBacked: true } : {}),
+    });
   } catch (err) {
     return {
       type: 'error',

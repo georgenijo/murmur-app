@@ -383,6 +383,11 @@ export interface Settings {
    */
   resumableCoremlInstall: boolean;
   /**
+   * Experimental: keep the decoded audio of a long imported file in private
+   * temporary files instead of memory. Off by default: audio touches the disk.
+   */
+  diskBackedImport: boolean;
+  /**
    * Mute the Mac's speakers while a dictation records, then unmute them when it
    * ends, so playback stays out of the transcript. Off by default because it
    * also silences calls. Skipped for headphones and Bluetooth outputs, never
@@ -613,6 +618,7 @@ export const DEFAULT_SETTINGS: Settings = {
   streamingPipelineEnabled: false,
   incrementalVadEnabled: false,
   resumableCoremlInstall: false,
+  diskBackedImport: false,
   muteSpeakersWhileDictating: false,
 };
 
@@ -1271,6 +1277,10 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
 
       if (typeof parsed.resumableCoremlInstall !== 'boolean') {
         parsed.resumableCoremlInstall = DEFAULT_SETTINGS.resumableCoremlInstall;
+      }
+
+      if (typeof parsed.diskBackedImport !== 'boolean') {
+        parsed.diskBackedImport = DEFAULT_SETTINGS.diskBackedImport;
       }
 
       // Opt-in: absent or malformed values leave the speakers alone.
