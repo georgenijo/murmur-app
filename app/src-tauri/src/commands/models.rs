@@ -389,11 +389,10 @@ fn remove_installed_artifact(model_name: &str) -> Result<(), String> {
                 if !crate::coreml_installer::clear_quarantined_installer() {
                     return Err("Wait for the previous Core ML installer to exit before removing this model".to_string());
                 }
-                remove_catalog_artifact(
-                    &transcriber::coreml::model_dir()
-                        .ok_or("Could not locate the Core ML model cache")?,
-                    true,
-                )
+                let cache = crate::coreml_fetch::cache()?;
+                remove_catalog_artifact(&cache, true)?;
+                crate::coreml_fetch::discard_staging(&cache);
+                Ok(())
             }
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             Err("Core ML transcription requires Apple Silicon macOS".to_string())
@@ -446,7 +445,14 @@ pub async fn download_model(
     state: tauri::State<'_, State>,
     model_name: String,
     request_id: Option<String>,
+    resumable_coreml: Option<bool>,
 ) -> Result<(), String> {
+    // Opt-in (Settings, off by default); absent means today's installer.
+    #[cfg_attr(
+        not(all(target_os = "macos", target_arch = "aarch64")),
+        allow(unused_variables)
+    )]
+    let resumable_coreml = resumable_coreml.unwrap_or(false);
     if model_name == crate::diarization_model::MODEL_ID {
         return crate::diarization_model::download(&app_handle).await;
     }
@@ -516,6 +522,8 @@ pub async fn download_model(
                 [format!("{bundle}.tar.bz2"), format!("{bundle}.tar.bz2.download"), format!("{bundle}.tar.bz2.tmp")]
                     .iter().filter_map(|name| std::fs::metadata(models_dir.join(name)).ok().map(|m| m.len())).max().unwrap_or(0).min(1_200_000_000)
             }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            InstallKind::Coreml if resumable_coreml => crate::coreml_fetch::retained_bytes(&crate::coreml_fetch::cache()?),
             InstallKind::Coreml => 0,
         };
         model_download::preflight(&storage, model_download::install_bytes(&model_name).saturating_sub(retained))?;
@@ -524,6 +532,26 @@ pub async fn download_model(
         if definition.install_kind == InstallKind::Coreml {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             {
+                let mut local_only = false;
+                if resumable_coreml {
+                    use crate::coreml_fetch::{self, FetchError};
+                    let cache = coreml_fetch::cache()?;
+                    let emit = coreml_fetch::percent_steps(|received, total| {
+                        emit_download_progress(&app_handle, progress_context, received, total, "downloading", false);
+                    });
+                    match coreml_fetch::fetch(&cache, &cancel, emit).await {
+                        Ok(()) => local_only = true,
+                        // The pinned manifest is out of date. Let FluidAudio
+                        // install what is published now, as without the setting.
+                        Err(FetchError::SourceChanged) => {
+                            tracing::warn!(target: "system", attempt_id, "coreml_manifest_outdated");
+                        }
+                        Err(error) => {
+                            terminal_evidence.outcome_code = "download_failed";
+                            return Err(coreml_fetch::user_message(error));
+                        }
+                    }
+                }
                 let worker_model = model_name.clone();
                 let progress_app = app_handle.clone();
                 let worker_cancel = cancel.clone();
@@ -531,6 +559,7 @@ pub async fn download_model(
                 let worker_result = tokio::task::spawn_blocking(move || {
                     crate::coreml_installer::install(
                         &worker_model,
+                        local_only,
                         crate::coreml_installer::configured_install_timeout(),
                         &worker_cancel,
                         |phase, repeated_repair| {
@@ -564,6 +593,7 @@ pub async fn download_model(
                     Ok(Ok(receipt)) => {
                         terminal_evidence.repaired_cache = receipt.repaired_cache;
                         terminal_evidence.repeated_repair = receipt.repeated_repair;
+                        crate::coreml_fetch::discard_staging(&crate::coreml_fetch::cache()?);
                     }
                     Ok(Err(failure)) => {
                         terminal_evidence = InstallTerminalEvidence {

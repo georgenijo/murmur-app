@@ -135,6 +135,7 @@ interface Settings {
   homophoneContextEnabled: boolean;
   streamingPipelineEnabled: boolean;       // experimental; Settings → Recording → Advanced
   incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
+  resumableCoremlInstall: boolean;         // experimental; Settings → AI & models → Transcription → Advanced
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -241,6 +242,7 @@ export const DEFAULT_SETTINGS: Settings = {
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
   incrementalVadEnabled: false,
+  resumableCoremlInstall: false,
   muteSpeakersWhileDictating: false,
 };
 ```

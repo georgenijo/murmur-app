@@ -75,6 +75,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'text', target: 'smart-formatting', title: 'Structured writing', detail: 'Format spoken lists and symbols', keywords: 'smart formatting' },
   { page: 'text', target: 'voice-commands', title: 'Spoken formatting', detail: 'Say “new line,” “period,” or “scratch that”', keywords: 'spoken formatting voice commands punctuation new line period scratch that' },
   { page: 'ai-transcription', target: 'model-idle-timeout', title: 'Release model after inactivity', detail: 'Free idle model memory', keywords: 'timeout power adapter' },
+  { page: 'ai-transcription', target: 'resumable-coreml-install', title: 'Resumable Core ML download', labels: ['Resumable Core ML download (experimental)'], detail: 'Experimental: keep finished parts if the download stops', keywords: 'experimental parakeet resume retry slow connection' },
   { page: 'meetings', target: 'meeting-calendar', title: 'Calendar suggestion access', detail: 'Manage permission for meeting suggestions', keywords: 'calendar settings permission' },
   { page: 'meetings', target: 'meeting-echo-cancellation', title: 'Reduce speaker echo', detail: 'Experimental meeting echo removal', keywords: 'audio processing' },
   { page: 'meetings', target: 'skip-unchanged-meeting-backup', title: 'Skip unchanged meeting backups', labels: ['Skip unchanged meeting backups (experimental)'], detail: 'Experimental: faster launch with many meetings', keywords: 'experimental startup launch backup database' },

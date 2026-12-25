@@ -25,6 +25,10 @@ use std::time::{Duration, Instant};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const WORKER_ARGUMENT: &str = "--coreml-install-worker-v1";
+/// Load and compile files that are already in place; never download. Without
+/// it FluidAudio answers a failed load by fetching the whole model again.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const WORKER_LOCAL_ONLY: &str = "--local-only";
 const PROTOCOL_PREFIX: &str = "MRMR_COREML_INSTALL_V1 ";
 const MAX_PROTOCOL_LINE_BYTES: usize = 4 * 1024;
 const MAX_PROTOCOL_MESSAGES: usize = 32;
@@ -351,8 +355,19 @@ pub fn run_cli_if_requested() -> Option<i32> {
     let Some(model_name) = arguments.next() else {
         return Some(64);
     };
-    if arguments.next().is_some() || model_name != COREML_MODEL_NAME {
+    let mode = arguments.next();
+    if arguments.next().is_some()
+        || mode
+            .as_deref()
+            .is_some_and(|mode| mode != WORKER_LOCAL_ONLY)
+        || model_name != COREML_MODEL_NAME
+    {
         return Some(64);
+    }
+    if mode.is_some() {
+        // FluidAudio has no offline switch. A scheme URLSession cannot open
+        // fails at once, without a socket. No other thread exists yet.
+        std::env::set_var("REGISTRY_URL", "murmur-offline://disabled");
     }
 
     start_parent_watchdog();
@@ -633,6 +648,7 @@ pub(crate) fn configured_install_timeout() -> Duration {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn install<F>(
     model_name: &str,
+    local_only: bool,
     timeout: Duration,
     cancel: &crate::model_download::Cancellation,
     on_progress: F,
@@ -646,7 +662,8 @@ where
         repeated_repair: false,
         termination_confirmed: true,
     })?;
-    let arguments = [WORKER_ARGUMENT, model_name];
+    let arguments = [WORKER_ARGUMENT, model_name, WORKER_LOCAL_ONLY];
+    let arguments = &arguments[..if local_only { 3 } else { 2 }];
     #[cfg(debug_assertions)]
     let environment = {
         let mut environment = Vec::new();
@@ -666,7 +683,7 @@ where
     let environment: Vec<(String, String)> = Vec::new();
     supervise_process(
         &executable,
-        &arguments,
+        arguments,
         &environment,
         timeout,
         cancel,
