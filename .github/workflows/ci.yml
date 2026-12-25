@@ -55,10 +55,13 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          NATIVE_VERIFIED: ${{ steps.verified.outputs.native_verified }}
         run: |
           # A shared signature change can break an untouched macOS-only caller.
-          # Run the native check on every main push to cover that case.
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          # Run the native check on main unless its inputs already passed it.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$NATIVE_VERIFIED" == true ]]; then
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
             python3 scripts/ci_native_changes.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
