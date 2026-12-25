@@ -536,7 +536,7 @@ python3 scripts/build_capture_helpers.py   # once, before anything else on macOS
 cd app && npm install
 cd app && npm run tauri:dev                  # hot reload, isolated dev bundle/data
 cd app && npm run tauri build                # .app and .dmg
-cd app/src-tauri && cargo test -- --test-threads=1
+cd app/src-tauri && cargo nextest run --workspace --lib
 cd app && npx tsc --noEmit && npm test
 ```
 
