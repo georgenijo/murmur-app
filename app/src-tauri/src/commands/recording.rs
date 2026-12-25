@@ -9113,6 +9113,8 @@ async fn run_file_vad(
 /// in the UI. It decodes, downmixes to mono, resamples to 16kHz, applies VAD,
 /// transcribes, and returns the text plus the decoded audio duration (seconds).
 #[tauri::command]
+// `disk_backed` is read on macOS only.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub async fn transcribe_file(
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, State>,
