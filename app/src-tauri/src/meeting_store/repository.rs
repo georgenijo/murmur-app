@@ -1802,9 +1802,12 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<MeetingSession> {
     })
 }
 
+/// Unary `+` keeps `status` out of index selection for the segment count.
+/// Otherwise SQLite, which has no statistics here, picks the `(status, id)` index
+/// and reads every final segment in the database for each meeting.
 fn session_query() -> &'static str {
     "SELECT s.id, s.started_at_ms, s.ended_at_ms, s.status, s.model_name, s.language, s.smart_punctuation, s.retain_audio,
-            (SELECT COUNT(*) FROM meeting_segments g WHERE g.session_id=s.id AND g.status='final'),
+            (SELECT COUNT(*) FROM meeting_segments g WHERE g.session_id=s.id AND +g.status='final'),
             COALESCE((SELECT substr(text, 1, 240) FROM meeting_segments g WHERE g.session_id=s.id AND g.status='final' AND text!='' ORDER BY start_ms ASC, id ASC LIMIT 1), ''),
             s.error_code, s.title, s.title_source, s.attendees_json
      FROM meeting_sessions s"
@@ -3201,6 +3204,110 @@ mod tests {
                 "audio/session-a/../../outside.wav",
             )
             .is_err());
+    }
+
+    #[test]
+    fn session_rows_read_only_their_own_segments() {
+        let (_temp, repository) = repository();
+        let connection = Connection::open(repository.root().join("meetings.sqlite3")).unwrap();
+        // (id, trashed, segments in start order as (status, text)); equal start
+        // times across meetings, so ordering falls back to the id.
+        type Segments<'a> = &'a [(&'a str, &'a str)];
+        let long = vec![("final", "comet long"); 4_800];
+        let fixtures: [(&str, bool, Segments); 6] = [
+            ("blank", false, &[("final", ""), ("final", "")]),
+            ("empty", false, &[]),
+            ("long", false, &long),
+            (
+                "mixed",
+                false,
+                &[
+                    ("pending", ""),
+                    ("failed", ""),
+                    ("final", ""),
+                    ("final", "comet first"),
+                    ("final", "comet second"),
+                ],
+            ),
+            ("trashed", true, &[("final", "comet trashed")]),
+            ("unfinished", false, &[("pending", ""), ("failed", "")]),
+        ];
+        connection.execute_batch("BEGIN").unwrap();
+        for (id, trashed, segments) in fixtures {
+            connection
+                .execute(
+                    "INSERT INTO meeting_sessions(id, started_at_ms, status, model_name, language, smart_punctuation, retain_audio, deleted_at_ms)
+                     VALUES (?, 1, 'complete', 'base.en', 'en', 1, 0, ?)",
+                    params![id, trashed.then_some(2)],
+                )
+                .unwrap();
+            for (index, (status, text)) in segments.iter().enumerate() {
+                connection
+                    .execute(
+                        "INSERT INTO meeting_segments(session_id, speaker, sequence, start_ms, end_ms, status, text)
+                         VALUES (?1, 'me', ?2, ?2, ?2, ?3, ?4)",
+                        params![id, index as i64, status, text],
+                    )
+                    .unwrap();
+                connection
+                    .execute(
+                        "INSERT INTO meeting_segments_fts(segment_id, session_id, text) VALUES (?, ?, ?)",
+                        params![connection.last_insert_rowid(), id, text],
+                    )
+                    .unwrap();
+            }
+        }
+        connection.execute_batch("COMMIT").unwrap();
+
+        let expected = [
+            ("unfinished", 0, ""),
+            ("mixed", 3, "comet first"),
+            ("long", 4_800, "comet long"),
+            ("empty", 0, ""),
+            ("blank", 2, ""),
+        ]
+        .map(|(id, count, preview)| (id.to_string(), count, preview.to_string()));
+        let summary =
+            |session: MeetingSession| (session.id, session.segment_count, session.preview);
+        let list = |query, offset, limit| {
+            let page = repository.list_sessions(query, offset, limit).unwrap();
+            page.sessions.into_iter().map(summary).collect::<Vec<_>>()
+        };
+        for analyzed in [false, true] {
+            if analyzed {
+                connection.execute_batch("ANALYZE").unwrap();
+            }
+            assert_eq!(list(None, 0, 50), expected);
+            assert_eq!(list(None, 1, 2), expected[1..3]);
+            assert_eq!(list(Some("comet"), 0, 50), expected[1..3]);
+            for row in &expected {
+                assert_eq!(&summary(repository.get_session(&row.0).unwrap()), row);
+            }
+            assert!(repository.get_session("trashed").is_err());
+
+            // A fresh connection plans with the statistics just written.
+            let planner = Connection::open(repository.root().join("meetings.sqlite3")).unwrap();
+            for filter in ["", " WHERE s.id='mixed'", " WHERE s.id IN ('mixed','long')"] {
+                let plan = planner
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}{filter}", session_query()))
+                    .unwrap()
+                    .query_map([], |row| row.get::<_, String>(3))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                let segment_steps = plan
+                    .iter()
+                    .filter(|step| step.starts_with("SEARCH g ") || step.starts_with("SCAN g"))
+                    .collect::<Vec<_>>();
+                assert_eq!(segment_steps.len(), 2, "{plan:?}");
+                assert!(
+                    segment_steps
+                        .iter()
+                        .all(|step| step.contains("(session_id=?")),
+                    "a meeting row must not read other meetings' segments: {plan:?}"
+                );
+            }
+        }
     }
 
     #[test]
