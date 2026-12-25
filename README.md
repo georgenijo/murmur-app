@@ -167,7 +167,7 @@ npx tsc --noEmit
 npm test
 
 cd src-tauri
-cargo test -- --test-threads=1
+cargo nextest run --workspace --lib   # cargo install cargo-nextest --locked
 ```
 
 [Development](docs/DEVELOPMENT.md) covers permissions, the remaining test

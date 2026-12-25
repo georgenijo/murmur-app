@@ -183,18 +183,23 @@ def bundle_settings(config: Path, base_config: Path = BASE_CONFIG) -> tuple[str,
     return identifier, product_name
 
 
-def target_dir(env: Mapping[str, str]) -> Path:
-    configured = env.get("CARGO_TARGET_DIR")
-    if not configured:
-        return TAURI_ROOT / "target"
-    path = Path(configured)
+def target_dir(run: Callable, env: Mapping[str, str]) -> Path:
+    """Where cargo writes build output, including any cargo config override."""
     # Tauri runs cargo from app/src-tauri, so a relative target is relative to it.
-    return path if path.is_absolute() else TAURI_ROOT / path
+    metadata = run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        cwd=TAURI_ROOT,
+        env=dict(env),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return Path(json.loads(metadata.stdout)["target_directory"])
 
 
-def bundle_path(product_name: str, *, debug: bool, env: Mapping[str, str]) -> Path:
+def bundle_path(target: Path, product_name: str, *, debug: bool) -> Path:
     profile = "debug" if debug else "release"
-    return target_dir(env) / profile / "bundle" / "macos" / f"{product_name}.app"
+    return target / profile / "bundle" / "macos" / f"{product_name}.app"
 
 
 def helper_build_command(*, debug: bool) -> list[str]:
@@ -202,16 +207,6 @@ def helper_build_command(*, debug: bool) -> list[str]:
     if not debug:
         command.append("--release")
     return command
-
-
-def helper_build_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Environment for ``build_capture_helpers.py``.
-
-    That script looks for its outputs under ``app/src-tauri/target``, so it
-    runs without ``CARGO_TARGET_DIR``. Only the Tauri build uses the custom
-    target directory.
-    """
-    return {key: value for key, value in env.items() if key != "CARGO_TARGET_DIR"}
 
 
 def tauri_build_command(config: Path, *, debug: bool) -> list[str]:
@@ -371,13 +366,13 @@ def main(
     # Show the selection before the build output when stdout is a pipe or file.
     sys.stdout.flush()
 
-    app = bundle_path(product_name, debug=args.debug, env=env)
+    app = bundle_path(target_dir(run, env), product_name, debug=args.debug)
     if not args.sign_only:
         if not args.skip_helpers:
             run(
                 helper_build_command(debug=args.debug),
                 cwd=ROOT,
-                env=helper_build_env(env),
+                env=dict(env),
                 check=True,
             )
         run(tauri_build_command(config, debug=args.debug), cwd=APP_DIR, check=True)

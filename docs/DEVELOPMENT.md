@@ -45,9 +45,11 @@ cd app && npm run tauri:build:local  # local release .app only, ~3.5x faster reb
 
 # Tests
 cd app/src-tauri && cargo nextest run --workspace --lib  # Rust unit tests, one process per test (exactly what CI runs; fast local default)
-cd app/src-tauri && cargo test -- --test-threads=1   # Rust, full: also the tests/ integration targets and doc tests (slower)
+cd app/src-tauri && cargo nextest run --workspace --test '*'  # Rust integration targets (tests/)
+cd app/src-tauri && cargo test --workspace --doc     # Rust doc tests, which nextest does not run
 cd app && npm test                                   # frontend vitest
 cd app && npx tsc --noEmit                           # TypeScript
+cd app && npm run test:visual                        # Playwright geometry and interaction checks
 python3 -m pytest tests -q -n auto --dist worksteal  # Python script/policy tests, in parallel (what CI runs)
 ```
 
@@ -63,8 +65,10 @@ works for the unittest-style files.
 Prefer nextest for the unit tests: each test runs in its own process, which gives the
 isolation `--test-threads=1` was kept for, and the suite uses every core. Install it
 with `cargo install cargo-nextest --locked` (CI pins the version in `ci.yml`). Run
-`cargo test -- --test-threads=1` as well when you touch the `tests/` integration
-targets or doc tests, which `nextest run --lib` does not run.
+the integration and doc test commands as well when you touch those targets, which
+`nextest run --lib` does not run. Avoid a bare `cargo test -- --test-threads=1`: it
+builds a second copy of the unit test binary, because it resolves features for one
+package instead of the workspace, and then repeats every unit test one at a time.
 
 Every nextest run kills a test that runs past its budget: 120 s by default, 60 s for
 the golden scenarios, with a named override in `app/src-tauri/.config/nextest.toml`
@@ -75,6 +79,12 @@ CI runs clippy, the nextest unit suite, `npx tsc --noEmit`, **and** `npm test`
 on PRs and on pushes to main (see [CI and merging](#ci-and-merging)). A
 tsc-only check is not sufficient verification — several regressions have
 shipped past it.
+
+`npm run test:visual` builds the fixture page once and runs the main Playwright
+project against that bundle, on `MURMUR_VISUAL_PORT` + 1000 (2420 by default). The
+projects that import source modules use the Vite dev server on `MURMUR_VISUAL_PORT`.
+Set `MURMUR_VISUAL_PREVIEW=0` to run everything on the dev server, for example to
+edit a component while `--ui` is open.
 
 Model-backed integration tests are opt-in so CI never downloads hundreds of
 megabytes:
@@ -462,6 +472,11 @@ while another adds a required field to it.
   suite. When the push changes Cargo manifests or `ci.yml`, the Rust jobs still
   build, without running tests, to refresh the Rust caches. Only `main` saves
   those caches.
+- **A verified push can skip the macOS job too.** It does when `rust-macos` passed
+  on that PR head and no macOS cache input changed, or when the push changes only
+  frontend, docs, or site files that Rust does not read and `ci-pass` succeeded on
+  the previous `main` commit. Release bumps always run the macOS job, which keeps
+  its cache fresh.
 - **Merge trains instead of a rerun cascade.** Every merge makes the other open
   PRs `BEHIND`. Instead of updating and retesting each one, combine the green
   PRs: `scripts/merge_train.sh 918 919 921` merges their heads onto current
