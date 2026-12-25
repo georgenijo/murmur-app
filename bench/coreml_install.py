@@ -97,12 +97,14 @@ def run(args, limit=None):
            "PATH": "/usr/bin:/bin", "REGISTRY_URL": BASE, "NO_PROXY": "127.0.0.1"}
     p = subprocess.Popen(["sandbox-exec", "-f", f"{ROOT}/guard.sb", *args], env=env, cwd=ROOT, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
-    try:
-        out = p.stdout.read() if limit is None else p.communicate(timeout=limit)[0]
-        return p.wait(), out
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, 9); p.wait()
-        return None, ""
+    # Keep stdin open: the worker treats its end as "the app is gone" and exits.
+    killed = threading.Event()
+    timer = threading.Timer(limit or 3600, lambda: (killed.set(), os.killpg(p.pid, 9)))
+    timer.start()
+    out = p.stdout.read()
+    code = p.wait()
+    timer.cancel()
+    return (None if killed.is_set() else code), out
 
 
 def worker(*extra, limit=None):
