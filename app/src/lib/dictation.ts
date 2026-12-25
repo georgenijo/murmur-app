@@ -132,6 +132,7 @@ export interface ConfigureOptions {
   homophoneContextEnabled?: boolean;
   streamingPipelineEnabled?: boolean;
   meetingFastOpenEnabled?: boolean;
+  incrementalVadEnabled?: boolean;
   muteSpeakersWhileDictating?: boolean;
 }
 
@@ -211,6 +212,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     homophoneContextEnabled: s.homophoneContextEnabled,
     streamingPipelineEnabled: s.streamingPipelineEnabled,
     meetingFastOpenEnabled: s.meetingFastOpenEnabled,
+    incrementalVadEnabled: s.incrementalVadEnabled,
     muteSpeakersWhileDictating: s.muteSpeakersWhileDictating,
   };
 }

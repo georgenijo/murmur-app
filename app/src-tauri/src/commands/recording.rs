@@ -308,6 +308,10 @@ mod preview_tests;
 #[path = "recording_stream_reuse_tests.rs"]
 mod stream_reuse_app_tests;
 
+#[cfg(test)]
+#[path = "recording_incremental_vad_tests.rs"]
+mod incremental_vad_tests;
+
 fn try_begin_dictation_partial(app_state: &AppState, recording_id: u64) -> bool {
     dictation_partial_is_current(app_state, recording_id)
         && app_state
@@ -490,6 +494,16 @@ fn spawn_vad_stream<R: tauri::Runtime>(app: tauri::AppHandle<R>, recording_id: u
         return;
     };
     let transcription = &context.transcription;
+    if transcription.incremental_vad_enabled
+        && !transcription.streaming_pipeline_enabled
+        && vad::is_enabled(transcription.vad_sensitivity)
+    {
+        if let Some(model) = vad::vad_model_path().filter(|path| path.exists()) {
+            let is_current = dictation_partial_is_current;
+            crate::vad_stream::start_same_model(app, recording_id, model, is_current);
+        }
+        return;
+    }
     if !transcription.streaming_pipeline_enabled
         || !vad::is_enabled(transcription.vad_sensitivity)
         || !vad::vad_model_path().is_some_and(|path| path.exists())
@@ -4412,9 +4426,10 @@ async fn run_transcription_pipeline(
             Some(vad_path) if vad_path.exists() => {
                 let vad_path_str = vad_path.to_string_lossy().to_string();
                 let samples_owned = Arc::new(samples.to_vec());
-                // Streaming setting (frozen at recording start): take this
-                // recording's incremental VAD; the batch VAD is the fallback.
-                let streaming = transcription.streaming_pipeline_enabled;
+                // Either incremental setting (frozen at recording start): take
+                // this recording's stream; the batch VAD is the fallback.
+                let streaming = transcription.streaming_pipeline_enabled
+                    || transcription.incremental_vad_enabled;
                 let stream_handoff = streaming
                     .then(|| app_state.vad_stream.take(recording_id))
                     .flatten();
@@ -5937,6 +5952,14 @@ pub async fn configure_dictation(
                 crate::vad_stream::unload,
             ));
         }
+    }
+
+    // Applies to the next recording, like the streaming setting above.
+    if let Some(v) = options
+        .get("incrementalVadEnabled")
+        .and_then(|v| v.as_bool())
+    {
+        dictation.incremental_vad_enabled = v;
     }
 
     // Rebuild the correction matcher from the (now-updated) unified vocab +
@@ -10799,6 +10822,7 @@ pub(crate) mod tests {
             prompt: None,
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
+            incremental_vad_enabled: false,
         };
         for tail in [
             "Next stable segment. Tail retained exactly.",
@@ -10854,6 +10878,7 @@ pub(crate) mod tests {
                 prompt: None,
                 smart_punctuation: true,
                 streaming_pipeline_enabled: streaming,
+                incremental_vad_enabled: false,
             }
         };
         let audio = vec![0.0_f32; 16_000];
@@ -10886,6 +10911,7 @@ pub(crate) mod tests {
             prompt: None,
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
+            incremental_vad_enabled: false,
         };
         let (plan, filtered) = two_piece_reuse(true);
         let mut backend = RetryTestBackend::new(&[]);
@@ -10915,6 +10941,7 @@ pub(crate) mod tests {
             prompt: None,
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
+            incremental_vad_enabled: false,
         };
         let filtered = vec![0.1; 32_000];
         for reason in [

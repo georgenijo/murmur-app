@@ -112,6 +112,7 @@ mod output_quieting;
 mod performance_metrics;
 mod platform;
 mod resource_monitor;
+mod silero_ggml;
 mod smart_auto_probe;
 mod smart_destination;
 mod smart_formatting;

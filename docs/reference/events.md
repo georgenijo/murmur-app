@@ -168,8 +168,8 @@ targeted partial event. The preview webview requests `shown` only after React
 commits non-empty text for the current recording. Both schemas strip transcript
 text, paths, and raw errors in debug and release builds.
 
-`pipeline.vad_stream_outcome` (streaming speech detection, off by default)
-records how the Stop-time VAD was obtained for one recording: `recording_id`,
+`pipeline.vad_stream_outcome` (streaming or incremental speech detection, both
+off by default) records how the Stop-time VAD was obtained for one recording: `recording_id`,
 `outcome` (`used`, `no_speech_recheck`, or a fallback reason: `not_started`,
 `model_load`, `inference`, `contended`, `buffer_reset`, `length_mismatch`,
 `prefix_mismatch`, `backlog`),

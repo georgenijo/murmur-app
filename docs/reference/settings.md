@@ -134,6 +134,7 @@ interface Settings {
   correctionFuzzy: boolean;
   homophoneContextEnabled: boolean;
   streamingPipelineEnabled: boolean;       // experimental; Settings → Recording → Advanced
+  incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -239,6 +240,7 @@ export const DEFAULT_SETTINGS: Settings = {
   correctionFuzzy: true,
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
+  incrementalVadEnabled: false,
   muteSpeakersWhileDictating: false,
 };
 ```
