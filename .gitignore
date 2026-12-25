@@ -44,6 +44,7 @@ dictation_log.jsonl
 app/dist/
 app/playwright-report/
 app/test-results/
+app/.visual-build/
 app/tauri
 app/tsc
 app/ui@*
