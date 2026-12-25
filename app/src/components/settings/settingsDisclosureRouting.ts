@@ -6,7 +6,7 @@ export const ADVANCED_TARGETS: Record<string, readonly string[]> = {
   recording: ['standby', 'standby-window', 'pre-roll', 'sound-cues', 'sound-volume', 'sound-preview', 'meeting-cues', 'smart-auto-stop'],
   text: ['developer-terms', 'project-scan', 'smart-correction', 'fuzzy-correction', 'homophone-context', 'smart-formatting', 'voice-commands'],
   delivery: ['app-overrides'],
-  meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation'],
+  meetings: ['meeting-retention', 'meeting-session-limit', 'meeting-echo-cancellation', 'skip-unchanged-meeting-backup'],
   'ai-transcription': ['model-idle-timeout'],
 };
 

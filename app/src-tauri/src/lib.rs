@@ -566,7 +566,7 @@ pub fn run() {
             // main-thread busy span and labels the app's own main-thread work.
             commands::main_thread_watch::initialize(app.handle());
             launch::milestone("system.launch_process_start");
-            launch::prepare(app.handle());
+            let launch_settings = launch::prepare(app.handle());
             audio_inventory::initialize(app.handle().clone());
             smart_auto_probe::initialize(app.handle().clone());
             audio_graph_snapshot::set_app_handle(app.handle().clone());
@@ -647,7 +647,7 @@ pub fn run() {
             let meeting_status = app
                 .state::<State>()
                 .meeting_store
-                .initialize(meeting_root);
+                .initialize(meeting_root, launch_settings.skip_unchanged_meeting_backup);
             tracing::info!(
                 target: "meeting",
                 availability = ?meeting_status.availability,
@@ -844,6 +844,8 @@ pub fn run() {
                     let _ = meeting_diarization::cancel_all();
                     state.meetings.shutdown(_app_handle);
                     state.meeting_suggestions.shutdown();
+                    // After the active meeting has saved its last segment.
+                    state.meeting_store.checkpoint_on_exit();
                 }
                 // Last: write out the log tail.
                 telemetry::flush_on_exit();

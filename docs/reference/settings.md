@@ -111,6 +111,7 @@ interface Settings {
   meetingRetainAudio: boolean;
   meetingDiarization: boolean;
   meetingEchoCancellationEnabled: boolean;
+  skipUnchangedMeetingBackup: boolean;     // experimental; Settings → Meetings → Advanced
   meetingSuggestionsEnabled: boolean;
   meetingRetentionDays: number;            // 0 = no age limit
   meetingMaxSessions: number;
@@ -211,6 +212,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingRetainAudio: false,
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
+  skipUnchangedMeetingBackup: false,
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
@@ -290,6 +292,7 @@ model-selection side effects.
 | `meetingRetainAudio` | `boolean` | `false` | `true` / `false` | Keeps each meeting chunk WAV after its transcript commits. Off deletes the WAV only after the corresponding SQLite transaction succeeds. |
 | `meetingDiarization` | `boolean` | `false` | `true` / `false` | Captures a private bounded copy of the Them channel and runs local post-meeting speaker refinement when the auxiliary model is installed. The temporary WAV is independent of `meetingRetainAudio` and is removed after every terminal path. |
 | `meetingEchoCancellationEnabled` | `boolean` | `false` | `true` / `false` | Experimental helper-side speaker-echo reduction for the Me channel. Processing failures bypass to the original microphone stream; Them remains unchanged. |
+| `skipUnchangedMeetingBackup` | `boolean` | `false` | `true` / `false` | Experimental. Launch checkpoints the meeting store after its integrity check and makes a new backup only when the database changed since the newest one. Read natively from `settings.json` before the store opens, so a change applies at the next launch. |
 | `meetingRetentionDays` | `number` | `0` | 0–3650; UI offers No age limit, 30 days, 90 days, and 1 year | Older meetings move to Trash for 30 days when retention runs before a new meeting. `0` turns off age-based moves. A restore restarts the age clock. |
 | `meetingMaxSessions` | `number` | `100` | 1–10,000 | Pruning before a new meeting moves excess non-active sessions to Trash for 30 days. Restored meetings are ordered by restore time for this limit. |
 | `meetingSuggestionsEnabled` | `boolean` | `false` | `true` / `false` | Offers to start Notetaker for supported Calendar calls. Capture starts only after you accept. |

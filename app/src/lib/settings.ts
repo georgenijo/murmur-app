@@ -299,6 +299,12 @@ export interface Settings {
   meetingDiarization: boolean;
   /** Opt in to helper-side acoustic echo cancellation for Meeting Capture. */
   meetingEchoCancellationEnabled: boolean;
+  /**
+   * Experimental: at launch, make no new meeting backup when nothing changed
+   * since the last one. Native code reads it from `settings.json` before the
+   * meeting store opens, so a change applies at the next launch.
+   */
+  skipUnchangedMeetingBackup: boolean;
   /** Opt in to bounded Calendar checks that can suggest starting Notetaker. */
   meetingSuggestionsEnabled: boolean;
   /** Delete completed meetings older than this many days; 0 keeps them by age. */
@@ -561,6 +567,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingRetainAudio: false,
   meetingDiarization: false,
   meetingEchoCancellationEnabled: false,
+  skipUnchangedMeetingBackup: false,
   meetingSuggestionsEnabled: false,
   meetingRetentionDays: 0,
   meetingMaxSessions: 100,
@@ -1151,6 +1158,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
       if (typeof parsed.meetingEchoCancellationEnabled !== 'boolean') {
         parsed.meetingEchoCancellationEnabled = DEFAULT_SETTINGS.meetingEchoCancellationEnabled;
+      }
+      if (typeof parsed.skipUnchangedMeetingBackup !== 'boolean') {
+        parsed.skipUnchangedMeetingBackup = DEFAULT_SETTINGS.skipUnchangedMeetingBackup;
       }
       if (typeof parsed.meetingSuggestionsEnabled !== 'boolean') {
         parsed.meetingSuggestionsEnabled = DEFAULT_SETTINGS.meetingSuggestionsEnabled;

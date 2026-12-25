@@ -1497,6 +1497,14 @@ export const SettingsPanel = memo(function SettingsPanel({
                   description="Meetings over the limit move to Trash for 30 days."
                   control={<NumberField aria-label="Session limit" min={1} max={10000} value={settings.meetingMaxSessions} onCommit={(meetingMaxSessions) => onUpdateSettings({ meetingMaxSessions })} />}
                 />
+                <SettingToggle
+                  targetId="skip-unchanged-meeting-backup"
+                  title="Skip unchanged meeting backups (experimental)"
+                  description="Faster launch with many meetings"
+                  hint="Murmur backs up meetings at launch. With this on, it makes a new backup only when something changed. Applies at the next launch."
+                  checked={settings.skipUnchangedMeetingBackup} defaultChecked={DEFAULT_SETTINGS.skipUnchangedMeetingBackup}
+                  onChange={() => onUpdateSettings({ skipUnchangedMeetingBackup: !settings.skipUnchangedMeetingBackup })}
+                />
               </SettingsDisclosure>
               </SettingsGroup>
               <SettingsGroup title="Speaker labels">
