@@ -45,7 +45,8 @@ cd app && npm run tauri:build:local  # local release .app only, ~3.5x faster reb
 
 # Tests
 cd app/src-tauri && cargo nextest run --workspace --lib  # Rust unit tests, one process per test (exactly what CI runs; fast local default)
-cd app/src-tauri && cargo test -- --test-threads=1   # Rust, full: also the tests/ integration targets and doc tests (slower)
+cd app/src-tauri && cargo nextest run --workspace --test '*'  # Rust integration targets (tests/)
+cd app/src-tauri && cargo test --workspace --doc     # Rust doc tests, which nextest does not run
 cd app && npm test                                   # frontend vitest
 cd app && npx tsc --noEmit                           # TypeScript
 python3 -m pytest tests -q -n auto --dist worksteal  # Python script/policy tests, in parallel (what CI runs)
@@ -63,8 +64,10 @@ works for the unittest-style files.
 Prefer nextest for the unit tests: each test runs in its own process, which gives the
 isolation `--test-threads=1` was kept for, and the suite uses every core. Install it
 with `cargo install cargo-nextest --locked` (CI pins the version in `ci.yml`). Run
-`cargo test -- --test-threads=1` as well when you touch the `tests/` integration
-targets or doc tests, which `nextest run --lib` does not run.
+the integration and doc test commands as well when you touch those targets, which
+`nextest run --lib` does not run. Avoid a bare `cargo test -- --test-threads=1`: it
+builds a second copy of the unit test binary, because it resolves features for one
+package instead of the workspace, and then repeats every unit test one at a time.
 
 Every nextest run kills a test that runs past its budget: 120 s by default, 60 s for
 the golden scenarios, with a named override in `app/src-tauri/.config/nextest.toml`

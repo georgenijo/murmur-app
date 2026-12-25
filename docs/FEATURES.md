@@ -363,4 +363,4 @@ headless runner, and regression gate are excluded from normal distribution.
 | Release/packaging scripts | `scripts/` |
 | Workflow/artifact policy tests | `tests/` |
 
-Tests: Rust unit and integration (`cargo test -- --test-threads=1`), frontend Vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs the Rust workspace library tests with nextest and runs frontend and policy checks.
+Tests: Rust unit and integration (`cargo nextest run --workspace --lib`, `--test '*'`), frontend Vitest (`npm test`), TypeScript (`npx tsc --noEmit`). CI runs the Rust workspace library tests with nextest and runs frontend and policy checks.
