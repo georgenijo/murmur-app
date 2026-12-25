@@ -5,7 +5,7 @@
 //! this the new-install default while keeping the existing Whisper and
 //! sherpa-onnx paths selectable.
 
-use super::{PreviewPass, TranscriptionBackend};
+use super::{PreviewPass, TranscriptionBackend, WindowTokens};
 use fluidaudio_rs::FluidAudio;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -235,19 +235,29 @@ pub struct CoreMlBackend {
 }
 
 impl CoreMlBackend {
+    fn engine(&self) -> Result<&FluidAudio, String> {
+        self.engine
+            .as_ref()
+            .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())
+    }
+
+    /// `windows` are the clip's first windows when they were decoded beforehand.
     fn transcribe_pass(
         &mut self,
         samples: &[f32],
+        windows: &[WindowTokens],
         smart_punctuation: bool,
         pass: Option<PreviewPass>,
     ) -> Result<String, String> {
         let pass_kind = if pass.is_some() { "preview" } else { "final" };
         let recording_id = pass.and_then(PreviewPass::recording_id);
-        let engine = self
-            .engine
-            .as_ref()
-            .ok_or_else(|| "Core ML model not loaded. Call load_model() first.".to_string())?;
-        let result = engine.transcribe_samples(samples).map_err(|error| {
+        let engine = self.engine()?;
+        let result = if windows.is_empty() {
+            engine.transcribe_samples(samples)
+        } else {
+            engine.transcribe_with_windows(samples, windows)
+        };
+        let result = result.map_err(|error| {
             tracing::warn!(target: "pipeline", pass_kind, recording_id, "coreml_transcription_failed");
             format!("Core ML transcription failed: {error}")
         })?;
@@ -339,7 +349,7 @@ impl TranscriptionBackend for CoreMlBackend {
         _initial_prompt: Option<&str>,
         smart_punctuation: bool,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, smart_punctuation, None)
+        self.transcribe_pass(samples, &[], smart_punctuation, None)
     }
 
     fn transcribe_preview(
@@ -350,7 +360,20 @@ impl TranscriptionBackend for CoreMlBackend {
         smart_punctuation: bool,
         pass: PreviewPass,
     ) -> Result<String, String> {
-        self.transcribe_pass(samples, smart_punctuation, Some(pass))
+        self.transcribe_pass(samples, &[], smart_punctuation, Some(pass))
+    }
+
+    fn decode_window(&mut self, index: usize, samples: &[f32]) -> Result<WindowTokens, String> {
+        self.engine()?.decode_window(index, samples)
+    }
+
+    fn transcribe_with_windows(
+        &mut self,
+        samples: &[f32],
+        windows: &[WindowTokens],
+        smart_punctuation: bool,
+    ) -> Result<String, String> {
+        self.transcribe_pass(samples, windows, smart_punctuation, None)
     }
 
     fn token_count(&self, _text: &str) -> Option<usize> {

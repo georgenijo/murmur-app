@@ -41,6 +41,7 @@ def cache_key() -> None:
     digest = hashlib.sha256(json.dumps(dependencies, sort_keys=True).encode())
     digest.update(run("xcodebuild", "-version").encode())
     digest.update((TAURI / ".cargo" / "config.toml").read_bytes())
+    digest.update((TAURI / "crates" / "fluidaudio-rs" / "Package.resolved").read_bytes())
     digest.update(Path(__file__).read_bytes())
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"cache={digest.hexdigest()}", file=output)
