@@ -1007,6 +1007,16 @@ describe('loadSettings', () => {
     }
   });
 
+  it('keeps faster meeting opening off for old and malformed settings, preserving explicit opt-in', () => {
+    expect(DEFAULT_SETTINGS.meetingFastOpenEnabled).toBe(false);
+    for (const value of [undefined, 'true', 1, null, false, true]) {
+      localStorage.setItem('dictation-settings', JSON.stringify({
+        ...DEFAULT_SETTINGS, meetingFastOpenEnabled: value,
+      }));
+      expect(loadSettings().meetingFastOpenEnabled).toBe(value === true);
+    }
+  });
+
   it('keeps mute speakers while dictating off for old and malformed settings, preserving explicit opt-in', () => {
     expect(DEFAULT_SETTINGS.muteSpeakersWhileDictating).toBe(false);
     for (const value of [undefined, 'true', 1, null, false, true]) {

@@ -12,6 +12,11 @@ describe('buildConfigureOptions', () => {
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, homophoneContextEnabled: true }).homophoneContextEnabled).toBe(true);
   });
 
+  it('sends the faster meeting opening setting, off by default', () => {
+    expect(buildConfigureOptions(DEFAULT_SETTINGS).meetingFastOpenEnabled).toBe(false);
+    expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, meetingFastOpenEnabled: true }).meetingFastOpenEnabled).toBe(true);
+  });
+
   it('sends the experimental streaming pipeline setting, off by default', () => {
     expect(buildConfigureOptions(DEFAULT_SETTINGS).streamingPipelineEnabled).toBe(false);
     expect(buildConfigureOptions({ ...DEFAULT_SETTINGS, streamingPipelineEnabled: true }).streamingPipelineEnabled).toBe(true);

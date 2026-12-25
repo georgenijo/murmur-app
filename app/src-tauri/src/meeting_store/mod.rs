@@ -9,6 +9,7 @@ pub use repository::{InitializationOutcome, MeetingRepository};
 pub use types::*;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::MutexExt;
@@ -16,6 +17,7 @@ use crate::MutexExt;
 #[derive(Clone, Default)]
 pub struct MeetingStore {
     inner: Arc<Mutex<MeetingStoreInner>>,
+    reuse_checked: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -28,7 +30,8 @@ impl MeetingStore {
     pub fn initialize(&self, root: PathBuf) -> MeetingStoreStatus {
         let mut inner = self.inner.lock_or_recover();
         match MeetingRepository::initialize(root) {
-            Ok((repository, outcome)) => {
+            Ok((mut repository, outcome)) => {
+                repository.reuse_checked = self.reuse_checked.clone();
                 let now = crate::sqlite_support::now_ms().try_into().unwrap_or(0);
                 if repository.purge_trash(Some(now)).is_err() {
                     tracing::warn!(target: "meeting", "Could not purge expired meeting Trash");
@@ -50,6 +53,12 @@ impl MeetingStore {
                 inner.status.clone()
             }
         }
+    }
+
+    /// Reuse one checked connection for opening, renaming, trashing, restoring,
+    /// counting Trash and pruning, instead of checking the whole database each time.
+    pub fn set_reuse_checked(&self, enabled: bool) {
+        self.reuse_checked.store(enabled, Ordering::Relaxed);
     }
 
     pub fn repository(&self) -> Result<MeetingRepository, String> {

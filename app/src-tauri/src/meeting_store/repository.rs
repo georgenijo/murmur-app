@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior, MAIN_DB};
 
@@ -14,6 +17,9 @@ const DATABASE_NAME: &str = "meetings.sqlite3";
 const MAX_BACKUPS: usize = 3;
 const DAY_MS: u64 = 86_400_000;
 const TRASH_LIFETIME_MS: u64 = 30 * DAY_MS;
+/// With `reuse_checked` on, how long the shared connection serves calls before
+/// a background thread repeats the full integrity check.
+const RECHECK_AFTER: Duration = Duration::from_secs(10 * 60);
 
 fn storage_error() -> String {
     "The local meeting transcript store is unavailable.".to_string()
@@ -21,6 +27,15 @@ fn storage_error() -> String {
 
 fn db_error(_: rusqlite::Error) -> String {
     storage_error()
+}
+
+/// Whether a repository call failed in SQLite, which always reports
+/// [`storage_error`], rather than with an ordinary answer such as "no longer
+/// exists", which says nothing about the database's health.
+fn is_storage_failure<T>(result: &Result<T, String>) -> bool {
+    result
+        .as_ref()
+        .is_err_and(|error| *error == storage_error())
 }
 
 fn now_ms() -> u64 {
@@ -97,6 +112,23 @@ pub(crate) fn checked_opens() -> usize {
     CHECKED_OPENS.with(std::cell::Cell::get)
 }
 
+#[derive(Debug)]
+struct CachedConnection {
+    connection: Connection,
+    /// When the full check is next due. `None` after a SQLite error or a failed
+    /// background recheck: [`MeetingRepository::with_checked`] then checks first.
+    recheck_at: Option<Instant>,
+}
+
+impl CachedConnection {
+    fn just_checked(connection: Connection) -> Self {
+        Self {
+            connection,
+            recheck_at: Some(Instant::now() + RECHECK_AFTER),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MeetingRepository {
     root: PathBuf,
@@ -104,7 +136,10 @@ pub struct MeetingRepository {
     /// Persistent validated SQLite connection shared across repository calls.
     /// Avoids per-call connection open + 5 PRAGMAs + full-DB `quick_check` +
     /// 25-PRAGMA schema/FK validation on every read and write.
-    conn: std::sync::Arc<std::sync::Mutex<Option<Connection>>>,
+    conn: Arc<Mutex<Option<CachedConnection>>>,
+    /// Opt-in: [`Self::with_checked`] reuses `conn` instead of checking the
+    /// whole database on every call.
+    pub(super) reuse_checked: Arc<AtomicBool>,
 }
 
 struct InitializationLease {
@@ -264,7 +299,8 @@ impl MeetingRepository {
         let repository = Self {
             db_path: root.join(DATABASE_NAME),
             root,
-            conn: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            conn: Arc::default(),
+            reuse_checked: Arc::default(),
         };
         let mut outcome = InitializationOutcome::Opened;
         let mut reusable_connection: Option<Connection> = None;
@@ -334,10 +370,7 @@ impl MeetingRepository {
         }
         // Store the already-validated connection for immediate reuse without
         // repeating `quick_check` and schema validation on the first call.
-        *repository
-            .conn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection);
+        *repository.lock_connection() = Some(CachedConnection::just_checked(connection));
         repository.sweep_orphan_audio()?;
         Ok((repository, outcome))
     }
@@ -349,13 +382,11 @@ impl MeetingRepository {
     /// Ask SQLite to release cached page-cache memory and passively checkpoint
     /// the WAL when the app goes idle.
     pub fn shrink_memory(&self) {
-        let guard = self
-            .conn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(connection) = guard.as_ref() {
-            let _ =
-                connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+        let guard = self.lock_connection();
+        if let Some(cached) = guard.as_ref() {
+            let _ = cached
+                .connection
+                .execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
         }
     }
 
@@ -981,7 +1012,7 @@ impl MeetingRepository {
             .collect::<Result<Vec<_>, _>>()?;
         let attendees_json = serde_json::to_string(&attendees).map_err(|_| storage_error())?;
         let title_source = title.as_ref().map(|_| source);
-        let mut connection = self.open_checked()?;
+        self.with_checked(|connection| {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -1013,7 +1044,8 @@ impl MeetingRepository {
                 )
                 .map_err(db_error)?;
         }
-        transaction.commit().map_err(db_error)?;
+        transaction.commit().map_err(db_error)
+        })?;
         self.workspace(&session_id)
     }
 
@@ -1072,66 +1104,68 @@ impl MeetingRepository {
     }
 
     pub fn workspace(&self, id: &str) -> Result<MeetingWorkspace, String> {
-        let mut connection = self.open_checked()?;
-        let transaction = connection.transaction().map_err(db_error)?;
-        let detail = self.detail_on(&transaction, id)?;
-        let stored_review = transaction
-            .query_row(
-                "SELECT revision, based_on_artifact_revision, me_label, them_label, review_json
+        self.with_checked(|connection| {
+            let transaction = connection.transaction().map_err(db_error)?;
+            let detail = self.detail_on(&transaction, id)?;
+            let stored_review = transaction
+                .query_row(
+                    "SELECT revision, based_on_artifact_revision, me_label, them_label, review_json
                  FROM meeting_reviews WHERE session_id=?",
-                [id],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<i64>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(db_error)?;
-        let (labels, review) = match stored_review {
-            Some((revision, based_on, me, them, _legacy_json)) => {
-                let labels = meeting_review::validate_labels(MeetingSpeakerLabels { me, them })?;
-                let review = SavedMeetingReview {
-                    revision: to_u64(revision).map_err(db_error)?,
-                    based_on_generated_revision: based_on
-                        .map(to_u64)
-                        .transpose()
-                        .map_err(db_error)?,
-                    document: None,
-                };
-                (labels, Some(review))
-            }
-            None => (MeetingSpeakerLabels::default(), None),
-        };
-        let mut statement = transaction
-            .prepare(
-                "SELECT speaker_id, label FROM meeting_remote_speakers
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Option<i64>>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(db_error)?;
+            let (labels, review) = match stored_review {
+                Some((revision, based_on, me, them, _legacy_json)) => {
+                    let labels =
+                        meeting_review::validate_labels(MeetingSpeakerLabels { me, them })?;
+                    let review = SavedMeetingReview {
+                        revision: to_u64(revision).map_err(db_error)?,
+                        based_on_generated_revision: based_on
+                            .map(to_u64)
+                            .transpose()
+                            .map_err(db_error)?,
+                        document: None,
+                    };
+                    (labels, Some(review))
+                }
+                None => (MeetingSpeakerLabels::default(), None),
+            };
+            let mut statement = transaction
+                .prepare(
+                    "SELECT speaker_id, label FROM meeting_remote_speakers
                  WHERE session_id=? ORDER BY speaker_id ASC",
-            )
-            .map_err(db_error)?;
-        let remote_speakers = statement
-            .query_map([id], |row| {
-                Ok(RemoteSpeakerLabel {
-                    speaker_id: to_u32(row.get(0)?)?,
-                    label: row.get(1)?,
+                )
+                .map_err(db_error)?;
+            let remote_speakers = statement
+                .query_map([id], |row| {
+                    Ok(RemoteSpeakerLabel {
+                        speaker_id: to_u32(row.get(0)?)?,
+                        label: row.get(1)?,
+                    })
                 })
+                .map_err(db_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(db_error)?;
+            Ok(MeetingWorkspace {
+                session: detail.session,
+                segments: detail.segments,
+                labels,
+                remote_speakers,
+                generated: None,
+                review,
+                active_document: None,
+                active_origin: None,
             })
-            .map_err(db_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(db_error)?;
-        Ok(MeetingWorkspace {
-            session: detail.session,
-            segments: detail.segments,
-            labels,
-            remote_speakers,
-            generated: None,
-            review,
-            active_document: None,
-            active_origin: None,
         })
     }
 
@@ -1316,33 +1350,36 @@ impl MeetingRepository {
 
     pub fn trash_session(&self, id: &str, now: u64) -> Result<(), String> {
         crate::meeting_audio::validate_session_id(id)?;
-        let connection = self.open_checked()?;
-        let changed = connection.execute(
-            "UPDATE meeting_sessions SET deleted_at_ms=? WHERE id=? AND deleted_at_ms IS NULL AND status!='active'",
-            params![to_i64(now)?, id],
-        ).map_err(db_error)?;
-        if changed == 0 {
-            return Err("Only a stopped meeting can be moved to Trash.".into());
-        }
+        self.with_checked(|connection| {
+            let changed = connection.execute(
+                "UPDATE meeting_sessions SET deleted_at_ms=? WHERE id=? AND deleted_at_ms IS NULL AND status!='active'",
+                params![to_i64(now)?, id],
+            ).map_err(db_error)?;
+            if changed == 0 {
+                return Err("Only a stopped meeting can be moved to Trash.".into());
+            }
+            Ok(())
+        })?;
         crate::meeting_audio::revoke_audio_reads();
         Ok(())
     }
 
     pub fn restore_session(&self, id: &str, now: u64) -> Result<(), String> {
         crate::meeting_audio::validate_session_id(id)?;
-        let connection = self.open_checked()?;
-        let changed = connection.execute(
-            "UPDATE meeting_sessions SET deleted_at_ms=NULL, restored_at_ms=? WHERE id=? AND deleted_at_ms>?",
-            params![to_i64(now)?, id, trash_cutoff(now)?],
-        ).map_err(db_error)?;
-        if changed == 0 {
-            return Err("The meeting is no longer available in Trash.".into());
-        }
-        Ok(())
+        self.with_checked(|connection| {
+            let changed = connection.execute(
+                "UPDATE meeting_sessions SET deleted_at_ms=NULL, restored_at_ms=? WHERE id=? AND deleted_at_ms>?",
+                params![to_i64(now)?, id, trash_cutoff(now)?],
+            ).map_err(db_error)?;
+            if changed == 0 {
+                return Err("The meeting is no longer available in Trash.".into());
+            }
+            Ok(())
+        })
     }
 
     pub fn list_trash(&self, now: u64) -> Result<Vec<TrashedMeeting>, String> {
-        let connection = self.open_checked()?;
+        self.with_checked(|connection| {
         let mut statement = connection.prepare(
             "SELECT s.id, s.started_at_ms, s.deleted_at_ms, s.title,
                 COALESCE((SELECT substr(g.text, 1, 240) FROM meeting_segments g
@@ -1362,6 +1399,7 @@ impl MeetingRepository {
             })
             .map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        })
     }
 
     pub fn delete_trashed_session(&self, id: &str) -> Result<(), String> {
@@ -1504,7 +1542,7 @@ impl MeetingRepository {
         now: u64,
         mut invalidate: impl FnMut(&str),
     ) -> Result<u64, String> {
-        let mut connection = self.open_checked()?;
+        let ids = self.with_checked(|connection| {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -1536,6 +1574,8 @@ impl MeetingRepository {
             ids
         };
         transaction.commit().map_err(db_error)?;
+        Ok(ids)
+        })?;
         if !ids.is_empty() {
             crate::meeting_audio::revoke_audio_reads();
         }
@@ -1571,18 +1611,98 @@ impl MeetingRepository {
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut guard = self
-            .conn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.lock_connection();
         if guard.is_none() {
-            *guard = Some(self.open_checked()?);
+            *guard = Some(CachedConnection::just_checked(self.open_checked()?));
         }
-        let result = f(guard.as_mut().expect("connection initialized"));
-        if result.is_err() {
+        let result = f(&mut guard.as_mut().expect("connection initialized").connection);
+        let drop_connection = if self.reuse_checked.load(Ordering::Relaxed) {
+            is_storage_failure(&result)
+        } else {
+            result.is_err()
+        };
+        if drop_connection {
             *guard = None;
         }
         result
+    }
+
+    fn lock_connection(&self) -> MutexGuard<'_, Option<CachedConnection>> {
+        self.conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Run `f` on its own connection after a full integrity check, whose cost
+    /// grows with the whole history. With `reuse_checked` on, run it on the
+    /// shared connection instead while that connection can be trusted.
+    ///
+    /// `f` may hold the shared connection's lock, so it must not call another
+    /// repository method or a caller's callback.
+    fn with_checked<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !self.reuse_checked.load(Ordering::Relaxed) {
+            return f(&mut self.open_checked()?);
+        }
+        // Opening a missing database would create an empty one, which the next
+        // launch would accept instead of restoring a backup.
+        if !self.db_path.exists() {
+            return Err(storage_error());
+        }
+        let mut guard = self.lock_connection();
+        if guard
+            .as_ref()
+            .is_some_and(|cached| crate::sqlite_support::has_moved(&cached.connection))
+        {
+            *guard = None;
+        }
+        if guard.is_none() {
+            *guard = Some(CachedConnection::just_checked(self.open_checked()?));
+        }
+        let cached = guard.as_mut().expect("connection initialized");
+        if cached.recheck_at.is_some_and(|due| Instant::now() >= due) {
+            cached.recheck_at = self.start_recheck();
+        }
+        if cached.recheck_at.is_some() {
+            let result = f(&mut cached.connection);
+            if is_storage_failure(&result) {
+                // Keep the connection open: closing the last one deletes the WAL
+                // files, and a full disk could not recreate them even to read.
+                cached.recheck_at = None;
+            }
+            return result;
+        }
+        drop(guard);
+        let mut connection = self.open_checked()?;
+        let result = f(&mut connection);
+        if !is_storage_failure(&result) {
+            *self.lock_connection() = Some(CachedConnection::just_checked(connection));
+        }
+        result
+    }
+
+    /// Start the background check and return when the next one is due.
+    fn start_recheck(&self) -> Option<Instant> {
+        let repository = self.clone();
+        std::thread::Builder::new()
+            .name("meeting-recheck".into())
+            .spawn(move || repository.recheck())
+            .ok()
+            .map(|_| Instant::now() + RECHECK_AFTER)
+    }
+
+    /// Check the database on a separate connection, so live segment writes do
+    /// not wait. A failure sends later [`Self::with_checked`] calls back to a
+    /// check per call; the live writer keeps its connection, as it does today.
+    fn recheck(&self) {
+        if !self.db_path.exists() || self.open_checked().is_err() {
+            tracing::warn!(target: "meeting", "Meeting database recheck failed");
+            if let Some(cached) = self.lock_connection().as_mut() {
+                cached.recheck_at = None;
+            }
+        }
     }
 
     fn open_checked(&self) -> Result<Connection, String> {
@@ -1709,10 +1829,7 @@ impl MeetingRepository {
         // WAL cleanup cannot delete the sidecar evidence before quarantine.
         crate::sqlite_support::quarantine_with_sidecars(&self.db_path, &quarantine)
             .map_err(|_| storage_error())?;
-        *self
-            .conn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *self.lock_connection() = None;
         fs::File::open(self.root.join("quarantine"))
             .and_then(|directory| directory.sync_all())
             .map_err(|_| storage_error())?;
@@ -3413,6 +3530,407 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    fn fast_repository() -> (TempDir, MeetingRepository) {
+        let (temp, repository) = repository();
+        repository.reuse_checked.store(true, Ordering::Relaxed);
+        (temp, repository)
+    }
+
+    fn rename(
+        repository: &MeetingRepository,
+        id: &str,
+        title: &str,
+        attendees: Vec<String>,
+    ) -> Result<MeetingWorkspace, String> {
+        repository.save_metadata(SaveMeetingMetadataRequest {
+            session_id: id.into(),
+            title: Some(title.into()),
+            attendees,
+        })
+    }
+
+    fn checks(action: impl FnOnce()) -> usize {
+        let before = checked_opens();
+        action();
+        checked_opens() - before
+    }
+
+    /// Overwrite the last pages of the database file behind SQLite's back.
+    fn damage_database(repository: &MeetingRepository) {
+        use std::io::{Seek, SeekFrom, Write};
+        repository
+            .with_connection(|connection| {
+                connection
+                    .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+                    .map_err(db_error)
+            })
+            .unwrap();
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&repository.db_path)
+            .unwrap();
+        file.seek(SeekFrom::End(-3 * 4096)).unwrap();
+        file.write_all(&[0xA5; 3 * 4096]).unwrap();
+    }
+
+    fn make_recheck_due(repository: &MeetingRepository) {
+        repository.lock_connection().as_mut().unwrap().recheck_at = Some(Instant::now());
+    }
+
+    #[test]
+    fn reusing_the_checked_connection_changes_the_check_count_and_nothing_else() {
+        let now = 100 * DAY_MS;
+        let run = |reuse: bool| {
+            let (_temp, repository) = repository();
+            repository.reuse_checked.store(reuse, Ordering::Relaxed);
+            for id in ["first", "second"] {
+                finish_fixture_with_audio(&repository, id);
+            }
+            repository
+                .with_connection(|connection| {
+                    connection
+                        .execute_batch(
+                            "UPDATE meeting_sessions SET started_at_ms=1000+rowid, ended_at_ms=5000",
+                        )
+                        .map_err(db_error)
+                })
+                .unwrap();
+            let mut results = Vec::new();
+            let counts = [
+                checks(|| results.push(format!("{:?}", repository.workspace("first")))),
+                checks(|| {
+                    results.push(format!(
+                        "{:?}",
+                        rename(&repository, "first", "Weekly", vec!["Guest".into()])
+                    ));
+                }),
+                checks(|| {
+                    results.push(format!("{:?}", repository.trash_session("second", now)));
+                }),
+                checks(|| results.push(format!("{:?}", repository.list_trash(now)))),
+                checks(|| {
+                    let mut moved = Vec::new();
+                    let count = repository.prune_at(None, 0, now, |id| moved.push(id.to_string()));
+                    results.push(format!("{count:?} {moved:?}"));
+                }),
+                checks(|| {
+                    results.push(format!(
+                        "{:?}",
+                        repository.restore_session("first", now + 1)
+                    ));
+                }),
+            ];
+            results.push(format!("{:?}", repository.list_trash(now)));
+            results.push(format!("{:?}", repository.workspace("first")));
+            results.push(format!(
+                "{:?}",
+                rename(&repository, "gone", "Title", vec![])
+            ));
+            results.push(format!("{:?}", repository.trash_session("first", now)));
+            (counts, results)
+        };
+        let (off, expected) = run(false);
+        let (on, actual) = run(true);
+        assert_eq!(off, [1, 2, 1, 1, 1, 1]);
+        assert_eq!(on, [0; 6]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn only_sqlite_errors_make_the_next_call_check_the_database() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        let open_twice = || {
+            checks(|| {
+                repository.workspace("meeting").unwrap();
+                repository.workspace("meeting").unwrap();
+            })
+        };
+        assert!(repository.workspace("gone").is_err());
+        assert!(rename(&repository, "gone", "Title", vec![]).is_err());
+        assert!(repository.trash_session("gone", now_ms()).is_err());
+        assert!(repository.get_session("gone").is_err());
+        assert_eq!(open_twice(), 0);
+
+        let broken = |connection: &mut Connection| {
+            connection
+                .execute_batch("SELECT * FROM missing_table")
+                .map_err(db_error)
+        };
+        assert!(repository.with_checked(broken).is_err());
+        assert_eq!(open_twice(), 1);
+        assert!(repository.with_connection(broken).is_err());
+        assert_eq!(open_twice(), 1);
+
+        // Off keeps today's rule: any error drops the shared connection.
+        repository.reuse_checked.store(false, Ordering::Relaxed);
+        assert!(repository.get_session("gone").is_err());
+        assert_eq!(checks(|| assert!(repository.status().is_ok())), 1);
+    }
+
+    #[test]
+    fn permanent_deletion_checks_the_database_even_when_reusing_a_connection() {
+        let (_temp, repository) = fast_repository();
+        for id in ["one", "two", "three"] {
+            finish_fixture_with_audio(&repository, id);
+        }
+        repository.trash_session("one", now_ms()).unwrap();
+        repository.trash_session("two", now_ms()).unwrap();
+        assert_eq!(
+            checks(|| repository.delete_trashed_session("one").unwrap()),
+            1
+        );
+        assert_eq!(checks(|| repository.purge_trash(None).unwrap()), 1);
+        assert_eq!(checks(|| repository.delete_all().unwrap()), 1);
+    }
+
+    #[test]
+    fn damage_while_running_is_found_by_the_recheck_without_stopping_the_live_writer() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        repository
+            .create_session("live", "base.en", "en", true, true)
+            .unwrap();
+        damage_database(&repository);
+
+        // Today's path reports it on the next action.
+        repository.reuse_checked.store(false, Ordering::Relaxed);
+        assert_eq!(
+            repository.workspace("meeting").unwrap_err(),
+            storage_error()
+        );
+        repository.reuse_checked.store(true, Ordering::Relaxed);
+
+        // The shared connection has not noticed, until the recheck is due.
+        assert!(repository.list_trash(now_ms()).is_ok());
+        make_recheck_due(&repository);
+        assert!(repository.list_trash(now_ms()).is_ok());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while repository
+            .lock_connection()
+            .as_ref()
+            .unwrap()
+            .recheck_at
+            .is_some()
+        {
+            assert!(Instant::now() < deadline, "the recheck must finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for result in [
+            repository.list_trash(now_ms()).map(drop),
+            repository.workspace("meeting").map(drop),
+            rename(&repository, "meeting", "Title", vec![]).map(drop),
+            repository.trash_session("meeting", now_ms()),
+            repository.restore_session("meeting", now_ms()),
+            repository.prune(None, 1, |_| {}).map(drop),
+        ] {
+            assert_eq!(result.unwrap_err(), storage_error());
+        }
+        assert!(
+            repository.lock_connection().is_some(),
+            "a live meeting keeps the connection it writes with"
+        );
+    }
+
+    #[test]
+    fn a_passing_recheck_keeps_the_shared_connection() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        make_recheck_due(&repository);
+        assert_eq!(
+            checks(|| {
+                repository.workspace("meeting").unwrap();
+                repository.workspace("meeting").unwrap();
+            }),
+            0,
+            "the recheck runs on its own thread"
+        );
+        repository.recheck();
+        let next = repository.lock_connection().as_ref().unwrap().recheck_at;
+        assert!(next.unwrap() > Instant::now());
+    }
+
+    #[test]
+    fn a_replaced_database_is_checked_and_used_from_the_next_call() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "old");
+        let (_other_temp, other) = self::repository();
+        finish_fixture_with_audio(&other, "new");
+        other
+            .with_connection(|connection| {
+                connection
+                    .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+                    .map_err(db_error)
+            })
+            .unwrap();
+        // As recovery in another process does it: move the live files aside,
+        // then publish the replacement at the same path.
+        let quarantine = repository.root().join("quarantine/old.sqlite3");
+        crate::sqlite_support::quarantine_with_sidecars(&repository.db_path, &quarantine).unwrap();
+        fs::copy(&other.db_path, &repository.db_path).unwrap();
+
+        assert_eq!(
+            checks(|| {
+                rename(&repository, "new", "Renamed", vec![]).unwrap();
+            }),
+            1
+        );
+        assert!(repository.workspace("old").is_err());
+        let reopened = Connection::open(&repository.db_path).unwrap();
+        let title: String = reopened
+            .query_row("SELECT title FROM meeting_sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Renamed", "the write reached the replacement");
+        migrations::quick_check(&reopened).unwrap();
+
+        // A damaged replacement is refused.
+        fs::rename(&repository.db_path, repository.root().join("aside")).unwrap();
+        fs::write(&repository.db_path, [0xA5; 8192]).unwrap();
+        assert_eq!(repository.workspace("new").unwrap_err(), storage_error());
+    }
+
+    #[test]
+    fn a_missing_database_is_an_error_and_is_not_recreated_empty() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        fs::rename(&repository.db_path, repository.root().join("aside")).unwrap();
+        assert_eq!(
+            repository.workspace("meeting").unwrap_err(),
+            storage_error()
+        );
+        repository.recheck();
+        assert!(!repository.db_path.exists());
+    }
+
+    #[test]
+    fn a_full_disk_fails_the_rename_and_keeps_the_saved_title() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        rename(&repository, "meeting", "Before", vec![]).unwrap();
+        repository
+            .with_connection(|connection| {
+                // Clamped to the current size: no page can be added.
+                connection
+                    .execute_batch("VACUUM; PRAGMA max_page_count=1")
+                    .map_err(db_error)
+            })
+            .unwrap();
+        let attendees = || vec!["a".repeat(MAX_MEETING_ATTENDEE_CHARS); MAX_MEETING_ATTENDEES];
+        assert_eq!(
+            rename(&repository, "meeting", "After", attendees()).unwrap_err(),
+            storage_error()
+        );
+        // The next call checks first, then its connection replaces the failed one.
+        let mut session = None;
+        assert_eq!(
+            checks(|| session = Some(repository.workspace("meeting").unwrap().session)),
+            1
+        );
+        let session = session.unwrap();
+        assert_eq!(session.title.as_deref(), Some("Before"));
+        assert!(session.attendees.is_empty());
+        assert!(
+            repository.lock_connection().is_some(),
+            "closing it would delete WAL files a full disk cannot recreate"
+        );
+        rename(&repository, "meeting", "After", attendees()).unwrap();
+    }
+
+    #[test]
+    fn opens_renames_and_trashing_share_the_connection_with_a_live_meeting() {
+        let (_temp, repository) = fast_repository();
+        repository
+            .create_session("live", "base.en", "en", true, true)
+            .unwrap();
+        let old = (0..10).map(|n| format!("old-{n}")).collect::<Vec<_>>();
+        for id in &old {
+            finish_fixture_with_audio(&repository, id);
+        }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 0..60_u64 {
+                    let path = format!("audio/live/me-{n:08}.wav");
+                    let start = n * 1000;
+                    let id = repository
+                        .insert_pending_segment(
+                            "live",
+                            MeetingSpeaker::Me,
+                            n,
+                            start,
+                            start + 900,
+                            &path,
+                        )
+                        .unwrap();
+                    repository.finalize_segment(id, "spoken", true).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for n in 0..30 {
+                    let title = format!("Title {n}");
+                    let saved = rename(&repository, "live", &title, vec![]).unwrap();
+                    assert_eq!(saved.session.title, Some(title));
+                }
+            });
+            scope.spawn(|| {
+                for id in &old {
+                    repository.trash_session(id, now_ms()).unwrap();
+                    repository.list_trash(now_ms()).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..30 {
+                    repository.workspace("live").unwrap();
+                }
+            });
+        });
+        let live = repository.workspace("live").unwrap();
+        assert_eq!(live.segments.len(), 60);
+        assert_eq!(live.session.title.as_deref(), Some("Title 29"));
+        assert_eq!(repository.list_trash(now_ms()).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_meeting_deleted_while_it_is_opened_is_whole_or_gone() {
+        let (_temp, repository) = fast_repository();
+        let doomed = (0..10).map(|n| format!("doomed-{n}")).collect::<Vec<_>>();
+        for id in &doomed {
+            finish_fixture_with_audio(&repository, id);
+        }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for id in &doomed {
+                    repository.trash_session(id, now_ms()).unwrap();
+                    repository.delete_trashed_session(id).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for id in doomed.iter().rev().cycle().take(60) {
+                    match repository.workspace(id) {
+                        Ok(workspace) => assert_eq!(workspace.segments.len(), 1),
+                        Err(error) => {
+                            assert_eq!(error, "The meeting transcript no longer exists.");
+                        }
+                    }
+                }
+            });
+        });
+        assert_eq!(repository.status().unwrap().session_count, 0);
+        assert!(repository.list_trash(now_ms()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_callbacks_may_use_the_repository() {
+        let (_temp, repository) = fast_repository();
+        finish_fixture_with_audio(&repository, "meeting");
+        let mut trashed = 0;
+        repository
+            .prune(None, 0, |_| {
+                trashed = repository.list_trash(now_ms()).unwrap().len();
+            })
+            .unwrap();
+        assert_eq!(trashed, 1);
     }
 }
 
