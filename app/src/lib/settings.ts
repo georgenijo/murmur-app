@@ -359,6 +359,11 @@ export interface Settings {
    */
   streamingPipelineEnabled: boolean;
   /**
+   * Experimental: download the Parakeet (Core ML) model with per-file resume
+   * instead of FluidAudio's all-or-nothing download. Off by default.
+   */
+  resumableCoremlInstall: boolean;
+  /**
    * Mute the Mac's speakers while a dictation records, then unmute them when it
    * ends, so playback stays out of the transcript. Off by default because it
    * also silences calls. Skipped for headphones and Bluetooth outputs, never
@@ -585,6 +590,7 @@ export const DEFAULT_SETTINGS: Settings = {
   correctionFuzzy: true,
   homophoneContextEnabled: false,
   streamingPipelineEnabled: false,
+  resumableCoremlInstall: false,
   muteSpeakersWhileDictating: false,
 };
 
@@ -1230,6 +1236,10 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       // Experimental and opt-in: absent or malformed values stay off.
       if (typeof parsed.streamingPipelineEnabled !== 'boolean') {
         parsed.streamingPipelineEnabled = DEFAULT_SETTINGS.streamingPipelineEnabled;
+      }
+
+      if (typeof parsed.resumableCoremlInstall !== 'boolean') {
+        parsed.resumableCoremlInstall = DEFAULT_SETTINGS.resumableCoremlInstall;
       }
 
       // Opt-in: absent or malformed values leave the speakers alone.

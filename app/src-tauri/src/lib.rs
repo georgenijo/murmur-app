@@ -47,6 +47,8 @@ mod cli_command;
 mod code_signing;
 mod commands;
 mod core_history;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod coreml_fetch;
 pub mod coreml_installer;
 mod correction;
 mod delivery_recovery;

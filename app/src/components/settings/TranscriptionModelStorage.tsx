@@ -1,6 +1,7 @@
 import { noDefaultButtonKeyDown } from '../../lib/defaultButton';
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { downloadModel } from '../../lib/dictation';
 import { modelStatusLabel, type ModelRuntimeSnapshot } from '../../lib/modelRuntime';
 import { Button } from '../ui/FormControls';
 import { Check } from 'lucide-react';
@@ -29,7 +30,8 @@ export function TranscriptionModelStorage({ models, selectedModel, busy }: {
     setConfirmRemove(null);
     setError(null);
     try {
-      await invoke(remove ? 'remove_model' : 'download_model', { modelName });
+      if (remove) await invoke('remove_model', { modelName });
+      else await downloadModel(modelName);
     } catch (reason: unknown) {
       setError(String(reason));
     } finally {

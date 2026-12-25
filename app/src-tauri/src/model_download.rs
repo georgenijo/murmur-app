@@ -350,6 +350,160 @@ async fn transfer_with_space_check(
     Ok(received)
 }
 
+/// Why a hash-pinned transfer stopped. The partial file is kept in every case.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PinnedError {
+    Cancelled,
+    /// Dropped, stalled or temporarily refused: worth another automatic try.
+    Transient(String),
+    /// The server's file is missing or has a different size than expected.
+    SourceChanged,
+    Fatal(String),
+}
+
+/// Resume `dest` up to exactly `bytes`. The CALLER must check the finished
+/// file against a known SHA-256. That check is what makes this safe without
+/// `transfer`'s strong-ETag rule: a host that sends weak, changing or no ETags
+/// still resumes, and wrongly joined bytes can never be accepted.
+/// `dest` must be shorter than `bytes`; an oversized partial starts again.
+pub(crate) async fn transfer_pinned(
+    url: &str,
+    dest: &Path,
+    bytes: u64,
+    cancel: &Cancellation,
+    idle: Duration,
+    mut progress: impl FnMut(u64),
+) -> Result<(), PinnedError> {
+    use reqwest::{
+        header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_RANGE, RANGE},
+        StatusCode,
+    };
+    use tokio::io::AsyncWriteExt;
+    crate::ensure_rustls_provider();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(idle)
+        .build()
+        .map_err(|e| PinnedError::Fatal(format!("Failed to create HTTP client: {e}")))?;
+    let send = |offset: u64| {
+        let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
+        if offset > 0 {
+            request = request.header(RANGE, format!("bytes={offset}-"));
+        }
+        async move {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(PinnedError::Cancelled),
+                response = request.send() => response
+                    .map_err(|e| PinnedError::Transient(format!("Download request failed: {e}"))),
+            }
+        }
+    };
+    let range_of = |response: &reqwest::Response| {
+        response
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(content_range)
+    };
+    let mut offset = tokio::fs::metadata(dest).await.map_or(0, |m| m.len());
+    if offset >= bytes {
+        offset = 0;
+    }
+    let mut response = send(offset).await?;
+    if offset > 0 {
+        let usable = response.status() == StatusCode::PARTIAL_CONTENT
+            && range_of(&response) == Some((offset, bytes - 1, bytes));
+        if !usable {
+            // Only an answer about the range itself justifies starting over.
+            // A 503 must not cost the bytes already on disk.
+            if matches!(
+                response.status(),
+                StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE
+            ) {
+                response = send(0).await?;
+            }
+            offset = 0;
+        }
+    }
+    let status = response.status();
+    match status {
+        StatusCode::OK => {}
+        StatusCode::PARTIAL_CONTENT if offset > 0 => {}
+        StatusCode::NOT_FOUND | StatusCode::GONE => return Err(PinnedError::SourceChanged),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => {
+            return Err(PinnedError::Transient(format!("Server replied {status}")))
+        }
+        _ if status.is_server_error() => {
+            return Err(PinnedError::Transient(format!("Server replied {status}")))
+        }
+        _ => {
+            return Err(PinnedError::Fatal(format!(
+                "Download failed with status: {status}"
+            )))
+        }
+    }
+    if response
+        .headers()
+        .get(CONTENT_ENCODING)
+        .is_some_and(|value| value != "identity")
+    {
+        return Err(PinnedError::Fatal(
+            "Model server returned an unsupported content encoding".to_string(),
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length != bytes - offset)
+    {
+        return Err(PinnedError::SourceChanged);
+    }
+    // A full reply releases the old partial before free space is measured.
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(offset == 0)
+        .append(offset > 0)
+        .open(dest)
+        .await
+        .map_err(|e| PinnedError::Fatal(format!("Failed to open partial download: {e}")))?;
+    preflight(dest, bytes - offset + RESERVE).map_err(PinnedError::Fatal)?;
+    let mut received = offset;
+    progress(received);
+    let mut stream = response.bytes_stream();
+    let result = async {
+        while received < bytes {
+            let chunk = match next_chunk(&mut stream, cancel, idle).await {
+                Ok(chunk) => chunk,
+                Err(_) if cancel.is_cancelled() => return Err(PinnedError::Cancelled),
+                Err(stalled) => return Err(PinnedError::Transient(stalled)),
+            };
+            let Some(chunk) = chunk else {
+                return Err(PinnedError::Transient(format!(
+                    "Download ended early: received {received} of {bytes} bytes"
+                )));
+            };
+            let chunk =
+                chunk.map_err(|e| PinnedError::Transient(format!("Download interrupted: {e}")))?;
+            if chunk.len() as u64 > bytes - received {
+                return Err(PinnedError::SourceChanged);
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| PinnedError::Fatal(format!("Failed to write model: {e}")))?;
+            received += chunk.len() as u64;
+            progress(received);
+        }
+        Ok(())
+    }
+    .await;
+    // Drain tokio's file writes even on cancellation before another owner resumes.
+    file.flush()
+        .await
+        .map_err(|e| PinnedError::Fatal(format!("Failed to write model: {e}")))?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

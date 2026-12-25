@@ -524,6 +524,12 @@ Earlier versions also kept a `knowledge/` folder here (`knowledge.sqlite3` with
 deletes it; the folder can be removed by hand.
 
 Core ML models are managed by FluidAudio under `~/Library/Application Support/FluidAudio/Models/`.
+With the experimental `resumableCoremlInstall` setting on, `coreml_fetch.rs`
+downloads the Parakeet files itself (per-file resume, SHA-256 from
+`coreml-model-manifest.json`), keeps them in `.murmur-coreml-download-v1/` until
+the model has loaded, and publishes them there with one rename. Regenerate the
+manifest when the pinned `fluidaudio-rs` or the upstream model changes; a stale
+manifest falls back to FluidAudio's own download.
 
 ---
 
