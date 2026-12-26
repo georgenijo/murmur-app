@@ -11,6 +11,7 @@
  * The decisions are pure so they are unit-testable without timers or IPC.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 import type { SilenceAutoStopState } from './silenceAutoStop';
 
 /** Silence after speech before the model is asked (Hex's tuned check point). */
@@ -41,7 +42,7 @@ export function smartTurnModelStatus(): Promise<SmartTurnModelStatus> {
 }
 
 export function downloadSmartTurnModel(): Promise<void> {
-  return invoke('download_smart_turn_model');
+  return trackPageJob(invoke('download_smart_turn_model'));
 }
 
 export function removeSmartTurnModel(): Promise<void> {

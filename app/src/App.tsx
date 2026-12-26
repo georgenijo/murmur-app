@@ -3,7 +3,10 @@ import { addSpelling, type SaveTranscriptEdit } from './lib/transcriptEdit';
 import { AppSurface } from './components/ui/AppSurface';
 import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
 import { defaultButtonKeyDown } from './lib/defaultButton';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { onOwnerYield, ownerStart, rememberMainView, resumedMainView, useReportListening } from './lib/dictationOwner';
+import { usePageJobRunning } from './lib/pageWork';
 import { SettingsSurfaceActiveContext } from './components/settings/SettingsSurfaceContext';
 import type { MeetingsPanel as MeetingsPanelComponent } from './components/history/MeetingsPanel';
 import { deferredModule, useDeferredModule } from './lib/deferredModule';
@@ -165,13 +168,13 @@ function ModelDownloader(props: ComponentProps<typeof ModelDownloaderComponent>)
 function App() {
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [onboardingState, setOnboardingState] = useState<'unknown' | 'needed' | 'done'>('unknown');
-  const [mainWindowVisible, setMainWindowVisible] = useState(true);
+  const [mainWindowVisible, setMainWindowVisible] = useState(() => ownerStart().visible);
   const mainAppReady = onboardingState === 'done' && modelReady === true;
   const mainAppReadyRef = useRef(mainAppReady);
   mainAppReadyRef.current = mainAppReady;
   const setupAdmittedRef = useRef(false);
   const canStartRecording = useCallback(() => mainAppReadyRef.current && !setupAdmittedRef.current, []);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(() => resumedMainView().settingsOpen);
   // Keep Settings unmounted until the user actually opens it, and shed it
   // again whenever the main window hides so a backgrounded window never holds
   // a second full-window compositor surface.
@@ -195,8 +198,13 @@ function App() {
     listen<boolean>('main-window-visibility', (event) => {
       if (!cancelled) setMainWindowVisible(Boolean(event.payload));
     }).then((fn) => {
-      if (cancelled) fn();
-      else unlisten = fn;
+      if (cancelled) { fn(); return; }
+      unlisten = fn;
+      if (!ownerStart().resumed) return;
+      // The window may have been opened while this page was still loading.
+      void invoke<{ visible?: unknown }>('main_page_boot').then((boot) => {
+        if (!cancelled && boot?.visible === true) setMainWindowVisible(true);
+      }).catch(() => {});
     }).catch(() => {});
     return () => {
       cancelled = true;
@@ -226,7 +234,7 @@ function App() {
     setModelReady(true);
   }, [settings.model, updateSettings]);
   const { initialized, error: initError } = useInitialization(getConfirmedSettings, getCurrentSettings);
-  const [mainDestination, setMainDestination] = useState<MainDestination>('home');
+  const [mainDestination, setMainDestination] = useState<MainDestination>(() => resumedMainView().destination);
   // First-launch gate: is the currently-selected model present? Checked once on
   // mount (not reactively) so changing models in Settings uses the inline
   // download flow there rather than re-showing this full-screen downloader.
@@ -501,6 +509,22 @@ function App() {
       // The dialog failing leaves nothing to enqueue.
     }
   }, [fileTranscription.enqueue]);
+
+  // A closed window is released once this page has nothing left to do; the
+  // overlay page then runs dictation. Anything whose state lives only here
+  // (an update in progress, queued files, a meeting, setup) keeps the page.
+  const pageJobRunning = usePageJobRunning();
+  const updateHoldsPage = !(updateStatus.phase === 'idle' || updateStatus.phase === 'up-to-date'
+    || (updateStatus.phase === 'error' && updateStatus.stage === 'check'));
+  const releasable = mainAppReady && initialized && accessibilityGranted !== null
+    && status === 'idle' && ['idle', 'failed'].includes(meetings.status.phase)
+    && !fileTranscription.isRunning && !pageJobRunning && !updateHoldsPage;
+  useEffect(() => {
+    void invoke('set_main_window_releasable', { releasable })?.catch(() => {});
+  }, [releasable]);
+  useEffect(() => { rememberMainView({ destination: mainDestination, settingsOpen: isSettingsOpen }); }, [mainDestination, isSettingsOpen]);
+  useEffect(() => onOwnerYield('main', () => {}), []);
+  useReportListening(mainAppReady && initialized && accessibilityGranted !== null, hotkeysArmed && accessibilityGranted === true);
 
   // Overlay gear button asks the main window to open the Settings panel.
 

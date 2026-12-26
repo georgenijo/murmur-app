@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { trackPageWrite } from './pageWork';
 import {
   applyLegacyModes,
   legacyGlobalModelId,
@@ -731,7 +732,7 @@ function mirrorToDisk(blob: string, onError?: () => void): void {
   };
   try {
     if (!isTauri()) return;
-    void invoke('save_settings_blob', { blob }).catch(reportFailure);
+    void trackPageWrite(invoke('save_settings_blob', { blob })).catch(reportFailure);
   } catch {
     reportFailure();
   }
