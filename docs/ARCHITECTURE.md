@@ -157,7 +157,7 @@ Each window is a separate webview with its own Tauri capability set.
 | Overlay | `overlay` | `overlay.html` | 260×100 | Dynamic Island notch widget. Always on top, transparent, and non-activating |
 | Dictation Preview | `dictation-preview` | `dictation-preview.html` | 460×104 | Live Core ML and Whisper Tiny/Base transcript preview under the notch. Always on top, transparent, non-activating, and click-through |
 
-Main and Overlay are created at launch. Main hides on close instead of being destroyed, because its webview also runs dictation state, shortcuts, and the updater. Diagnostics is built on first open and destroyed on close. Dictation Preview is built when the first dictation that can show live words starts, and only while Live Words is on. Both keep their entries in `tauri.conf.json` with `create: false`. Overlay calls the shared non-activating window treatment in `commands/native_window.rs`. Dictation Preview uses its `PopoverSpec` transport, which applies the same window level and activation policy. Every raw `NSWindow` mutation runs on the main thread through `run_on_main_thread`. macOS 26 hard-traps on an off-main mutation (#325).
+Main and Overlay are created at launch. Main hides on close. Once it is idle it is destroyed to give its web process back, and the overlay page takes over the dictation hooks (`src/background/`) until Main is opened again. `dictation_owner.rs` keeps exactly one page in that role: a handoff waits for the old page to save, and holds hotkey signals and completions for the new one. Main stays loaded while it has work of its own, such as a download, a file queue, a meeting, setup, or a pending update. Diagnostics is built on first open and destroyed on close. Dictation Preview is built when the first dictation that can show live words starts, and only while Live Words is on. Both keep their entries in `tauri.conf.json` with `create: false`. Overlay calls the shared non-activating window treatment in `commands/native_window.rs`. Dictation Preview uses its `PopoverSpec` transport, which applies the same window level and activation policy. Every raw `NSWindow` mutation runs on the main thread through `run_on_main_thread`. macOS 26 hard-traps on an off-main mutation (#325).
 
 Rust owns the native frame for each overlay or popover. `geometry_for()` calculates the Overlay frame. The `frame()` function in `commands/dictation_preview.rs` calculates the preview frame. Checked-in Rust and frontend fixtures cover the shared geometry contracts.
 
@@ -216,7 +216,8 @@ stay local and never reach logs or telemetry.
 
 | Module | Purpose |
 |--------|---------|
-| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 173 registered commands, setup, tray, run loop |
+| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 181 registered commands, setup, tray, run loop |
+| `dictation_owner.rs` | Which page runs dictation; handoff, held signals, and release of a closed main window |
 | `alloc.rs` | Custom macOS malloc zone ("RustHeapZone") so Rust heap is accounted separately from whisper.cpp's FFI heap |
 | `audio.rs` | AUHAL/CPAL capture-worker supervision, stable device-ID selection, bounded pinned-input re-resolution, durable per-device backend/retry-budget memo, typed resolution/error/phase telemetry, first-buffer readiness, mono mix, 16kHz resample, `audio-level` emission |
 | `audio_inventory.rs` | App-lifetime versioned microphone inventory; supervised passive-worker invalidation, coalesced startup/five-minute fallback refresh, idle-HAL deferral, stale-cache policy, local-only change events, and privacy-safe shipper aggregate |
@@ -486,7 +487,7 @@ Two rules keep the multi-window state coherent:
 
 ## Tauri Commands
 
-173 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
+181 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
 
 ## Events
 

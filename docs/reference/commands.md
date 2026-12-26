@@ -1,6 +1,6 @@
 # Tauri Commands Reference
 
-The API reference covers 173 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
+The API reference covers 181 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
 
 Parameters are listed with their Rust names; the frontend passes them camelCased (`model_name` → `modelName`). `app_handle` / `state` / `window` injections are omitted — they are supplied by Tauri, not by the caller.
 
@@ -326,6 +326,23 @@ without logging their content.
 | `set_overlay_expanded` | `expanded: bool`, `content?: OverlayContent`, `activity?: OverlayActivity`, `placement?: OverlayPlacement`, `pill_size?: OverlayPillSize`, `defer_shrink?: bool` | `Result<AppliedSurface, String>` | Single acknowledged native surface writer. Applies layout on the main thread, publishes target `overlay-surface-changed` after successful setters, and returns actual bounds. `defer_shrink` retains larger old bounds during contraction; a later exact request releases the temporary hit area. Activity is idle/recording/processing; placement is notch/floating_pill (legacy `below_menu_bar` deserializes as the pill). `pill_size` is compact (120×34pt, Live Words off), words (224×34pt, the word wheel) or warning (256×34pt, a speech-model cue) and only affects the floating pill. |
 | `set_overlay_vertical_offset` | `offset: f64` | `Result<AppliedOverlayPosition, String>` | Clamps calibration to the current display/window's effective range within ±12 logical points, moves the native overlay, retains the session offset across native placement refreshes, and returns requested/applied offsets plus effective bounds. Durable persistence still occurs only on Save and inactive Reset. |
 | `show_main_window` | — | `Result<(), String>` | Shows and focuses the main window — used by the overlay's gear button instead of granting the overlay broad window permissions. |
+
+## Dictation owner (`dictation_owner.rs`)
+
+Exactly one page runs the dictation hooks: `main` while it exists, the overlay
+page after a closed `main` window is released. See
+[ARCHITECTURE.md](../ARCHITECTURE.md#five-window-architecture).
+
+| Command | Parameters | Returns | Description |
+|---------|-----------|---------|-------------|
+| `main_page_boot` | — | `{resumed: bool, visible: bool}` | Asked by `main` before hydration. `resumed` means the window was rebuilt, so native state is already configured and the page must claim ownership instead of initializing it. |
+| `claim_dictation_owner` | — | `Result<{status, holding}, String>` | Starts a handoff to the calling page and waits up to a bounded time for the current owner to save and yield. `main` may always claim; the overlay only while a closed, releasable `main` is idle. Hotkey signals and completions that arrive meanwhile are held for the new owner. A closed `main` is destroyed once the overlay owns dictation. |
+| `dictation_owner_yielded` | `handoff: u64`, `completed: Vec<u64>` | `()` | The old owner has settled its writes and stopped. `completed` lists the recordings it already saved, so none is delivered twice. |
+| `dictation_owner_listening` | — | `()` | The new owner registered its listeners. Delivers what was held, in order. |
+| `overlay_owns_dictation` | — | `bool` | Asked by the overlay page when it loads, so a reloaded page takes its role back. |
+| `forward_to_main` | `event: String`, `payload: JSON` | `Result<(), String>` | Delivers `open-settings`, `accept-meeting-suggestion` or `check-for-updates-requested` to `main`, rebuilding the page first when it was released. Any other event name is refused. |
+| `wake_main_window` | — | `()` | Loads `main` hidden, for work that is due while it is closed. |
+| `set_main_window_releasable` | `releasable: bool` | `()` | Main-window-only. Reports whether the page still has work of its own (downloads, file queue, meeting, setup, a pending update). A page that has not said so is never released. |
 
 ## Overlay material (`commands/overlay_material.rs`)
 

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 import { getModelRuntimeCatalog } from './modelRuntime';
 import { isFiniteNumber as isNumber, isRecord } from './typeGuards';
 
@@ -430,7 +431,7 @@ export function runBenchmark(
   preset: BenchmarkPreset,
   corpus: BenchmarkCorpusSource,
 ): Promise<BenchmarkReport> {
-  return invoke('run_benchmark', { request: { modelNames, preset, corpus } });
+  return trackPageJob(invoke('run_benchmark', { request: { modelNames, preset, corpus } }));
 }
 
 export function cancelBenchmark(): Promise<boolean> {

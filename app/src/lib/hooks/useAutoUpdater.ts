@@ -9,6 +9,7 @@ import {
   requestPermission,
   sendNotification,
 } from '@tauri-apps/plugin-notification';
+import { ownerStart } from '../dictationOwner';
 import { flog } from '../log';
 import {
   type UpdateStatus,
@@ -682,7 +683,8 @@ export function useAutoUpdater(
     };
     if (!automaticStartupRef.current) {
       automaticStartupRef.current = true;
-      void start();
+      // Reopening a released window is not a launch: check only when one is due.
+      if (!ownerStart().resumed || isDueForCheck()) void start();
     }
 
     const checkIfDue = () => {

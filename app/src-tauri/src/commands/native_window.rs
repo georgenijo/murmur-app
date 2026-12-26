@@ -142,6 +142,27 @@ static MAIN_VISIBILITY_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// another window).
 static MAIN_HIBERNATED: AtomicBool = AtomicBool::new(false);
 
+/// True from the user closing `main` until it is shown again. Unlike
+/// [`MAIN_HIBERNATED`] this excludes a minimized, covered or `Cmd+H` window,
+/// which must come back exactly as it was.
+static MAIN_CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// `main` was built again after launch, so native state is already configured.
+static MAIN_RECREATED: AtomicBool = AtomicBool::new(false);
+
+/// A recreated `main` page has not painted yet, so showing it would flash an
+/// empty window. Always false for the launch window, which has its own gate.
+static MAIN_UNPAINTED: AtomicBool = AtomicBool::new(false);
+
+/// Show `main` as soon as it has painted.
+static SHOW_WHEN_PAINTED: AtomicBool = AtomicBool::new(false);
+
+/// One `main` window is built at a time.
+static MAIN_CREATE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A recreated page that never paints is shown anyway after this long.
+const PAINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Set once `window_state::reveal_once` (or an explicit `show_main_window`) has
 /// shown `main` for the first time, preventing pre-first-paint occlusion
 /// notifications from collapsing the webview before initial layout completes.
@@ -267,6 +288,7 @@ fn resume_main_window_on_main(window: &tauri::WebviewWindow) {
     use tauri::Manager;
     super::space_visit::end(window.app_handle());
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    MAIN_CLOSED.store(false, Ordering::SeqCst);
     let was_hibernated = MAIN_HIBERNATED.swap(false, Ordering::SeqCst);
     set_webview_frame_collapsed(window, false);
     set_ns_window_alpha(window, 1.0);
@@ -349,6 +371,23 @@ fn hibernate_main_window_immediately_on_main(window: &tauri::WebviewWindow) {
     }
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// The current `main` window's observers. Main thread only.
+    static MAIN_OBSERVERS: std::cell::RefCell<
+        Vec<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_os = "macos")]
+fn remove_main_window_observers() {
+    let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+    for observer in MAIN_OBSERVERS.take() {
+        // SAFETY: the token came from this center's `addObserverForName`.
+        unsafe { center.removeObserver(observer.as_ref()) };
+    }
+}
+
 /// Observe macOS window occlusion, minimize, and `Cmd+H` hide transitions on
 /// `main` so Murmur sheds its Retina backing tiles and visual DOM whenever the
 /// window has zero visible pixels on screen (another Space, covered behind
@@ -378,6 +417,7 @@ pub(crate) fn install_main_window_visibility_observers(window: &tauri::WebviewWi
             };
             let ns_window_obj: &AnyObject = unsafe { &*(ptr.cast()) };
             let center = NSNotificationCenter::defaultCenter();
+            remove_main_window_observers();
 
             let register_observer =
                 |name: &objc2_foundation::NSNotificationName,
@@ -404,7 +444,7 @@ pub(crate) fn install_main_window_visibility_observers(window: &tauri::WebviewWi
                             Some(&NSOperationQueue::mainQueue()),
                             &block,
                         );
-                        std::mem::forget(observer);
+                        MAIN_OBSERVERS.with_borrow_mut(|observers| observers.push(observer));
                     }
                 };
 
@@ -492,6 +532,7 @@ pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     super::space_visit::end(window.app_handle());
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    MAIN_CLOSED.store(false, Ordering::SeqCst);
     MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     if let Some(webview_window) = window.app_handle().get_webview_window("main") {
         #[cfg(target_os = "macos")]
@@ -505,6 +546,7 @@ pub(crate) fn ensure_main_window_resumed(window: &tauri::Window) {
 
 /// Called by `window_state::reveal_once` once `main` is shown on launch.
 pub(crate) fn mark_main_window_revealed(window: &tauri::WebviewWindow) {
+    MAIN_CLOSED.store(false, Ordering::SeqCst);
     MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
     MAIN_HIBERNATED.store(false, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
@@ -518,6 +560,13 @@ pub(crate) fn mark_main_window_revealed(window: &tauri::WebviewWindow) {
 
 /// Show and focus the `main` window and tell its webview to remount its UI.
 pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    if MAIN_UNPAINTED.load(Ordering::SeqCst) {
+        // `main_window_painted` finishes this.
+        SHOW_WHEN_PAINTED.store(true, Ordering::SeqCst);
+        emit_main_window_visibility(window, true);
+        return Ok(());
+    }
+    MAIN_CLOSED.store(false, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
@@ -539,6 +588,140 @@ pub(crate) fn show_main_window(window: &tauri::WebviewWindow) -> tauri::Result<(
     window.set_focus()
 }
 
+/// Whether the user closed `main` and it has not been shown since.
+pub(crate) fn main_window_is_closed() -> bool {
+    MAIN_CLOSED.load(Ordering::SeqCst) && !SHOW_WHEN_PAINTED.load(Ordering::SeqCst)
+}
+
+/// Whether this `main` page replaced an earlier one.
+pub(crate) fn main_window_was_recreated() -> bool {
+    MAIN_RECREATED.load(Ordering::SeqCst)
+}
+
+/// Whether the page should render its interface now.
+pub(crate) fn main_window_is_wanted() -> bool {
+    !MAIN_HIBERNATED.load(Ordering::SeqCst) || SHOW_WHEN_PAINTED.load(Ordering::SeqCst)
+}
+
+/// Show and focus `main`, building it first when it was released.
+pub(crate) fn open_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    match app.get_webview_window("main") {
+        Some(window) => {
+            if let Err(error) = show_main_window(&window) {
+                tracing::warn!(target: "system", %error, "main window could not be shown");
+            }
+        }
+        None => build_main_window(app, true),
+    }
+}
+
+/// Make sure a `main` page exists, without showing it.
+pub(crate) fn wake_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if app.get_webview_window("main").is_none() {
+        build_main_window(app, false);
+    }
+}
+
+/// Build the released `main` window again, hidden until its page has painted.
+/// Webviews are built off the main thread, like the Diagnostics window.
+fn build_main_window(app: &tauri::AppHandle, show: bool) {
+    use tauri::Manager;
+    let app = app.clone();
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let _gate = MAIN_CREATE_GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(window) = app.get_webview_window("main") {
+            if show {
+                let _ = show_main_window(&window);
+            }
+            return;
+        }
+        let Some(config) = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == "main")
+            .cloned()
+        else {
+            return;
+        };
+        MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
+        MAIN_RECREATED.store(true, Ordering::SeqCst);
+        MAIN_UNPAINTED.store(true, Ordering::SeqCst);
+        MAIN_HIBERNATED.store(true, Ordering::SeqCst);
+        MAIN_CLOSED.store(true, Ordering::SeqCst);
+        SHOW_WHEN_PAINTED.store(show, Ordering::SeqCst);
+        crate::dictation_owner::main_page_created();
+        let window = match tauri::WebviewWindowBuilder::from_config(&app, &config)
+            .and_then(|builder| builder.build())
+        {
+            Ok(window) => window,
+            Err(error) => {
+                MAIN_UNPAINTED.store(false, Ordering::SeqCst);
+                SHOW_WHEN_PAINTED.store(false, Ordering::SeqCst);
+                tracing::warn!(target: "system", %error, "main window could not be created");
+                return;
+            }
+        };
+        hide_titlebar_separator(&window);
+        install_main_window_visibility_observers(&window);
+        crate::window_state::restore_created(&window);
+        tracing::info!(target: "system", show, "main window created");
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(PAINT_TIMEOUT).await;
+            main_window_painted(&window);
+        });
+    }));
+}
+
+/// The page painted, or took too long: show the window if it was asked for.
+pub(crate) fn main_window_painted(window: &tauri::WebviewWindow) {
+    if !MAIN_UNPAINTED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if SHOW_WHEN_PAINTED.swap(false, Ordering::SeqCst) {
+        if let Err(error) = show_main_window(window) {
+            tracing::warn!(target: "system", %error, "main window could not be shown");
+        }
+    }
+}
+
+/// Destroy the closed `main` window once the overlay page owns dictation.
+pub(crate) fn destroy_released_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(crate::main_thread_watch::job(
+        "native_window.release_main",
+        move || {
+            let Some(window) = handle.get_webview_window("main") else {
+                return;
+            };
+            #[cfg(target_os = "macos")]
+            {
+                super::space_visit::end(&handle);
+                remove_main_window_observers();
+            }
+            super::webview_close::close_before_destroy(&window);
+            if let Err(error) = window.destroy() {
+                tracing::warn!(target: "system", %error, "closed main window could not be destroyed");
+                return;
+            }
+            tracing::info!(target: "system", "closed main window released");
+            trim_shared_url_cache();
+            #[cfg(target_os = "macos")]
+            crate::alloc::release_unused_memory();
+            // Reopened in the instant between the handoff and this job.
+            if !MAIN_CLOSED.load(Ordering::SeqCst) {
+                build_main_window(&handle, true);
+            }
+        },
+    ));
+}
+
 /// Hide the `main` window on close request. Immediately conceals the window
 /// visually (`alpha = 0`), tells the webview to unmount its DOM, collapses the
 /// `WKWebView` subview to `1x1` while still ordered-in so WebKit commits the
@@ -551,6 +734,8 @@ pub(crate) fn hide_main_window(window: &tauri::Window) {
     use tauri::Manager;
     let generation = MAIN_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     MAIN_HIBERNATED.store(true, Ordering::SeqCst);
+    MAIN_CLOSED.store(true, Ordering::SeqCst);
+    crate::dictation_owner::schedule_release(tauri::Manager::app_handle(window));
     #[cfg(not(target_os = "macos"))]
     let _ = generation;
     let _ = window.emit_to("main", "main-window-visibility", false);

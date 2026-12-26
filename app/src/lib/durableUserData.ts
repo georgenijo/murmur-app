@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { trackPageWrite } from './pageWork';
 
 export interface DurableBlobStore {
   label: string;
@@ -55,6 +56,7 @@ function persistStats(command: string, blob?: string): void {
   const pending = (pendingStatsMutation ? pendingStatsMutation.then(write) : write())
     .catch(() => { console.error('Failed to persist statistics'); });
   pendingStatsMutation = pending;
+  void trackPageWrite(pending);
   void pending.then(() => {
     if (pendingStatsMutation === pending) pendingStatsMutation = null;
   });
@@ -76,6 +78,7 @@ function queueHistoryWrite(write: () => Promise<unknown>, onError?: () => void):
       onError?.();
     });
   pendingHistoryMutation = pending;
+  void trackPageWrite(pending);
   void pending.then(() => {
     if (pendingHistoryMutation === pending) pendingHistoryMutation = null;
   });
@@ -127,7 +130,7 @@ export function mirrorDurableBlob(store: DurableBlobStore, blob: string, onError
       persistHistory(store, store.saveCommand, blob, onError);
       return;
     }
-    void invoke(store.saveCommand, { blob }).catch(() => {
+    void trackPageWrite(invoke(store.saveCommand, { blob })).catch(() => {
       // IPC errors can include fragments of the blob.
       console.error(`Failed to persist ${store.label} to disk`);
     });

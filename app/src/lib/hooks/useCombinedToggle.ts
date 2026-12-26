@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { reportHotkeysArmed } from '../dictationOwner';
 import type { DictationKey } from '../settings';
 import type { DictationStatus } from '../types';
 
@@ -94,6 +95,8 @@ export function useCombinedToggle({ enabled, initialized, accessibilityGranted, 
         await invoke('start_keyboard_listener', { hotkey: triggerKey, mode: 'both' });
         if (cancelled) {
           invoke('stop_keyboard_listener').catch(() => {});
+        } else {
+          reportHotkeysArmed();
         }
       } catch (err) {
         console.error('Failed to start combined listener:', err);

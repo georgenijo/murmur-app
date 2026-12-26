@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, StrictMode } from 'react';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { NativeWindowLifecycle, startWindowFullscreen, startWindowLifecycle } from './windowLifecycle';
+import { NativeWindowLifecycle, startWindowFullscreen, startWindowLifecycle, UNPAINTED_READY_MS } from './windowLifecycle';
 
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }));
 
@@ -114,6 +114,26 @@ describe('workspace window lifecycle', () => {
     await settle(); await step(); await settle();
     expect(send).toHaveBeenLastCalledWith({ background: '#123456', headerHeight: 52, zoom: 1 }, false);
     expect(send.mock.calls.every(([, ready]) => ready === false)).toBe(true);
+  });
+
+  it('reports ready without a frame, because a never-shown window gets none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const send = vi.fn().mockResolvedValue(undefined);
+      cleanup = startWindowLifecycle(send, true);
+      await settle();
+      vi.advanceTimersByTime(UNPAINTED_READY_MS - 1);
+      await settle();
+      expect(send.mock.calls.map(([, ready]) => ready)).toEqual([false]);
+      vi.advanceTimersByTime(1);
+      await settle();
+      expect(send.mock.calls.map(([, ready]) => ready)).toEqual([false, true]);
+      // Frames that arrive once the window is shown do not report it again.
+      await step(); await step(); await settle();
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('theme mutations during initial paint do not cancel readiness', async () => {

@@ -86,6 +86,13 @@ the `useMeetings` subscription to this emitted contract.
 
 **Dead listener:** `useCombinedToggle` registers `hold-down-cancel`, which nothing emits. In Both mode an unpromoted tap emits nothing at all, because no recording was ever started.
 
+## Dictation owner
+
+| Event | Payload | Source | When it fires | Listeners |
+|-------|---------|--------|---------------|-----------|
+| `dictation-owner-start` | `()` | `dictation_owner.rs` | Targeted to the overlay page once `main` has been closed, releasable and idle, and repeated while that holds. | `BackgroundDictation` host claims ownership. |
+| `dictation-owner-yield` | `{page, handoff}` | `dictation_owner.rs` | Targeted to the current owner when another page claims dictation. | `onOwnerYield`: settles writes, then calls `dictation_owner_yielded`. |
+
 ## Overlay
 
 | Event | Payload | Source | When it fires | Listeners |

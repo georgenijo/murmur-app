@@ -24,6 +24,9 @@ export function measureWindowAppearance(zoom = 1): WindowAppearance {
   };
 }
 
+/** Longest wait for a first frame before the page counts as ready. */
+export const UNPAINTED_READY_MS = 100;
+
 type Send = (appearance: WindowAppearance, ready: boolean) => Promise<unknown>;
 
 /** Two animation frames place readiness after a browser paint. Theme writes
@@ -77,16 +80,24 @@ export function startWindowLifecycle(send: Send, showAfterPaint: boolean): () =>
   sync();
   // The caller starts this from a committed React effect, or waits for the
   // diagnostics root to mount. One rAF alone runs before the first paint.
+  const markReady = () => {
+    clearTimeout(unpainted);
+    if (disposed || ready) return;
+    ready = showAfterPaint;
+    sync();
+  };
+  // WebKit runs no animation frames for a window that was never shown, and this
+  // report is what shows it. The page is laid out by now, so the first frame
+  // follows as soon as the window is on screen.
+  const unpainted = setTimeout(markReady, UNPAINTED_READY_MS);
   paintFrame = requestAnimationFrame(() => {
-    paintFrame = requestAnimationFrame(() => {
-      ready = showAfterPaint;
-      sync();
-    });
+    paintFrame = requestAnimationFrame(markReady);
   });
   return () => {
     disposed = true;
     cancelAnimationFrame(frame);
     cancelAnimationFrame(paintFrame);
+    clearTimeout(unpainted);
     observer.disconnect();
     media.removeEventListener('change', schedule);
     window.removeEventListener('resize', schedule);

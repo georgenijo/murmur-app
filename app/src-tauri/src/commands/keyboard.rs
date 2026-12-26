@@ -33,9 +33,13 @@ fn validate_dictation_key(hotkey: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn start_keyboard_listener(
     app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     hotkey: String,
     mode: String,
 ) -> Result<(), String> {
+    if !crate::dictation_owner::controls_hotkeys(window.label()) {
+        return Err("Another window owns dictation".to_string());
+    }
     const VALID_MODES: &[&str] = &["double_tap", "hold_down", "both"];
     if !VALID_MODES.contains(&mode.as_str()) {
         tracing::error!(target: "keyboard", "Invalid keyboard listener mode: {}", mode);
@@ -64,7 +68,10 @@ pub fn start_keyboard_listener(
 }
 
 #[tauri::command]
-pub fn stop_keyboard_listener() {
+pub fn stop_keyboard_listener(window: tauri::WebviewWindow) {
+    if !crate::dictation_owner::controls_hotkeys(window.label()) {
+        return;
+    }
     let mut registration = REGISTRATION.lock_or_recover();
     registration.0 = None;
     keyboard::stop_listener();
@@ -80,7 +87,7 @@ pub fn update_keyboard_key(app_handle: tauri::AppHandle, hotkey: String) -> Resu
         *key = hotkey.clone();
     }
     if should_stop {
-        let _ = app_handle.emit("hold-down-stop", ());
+        crate::dictation_owner::signal(&app_handle, crate::dictation_owner::Signal::HoldStop);
         tracing::info!(target: "keyboard", "Keyboard key changed while held — emitted stop; updated to: {}", hotkey);
     } else {
         tracing::info!(target: "keyboard", "Keyboard key updated to: {}", hotkey);
