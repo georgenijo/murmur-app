@@ -1931,7 +1931,9 @@ fn configure_connection(connection: &Connection) -> rusqlite::Result<()> {
     crate::sqlite_support::configure_connection(
         connection,
         &crate::sqlite_support::PragmaOptions::STANDARD,
-    )
+    )?;
+    // 512 KiB of page cache, like `performance_metrics`, not SQLite's 2 MiB.
+    connection.pragma_update(None, "cache_size", -512)
 }
 
 fn modified_nanos(metadata: &fs::Metadata) -> u128 {

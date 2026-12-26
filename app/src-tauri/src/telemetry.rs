@@ -2491,6 +2491,8 @@ pub(crate) const EVENT_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const EVENT_LOG_GENERATIONS: u8 = 2;
 /// The human-readable `app.log` is capped separately; it is never shipped.
 const APP_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// About 256 KB. Lines beyond it are dropped and counted, as with any size.
+const PRETTY_LOG_QUEUE_LINES: usize = 8 * 1024;
 const APP_LOG_GENERATIONS: u8 = 1;
 /// After a failed rotation, wait for this much more data before retrying so a
 /// persistent rename failure does not cost two renames per event.
@@ -3075,7 +3077,12 @@ pub fn init(app_handle: tauri::AppHandle) {
         format!("WARN log file was unavailable; {dropped} log lines were dropped\n")
     });
     register_writer(&pretty_file);
-    let (pretty_writer, pretty_guard) = tracing_appender::non_blocking(pretty_file);
+    // The queue is allocated up front: the default of 128,000 lines keeps about
+    // 4 MB resident for a log that only carries warnings.
+    let (pretty_writer, pretty_guard) =
+        tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(PRETTY_LOG_QUEUE_LINES)
+            .finish(pretty_file);
     // `events.jsonl` is the record of every info event, so this text log holds
     // warn and above unless debug is on. Debug and trace lines are written by
     // the emitter layer, through the full sanitizer; this layer never sees them.
