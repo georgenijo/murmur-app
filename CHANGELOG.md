@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.78.1] - 2026-12-26
+
+<!-- Release notes generated using configuration in .github/release.yml at f66943082046d4019311623c7a5959cc0923327b -->
+
+## What's Changed
+### Other Changes
+* fix: stop Murmur crashing when the Live Words window idles out by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1408
+* Release the main window's web process while it is closed by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1409
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.78.0...v0.78.1
+
 ## [0.78.0] - 2026-12-25
 
 <!-- Release notes generated using configuration in .github/release.yml at b928f67fd4aa25fba25a3235d39dcaee7f5ce531 -->
