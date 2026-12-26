@@ -28,3 +28,4 @@ pub mod streaming_vad;
 pub mod theme;
 pub mod tray;
 pub mod updater;
+pub(crate) mod webview_close;

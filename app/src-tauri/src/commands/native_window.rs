@@ -715,11 +715,28 @@ fn ensure_nonactivating_panel_on_main(ns_window: &objc2_app_kit::NSWindow) {
                 _ => false,
             };
             if same_size && ivar_matches {
+                // The web view observes its window with KVO, which works by giving
+                // the window a hidden subclass. Replacing the class underneath
+                // that makes WebKit's later `removeObserver` raise and abort, so
+                // take the views out (which ends their observation) for the swap.
+                let content = ns_window.contentView();
+                let views = content
+                    .as_ref()
+                    .map(|content| content.subviews().to_vec())
+                    .unwrap_or_default();
+                for view in &views {
+                    view.removeFromSuperview();
+                }
                 // SAFETY: `NSPanel` adds zero ivars over `NSWindow`, and
                 // `MurmurOverlayPanel` matches `TaoWindow`'s exact instance size
                 // and `focusable` ivar offset.
                 unsafe {
                     AnyObject::set_class(obj, panel_cls);
+                }
+                if let Some(content) = &content {
+                    for view in &views {
+                        content.addSubview(view);
+                    }
                 }
                 is_panel = unsafe { objc2::msg_send![obj, isKindOfClass: panel_base] };
             } else {

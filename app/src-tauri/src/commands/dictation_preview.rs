@@ -107,6 +107,7 @@ pub(crate) fn destroy_idle_window(app: &tauri::AppHandle) {
         return;
     }
     POPOVER.reset_destroyed();
+    super::webview_close::close_before_destroy(&window);
     if let Err(error) = window.destroy() {
         tracing::debug!(
             target: "system",

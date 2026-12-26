@@ -67,6 +67,8 @@ fake-permissions = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# Compiles macos/SchemeTaskGuard.m (build.rs).
+cc = "1"
 # Merges the deferred-externalBin override into TAURI_CONFIG (build.rs).
 serde_json = "1"
 
