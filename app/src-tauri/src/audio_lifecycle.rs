@@ -587,6 +587,14 @@ struct StandbyPolicy {
     pre_roll_ms: u32,
 }
 
+/// How far one stop may run past its tail while the user is still speaking.
+#[derive(Clone, Copy)]
+struct LastWord {
+    tail_ends: Instant,
+    limit: Instant,
+    voice: crate::last_word::VoiceLevel,
+}
+
 struct Attempt {
     // Worker identity never changes; logical dictation owners do on resume.
     worker_owner: AudioOwner,
@@ -598,6 +606,8 @@ struct Attempt {
     /// start arriving during teardown queues behind the exact worker's exit.
     speculative: Option<SpeculativeAttempt>,
     tail_deadline: Option<Instant>,
+    /// Set while a stop may still wait for the last word (`last_word`).
+    last_word: Option<LastWord>,
     // Logical recording generation whose own stop issued the worker Stop.
     // Standby retirement/recovery Stops never acquire this binding.
     recording_stop_owner: Option<AudioOwner>,
@@ -632,6 +642,16 @@ struct Attempt {
 }
 
 impl Attempt {
+    fn voice_level(&self) -> Option<crate::last_word::VoiceLevel> {
+        let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+        crate::last_word::voice_level(&shared, self.sample_rate)
+    }
+
+    fn is_still_speaking(&self, voice: crate::last_word::VoiceLevel) -> bool {
+        let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+        crate::last_word::still_speaking(&shared, self.sample_rate, voice)
+    }
+
     /// Queue Stop for the worker and end its blocking wait, so the helper stop
     /// starts when the supervisor decides it should, not at the worker's next
     /// timeout. Wake after send: the worker reads its queue before blocking.
@@ -1276,6 +1296,11 @@ fn handle_message(
                     // stops. The worker only drains after Stop; never add it twice.
                     if current.owner.dictation_id().is_some() {
                         current.tail_deadline = Some(deadline);
+                        current.last_word = current.voice_level().map(|voice| LastWord {
+                            tail_ends: deadline,
+                            limit: now + crate::last_word::LIMIT,
+                            voice,
+                        });
                     } else {
                         let _ = current.send_worker_stop();
                     }
@@ -1510,6 +1535,7 @@ fn handle_start(
         standby_deadline: None,
         speculative: None,
         tail_deadline: None,
+        last_word: None,
         recording_stop_owner: None,
         probe_deadline: request
             .probe_permit
@@ -2817,6 +2843,20 @@ fn handle_deadlines_at(
     }
     if current.phase == AttemptPhase::Stopping && current.tail_deadline.is_some_and(|d| now >= d) {
         let current = attempt.as_mut().unwrap();
+        if let Some(last_word) = current.last_word {
+            if now < last_word.limit && current.is_still_speaking(last_word.voice) {
+                current.tail_deadline =
+                    Some((now + crate::last_word::CHECK_EVERY).min(last_word.limit));
+                return;
+            }
+            current.last_word = None;
+            tracing::info!(target: "audio",
+                event_code = "audio.last_word_finished",
+                recording_id = current.owner.telemetry_id(),
+                waited_ms = now.saturating_duration_since(last_word.tail_ends).as_millis() as u64,
+                "stop waited for the last word"
+            );
+        }
         current.tail_deadline = None;
         if current.standby_policy.seconds == 0
             || crate::keyboard::is_app_disabled()
@@ -4183,6 +4223,99 @@ mod tests {
                 .append_pcm(&[0.25; 160], WHISPER_SAMPLE_RATE);
             *self.0.lock().unwrap() = Some(spec.command_receiver);
             Ok(std::thread::spawn(|| {}))
+        }
+    }
+
+    #[test]
+    fn a_stop_during_the_last_word_waits_until_it_ends() {
+        let tone = |ms: usize, amplitude: f32| -> Vec<f32> {
+            (0..ms * WHISPER_SAMPLE_RATE as usize / 1_000)
+                .map(|i| amplitude * (i as f32 * 0.08).sin())
+                .collect()
+        };
+        // How long the voice goes on after the stop, and how long the stop waits.
+        for (voice_ms, quiet_before_ms, expected) in
+            [(0, 100, 0), (0, 0, 60), (120, 0, 180), (2_000, 0, 300)]
+        {
+            let commands = Arc::new(Mutex::new(None));
+            let factory = TailPolicyFactory(commands.clone());
+            let events = AudioWorkerEventSender::new(|_| Ok(()));
+            let public = PublicState::default();
+            let sink = RecordingSink::default();
+            let owner = AudioOwner::Dictation(703);
+            let mut attempt = None;
+            let (response, _started) = mpsc::channel();
+            handle_start(
+                StartRequest {
+                    gesture: gesture::StartGesture::default(),
+                    caller_alive: Arc::new(AtomicBool::new(true)),
+                    owner,
+                    app_handle: None,
+                    device_id: None,
+                    origin: "toggle".to_string(),
+                    wait_until_ready: false,
+                    response,
+                    probe_permit: None,
+                },
+                &mut attempt,
+                &events,
+                &factory,
+                &sink,
+                &public,
+            );
+            handle_worker_event(
+                AudioWorkerEvent::FirstBuffer {
+                    owner,
+                    sample_rate: WHISPER_SAMPLE_RATE,
+                    sent_at: std::time::Instant::now(),
+                },
+                &mut attempt,
+                &sink,
+                &public,
+            );
+            let shared = attempt.as_ref().unwrap().shared.clone();
+            let hear = |audio: Vec<f32>| shared.lock().unwrap().extend_from_slice(&audio);
+            hear(tone(500, 0.003));
+            hear(tone(1_000, 0.05));
+            hear(tone(quiet_before_ms, 0.003));
+            let (response, _result) = mpsc::channel();
+            handle_message(
+                SupervisorMessage::Stop {
+                    released_at: None,
+                    owner: Some(owner),
+                    trigger: DictationStopTrigger::Toggle,
+                    response,
+                },
+                &mut attempt,
+                &events,
+                &factory,
+                &sink,
+                &public,
+            );
+            let stopped = attempt.as_ref().unwrap().tail_deadline.unwrap();
+            let commands = commands.lock().unwrap().take().unwrap();
+            let mut waited = 0;
+            loop {
+                handle_deadlines_at(
+                    &mut attempt,
+                    &sink,
+                    &public,
+                    SupervisorConfig::default(),
+                    stopped + Duration::from_millis(waited),
+                );
+                if matches!(commands.try_recv(), Ok(AudioCommand::Stop)) {
+                    break;
+                }
+                assert!(waited < 1_000, "the stop was never sent");
+                hear(tone(10, if waited < voice_ms { 0.05 } else { 0.003 }));
+                waited += 10;
+            }
+            assert!(
+                waited.abs_diff(expected) <= 10,
+                "voice {voice_ms} ms after the stop waited {waited} ms, not {expected}"
+            );
+            assert!(attempt.as_ref().unwrap().tail_deadline.is_none());
+            finish_attempt(&mut attempt, &sink, &public);
         }
     }
 
