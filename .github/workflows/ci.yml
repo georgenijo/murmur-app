@@ -411,6 +411,10 @@ jobs:
       # The pinned crate ships x86_64 GNU/Linux bindings. Generating them with
       # the runner's libclang produces invalid layout assertions on this image.
       WHISPER_DONT_GENERATE_BINDINGS: "1"
+      # ggml otherwise compiles for the exact CPU of the runner that saves the
+      # cache, and its tests die with SIGILL on a runner with an older CPU.
+      # Setting this is how ggml is told to build portable code.
+      SOURCE_DATE_EPOCH: "0"
       CARGO_HTTP_TIMEOUT: "30"
       CARGO_NET_RETRY: "2"
     steps:
@@ -452,7 +456,7 @@ jobs:
         with:
           workspaces: app/src-tauri
           add-rust-environment-hash-key: false
-          key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}
+          key: rust-${{ steps.native-deps.outputs.rust }}-v3-${{ steps.native-deps.outputs.cache }}
           lookup-only: "true"
           save-if: "false"
 
@@ -511,7 +515,7 @@ jobs:
           # Pin the compiler and dependency graph without hashing whatever
           # tools and CARGO/RUST variables happen to come with the runner.
           add-rust-environment-hash-key: false
-          key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}
+          key: rust-${{ steps.native-deps.outputs.rust }}-v3-${{ steps.native-deps.outputs.cache }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}
 
       - name: Check Rust formatting
