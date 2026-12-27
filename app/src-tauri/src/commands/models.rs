@@ -654,10 +654,12 @@ pub async fn download_model(
                     emit_download_progress(&app_handle, progress_context, received, total, "downloading", false);
                 });
                 if let Err(error) = coreml_fetch::fetch_file(
-                    cohere::MODEL_REPO,
-                    cohere::MODEL_FILE,
-                    cohere::MODEL_BYTES,
-                    cohere::MODEL_SHA256,
+                    coreml_fetch::SingleFile {
+                        repo: cohere::MODEL_REPO,
+                        name: cohere::MODEL_FILE,
+                        bytes: cohere::MODEL_BYTES,
+                        sha256: cohere::MODEL_SHA256,
+                    },
                     &partial,
                     &cancel,
                     emit,

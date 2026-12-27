@@ -88,7 +88,7 @@ impl From<PinnedError> for FetchError {
 }
 
 fn storage(error: io::Error) -> FetchError {
-    FetchError::Failed(format!("Could not save the Core ML model: {error}"))
+    FetchError::Failed(format!("Could not save the model: {error}"))
 }
 
 /// Same override FluidAudio honours. Contents are hash-checked either way.
@@ -122,31 +122,54 @@ pub(crate) async fn fetch(
     .await
 }
 
-/// Bring `partial` to a verified, complete copy of one published file that is
-/// not part of a Core ML set, with the same resume, retry and SHA-256 rules.
+/// One published file that is not part of a Core ML set.
+pub(crate) struct SingleFile<'a> {
+    pub repo: &'a str,
+    pub name: &'a str,
+    pub bytes: u64,
+    pub sha256: &'a str,
+}
+
+/// Bring `partial` to a verified, complete copy of `file`, with the same
+/// resume, retry and SHA-256 rules as the Core ML files.
 pub(crate) async fn fetch_file(
-    repo: &str,
-    name: &str,
-    bytes: u64,
-    sha256: &str,
+    file: SingleFile<'_>,
+    partial: &Path,
+    cancel: &Cancellation,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), FetchError> {
+    fetch_file_from(&registry(), file, partial, cancel, progress).await
+}
+
+async fn fetch_file_from(
+    registry: &str,
+    file: SingleFile<'_>,
     partial: &Path,
     cancel: &Cancellation,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<(), FetchError> {
-    let file = ModelFile {
-        path: name.to_string(),
-        bytes,
-        sha256: sha256.to_string(),
+    // The check below refuses links. People may keep the models folder on
+    // another disk through one, so resolve the folder before starting.
+    let (Some(folder), Some(name)) = (partial.parent(), partial.file_name()) else {
+        return Err(storage(io::ErrorKind::InvalidInput.into()));
+    };
+    let partial = folder.canonicalize().map_err(storage)?.join(name);
+    let expected = ModelFile {
+        path: file.name.to_string(),
+        bytes: file.bytes,
+        sha256: file.sha256.to_string(),
     };
     Fetch {
-        base: format!("{}/{repo}", registry()),
+        base: format!("{registry}/{}", file.repo),
         files: Vec::new(),
-        cache: partial,
+        cache: &partial,
         cancel,
         idle: IDLE,
         backoff: Duration::from_secs(1),
     }
-    .download(&file, partial, |received| progress(received, bytes))
+    .download(&expected, &partial, |received| {
+        progress(received, file.bytes)
+    })
     .await
 }
 

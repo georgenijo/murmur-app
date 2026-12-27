@@ -35,7 +35,7 @@ const MODEL_DESCRIPTIONS: Record<string, string> = {
 export const DOWNLOAD_MODEL_KEYS: ModelOption[] = [
   'parakeet-ultra-coreml',
   'parakeet-tdt-0.6b-v2-fp16',
-  'large-v3-turbo',
+  'cohere-transcribe-2',
   'base.en',
 ];
 const MODELS = AVAILABLE_MODEL_OPTIONS.map((opt) => ({

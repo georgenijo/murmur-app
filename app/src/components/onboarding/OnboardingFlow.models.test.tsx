@@ -181,7 +181,7 @@ describe('onboarding model state with native IPC boundaries', () => {
     native.invoke.mockImplementation((command, ...args) => command === 'download_model'
       ? pending.promise : implementation(command, ...args));
     await mount();
-    await select('large-v3-turbo');
+    await select('cohere-transcribe-2');
     await click('Download');
 
     expect(container.querySelector('.onboarding-content')?.textContent).not.toContain('Cancel');
@@ -193,7 +193,7 @@ describe('onboarding model state with native IPC boundaries', () => {
     const requestId = native.invoke.mock.calls.find(([command]) => command === 'download_model')![1].requestId;
     await act(async () => native.progressListener?.({
       payload: {
-        modelName: 'large-v3-turbo',
+        modelName: 'cohere-transcribe-2',
         requestId,
         attemptId: 1,
         received: 20,
@@ -213,7 +213,7 @@ describe('onboarding model state with native IPC boundaries', () => {
     native.invoke.mockImplementation((command, ...args) => command === 'download_model'
       ? download.promise : command === 'cancel_model_download' ? cancellation.promise : implementation(command, ...args));
     await mount();
-    await select('large-v3-turbo');
+    await select('cohere-transcribe-2');
     await click('Download');
     const request = native.invoke.mock.calls.find(([command]) => command === 'download_model')![1];
     const back = () => container.querySelector<HTMLButtonElement>('[aria-label="Go back to the previous setup step"]')!;
