@@ -461,7 +461,8 @@ def validate_linux_ci(job: str) -> None:
     for step in (lookup, cache):
         assert step["uses"] == "swatinem/rust-cache@v2"
         assert "add-rust-environment-hash-key: false" in step["with"]
-        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v2-${{ steps.native-deps.outputs.cache }}" in step["with"]
+        assert "key: rust-${{ steps.native-deps.outputs.rust }}-v3-${{ steps.native-deps.outputs.cache }}" in step["with"]
+    assert '\n      SOURCE_DATE_EPOCH: "0"\n' in job, "the shared cache needs ggml built for any runner CPU"
     assert cache["if"] == needs_cache
     assert cache["id"] == "rust-cache"
     assert "save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'default' }}" in cache["with"]
