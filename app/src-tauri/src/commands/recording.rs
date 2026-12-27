@@ -3942,6 +3942,7 @@ pub(crate) fn runtime_identity_for_role(
         model_runtime::BackendKind::Whisper => RuntimeBackendV1::Whisper,
         model_runtime::BackendKind::Parakeet => RuntimeBackendV1::Parakeet,
         model_runtime::BackendKind::Coreml => RuntimeBackendV1::Coreml,
+        model_runtime::BackendKind::Cohere => RuntimeBackendV1::Cohere,
     };
     let accelerator = match model_runtime::model_accelerator(definition) {
         "CPU" => AcceleratorV1::Cpu,

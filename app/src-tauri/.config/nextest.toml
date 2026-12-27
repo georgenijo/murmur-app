@@ -35,7 +35,8 @@ package(=murmur-capture-helper) |
     test(/::(sleep_closes_a_busy_span_with_its_longest_segment|a_running_thread_can_be_sampled_without_holding_it|a_sample_names_the_function_the_thread_is_running|symbolised_frames_are_bounded_names_without_paths|warming_up_leaves_the_calling_thread_running_and_sampleable)$/) |
     test(/::(native_lid_state_matches_power_management_registry|transport_codes_match_the_sdk|power_source_read_survives_repeated_snapshots)$/) |
     test(/^smart_destination::native::tests::/) |
-    test(/^transcriber::coreml::tests::/)
+    test(/^transcriber::coreml::tests::/) |
+    test(/^transcriber::cohere::tests::/)
   )
 )
 '''

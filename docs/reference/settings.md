@@ -263,7 +263,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
-| `model` | `ModelOption` | Parakeet Ultra | Eight catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
+| `model` | `ModelOption` | Parakeet Ultra | Nine catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
 | `language` | `string` | `'auto'` | A value from `LANGUAGE_OPTIONS` | Transcription language. `'auto'` lets multilingual models detect the language; the runtime capability catalog disables language selection for English-only models. |
 
 ### Model Options
@@ -272,6 +272,7 @@ export const DEFAULT_SETTINGS: Settings = {
 |-------|-------|------|---------|
 | `parakeet-ultra-coreml` | Parakeet Ultra | ~630 MB | FluidAudio (Apple Neural Engine) |
 | `parakeet-tdt-0.6b-v3-coreml` | Parakeet Core ML | ~470 MB | FluidAudio (Apple Neural Engine) |
+| `cohere-transcribe-2` | Cohere Transcribe 2 | ~1.7 GB | transcribe.cpp in the speech helper (Metal GPU) |
 | `parakeet-tdt-0.6b-v2-fp16` | Parakeet TDT 0.6B (English, fast) | ~1.2 GB | sherpa-onnx (CPU) |
 | `tiny.en` | Whisper Tiny (English) | ~75 MB | Whisper (Metal GPU) |
 | `base.en` | Whisper Base (English) | ~150 MB | Whisper (Metal GPU) |

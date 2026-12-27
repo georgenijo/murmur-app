@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the macOS capture helpers and recovery agent for Tauri externalBin."""
+"""Build the macOS capture helpers, recovery agent and speech helper for Tauri externalBin."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ TAURI_ROOT = ROOT / "app" / "src-tauri"
 CAPTURE_HELPER_NAME = "murmur-capture-helper"
 CAPTURE_AGENT_NAME = "murmur-capture-agent"
 CAPTURE_WORKER_NAME = "murmur-capture-worker"
+SPEECH_HELPER_NAME = "murmur-speech-helper"
 TARGET = "aarch64-apple-darwin"
 
 
@@ -156,8 +157,8 @@ def main() -> int:
         action="store_true",
         help=(
             "skip the Rust build: target/<profile>/murmur-capture-{helper,worker} "
-            "were already built by a unified `cargo build`; build the Swift agent "
-            "and validate and publish all three binaries"
+            "and murmur-speech-helper were already built by a unified `cargo build`; "
+            "build the Swift agent and validate and publish all four binaries"
         ),
     )
     args = parser.parse_args()
@@ -179,7 +180,9 @@ def main() -> int:
             # The helper and the worker are two thin binaries over one library; the
             # package build script links each one's own Info.plist. One build
             # compiles the dependency graph and the implementation exactly once.
-            capture_command = ["cargo", "build", "-p", CAPTURE_HELPER_NAME, "--bins"]
+            capture_command = [
+                "cargo", "build", "-p", CAPTURE_HELPER_NAME, "-p", SPEECH_HELPER_NAME, "--bins",
+            ]
             if args.release:
                 capture_command.append("--release")
             capture_env = env.copy()
@@ -193,14 +196,17 @@ def main() -> int:
         capture_destination = publish_binary(CAPTURE_HELPER_NAME, profile)
         build_capture_agent(profile, env)
         capture_agent_destination = publish_binary(CAPTURE_AGENT_NAME, profile)
+        speech_destination = publish_binary(SPEECH_HELPER_NAME, profile)
     if args.print_output:
         print(capture_destination)
         print(capture_agent_destination)
         print(capture_worker_destination)
+        print(speech_destination)
     else:
         print(f"built {capture_destination.relative_to(ROOT)}")
         print(f"built {capture_agent_destination.relative_to(ROOT)}")
         print(f"built {capture_worker_destination.relative_to(ROOT)}")
+        print(f"built {speech_destination.relative_to(ROOT)}")
     return 0
 
 

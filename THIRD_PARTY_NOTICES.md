@@ -17,6 +17,49 @@ Swift/Core ML runtime from FluidInference, licensed under the Apache License 2.0
 - Source: https://github.com/FluidInference/FluidAudio
 - License: https://github.com/FluidInference/FluidAudio/blob/main/LICENSE
 
+## Cohere Transcribe 2
+
+GGUF conversion published by handy-computer of Cohere Labs' Cohere Transcribe 2, licensed under the Apache License 2.0.
+
+- Model: https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+- Upstream model: https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+- License: https://www.apache.org/licenses/LICENSE-2.0
+
+Cohere Labs and handy-computer are credited as the model publishers. No endorsement by either party is implied.
+
+## transcribe.cpp 0.6.0, ggml, miniz and Silero VAD
+
+Murmur's speech helper statically links the `transcribe-cpp` Rust crates and the
+ggml, miniz and Silero VAD sources they bundle.
+
+- Source: https://crates.io/crates/transcribe-cpp-sys/0.6.0
+
+MIT License
+
+Copyright (c) 2026 The transcribe.cpp authors
+Copyright (c) 2023-2026 The ggml authors
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2020-present Silero Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Parakeet Ultra Core ML
 
 Core ML conversion published by FluidInference of Moondream's Parakeet Ultra, a post-training of NVIDIA Parakeet TDT 0.6B v3, licensed under Creative Commons Attribution 4.0.

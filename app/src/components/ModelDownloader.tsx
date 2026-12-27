@@ -22,8 +22,9 @@ import {
 const MODEL_DESCRIPTIONS: Record<string, string> = {
   'parakeet-ultra-coreml': 'Fastest transcription on Apple Silicon · Multilingual',
   'parakeet-tdt-0.6b-v3-coreml': 'Smaller and as fast, with more errors · Multilingual',
+  'cohere-transcribe-2': 'Fewest errors · Multilingual',
   'parakeet-tdt-0.6b-v2-fp16': 'Fast transcription · English only',
-  'large-v3-turbo': 'Highest accuracy · Multilingual',
+  'large-v3-turbo': 'Most accurate Whisper model · Multilingual',
   'base.en': 'Balanced speed and accuracy · English only',
 };
 
@@ -34,7 +35,7 @@ const MODEL_DESCRIPTIONS: Record<string, string> = {
 export const DOWNLOAD_MODEL_KEYS: ModelOption[] = [
   'parakeet-ultra-coreml',
   'parakeet-tdt-0.6b-v2-fp16',
-  'large-v3-turbo',
+  'cohere-transcribe-2',
   'base.en',
 ];
 const MODELS = AVAILABLE_MODEL_OPTIONS.map((opt) => ({

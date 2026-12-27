@@ -360,11 +360,13 @@ jobs:
             -o binaries/murmur-capture-agent-aarch64-apple-darwin
           # Worker and helper are two thin binaries over one library; build.rs
           # links each one's own Info.plist, so one build produces both.
-          cargo build --locked -p murmur-capture-helper --bins
+          cargo build --locked -p murmur-capture-helper -p murmur-speech-helper --bins
           cp target/debug/murmur-capture-worker \
             binaries/murmur-capture-worker-aarch64-apple-darwin
           cp target/debug/murmur-capture-helper \
             binaries/murmur-capture-helper-aarch64-apple-darwin
+          cp target/debug/murmur-speech-helper \
+            binaries/murmur-speech-helper-aarch64-apple-darwin
 
       - name: Build native test binaries
         run: |

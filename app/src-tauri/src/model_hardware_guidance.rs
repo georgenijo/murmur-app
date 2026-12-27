@@ -51,6 +51,11 @@ const MODEL_MEMORY_COSTS: &[ModelMemoryCost] = &[
         working_memory_mib: 1_536,
     },
     ModelMemoryCost {
+        model_name: "cohere-transcribe-2",
+        catalog_size: "~1.7 GB",
+        working_memory_mib: 3_072,
+    },
+    ModelMemoryCost {
         model_name: "parakeet-tdt-0.6b-v2-fp16",
         catalog_size: "~1.2 GB",
         working_memory_mib: 3_072,
@@ -247,7 +252,12 @@ mod tests {
         assert_eq!(guidance.model_memory_budget_mib, 1_536);
         assert_eq!(
             guidance.warned_models,
-            vec!["parakeet-tdt-0.6b-v2-fp16", "medium.en", "large-v3-turbo"]
+            vec![
+                "cohere-transcribe-2",
+                "parakeet-tdt-0.6b-v2-fp16",
+                "medium.en",
+                "large-v3-turbo"
+            ]
         );
         assert_eq!(guidance.recommended_model, "parakeet-ultra-coreml");
     }

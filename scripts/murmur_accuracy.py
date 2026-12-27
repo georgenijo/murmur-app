@@ -71,6 +71,11 @@ ARMS: dict[str, dict[str, str | None]] = {
             "so this arm would be byte-identical to language auto."
         ),
     },
+    "cohere-2": {
+        "label": "Cohere Transcribe 2 (speech helper)",
+        "model": "cohere-transcribe-2",
+        "note": "Largest and most accurate; runs in its own process on the GPU.",
+    },
     "sherpa-v2-en": {
         "label": "Parakeet TDT 0.6b v2 English (sherpa-onnx CPU)",
         "model": "parakeet-tdt-0.6b-v2-fp16",
