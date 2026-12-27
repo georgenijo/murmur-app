@@ -1,5 +1,24 @@
 # Decisions Log
 
+## 2026-12-27: A stop lets the last word finish
+
+**Decision:** When a dictation is stopped while the user is still speaking, capture
+runs on until 60 ms of quiet, for at most 300 ms. A stop made in silence adds no
+wait. This applies to every way of stopping, on top of the existing tail.
+
+**Why:** A tap to stop ended the audio at once. In 9 of 22 real dictations the
+voice was still going in the last 100 ms, and cutting 300 ms of speech from 20
+benchmark recordings changed the last word in 8 of them. Letting the word finish
+brought that to 3, with an average wait of 130 ms on those stops. The engine was
+not at fault: adding silence to the 22 dictations changed no words.
+
+**Limits:** Voice is judged by level against the last three seconds, so a quiet
+microphone works too, but speech from someone else nearby can use up the 300 ms.
+
+**Status:** active
+
+**References:** `last_word.rs`, `audio_lifecycle.rs`
+
 ## 2026-12-27: Learn spellings from edits to pasted text, never from key presses
 
 **Decision:** An opt-in setting reads the text field Murmur just pasted into, once

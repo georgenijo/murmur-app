@@ -113,6 +113,7 @@ mod injector;
 mod insertion_spacing;
 mod kept_recordings;
 mod keyboard;
+mod last_word;
 pub mod launch;
 mod learned_edits;
 mod legacy_query_cleanup;

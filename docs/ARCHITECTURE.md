@@ -46,7 +46,7 @@ invoke('start_native_recording')
     |-- immutable DictationContextSnapshot resolved (global settings + per-app profile)
     +-- spawn_model_preparation() warms the model *concurrently with speech*
     |
-invoke('stop_native_recording') --> trigger-selected tail, drain, samples resampled to 16kHz mono
+invoke('stop_native_recording') --> trigger-selected tail, last word finishes (up to 300 ms), drain, samples resampled to 16kHz mono
     |-- cold teardown: checked native stop + drained seal may deliver before helper exit/join
     |-- standby: retain 50 ms before live-buffer snapshot; capture ownership stays with the worker
     |
@@ -265,6 +265,7 @@ stay local and never reach logs or telemetry.
 | `meeting_review.rs` | Meeting review validation, edits, export rendering, and session-scoped speaker-label resolution |
 | `kept_recordings.rs` | Opt-in private store of recent dictations: WAV plus JSON per dictation, 30-day expiry, 2 GB limit, and a wipe that also drops writes already in flight |
 | `edit_watch.rs` | Opt-in reader of the one text field Murmur pasted into, for up to a minute, through Accessibility; ends at the next dictation, on secure input, or when the text is gone |
+| `last_word.rs` | Decides from sound levels whether a stop came during the last word |
 | `learned_edits.rs` | Rules that turn corrected words into saved spellings, plus the private `learned-edits.json` counts |
 | `log_shipper.rs` | Tails privacy-stripped telemetry JSONL to bounded NDJSON batches and advances its durable offset only after acknowledgment |
 | `model_runtime.rs` | Model catalog + lifecycle manager (load/warm/readiness/unload, generation-ordered status events) |

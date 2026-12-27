@@ -355,6 +355,7 @@ pub(crate) fn canonical_event_code(value: &str) -> Option<&'static str> {
         "audio.speculative_capture_closed" => Some("audio.speculative_capture_closed"),
         "audio.preview_handed_off" => Some("audio.preview_handed_off"),
         "audio.preview_yielded" => Some("audio.preview_yielded"),
+        "audio.last_word_finished" => Some("audio.last_word_finished"),
         "audio.capture_failed" => Some("audio.capture_failed"),
         "audio.output_quieting" => Some("audio.output_quieting"),
         "audio.lifecycle_failed" => Some("audio.lifecycle_failed"),
