@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 72f8913fada5107119e9da02e1573d0327a2e90c -->
+
+## What's Changed
+### Other Changes
+* Add Cohere Transcribe 2, run by a separate speech helper by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1412
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.79.0...v0.80.0
+
 ## [0.79.0] - 2026-12-27
 
 <!-- Release notes generated using configuration in .github/release.yml at 23870b4084c6791641c4697a453f3dbb64776fdc -->
