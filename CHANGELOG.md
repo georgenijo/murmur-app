@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.2] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 483075d342a07725c673f515ec1edfe2b3eae337 -->
+
+## What's Changed
+### Other Changes
+* Decode short gaps between words with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1419
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.1...v0.81.2
+
 ## [0.81.1] - 2026-12-27
 
 <!-- Release notes generated using configuration in .github/release.yml at 2b2a4122b23290b4a0895553a731ca431d52196b -->
