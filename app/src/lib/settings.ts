@@ -325,6 +325,8 @@ export interface Settings {
   saveAudio: boolean;
   /** Opt-in: keep each dictation's audio and text privately for 30 days. */
   keepRecordings: boolean;
+  /** Follow pasted text for a minute and save spellings corrected three times in a row. */
+  learnFromEdits: boolean;
   /** Mirror each final transcript to a local file NotchPill can show in the notch. */
   mirrorToNotchPill: boolean;
   outputDir: string;
@@ -615,6 +617,7 @@ export const DEFAULT_SETTINGS: Settings = {
   saveTranscript: false,
   saveAudio: false,
   keepRecordings: false,
+  learnFromEdits: false,
   mirrorToNotchPill: false,
   outputDir: '',
   benchmarkOutputDir: '',
@@ -1183,6 +1186,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
       }
       if (typeof parsed.keepRecordings !== 'boolean') {
         parsed.keepRecordings = DEFAULT_SETTINGS.keepRecordings;
+      }
+      if (typeof parsed.learnFromEdits !== 'boolean') {
+        parsed.learnFromEdits = DEFAULT_SETTINGS.learnFromEdits;
       }
       if (typeof parsed.retainHistory !== 'boolean') {
         parsed.retainHistory = DEFAULT_SETTINGS.retainHistory;

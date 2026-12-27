@@ -632,6 +632,7 @@ const COMMAND_LABELS: &[&str] = &[
     "stop_native_recording",
     "streaming_vad_model_status",
     "sync_window_chrome",
+    "take_learned_spellings",
     "transcribe_file",
     "update_keyboard_key",
     "update_microphone_preview_vad_sensitivity",

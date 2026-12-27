@@ -119,6 +119,7 @@ export interface ConfigureOptions {
   saveTranscript?: boolean;
   saveAudio?: boolean;
   keepRecordings?: boolean;
+  learnFromEdits?: boolean;
   mirrorToNotchPill?: boolean;
   outputDir?: string;
   appProfiles?: AppProfile[];
@@ -202,6 +203,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     saveTranscript: s.saveTranscript,
     saveAudio: s.saveAudio,
     keepRecordings: s.keepRecordings,
+    learnFromEdits: s.learnFromEdits,
     outputDir: s.outputDir,
     appProfiles: s.appProfiles,
     voiceCommandsEnabled: s.voiceCommandsEnabled,

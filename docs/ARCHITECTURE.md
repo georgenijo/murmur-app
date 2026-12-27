@@ -216,7 +216,7 @@ stay local and never reach logs or telemetry.
 
 | Module | Purpose |
 |--------|---------|
-| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 183 registered commands, setup, tray, run loop |
+| `lib.rs` | App wiring: module declarations, `State`, `MutexExt`, 184 registered commands, setup, tray, run loop |
 | `dictation_owner.rs` | Which page runs dictation; handoff, held signals, and release of a closed main window |
 | `alloc.rs` | Custom macOS malloc zone ("RustHeapZone") so Rust heap is accounted separately from whisper.cpp's FFI heap |
 | `audio.rs` | AUHAL/CPAL capture-worker supervision, stable device-ID selection, bounded pinned-input re-resolution, durable per-device backend/retry-budget memo, typed resolution/error/phase telemetry, first-buffer readiness, mono mix, 16kHz resample, `audio-level` emission |
@@ -264,6 +264,8 @@ stay local and never reach logs or telemetry.
 | `meeting_diarization_probe.rs` | Debug-only hardware proof for diarization preemption and seeded meeting-review fixtures |
 | `meeting_review.rs` | Meeting review validation, edits, export rendering, and session-scoped speaker-label resolution |
 | `kept_recordings.rs` | Opt-in private store of recent dictations: WAV plus JSON per dictation, 30-day expiry, 2 GB limit, and a wipe that also drops writes already in flight |
+| `edit_watch.rs` | Opt-in reader of the one text field Murmur pasted into, for up to a minute, through Accessibility; ends at the next dictation, on secure input, or when the text is gone |
+| `learned_edits.rs` | Rules that turn corrected words into saved spellings, plus the private `learned-edits.json` counts |
 | `log_shipper.rs` | Tails privacy-stripped telemetry JSONL to bounded NDJSON batches and advances its durable offset only after acknowledgment |
 | `model_runtime.rs` | Model catalog + lifecycle manager (load/warm/readiness/unload, generation-ordered status events) |
 | `microphone_auto.rs` | Cached-only Smart Auto input policy that freezes an eligible stable microphone ID for one recording |
@@ -492,7 +494,7 @@ Two rules keep the multi-window state coherent:
 
 ## Tauri Commands
 
-183 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
+184 commands are registered in `lib.rs`. See [reference/commands.md](reference/commands.md) for the full signature-level list, grouped by module.
 
 ## Events
 

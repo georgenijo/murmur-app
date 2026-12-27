@@ -1,5 +1,24 @@
 # Decisions Log
 
+## 2026-12-27: Learn spellings from edits to pasted text, never from key presses
+
+**Decision:** An opt-in setting reads the text field Murmur just pasted into, once
+a second for up to a minute. A name or term corrected the same way three times in
+a row is saved as a spelling without asking.
+
+**Why:** Names and personal terms are most of the errors that remain. People fix
+them where they write, not in Murmur, and nobody wants to maintain a word list. A
+key logger would see everything typed; this sees one field Murmur wrote to.
+
+**Limits:** Password fields and secure input are never read. The field's text stays
+in memory; only word pairs and counts are stored. A single ordinary English word
+is never replaced, because the rule would apply everywhere. Leaving a word as
+heard resets its count. A learned spelling the user deletes is not learned again.
+
+**Status:** active
+
+**References:** `edit_watch.rs`, `learned_edits.rs`, `useLearnedSpellings.ts`
+
 ## 2026-12-27: Cohere Transcribe 2 runs in its own helper process
 
 **Decision:** Offer Cohere Transcribe 2 (2B, Q5_K_M) on Apple Silicon. It runs in
