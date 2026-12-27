@@ -323,6 +323,8 @@ export interface Settings {
   meetingFastOpenEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
+  /** Opt-in: keep each dictation's audio and text privately for 30 days. */
+  keepRecordings: boolean;
   /** Mirror each final transcript to a local file NotchPill can show in the notch. */
   mirrorToNotchPill: boolean;
   outputDir: string;
@@ -612,6 +614,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
+  keepRecordings: false,
   mirrorToNotchPill: false,
   outputDir: '',
   benchmarkOutputDir: '',
@@ -1177,6 +1180,9 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
 
       if (typeof parsed.vocabularySuggestions !== 'boolean') {
         parsed.vocabularySuggestions = DEFAULT_SETTINGS.vocabularySuggestions;
+      }
+      if (typeof parsed.keepRecordings !== 'boolean') {
+        parsed.keepRecordings = DEFAULT_SETTINGS.keepRecordings;
       }
       if (typeof parsed.retainHistory !== 'boolean') {
         parsed.retainHistory = DEFAULT_SETTINGS.retainHistory;

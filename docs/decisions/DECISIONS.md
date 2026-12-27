@@ -23,6 +23,24 @@ list: saved spellings apply after the decode. One pinned file, checked by SHA-25
 **References:** `transcriber/cohere.rs`, `sidecars/speech`,
 `crates/speech-helper-protocol`
 
+## 2026-12-27: Recordings for accuracy work are kept privately, only on request
+
+**Decision:** An opt-in setting keeps each delivered dictation (audio, what the
+model heard, what was delivered) in Murmur's data folder for 30 days. It is
+separate from "Save audio to file" and does not turn off auto-paste.
+
+**Why:** Saved transcripts show what the model wrote, not what was said. Finding
+misheard words, or testing another model on real speech, needs the audio.
+"Save audio to file" pauses auto-paste, so nobody can leave it on.
+
+**Limits:** Files are readable only by the user. They are written after the paste,
+never while macOS reports secure input, never uploaded and never logged. Pausing
+does not extend the 30 days. A wipe also cancels a write that has not started.
+
+**Status:** active
+
+**References:** `kept_recordings.rs`, `KeepRecordingsSetting.tsx`
+
 ## 2026-12-27: Parakeet Ultra is the default, and saved spellings steer the decoder
 
 **Decision:** Move FluidAudio from 0.14.1 to 0.18.8 and make Parakeet Ultra the

@@ -118,6 +118,7 @@ export interface ConfigureOptions {
   smartPunctuation?: boolean;
   saveTranscript?: boolean;
   saveAudio?: boolean;
+  keepRecordings?: boolean;
   mirrorToNotchPill?: boolean;
   outputDir?: string;
   appProfiles?: AppProfile[];
@@ -200,6 +201,7 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     smartPunctuation: s.smartPunctuation,
     saveTranscript: s.saveTranscript,
     saveAudio: s.saveAudio,
+    keepRecordings: s.keepRecordings,
     outputDir: s.outputDir,
     appProfiles: s.appProfiles,
     voiceCommandsEnabled: s.voiceCommandsEnabled,
