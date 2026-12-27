@@ -657,7 +657,8 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ("          matrix.suite == 'lint' ||\n", "          matrix.suite == 'internal-benchmark' ||\n"),
             ("          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&\n", "          (false &&\n"),
             ("        id: rust-cache\n", "        id: renamed-cache\n"),
-            ("-v2-${{ steps.native-deps.outputs.cache }}", "-v1-${{ steps.native-deps.outputs.cache }}"),
+            ("-v3-${{ steps.native-deps.outputs.cache }}", "-v2-${{ steps.native-deps.outputs.cache }}"),
+            ('      SOURCE_DATE_EPOCH: "0"\n', ""),
         ):
             with self.subTest(mutation=old):
                 self.assertIn(old, workflow)

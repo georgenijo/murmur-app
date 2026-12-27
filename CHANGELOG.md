@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.80.1] - 2026-12-27
+
+### Added
+
+* Cohere Transcribe 2, a more accurate speech model for Apple Silicon. Choose it in Settings, under AI & models. It is a 1.7 GB download and does not show words while you speak. ([#1412](https://github.com/georgenijo/murmur-app/pull/1412))
+
+### Fixed
+
+* The release check for the new speech helper. ([#1414](https://github.com/georgenijo/murmur-app/pull/1414))
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.79.0...v0.80.1
+
+## [0.80.0] - 2026-12-27
+
+Not published. A faulty release check stopped the build. The changes are in 0.80.1.
+
 ## [0.79.0] - 2026-12-27
 
 <!-- Release notes generated using configuration in .github/release.yml at 23870b4084c6791641c4697a453f3dbb64776fdc -->

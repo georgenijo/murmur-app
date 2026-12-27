@@ -30,10 +30,11 @@ def request() -> bytes:
 
 def check(helper: Path, timeout: float = 30.0) -> None:
     try:
-        # Started as Murmur starts it: no environment, closed stderr. Closing
+        # Started as Murmur starts it: no environment, closed stderr. The
+        # working directory changes, so the path must be absolute. Closing
         # stdin after the request must end the process.
         result = subprocess.run(
-            [str(helper)],
+            [str(helper.resolve())],
             input=request(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
