@@ -1,11 +1,11 @@
-//! Decoding finished windows while speaking, through the functions the preview
+//! Decoding ahead while speaking, through the functions the preview
 //! tick and the stop path call.
 #![cfg(test)]
 
 use super::tests::test_state;
 use super::*;
 use crate::audio_lifecycle::PeekSince;
-use crate::transcriber::{TranscriptionBackend, WindowTokens, COREML_MODEL_NAME};
+use crate::transcriber::{TranscriptionBackend, COREML_MODEL_NAME, COREML_ULTRA_MODEL_NAME};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::vad_stream::SegmentParams;
 use crate::vad_stream::StreamSnapshot;
@@ -15,14 +15,15 @@ use std::path::PathBuf;
 #[derive(Debug, PartialEq)]
 enum Call {
     Whole(usize),
-    Rest { samples: usize, windows: usize },
+    Ahead(usize),
 }
 
 /// Answers from a script and records what it was asked to decode.
 #[derive(Default)]
 struct Scripted {
     whole: Vec<&'static str>,
-    rest: Option<&'static str>,
+    ahead: Option<(&'static str, usize)>,
+    vocabulary: Vec<String>,
     calls: Vec<Call>,
 }
 
@@ -46,17 +47,18 @@ impl TranscriptionBackend for Scripted {
         self.calls.push(Call::Whole(samples.len()));
         Ok(self.whole.remove(0).to_string())
     }
-    fn transcribe_with_windows(
+    fn set_vocabulary(&mut self, terms: &[String]) {
+        self.vocabulary = terms.to_vec();
+    }
+    fn transcribe_decoded_ahead(
         &mut self,
         samples: &[f32],
-        windows: &[WindowTokens],
         _: bool,
-    ) -> Result<String, String> {
-        self.calls.push(Call::Rest {
-            samples: samples.len(),
-            windows: windows.len(),
-        });
-        self.rest.map(str::to_string).ok_or("failed".into())
+    ) -> Result<(String, usize), String> {
+        self.calls.push(Call::Ahead(samples.len()));
+        self.ahead
+            .map(|(text, windows)| (text.to_string(), windows))
+            .ok_or("failed".into())
     }
     fn token_count(&self, _: &str) -> Option<usize> {
         None
@@ -76,6 +78,7 @@ fn settings(enabled: bool) -> dictation_context::TranscriptionSettings {
         language: "auto".into(),
         vad_sensitivity: 50,
         prompt: None,
+        vocabulary: Vec::new(),
         smart_punctuation: true,
         streaming_pipeline_enabled: false,
         incremental_vad_enabled: enabled,
@@ -85,9 +88,10 @@ fn settings(enabled: bool) -> dictation_context::TranscriptionSettings {
 
 fn final_text(
     backend: &mut Scripted,
-    windows: Option<Result<Vec<WindowTokens>, Reason>>,
+    windows: Option<Result<(), Reason>>,
 ) -> BackendTranscriptionAttempt {
-    let settings = settings(windows.is_some());
+    let mut settings = settings(windows.is_some());
+    settings.vocabulary = vec!["Tauri".into()];
     let (kept, original) = (vec![0.1; 300_000], vec![0.1; 400_000]);
     decode_final_with_windows(
         backend,
@@ -99,16 +103,13 @@ fn final_text(
         windows,
         Ok(None),
     )
+    .inspect(|_| assert_eq!(backend.vocabulary, ["Tauri"]))
     .unwrap()
     .attempt
 }
 
 #[test]
 fn stop_uses_the_windows_or_falls_back_to_the_whole_clip() {
-    let rest = Call::Rest {
-        samples: 300_000,
-        windows: 1,
-    };
     // Setting off: exactly today's single whole-clip decode.
     let mut backend = Scripted {
         whole: vec!["whole"],
@@ -118,21 +119,20 @@ fn stop_uses_the_windows_or_falls_back_to_the_whole_clip() {
     assert_eq!(backend.calls, [Call::Whole(300_000)]);
 
     let mut backend = Scripted {
-        rest: Some("joined"),
+        ahead: Some(("joined", 1)),
         ..Default::default()
     };
-    let windows = || Some(Ok(vec![Vec::new()]));
-    assert_eq!(final_text(&mut backend, windows()).text, "joined");
-    assert_eq!(backend.calls, [rest]);
+    assert_eq!(final_text(&mut backend, Some(Ok(()))).text, "joined");
+    assert_eq!(backend.calls, [Call::Ahead(300_000)]);
 
     // Unusable windows, or a failure decoding the remaining ones.
     let mut backend = Scripted {
         whole: vec!["whole", "whole"],
         ..Default::default()
     };
-    let mismatch = Some(Err(Reason::AudioMismatch));
+    let mismatch = Some(Err(Reason::BufferReset));
     assert_eq!(final_text(&mut backend, mismatch).text, "whole");
-    assert_eq!(final_text(&mut backend, windows()).text, "whole");
+    assert_eq!(final_text(&mut backend, Some(Ok(()))).text, "whole");
     assert_eq!(backend.calls.len(), 3);
     assert_eq!(backend.calls[2], Call::Whole(300_000));
 }
@@ -145,10 +145,10 @@ fn an_empty_result_from_the_windows_retries_the_original_clip() {
     ] {
         let mut backend = Scripted {
             whole: vec![retried],
-            rest: Some(" "),
+            ahead: Some((" ", 1)),
             ..Default::default()
         };
-        let attempt = final_text(&mut backend, Some(Ok(vec![Vec::new()])));
+        let attempt = final_text(&mut backend, Some(Ok(())));
         assert_eq!(attempt.text, retried);
         assert_eq!(attempt.empty_error, error);
         assert_eq!(backend.calls.last(), Some(&Call::Whole(400_000)));
@@ -177,7 +177,7 @@ fn a_tick_skips_when_audio_is_unavailable_and_a_reset_ends_the_session() {
         PeekSince::Samples(raw[from..].to_vec())
     });
     assert_eq!(window.unwrap().index, 0);
-    session.lock_or_recover().commit(1, 0, Ok(Vec::new()));
+    session.lock_or_recover().commit(1, 0, Ok(()));
     session.lock_or_recover().begin(2);
     assert!(prepare_window_decode(2, &session, snapshot, |_| PeekSince::Reset).is_none());
     assert!(!session.lock_or_recover().is_active(2));
@@ -216,6 +216,20 @@ fn the_setting_applies_only_to_core_ml_without_streaming() {
     assert_eq!(resolve(COREML_MODEL_NAME, false, false), (false, false));
     assert_eq!(resolve(COREML_MODEL_NAME, true, true), (false, false));
     assert_eq!(resolve("base.en", false, true), (false, false));
+
+    // FluidAudio cannot reuse windows decoded with a vocabulary.
+    state
+        .app_state
+        .dictation
+        .lock_or_recover()
+        .vocabulary_entries = vec![crate::state::VocabularyEntry {
+        id: "1".into(),
+        written: "Tauri".into(),
+        aliases: Vec::new(),
+        enabled: true,
+        scope: crate::state::VocabularyScope::Global,
+    }];
+    assert_eq!(resolve(COREML_MODEL_NAME, false, true), (false, false));
 }
 
 /// Deterministic pseudo-random numbers (splitmix64).
@@ -231,6 +245,36 @@ impl Random {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) % limit as u64) as usize
     }
+}
+
+/// Stop: skip what was decoded ahead, or decode the whole clip. Returns the text
+/// and the number of windows skipped.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn stop(
+    backend: &mut dyn TranscriptionBackend,
+    ahead: Result<(), Reason>,
+    kept: &[f32],
+    raw: &[f32],
+) -> (String, Result<usize, Reason>) {
+    if let Err(reason) = ahead {
+        return (whole(backend, kept, raw), Err(reason));
+    }
+    let (text, windows) = backend.transcribe_decoded_ahead(kept, true).unwrap();
+    let text = match text.trim() {
+        "" => whole(backend, kept, raw),
+        _ => text,
+    };
+    (text, Ok(windows))
+}
+
+/// Today's decode of the kept speech, with the retry of the original clip.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn whole(backend: &mut dyn TranscriptionBackend, kept: &[f32], raw: &[f32]) -> String {
+    let trimmed = kept.len() != raw.len();
+    let model = COREML_MODEL_NAME;
+    transcribe_with_coreml_vad_retry_report(backend, model, kept, raw, trimmed, "auto", None, true)
+        .unwrap()
+        .text
 }
 
 /// One recording replayed through the production functions, without a microphone.
@@ -272,15 +316,15 @@ impl Replay<'_> {
             at = end;
             if at >= next_tick {
                 next_tick += tick;
-                let window = prepare_window_decode(
+                let ready = prepare_window_decode(
                     1,
                     &session,
                     || slot.snapshot(1, params),
                     |from| PeekSince::Samples(self.raw[from..at].to_vec()),
                 );
-                if let Some(window) = window {
-                    let tokens = backend.decode_window(window.index, &window.samples);
-                    session.lock_or_recover().commit(1, window.index, tokens);
+                if let Some(ready) = ready {
+                    let decoded = backend.decode_ahead(&ready.samples, ready.index == 0);
+                    session.lock_or_recover().commit(1, ready.index, decoded);
                 }
                 if preview {
                     let shown = &self.raw[at.saturating_sub(PARTIAL_WINDOW_SAMPLES)..at];
@@ -294,19 +338,9 @@ impl Replay<'_> {
         let crate::vad::VadResult::Speech(kept) = stopped.0.unwrap() else {
             return (String::new(), 0, Err(Reason::NoWindows));
         };
-        let windows = session.lock_or_recover().take_final(1, &kept);
-        let outcome = windows.as_ref().map(Vec::len).map_err(|reason| *reason);
-        let text = decode_final_with_windows(
-            backend,
-            &settings(true),
-            1,
-            &kept,
-            self.raw,
-            kept.len() != self.raw.len(),
-            Some(windows),
-            Ok(None),
-        );
-        (text.unwrap().attempt.text, kept.len(), outcome)
+        let ahead = session.lock_or_recover().take_final(1);
+        let (text, outcome) = stop(backend, ahead, &kept, self.raw);
+        (text, kept.len(), outcome)
     }
 
     /// Today's Stop: the batch VAD, then the whole-clip decode.
@@ -315,21 +349,7 @@ impl Replay<'_> {
         let path = self.vad_model.to_str().unwrap();
         match crate::vad::filter_speech(path, self.raw, threshold).unwrap() {
             crate::vad::VadResult::NoSpeech => String::new(),
-            crate::vad::VadResult::Speech(kept) => {
-                let trimmed = kept.len() != self.raw.len();
-                transcribe_with_coreml_vad_retry_report(
-                    backend,
-                    COREML_MODEL_NAME,
-                    &kept,
-                    self.raw,
-                    trimmed,
-                    "auto",
-                    None,
-                    true,
-                )
-                .unwrap()
-                .text
-            }
+            crate::vad::VadResult::Speech(kept) => whole(backend, &kept, self.raw),
         }
     }
 }
@@ -385,8 +405,13 @@ impl Speech {
 fn real_models() -> (PathBuf, crate::transcriber::CoreMlBackend) {
     let vad_model = PathBuf::from(std::env::var_os("MURMUR_VAD_MODEL").expect("MURMUR_VAD_MODEL"));
     let mut backend = crate::transcriber::CoreMlBackend::new();
-    backend.load_model(COREML_MODEL_NAME).unwrap();
+    backend.load_model(&model()).unwrap();
     (vad_model, backend)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn model() -> String {
+    std::env::var("MURMUR_WINDOW_DECODE_MODEL").unwrap_or(COREML_ULTRA_MODEL_NAME.into())
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -395,7 +420,8 @@ const TICK: usize = 11_200;
 /// The real models over public synthetic speech. Prints lengths and counts only.
 /// `MURMUR_VAD_MODEL=<ggml-silero-v5.1.2.bin> cargo test --release --lib
 /// window_decode -- --ignored`, with the Core ML model installed. Set
-/// `MURMUR_WINDOW_DECODE_HOUR=1` to add a one-hour clip.
+/// `MURMUR_WINDOW_DECODE_HOUR=1` to add a one-hour clip and
+/// `MURMUR_WINDOW_DECODE_MODEL` to use another Core ML model.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 #[ignore = "needs the Core ML and ggml VAD models"]
@@ -450,15 +476,15 @@ fn real_models_give_exactly_the_text_of_the_whole_clip_decode() {
     assert!(used > 150, "{used}");
 }
 
-/// The kept speech ends exactly on, or one sample around, the edges where
-/// FluidAudio starts to use windows and where the second window ends.
+/// The kept speech ends exactly on, or one sample around, the lengths that start
+/// a decode ahead.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 #[ignore = "needs the Core ML model"]
 fn real_model_matches_when_the_speech_ends_on_a_window_edge() {
     let (_, mut backend) = real_models();
     let raw = Speech::new(5).take(60.0, 0);
-    let edges = [238_080, 240_000, 444_160, 650_240];
+    let edges = [240_000, 446_080, 652_160];
     for len in edges.iter().flat_map(|edge| [edge - 1, *edge, edge + 1]) {
         let kept = &raw[..len];
         let mut session = WindowDecode::default();
@@ -469,30 +495,18 @@ fn real_model_matches_when_the_speech_ends_on_a_window_edge() {
         };
         while let Some(plan) = session.plan(1, &snapshot) {
             let from = plan.raw_start().unwrap_or(0);
-            let window = session.take_window(1, &plan, &kept[from..]).unwrap();
-            let tokens = backend.decode_window(window.index, &window.samples);
-            session.commit(1, window.index, tokens);
+            let ready = session.take_ready(1, &plan, &kept[from..]).unwrap();
+            let decoded = backend.decode_ahead(&ready.samples, ready.index == 0);
+            session.commit(1, ready.index, decoded);
         }
-        if len == edges[3] {
+        if len == edges[2] {
             // The model was unloaded and loaded again during the recording.
             backend.reset();
-            backend.load_model(COREML_MODEL_NAME).unwrap();
+            backend.load_model(&model()).unwrap();
         }
-        let windows = session.take_final(1, kept);
-        let outcome = windows.as_ref().map(Vec::len).map_err(|reason| *reason);
-        let settings = settings(true);
-        let decoded = decode_final_with_windows(
-            &mut backend,
-            &settings,
-            1,
-            kept,
-            kept,
-            false,
-            Some(windows),
-            Ok(None),
-        );
+        let (text, outcome) = stop(&mut backend, session.take_final(1), kept, kept);
         let expected = backend.transcribe(kept, "auto", None, true).unwrap();
-        assert!(decoded.unwrap().attempt.text == expected, "{len}");
+        assert!(text == expected, "{len}");
         println!("identical: {len} samples, windows {outcome:?}");
     }
 }
@@ -530,20 +544,20 @@ fn real_models_match_when_stop_races_a_window_decode() {
                         break;
                     }
                     polled.store(end, Ordering::SeqCst);
-                    let window = prepare_window_decode(
+                    let ready = prepare_window_decode(
                         id,
                         &session,
                         || slot.snapshot(id, params),
                         |from| PeekSince::Samples(raw[from..end].to_vec()),
                     );
-                    let Some(window) = window else { continue };
+                    let Some(ready) = ready else { continue };
                     let mut backend = backend.lock_or_recover();
                     if stopped.load(Ordering::SeqCst) {
                         break;
                     }
                     decoding.store(true, Ordering::SeqCst);
-                    let tokens = backend.decode_window(window.index, &window.samples);
-                    session.lock_or_recover().commit(id, window.index, tokens);
+                    let decoded = backend.decode_ahead(&ready.samples, ready.index == 0);
+                    session.lock_or_recover().commit(id, ready.index, decoded);
                     decoding.store(false, Ordering::SeqCst);
                 }
             });
@@ -570,21 +584,9 @@ fn real_models_match_when_stop_races_a_window_decode() {
             let Ok(crate::vad::VadResult::Speech(kept)) = vad.0 else {
                 return;
             };
-            let windows = session.lock_or_recover().take_final(id, &kept);
-            assert!(!matches!(windows, Err(Reason::AudioMismatch)));
-            used += windows.as_ref().map_or(0, Vec::len);
-            let trimmed = kept.len() != clip.len();
-            let decoded = decode_final_with_windows(
-                &mut *backend,
-                &settings(true),
-                id,
-                &kept,
-                clip,
-                trimmed,
-                Some(windows),
-                Ok(None),
-            );
-            let text = decoded.unwrap().attempt.text;
+            let ahead = session.lock_or_recover().take_final(id);
+            let (text, outcome) = stop(&mut *backend, ahead, &kept, clip);
+            used += outcome.unwrap_or(0);
             assert!(text == replay.today(&mut *backend), "race {id}");
         });
     }

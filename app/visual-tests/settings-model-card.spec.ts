@@ -21,7 +21,7 @@ const appearance = 'light' as const;
     const notice = page.getByTestId('model-notice');
     await expect(notice).toHaveAttribute('data-tone', 'warning');
     await expect(page.getByTestId('model-repair-message'))
-      .toHaveText('Parakeet Core ML is incomplete, so dictation can’t run. Re-download to fix it.');
+      .toHaveText('Parakeet Ultra is incomplete, so dictation can’t run. Re-download to fix it.');
     const redownload = page.getByRole('button', { name: 'Re-download', exact: true });
     await expect(redownload).toHaveAttribute('data-variant', 'primary');
 
@@ -47,11 +47,11 @@ const appearance = 'light' as const;
 
     // The selected model name is never ellipsised next to its badge.
     const label = trigger.locator('span.truncate');
-    await expect(label).toHaveText('Parakeet Core ML');
+    await expect(label).toHaveText('Parakeet Ultra');
     expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
 
     // Storage is one grouped list: selected first, no card per row, one action column.
-    await expect(rows.nth(0)).toContainText('Parakeet Core ML');
+    await expect(rows.nth(0)).toContainText('Parakeet Ultra');
     await expect(rows.nth(0)).toContainText('Incomplete');
     await expect(rows.nth(0)).toContainText('Selected');
     await expect(rows.nth(1).getByRole('button', { name: /^Remove/ })).toBeVisible();

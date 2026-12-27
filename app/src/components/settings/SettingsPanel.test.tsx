@@ -39,7 +39,7 @@ const guidanceMocks = vi.hoisted(() => ({
     chipTier: 'currentAppleSilicon',
     physicalMemoryGib: 48,
     modelMemoryBudgetMib: 8192,
-    recommendedModel: 'parakeet-tdt-0.6b-v3-coreml',
+    recommendedModel: 'parakeet-ultra-coreml',
     warnedModels: [],
   } as ModelHardwareGuidance | null,
 }));
@@ -99,7 +99,7 @@ beforeEach(() => {
     chipTier: 'currentAppleSilicon',
     physicalMemoryGib: 48,
     modelMemoryBudgetMib: 8192,
-    recommendedModel: 'parakeet-tdt-0.6b-v3-coreml',
+    recommendedModel: 'parakeet-ultra-coreml',
     warnedModels: [],
   };
   coreMocks.invoke.mockImplementation(async (command: string) => {
@@ -220,7 +220,7 @@ describe('SettingsPanel information architecture', () => {
   });
 
   const coreml = (extra: Record<string, unknown> = {}) => ({
-    generation: 1, modelName: 'parakeet-tdt-0.6b-v3-coreml', label: 'Parakeet Core ML', size: '~470 MB',
+    generation: 1, modelName: 'parakeet-ultra-coreml', label: 'Parakeet Ultra', size: '~630 MB',
     backend: 'coreml', accelerator: 'Apple Neural Engine', supported: true, unavailableReason: null,
     supportedPlatforms: ['macos'], installState: 'notInstalled', lifecycleState: 'failed', failurePresent: true,
     cacheIncomplete: false,
@@ -230,11 +230,11 @@ describe('SettingsPanel information architecture', () => {
   it('offers Re-download for an incomplete cache and invokes download_model', async () => {
     runtimeMocks.models = [coreml({ cacheIncomplete: true })];
     await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'ai-transcription', token: 1 }));
-    expect(container.textContent).toContain('Parakeet Core ML is incomplete, so dictation can’t run. Re-download to fix it.');
+    expect(container.textContent).toContain('Parakeet Ultra is incomplete, so dictation can’t run. Re-download to fix it.');
     const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((candidate) => candidate.textContent === 'Re-download')!;
     await act(async () => button.click());
-    expect(coreMocks.invoke).toHaveBeenCalledWith('download_model', { modelName: 'parakeet-tdt-0.6b-v3-coreml' });
+    expect(coreMocks.invoke).toHaveBeenCalledWith('download_model', { modelName: 'parakeet-ultra-coreml' });
     for (const raw of ['notInstalled', 'coreml /', 'failed']) expect(container.textContent).not.toContain(raw);
   });
 
@@ -242,7 +242,7 @@ describe('SettingsPanel information architecture', () => {
     runtimeMocks.models = [coreml({ cacheIncomplete: false })];
     await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'ai-transcription', token: 1 }));
     expect(container.textContent).not.toContain('incomplete');
-    expect(container.textContent).toContain('Parakeet Core ML isn’t downloaded yet.');
+    expect(container.textContent).toContain('Parakeet Ultra isn’t downloaded yet.');
     const labels = Array.from(container.querySelectorAll('button')).map((candidate) => candidate.textContent);
     expect(labels).toContain('Download');
     expect(labels).not.toContain('Re-download');
@@ -251,7 +251,7 @@ describe('SettingsPanel information architecture', () => {
   it('does not offer Download while an install is already running', async () => {
     runtimeMocks.models = [coreml({ installState: 'installing', failurePresent: false })];
     await act(async () => renderPanel(true, DEFAULT_SETTINGS, { page: 'ai-transcription', token: 1 }));
-    expect(container.textContent).not.toContain('Parakeet Core ML isn’t downloaded yet.');
+    expect(container.textContent).not.toContain('Parakeet Ultra isn’t downloaded yet.');
     const labels = Array.from(container.querySelectorAll('button')).map((candidate) => candidate.textContent);
     expect(labels).not.toContain('Download');
     expect(labels).not.toContain('Re-download');
@@ -1072,7 +1072,7 @@ describe('SettingsPanel information architecture', () => {
       chipTier: 'legacyAppleSilicon',
       physicalMemoryGib: 8,
       modelMemoryBudgetMib: 1536,
-      recommendedModel: 'parakeet-tdt-0.6b-v3-coreml',
+      recommendedModel: 'parakeet-ultra-coreml',
       warnedModels: ['parakeet-tdt-0.6b-v2-fp16', 'medium.en', 'large-v3-turbo'],
     };
     await act(async () => renderPanel(true, { ...DEFAULT_SETTINGS, model: 'large-v3-turbo' }));

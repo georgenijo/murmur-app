@@ -10,8 +10,9 @@ fn main() {
     let status = Command::new("swift")
         .args(["build", "-c", "release", "--build-path"])
         .arg(&build_dir)
-        // `swift/WindowDecoder.swift` uses `@testable import FluidAudio`.
-        .args(["-Xswiftc", "-enable-testing"])
+        // Every download is public. With the keychain on, SwiftPM can wait
+        // for minutes on a credential lookup that no one answers.
+        .arg("--disable-keychain")
         .current_dir(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .status()
         .expect("failed to run swift build");

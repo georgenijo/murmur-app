@@ -110,6 +110,7 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 
 | Model | Engine | Accelerator | Size |
 |-------|--------|-------------|------|
+| Parakeet Ultra (default) | FluidAudio / Core ML | Apple Neural Engine | ~630 MB |
 | Parakeet v3 | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
 | Parakeet v2 | sherpa-onnx | CPU | ~1.2 GB |
 | Whisper Tiny / Base / Small / Medium (`.en`) | whisper.cpp | Metal GPU | 75 MB – 1.5 GB |

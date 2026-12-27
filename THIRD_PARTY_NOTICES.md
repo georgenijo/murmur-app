@@ -2,21 +2,30 @@
 
 Murmur's optional/default Core ML transcription backend and its optional realtime speaker-echo cancellation use the following projects, libraries, and model. The model is downloaded only when the user chooses it and is not stored in this repository.
 
-## fluidaudio-rs 0.14.1
+## fluidaudio-rs
 
 Rust bindings from FluidInference, licensed under the MIT License.
 
 - Source: https://github.com/FluidInference/fluidaudio-rs
 - License: https://github.com/FluidInference/fluidaudio-rs/blob/main/LICENSE
-- Modified: `app/src-tauri/crates/fluidaudio-rs` keeps only the calls Murmur uses and adds window decoding
+- Modified: `app/src-tauri/crates/fluidaudio-rs` keeps only the calls Murmur uses and adds decoding ahead and custom vocabulary
 
-## FluidAudio 0.14.1
+## FluidAudio 0.18.8
 
 Swift/Core ML runtime from FluidInference, licensed under the Apache License 2.0.
 
 - Source: https://github.com/FluidInference/FluidAudio
 - License: https://github.com/FluidInference/FluidAudio/blob/main/LICENSE
-- Ported: `app/src-tauri/crates/fluidaudio-rs/swift/WindowDecoder.swift` adapts its `ChunkProcessor.swift`
+
+## Parakeet Ultra Core ML
+
+Core ML conversion published by FluidInference of Moondream's Parakeet Ultra, a post-training of NVIDIA Parakeet TDT 0.6B v3, licensed under Creative Commons Attribution 4.0.
+
+- Model: https://huggingface.co/FluidInference/parakeet-ultra-coreml
+- Upstream model: https://huggingface.co/moondream/parakeet-ultra
+- License: https://creativecommons.org/licenses/by/4.0/
+
+FluidInference, Moondream and NVIDIA are credited as the model publishers. No endorsement by any of them is implied.
 
 ## Parakeet TDT 0.6B v3 Core ML
 

@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 const MAX_ENTRIES: usize = 500;
 const MAX_ALIASES_PER_ENTRY: usize = 16;
 const MAX_VALUE_CHARS: usize = 256;
+const MAX_DECODER_TERMS: usize = 100;
 
 pub(crate) struct CorrectionMatcherSet {
     global: Arc<CorrectionMatcher>,
@@ -194,6 +195,28 @@ pub(crate) fn prompt_terms(
         .filter(|written| !written.is_empty())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Written forms the Core ML decoder should prefer, newest first so that the cap
+/// drops the oldest. Every term adds a little time to each decode.
+pub(crate) fn decoder_terms(
+    entries: &[VocabularyEntry],
+    bundle_id: Option<&str>,
+    app_profiles: &[AppProfile],
+) -> Vec<String> {
+    applicable_entries(entries, bundle_id, app_profiles)
+        .into_iter()
+        .rev()
+        .map(|entry| {
+            entry
+                .written
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|written| !written.is_empty())
+        .take(MAX_DECODER_TERMS)
+        .collect()
 }
 
 pub(crate) fn has_applicable_entries(
@@ -465,6 +488,32 @@ mod tests {
         let app = set.select(Some("test.editor"));
         assert!(app.homophone_terms().contains(&"Cache".into()));
         assert!(!app.homophone_terms().contains(&"Claude".into()));
+    }
+
+    #[test]
+    fn decoder_terms_are_the_newest_applicable_written_forms() {
+        let mut entries: Vec<_> = (0..MAX_DECODER_TERMS)
+            .map(|index| entry(&format!("Term{index}"), &["spoken"]))
+            .collect();
+        entries.push(entry(" API \n Gateway ", &[]));
+        let mut disabled = entry("Disabled", &[]);
+        disabled.enabled = false;
+        entries.push(disabled);
+        let mut scoped = entry("Scoped", &[]);
+        scoped.scope = VocabularyScope::App {
+            bundle_id: "test.editor".into(),
+        };
+        entries.push(scoped);
+
+        let terms = decoder_terms(&entries, None, &[]);
+        assert_eq!(terms.len(), MAX_DECODER_TERMS);
+        // One line per term is the bridge's format, so a term never holds a break.
+        assert_eq!(terms[0], "API Gateway");
+        assert!(!terms.contains(&"Term0".to_string()));
+        assert_eq!(
+            decoder_terms(&entries, Some("test.editor"), &[])[0],
+            "Scoped"
+        );
     }
 
     #[test]

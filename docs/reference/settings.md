@@ -138,7 +138,7 @@ interface Settings {
   incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
   resumableCoremlInstall: boolean;         // experimental; Settings → AI & models → Transcription → Advanced
   diskBackedImport: boolean;               // experimental; Settings → AI & models → Transcription → Advanced
-  decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins
+  decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins, and it is off for a recording with vocabulary
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -163,7 +163,7 @@ interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   // FluidAudio runs Parakeet v3 on the Apple Neural Engine. Existing persisted
   // Whisper and sherpa selections remain valid and are never force-migrated.
-  model: 'parakeet-tdt-0.6b-v3-coreml',
+  model: 'parakeet-ultra-coreml',
   doubleTapKey: 'shift_l',
   lidClosedKeyEnabled: false,
   lidClosedKey: 'shift_l',
@@ -259,13 +259,14 @@ export const DEFAULT_SETTINGS: Settings = {
 
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
-| `model` | `ModelOption` | Core ML Parakeet v3 | Seven catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
+| `model` | `ModelOption` | Parakeet Ultra | Eight catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
 | `language` | `string` | `'auto'` | A value from `LANGUAGE_OPTIONS` | Transcription language. `'auto'` lets multilingual models detect the language; the runtime capability catalog disables language selection for English-only models. |
 
 ### Model Options
 
 | Value | Label | Size | Backend |
 |-------|-------|------|---------|
+| `parakeet-ultra-coreml` | Parakeet Ultra | ~630 MB | FluidAudio (Apple Neural Engine) |
 | `parakeet-tdt-0.6b-v3-coreml` | Parakeet Core ML | ~470 MB | FluidAudio (Apple Neural Engine) |
 | `parakeet-tdt-0.6b-v2-fp16` | Parakeet TDT 0.6B (English, fast) | ~1.2 GB | sherpa-onnx (CPU) |
 | `tiny.en` | Whisper Tiny (English) | ~75 MB | Whisper (Metal GPU) |
@@ -370,7 +371,7 @@ delivery) and media apps without a remembered field stay clipboard-only.
 
 ## Vocabulary Settings
 
-`vocabularyEntries` is an array of `{ id, written, aliases, enabled, scope }`. `written` is the canonical surface form used by Whisper prompt bias and post-model correction. `aliases` contains exact spoken variants applied locally on every backend. Settings currently creates `{ kind: 'global' }` scopes; typed app/project scopes are selected from the existing immutable dictation context. The legacy `customVocabulary` string is migration-only and is re-derived from enabled global canonical terms. Built-in and scanned developer terms are a separate pool: the global toggle makes that pool available, while a matching Code / technical profile or Local IDE project-context opt-in activates it for a recording. Unmatched apps never receive that pool.
+`vocabularyEntries` is an array of `{ id, written, aliases, enabled, scope }`. `written` is the canonical surface form used by Whisper prompt bias, the Core ML decoder's word preference (the newest 100 that apply, dictation only) and post-model correction. `aliases` contains exact spoken variants applied locally on every backend. Settings currently creates `{ kind: 'global' }` scopes; typed app/project scopes are selected from the existing immutable dictation context. The legacy `customVocabulary` string is migration-only and is re-derived from enabled global canonical terms. Built-in and scanned developer terms are a separate pool: the global toggle makes that pool available, while a matching Code / technical profile or Local IDE project-context opt-in activates it for a recording. Unmatched apps never receive that pool.
 
 Aliases are limited to 16 per entry and values to 256 characters. Ambiguous aliases, canonical collisions, collisions with built-in spoken formatting phrases, and direct or indirect cycles are rejected atomically.
 

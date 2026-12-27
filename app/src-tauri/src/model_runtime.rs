@@ -1,5 +1,6 @@
 use crate::transcriber::{
     ParakeetBackend, TranscriptionBackend, WhisperBackend, COREML_MODEL_NAME,
+    COREML_ULTRA_MODEL_NAME,
 };
 use crate::MutexExt;
 use serde::Serialize;
@@ -106,6 +107,18 @@ const COREML_CAPABILITIES: ModelCapabilities = ModelCapabilities {
 
 pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
     ModelDefinition {
+        model_name: COREML_ULTRA_MODEL_NAME,
+        label: "Parakeet Ultra",
+        size: "~630 MB",
+        backend: BackendKind::Coreml,
+        accelerator: "Apple Neural Engine",
+        capabilities: COREML_CAPABILITIES,
+        install_kind: InstallKind::Coreml,
+        warm_on_startup: true,
+        retry_unfiltered_on_empty: true,
+        platform: PlatformRequirement::AppleSiliconMac,
+    },
+    ModelDefinition {
         model_name: COREML_MODEL_NAME,
         label: "Parakeet Core ML",
         size: "~470 MB",
@@ -201,7 +214,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
 /// `app/src/lib/settings.ts`). Telemetry reports only whether a dictation used
 /// it, so a press-to-paste cohort can be restricted to the default model
 /// without shipping the model identifier (#487).
-pub(crate) const NEW_INSTALL_DEFAULT_MODEL: &str = "parakeet-tdt-0.6b-v3-coreml";
+pub(crate) const NEW_INSTALL_DEFAULT_MODEL: &str = COREML_ULTRA_MODEL_NAME;
 
 /// Whether `model_name` is the new-install default model.
 pub(crate) fn is_new_install_default_model(model_name: &str) -> bool {
@@ -1055,6 +1068,9 @@ impl ModelRuntimeManager {
         let lock_wait_ms = lock_started.elapsed().as_millis() as u64;
         let mut report = self.ensure_loaded(app, &mut inner, model_name, reason)?;
         Self::classify_lock_wait(&inner, model_name, lock_started, lock_wait_ms, &mut report);
+        // Meetings, imports and dictation share this backend: one caller's words
+        // must not steer the next caller's decode.
+        inner.backend.set_vocabulary(&[]);
         let result = operation(inner.backend.as_mut())?;
         Ok((result, report))
     }
@@ -1311,7 +1327,7 @@ mod tests {
             .iter()
             .map(|model| model.model_name)
             .collect::<HashSet<_>>();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), 8);
         assert!(model_definition("base.en").is_ok());
         assert!(model_definition("future-unknown-model").is_err());
         assert!(create_backend("future-unknown-model").is_err());
@@ -1423,6 +1439,7 @@ mod tests {
         maximum: Arc<AtomicUsize>,
         loaded: bool,
         load_error: Option<&'static str>,
+        vocabulary: Vec<String>,
     }
 
     impl TranscriptionBackend for FakeBackend {
@@ -1451,7 +1468,10 @@ mod tests {
             _initial_prompt: Option<&str>,
             _smart_punctuation: bool,
         ) -> Result<String, String> {
-            Ok(String::new())
+            Ok(self.vocabulary.join(","))
+        }
+        fn set_vocabulary(&mut self, terms: &[String]) {
+            self.vocabulary = terms.to_vec();
         }
         fn token_count(&self, _text: &str) -> Option<usize> {
             None
@@ -1480,6 +1500,7 @@ mod tests {
                     maximum,
                     loaded: false,
                     load_error,
+                    vocabulary: Vec::new(),
                 }),
                 active_model: None,
                 last_cold_load: None,
@@ -2007,6 +2028,33 @@ mod tests {
             manager.set_install_state(None, "base.en", state).unwrap();
             assert!(manager.snapshot("base.en").unwrap().failure_present);
         }
+    }
+
+    #[test]
+    fn one_callers_vocabulary_never_reaches_the_next_caller() {
+        let manager = fake_manager(
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            None,
+        );
+        let decode = |words: Option<&str>| {
+            manager
+                .with_ready_backend(
+                    None,
+                    "fake-translation",
+                    PreparationReason::Pipeline,
+                    |backend| {
+                        if let Some(word) = words {
+                            backend.set_vocabulary(&[word.to_string()]);
+                        }
+                        backend.transcribe(&[], "en", None, true)
+                    },
+                )
+                .unwrap()
+                .0
+        };
+        assert_eq!(decode(Some("Tauri")), "Tauri");
+        assert_eq!(decode(None), "");
     }
 
     #[test]
