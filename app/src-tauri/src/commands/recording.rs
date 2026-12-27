@@ -4529,6 +4529,16 @@ fn decode_final_with_windows(
     )
 }
 
+/// The speech with the short gaps the voice detection cut out of it
+/// (`sentence_decode::fill_gaps`). `None` if the bounds do not fit the audio.
+fn with_short_gaps(samples: &[f32], bounds: &[(usize, usize)]) -> Option<Vec<f32>> {
+    let spans: Option<Vec<&[f32]>> = crate::sentence_decode::fill_gaps(bounds)
+        .into_iter()
+        .map(|(start, end)| samples.get(start..end))
+        .collect();
+    Some(spans?.concat())
+}
+
 /// The text at Stop when sentences were finished while speaking: only the audio
 /// after them is decoded. `None` when the whole clip has to be decoded.
 fn finish_sentences(
@@ -4854,6 +4864,12 @@ async fn run_transcription_pipeline(
                 (samples.to_vec(), false)
             }
         }
+    };
+    let samples_for_transcription = match &final_bounds {
+        Some(bounds) if crate::sentence_decode::applies(transcription) => {
+            with_short_gaps(samples, bounds).unwrap_or(samples_for_transcription)
+        }
+        _ => samples_for_transcription,
     };
     let vad_ms = t_vad.elapsed().as_millis() as u64;
     gaps.vad_us = micros(t_vad);
