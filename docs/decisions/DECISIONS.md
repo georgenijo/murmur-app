@@ -1,5 +1,27 @@
 # Decisions Log
 
+## 2026-12-27: Cohere Transcribe 2 finishes sentences while the user speaks
+
+**Decision:** During a dictation with Cohere Transcribe 2, Murmur decodes what was
+said since the last finished sentence at each pause. A sentence is finished once a
+later decode, which also heard what follows, ends it at the same words and goes on
+with a new sentence. Stop decodes only the rest. Always on for this model unless
+speech detection is off.
+
+**Why:** The model decodes all the audio it is given, so the wait grew with the
+dictation: about 0.8 s after 71 seconds on an M5 Pro, now 0.3 s. On 436 seconds of
+speech with known words the word errors stayed at 49, and errors with punctuation
+fell from 78 to 75. Cutting at every pause was faster still, but put full stops in
+the middle of sentences.
+
+**Limits:** Speech without pauses or sentence ends is decoded whole, as before.
+It roughly doubles the decoding per dictation. If the final audio does not start
+with exactly the samples that were decoded, the whole clip is decoded.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`, `commands/recording.rs`
+
 ## 2026-12-27: A stop lets the last word finish
 
 **Decision:** When a dictation is stopped while the user is still speaking, capture
@@ -53,8 +75,8 @@ separate process also turns a crash into one retry. The weights are mapped from
 disk, so the helper itself holds about 230 MB. The 1.7 GB download is why it is
 not the default.
 
-**Limits:** no live words, no decoding while speaking, and no decode-time word
-list: saved spellings apply after the decode. One pinned file, checked by SHA-256.
+**Limits:** no live words and no decode-time word list: saved spellings apply
+after the decode. One pinned file, checked by SHA-256.
 
 **Status:** active
 
