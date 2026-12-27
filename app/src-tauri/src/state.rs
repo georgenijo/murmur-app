@@ -227,6 +227,8 @@ pub struct DictationState {
     pub mute_speakers_while_dictating: bool,
     pub save_transcript: bool,
     pub save_audio: bool,
+    /// Opt-in: keep each dictation's audio and text privately for 30 days.
+    pub keep_recordings: bool,
     /// Opt-in: mirror each final transcript to a local file NotchPill can tail.
     pub mirror_to_notchpill: bool,
     pub output_dir: String,
@@ -302,6 +304,7 @@ impl Default for DictationState {
             mute_speakers_while_dictating: false,
             save_transcript: false,
             save_audio: false,
+            keep_recordings: false,
             mirror_to_notchpill: false,
             output_dir: String::new(),
             app_profiles: Vec::new(),

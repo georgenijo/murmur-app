@@ -122,6 +122,7 @@ interface Settings {
   meetingSoundCuesEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
+  keepRecordings: boolean;                 // private 30-day store; does not affect auto-paste
   mirrorToNotchPill: boolean;
   outputDir: string;
 
@@ -226,6 +227,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
+  keepRecordings: false,
   mirrorToNotchPill: false,
   outputDir: '',
   benchmarkOutputDir: '',
@@ -339,6 +341,7 @@ model-selection side effects.
 | `historyRetentionDays` | `0 \| 1 \| 7 \| 30 \| 90` | `0` | `0` (Never), `1`, `7`, `30`, `90` | When non-zero, old unpinned entries leave History on enable, at launch, and hourly while the app is open. They move to Trash for 30 days if Save transcription history is on; otherwise they are removed directly. Age runs from the original timestamp or the most recent restore. Pinned, future-dated, and unusably dated entries are kept. Choosing a window that removes existing entries asks for confirmation naming the count. Statistics, meetings, and files written by file output are not affected. Invalid values fall back to `0`. |
 | `saveTranscript` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's transcript is written to a sequentially numbered `.txt` (`murmur-0001`, `murmur-0002`, …) in the output folder. When `saveTranscript` or `saveAudio` is on, auto-paste is suppressed (clipboard copy still happens). |
 | `saveAudio` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's audio is written to a matching `.wav` (16kHz mono, 16-bit PCM) in the output folder. |
+| `keepRecordings` | `boolean` | `false` | `true` / `false` | Keeps each delivered dictation privately for 30 days in `kept-recordings` inside Murmur's data folder: a 16 kHz mono WAV and a JSON file with what the model heard and what was delivered. Written after the paste, so auto-paste still works. Skipped while macOS reports a password field or other secure input, and for clips under half a second or over ten minutes. Turning it off keeps what is stored until its 30 days end; **Delete recordings** removes everything at once. The store holds at most 2 GB, oldest removed first. Nothing is uploaded. |
 | `mirrorToNotchPill` | `boolean` | `false` | `true` / `false` | When enabled, the final transcript of each dictation is mirrored to `~/Library/Application Support/local-dictation/latest-caption.json` as `{text, timestamp}`, so NotchPill can display what was just said. The toggle is shown only when macOS Launch Services finds NotchPill's `com.local.notchpill` bundle. If NotchPill is removed, mirroring becomes dormant and the caption file is deleted without overwriting the saved preference; reinstalling the app restores the prior choice. Off by default. The file is owner-only (`0600`), holds only the most recent caption — each write replaces the last — and is written after the clipboard, best-effort, so it can never delay or affect dictation output. Nothing leaves the device. Switching the setting off deletes the file. |
 | `outputDir` | `string` | `''` | Any absolute folder path, or `''` for default | Destination for saved transcript/audio files. Empty means the app default (`Documents/Murmur`, created on first write). Set via a folder picker (`dialog:allow-open`). |
 | `benchmarkOutputDir` | `string` | `''` | Any absolute folder path, or `''` for default | Destination for saved Performance Lab benchmark reports (`benchmark-<version>-<machine>-<createdAt>.json`). Empty means the app default (`Documents/Murmur`, created on first write). Kept separate from `outputDir` so benchmark JSON doesn't mix with dictation transcripts/audio. Set via a folder picker in the Performance Lab. |
@@ -529,6 +532,7 @@ When settings change, `useSettings.updateSettings` pushes the following fields t
 | `vadSensitivity` | `vadSensitivity` | Yes |
 | `saveTranscript` | `saveTranscript` | Yes |
 | `saveAudio` | `saveAudio` | Yes |
+| `keepRecordings` | `keepRecordings` | Yes |
 | `mirrorToNotchPill` | `mirrorToNotchPill` | Yes |
 | `outputDir` | `outputDir` | Yes |
 | `doubleTapKey` | _(sent via `update_keyboard_key`)_ | Via keyboard hooks |

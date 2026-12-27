@@ -110,6 +110,7 @@ mod import_scratch {
 }
 mod injector;
 mod insertion_spacing;
+mod kept_recordings;
 mod keyboard;
 pub mod launch;
 mod legacy_query_cleanup;
@@ -506,6 +507,8 @@ pub fn run() {
             commands::theme::read_theme_file,
             commands::theme::write_theme_file,
             commands::logging::get_log_contents,
+            commands::kept_recordings::get_kept_recordings_summary,
+            commands::kept_recordings::delete_kept_recordings,
             commands::logging::clear_logs,
             commands::logging::log_frontend,
             capture_health::get_capture_health_history,
@@ -645,6 +648,10 @@ pub fn run() {
             if legacy_transform_cleanup::cleanup(&app_data_root).is_err() {
                 tracing::warn!(target: "system", "legacy transform capture cleanup failed");
             }
+            let kept_recordings_root = kept_recordings::root(&app_data_root);
+            tauri::async_runtime::spawn_blocking(move || {
+                kept_recordings::expire(&kept_recordings_root, kept_recordings::now_ms())
+            });
             let performance_root = app_data_root.join("diagnostics");
             if let Err(error) = app
                 .state::<State>()

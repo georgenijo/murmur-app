@@ -106,6 +106,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   { page: 'delivery', target: 'save-audio', title: 'Save audio to file', detail: 'Save live dictation audio as a .wav file', keywords: 'delivery output folder wav recording' },
   { page: 'delivery', target: 'history', title: 'Save transcription history', detail: 'Keep new dictation and file transcripts on this Mac', keywords: 'save retain local transcripts' },
   { page: 'delivery', target: 'history-retention', title: 'Delete transcripts automatically', detail: 'Remove unpinned transcripts after a set number of days', keywords: 'auto delete expire retention privacy clean up old history days' },
+  { page: 'delivery', target: 'keep-recordings', title: 'Keep recordings to improve accuracy', detail: 'Keep dictation audio on this Mac for 30 days', keywords: 'learn training voice audio private delete recordings' },
   { page: 'delivery', target: 'history-changes', title: 'Show what Murmur changed', detail: 'Compare raw recognition with delivered text in History', keywords: 'original raw recognition diff compare cleanup corrections heard' },
   { page: 'delivery', target: 'history-profile', title: 'Show app profile in History', detail: 'Tag transcripts with their app profile and filter by app', keywords: 'per app profile override filter tag slack editor which app' },
   { page: 'delivery', target: 'history-palette', title: 'Find transcripts in the command palette', detail: 'Search saved transcripts from ⌘K and copy one', keywords: 'command palette cmd k search find copy transcript history quick' },
