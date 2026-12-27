@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,16 @@ class SpeechHelperSmokeTests(unittest.TestCase):
 
     def test_accepts_the_fixed_reply(self) -> None:
         self.run_helper(f"cat >/dev/null; {REPLY}")
+
+    def test_accepts_the_relative_path_the_release_build_passes(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            helper = Path(os.path.relpath(directory)) / "helper"
+            helper.write_text(
+                f"#!/bin/sh\nPATH=/bin:/usr/bin\ncat >/dev/null; {REPLY}\n"
+            )
+            helper.chmod(0o755)
+            self.assertFalse(helper.is_absolute())
+            check(helper)
 
     def test_rejects_every_other_outcome(self) -> None:
         for body, message, timeout in (
