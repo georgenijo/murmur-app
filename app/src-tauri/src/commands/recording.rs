@@ -4906,6 +4906,7 @@ async fn run_transcription_pipeline(
 
     // Phase: Text injection (clipboard write + optional verified native paste)
     let t_inject = std::time::Instant::now();
+    let mut pasted_into: Option<i32> = None;
     gaps.post_transform_us = micros_between(transform_ended_at, t_inject);
     performance_guard.enter(PerformanceStageV1::ClipboardPaste);
     let delivery_timing = dt::DeliveryTiming::new(t_inject);
@@ -5063,6 +5064,10 @@ async fn run_transcription_pipeline(
                 }
             }
         }
+        let paste_process = match &delivery_target {
+            crate::frontmost::DeliveryTargetSnapshot::Complete(target) => Some(target.process_id),
+            _ => None,
+        };
         let delivery_route = smart_destination.route_code();
         delivery_timing.update(|r| {
             r.actual_route =
@@ -5298,6 +5303,7 @@ async fn run_transcription_pipeline(
         );
         timings.delivery_confirmed = delivery_confirms_paste(delivery_outcome);
         timings.auto_paste_posted = delivery_outcome == DictationDeliveryOutcome::AutoPastePosted;
+        pasted_into = paste_process.filter(|_| timings.auto_paste_posted);
         timings.paste_posted_at =
             paste_posted_at(delivery_outcome, delivery_timing.posted_instant());
         // Hold the recording-state lock across ownership validation and event
@@ -5349,6 +5355,17 @@ async fn run_transcription_pipeline(
         delivery_timing.update(|r| dt::set_outcome(r, dt::Outcome::NoText));
     }
     keep_recording(app_handle, recording_id, samples, &text, &history, &context);
+    if let Some(process_id) = pasted_into.filter(|_| context.delivery.learn_from_edits) {
+        crate::edit_watch::follow(
+            app_handle,
+            crate::edit_watch::Pasted {
+                recording_id,
+                process_id,
+                raw: history.raw_text.clone(),
+                text: text.clone(),
+            },
+        );
+    }
     let paste_ms = t_inject.elapsed().as_millis() as u64;
     gaps.delivery_us = micros(t_inject);
     tracing::info!(target: "pipeline", "inject (clipboard + paste): {:?}", t_inject.elapsed());
@@ -6029,6 +6046,19 @@ pub async fn configure_dictation(
 
     if let Some(keep_recordings) = options.get("keepRecordings").and_then(|v| v.as_bool()) {
         dictation.keep_recordings = keep_recordings;
+    }
+
+    if let Some(learn) = options.get("learnFromEdits").and_then(|v| v.as_bool()) {
+        let turned_off = dictation.learn_from_edits && !learn;
+        dictation.learn_from_edits = learn;
+        if turned_off {
+            let app = app_handle.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Ok(data) = app.path().app_data_dir() {
+                    crate::learned_edits::forget(&crate::learned_edits::path(&data));
+                }
+            });
+        }
     }
 
     if let Some(output_dir) = options.get("outputDir").and_then(|v| v.as_str()) {
@@ -11651,6 +11681,7 @@ pub(crate) mod tests {
             assert!(smart_destination_eligible(&dictation));
             // The private store is written after delivery, so it pauses nothing.
             dictation.keep_recordings = true;
+            dictation.learn_from_edits = true;
             assert!(smart_destination_eligible(&dictation));
             dictation.save_audio = true;
             assert!(!smart_destination_eligible(&dictation));

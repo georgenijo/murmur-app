@@ -72,6 +72,7 @@ mod dictation_owner;
 compile_error!("the `fake-permissions` feature is dev-only: it must never be in a release build");
 mod dictation_telemetry;
 mod dock_watch;
+mod edit_watch;
 pub mod evaluation;
 mod events;
 #[cfg(feature = "fake-permissions")]
@@ -113,6 +114,7 @@ mod insertion_spacing;
 mod kept_recordings;
 mod keyboard;
 pub mod launch;
+mod learned_edits;
 mod legacy_query_cleanup;
 mod legacy_transform_cleanup;
 mod lid_watch;
@@ -509,6 +511,7 @@ pub fn run() {
             commands::logging::get_log_contents,
             commands::kept_recordings::get_kept_recordings_summary,
             commands::kept_recordings::delete_kept_recordings,
+            commands::learned_edits::take_learned_spellings,
             commands::logging::clear_logs,
             commands::logging::log_frontend,
             capture_health::get_capture_health_history,

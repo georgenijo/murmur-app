@@ -1,6 +1,6 @@
 # Tauri Commands Reference
 
-The API reference covers 183 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
+The API reference covers 184 registered commands from `lib.rs`, grouped by source module under `app/src-tauri/src/`. The frontend calls these commands through `invoke()`.
 
 Parameters are listed with their Rust names; the frontend passes them camelCased (`model_name` → `modelName`). `app_handle` / `state` / `window` injections are omitted — they are supplied by Tauri, not by the caller.
 
@@ -306,6 +306,7 @@ without logging their content.
 | `clear_history_blob` | — | `Result<(), String>` | Idempotently removes `history.json` without touching settings or stats. |
 | `get_kept_recordings_summary` | — | `Result<{ count, bytes }, String>` | Main-window-only size of the opt-in `kept-recordings` store, counted on the blocking pool. |
 | `delete_kept_recordings` | — | `Result<(), String>` | Main-window-only deletion of every kept recording. A dictation delivered before the call is not written afterwards. |
+| `take_learned_spellings` | — | `Result<Array<{ heard, written }>, String>` | Main-window-only handover of spellings the user corrected three times in a row (`learnFromEdits`). Each one is returned once; the frontend saves it as an alias. The `learned-spellings-ready` event says when to call it. |
 | `load_history_trash_blob` | — | `Result<Option<String>, String>` | Reads `history-trash.json` (deleted dictations kept for 30 days) under the same rules as `load_history_blob`, with a 64 MiB JSON-array bound. |
 | `save_history_trash_blob` | `blob: String` | `Result<(), String>` | Atomically publishes the dictation Trash JSON array up to 64 MiB. |
 | `clear_history_trash_blob` | — | `Result<(), String>` | Idempotently removes `history-trash.json`. |

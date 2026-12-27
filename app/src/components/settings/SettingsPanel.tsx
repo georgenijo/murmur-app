@@ -1285,6 +1285,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                 <SettingsChevron direction="right" />
               </button>
             ))}
+            <SettingToggle targetId="learn-from-edits" title="Learn from my edits" description="Save a spelling after you fix it three times" hint="For a minute after a paste, Murmur checks that text field for words you correct. It never records keys, skips password fields, and keeps only the corrected words on this Mac. Remove a saved spelling in Aliases. Turning this off deletes what is still being counted." checked={settings.learnFromEdits} defaultChecked={DEFAULT_SETTINGS.learnFromEdits} onChange={() => onUpdateSettings({ learnFromEdits: !settings.learnFromEdits })} />
             <SettingsDisclosure title="Advanced" layout="rows">
               <SettingToggle targetId="developer-terms" title="Developer terms" hint="Use developer vocabulary in code and technical apps and IDE contexts" checked={settings.codeVocabEnabled} defaultChecked={DEFAULT_SETTINGS.codeVocabEnabled} onChange={() => onUpdateSettings({ codeVocabEnabled: !settings.codeVocabEnabled })} />
               <SettingsBranch open={settings.codeVocabEnabled}>

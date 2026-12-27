@@ -7,6 +7,7 @@ pub mod export;
 pub mod integrations;
 pub mod kept_recordings;
 pub mod keyboard;
+pub mod learned_edits;
 pub mod logging;
 pub mod main_thread_watch;
 pub mod meeting;

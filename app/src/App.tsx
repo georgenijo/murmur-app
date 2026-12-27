@@ -1,4 +1,4 @@
-import { dictationKeyLabel, vocabularyPrompt } from './lib/settings';
+import { dictationKeyLabel, vocabularyPrompt, type VocabularyEntry } from './lib/settings';
 import { addSpelling, type SaveTranscriptEdit } from './lib/transcriptEdit';
 import { AppSurface } from './components/ui/AppSurface';
 import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
@@ -99,6 +99,7 @@ import {
 } from './lib/settings';
 import { useLidState } from './lib/hooks/useLidState';
 import { useHeldWhileBusy } from './lib/hooks/useHeldWhileBusy';
+import { useLearnedSpellings } from './lib/hooks/useLearnedSpellings';
 import {
   beginCurrentUiTransition,
   useUiLatencyDestination,
@@ -593,6 +594,11 @@ function App() {
     }
     return null;
   }, [history.editEntry, settings.vocabularyEntries, updateSettings, notifyHistoryError]);
+
+  const saveLearnedSpellings = useCallback((vocabularyEntries: VocabularyEntry[]) => {
+    updateSettings({ vocabularyEntries, customVocabulary: vocabularyPrompt(vocabularyEntries) });
+  }, [updateSettings]);
+  useLearnedSpellings(mainAppReady, settings.vocabularyEntries, saveLearnedSpellings);
 
   const openSettingsPage = useCallback((page: string) => {
     openSettingsTarget({ page });
