@@ -10,8 +10,9 @@ imports do not. FluidAudio's own window reuse replaces the ported
 
 **Why:** On the Mac mini (M4), 0.18.8 decodes short clips in 45 ms instead of
 67 ms with the same text accuracy. On 400 public LibriSpeech clips (6,984 words)
-Ultra made 2.28% word errors against 2.52% for v3, at the same speed and with
-12 MB more memory. A 15-word list fixed 4 more of 60 spoken names, cost about
+Ultra made 2.28% word errors against 2.52% for v3, at the same speed. In the app
+it holds about 140 MB more for a few seconds after a dictation (640 MB against
+496 MB) and the same 31 MB once the Neural Engine lets go. A 15-word list fixed 4 more of 60 spoken names, cost about
 10 ms, and changed Ultra's public-set errors by 0.01 points (v3: 0.11). FluidAudio
 reuses no window decoded with a word list, so decoding while speaking is off for
 those recordings.
