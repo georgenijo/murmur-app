@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 23870b4084c6791641c4697a453f3dbb64776fdc -->
+
+## What's Changed
+### Other Changes
+* feat: default to Parakeet Ultra and give the decoder saved spellings by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1410
+* feat: keep recordings privately for 30 days when asked by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1411
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.78.1...v0.79.0
+
 ## [0.78.1] - 2026-12-26
 
 <!-- Release notes generated using configuration in .github/release.yml at f66943082046d4019311623c7a5959cc0923327b -->
