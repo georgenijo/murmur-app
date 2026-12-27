@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.1] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 2b2a4122b23290b4a0895553a731ca431d52196b -->
+
+## What's Changed
+### Other Changes
+* Let the last word finish when a dictation is stopped by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1417
+* Finish sentences while the user speaks with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1418
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.0...v0.81.1
+
 ## [0.81.0] - 2026-12-27
 
 <!-- Release notes generated using configuration in .github/release.yml at c40f2e91b506d024bdb88b3f1f76445754398f51 -->
