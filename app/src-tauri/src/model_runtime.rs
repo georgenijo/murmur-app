@@ -1,5 +1,5 @@
 use crate::transcriber::{
-    ParakeetBackend, TranscriptionBackend, WhisperBackend, COREML_MODEL_NAME,
+    ParakeetBackend, TranscriptionBackend, WhisperBackend, COHERE_MODEL_NAME, COREML_MODEL_NAME,
     COREML_ULTRA_MODEL_NAME,
 };
 use crate::MutexExt;
@@ -29,6 +29,7 @@ pub enum BackendKind {
     Whisper,
     Parakeet,
     Coreml,
+    Cohere,
 }
 
 impl BackendKind {
@@ -37,6 +38,7 @@ impl BackendKind {
             Self::Whisper => "whisper",
             Self::Parakeet => "parakeet",
             Self::Coreml => "coreml",
+            Self::Cohere => "cohere",
         }
     }
 }
@@ -46,6 +48,7 @@ pub enum InstallKind {
     Whisper,
     Parakeet,
     Coreml,
+    Cohere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +108,16 @@ const COREML_CAPABILITIES: ModelCapabilities = ModelCapabilities {
     punctuation_control: true,
 };
 
+const COHERE_CAPABILITIES: ModelCapabilities = ModelCapabilities {
+    partial_results: false,
+    initial_prompts: false,
+    multilingual: true,
+    translation: false,
+    timestamps: false,
+    confidence: false,
+    punctuation_control: true,
+};
+
 pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
     ModelDefinition {
         model_name: COREML_ULTRA_MODEL_NAME,
@@ -128,6 +141,18 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         install_kind: InstallKind::Coreml,
         warm_on_startup: true,
         retry_unfiltered_on_empty: true,
+        platform: PlatformRequirement::AppleSiliconMac,
+    },
+    ModelDefinition {
+        model_name: COHERE_MODEL_NAME,
+        label: "Cohere Transcribe 2",
+        size: "~1.7 GB",
+        backend: BackendKind::Cohere,
+        accelerator: "Metal GPU",
+        capabilities: COHERE_CAPABILITIES,
+        install_kind: InstallKind::Cohere,
+        warm_on_startup: true,
+        retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::AppleSiliconMac,
     },
     ModelDefinition {
@@ -420,6 +445,16 @@ pub fn create_backend(model_name: &str) -> Result<Box<dyn TranscriptionBackend>,
                 Err("Core ML transcription requires Apple Silicon macOS".to_string())
             }
         }
+        BackendKind::Cohere => {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                Ok(Box::new(crate::transcriber::CohereBackend::new()))
+            }
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            {
+                Err("Cohere Transcribe requires Apple Silicon macOS".to_string())
+            }
+        }
     }
 }
 
@@ -451,6 +486,16 @@ pub fn model_installed(model_name: &str) -> bool {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             {
                 crate::transcriber::coreml::specific_model_exists(model_name)
+            }
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            {
+                false
+            }
+        }
+        InstallKind::Cohere => {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                crate::transcriber::cohere::specific_model_exists()
             }
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             {
@@ -1327,7 +1372,7 @@ mod tests {
             .iter()
             .map(|model| model.model_name)
             .collect::<HashSet<_>>();
-        assert_eq!(names.len(), 8);
+        assert_eq!(names.len(), 9);
         assert!(model_definition("base.en").is_ok());
         assert!(model_definition("future-unknown-model").is_err());
         assert!(create_backend("future-unknown-model").is_err());

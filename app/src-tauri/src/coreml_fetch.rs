@@ -122,6 +122,34 @@ pub(crate) async fn fetch(
     .await
 }
 
+/// Bring `partial` to a verified, complete copy of one published file that is
+/// not part of a Core ML set, with the same resume, retry and SHA-256 rules.
+pub(crate) async fn fetch_file(
+    repo: &str,
+    name: &str,
+    bytes: u64,
+    sha256: &str,
+    partial: &Path,
+    cancel: &Cancellation,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), FetchError> {
+    let file = ModelFile {
+        path: name.to_string(),
+        bytes,
+        sha256: sha256.to_string(),
+    };
+    Fetch {
+        base: format!("{}/{repo}", registry()),
+        files: Vec::new(),
+        cache: partial,
+        cancel,
+        idle: IDLE,
+        backoff: Duration::from_secs(1),
+    }
+    .download(&file, partial, |received| progress(received, bytes))
+    .await
+}
+
 /// Bytes an interrupted install already holds, for the disk preflight.
 pub(crate) fn retained_bytes(model_name: &str, cache: &Path) -> u64 {
     fn size(path: &Path) -> u64 {

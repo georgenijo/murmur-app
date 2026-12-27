@@ -731,6 +731,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             "capture-agent.entitlements.plist",
             "capture-helper.entitlements.plist",
             "capture-worker.entitlements.plist",
+            "speech-helper.entitlements.plist",
         ):
             with self.subTest(filename=filename), (tauri_root / filename).open("rb") as handle:
                 self.assertNotIn(calendar_key, plistlib.load(handle))
@@ -753,6 +754,12 @@ class ReleaseArtifactTests(unittest.TestCase):
                     "com.apple.security.device.microphone": True,
                 },
             )
+
+    def test_speech_helper_has_a_fixed_identity_and_no_entitlements(self) -> None:
+        self.assertEqual(HELPERS["murmur-speech-helper"], "com.localdictation.speech-helper")
+        path = Path(__file__).parents[1] / "app/src-tauri/speech-helper.entitlements.plist"
+        with path.open("rb") as handle:
+            self.assertEqual(plistlib.load(handle), {})
 
     def test_capture_executable_info_templates_are_role_specific_and_versioned(self) -> None:
         capture_helper = (

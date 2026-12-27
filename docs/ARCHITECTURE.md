@@ -326,12 +326,13 @@ Two patterns do most of the concurrency work:
 
 ### Model runtime (`model_runtime.rs`)
 
-One catalog is the single source of truth for all eight shipped models:
+One catalog is the single source of truth for all nine shipped models:
 
 | Model | Backend | Accelerator | Size |
 |-------|---------|-------------|------|
 | `parakeet-ultra-coreml` | FluidAudio / Core ML | Apple Neural Engine | ~630 MB |
 | `parakeet-tdt-0.6b-v3-coreml` | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
+| `cohere-transcribe-2` | transcribe.cpp in `murmur-speech-helper` | Metal GPU | ~1.7 GB |
 | `parakeet-tdt-0.6b-v2-fp16` | sherpa-onnx | CPU | ~1.2 GB |
 | `tiny.en` | whisper.cpp | Metal GPU | ~75 MB |
 | `base.en` | whisper.cpp | Metal GPU | ~150 MB |
@@ -344,6 +345,8 @@ Each entry declares its backend, accelerator, capabilities (multilingual, transl
 The manager serializes load/warm/readiness/unload, emits generation-ordered `model-runtime-status-changed` events, and reports a `LoadReport` (`lock_wait_ms`, `load_ms`, `cache_hit`) that feeds the performance record. Idle release is user-configurable (`idleTimeoutMinutes`, including a power-adapter-only keep-loaded policy).
 
 **Warm-on-record:** `start_native_recording` kicks off `spawn_model_preparation()` immediately after audio capture starts, so model load overlaps with the user still speaking. By the time the key is released the model is usually resident.
+
+**Speech helper:** Cohere Transcribe 2 runs in `murmur-speech-helper` (`sidecars/speech`), a child process with no network code and no entitlements. `transcriber/cohere.rs` starts it, sends audio over its stdin, and kills it on unload or when a reply is late; one that died is restarted once and the same recording decoded again. It is separate because its ggml cannot be linked beside whisper-rs's.
 
 ### `transcriber/` — Inference Backends
 

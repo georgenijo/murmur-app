@@ -409,6 +409,7 @@ export interface Settings {
 export type ModelOption =
   | 'parakeet-ultra-coreml'
   | 'parakeet-tdt-0.6b-v3-coreml'
+  | 'cohere-transcribe-2'
   | 'tiny.en'
   | 'base.en'
   | 'small.en'
@@ -417,11 +418,12 @@ export type ModelOption =
   // --- Parakeet backend (removable): delete this member to remove. ---
   | 'parakeet-tdt-0.6b-v2-fp16';
 
-export type TranscriptionBackend = 'whisper' | 'parakeet' | 'coreml';
+export type TranscriptionBackend = 'whisper' | 'parakeet' | 'coreml' | 'cohere';
 
 export const MODEL_OPTIONS: { value: ModelOption; label: string; size: string; backend: TranscriptionBackend }[] = [
   { value: 'parakeet-ultra-coreml', label: 'Parakeet Ultra', size: '~630 MB', backend: 'coreml' },
   { value: 'parakeet-tdt-0.6b-v3-coreml', label: 'Parakeet Core ML', size: '~470 MB', backend: 'coreml' },
+  { value: 'cohere-transcribe-2', label: 'Cohere Transcribe 2', size: '~1.7 GB', backend: 'cohere' },
   { value: 'tiny.en', label: 'Whisper Tiny (English)', size: '~75 MB', backend: 'whisper' },
   { value: 'base.en', label: 'Whisper Base (English)', size: '~150 MB', backend: 'whisper' },
   { value: 'small.en', label: 'Whisper Small (English)', size: '~500 MB', backend: 'whisper' },

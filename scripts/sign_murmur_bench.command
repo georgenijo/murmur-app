@@ -30,6 +30,7 @@ python3 scripts/finalize_macos_bundle.py \
   --capture-agent-launchd-plist app/src-tauri/macos/com.localdictation.capture-agent.plist \
   --capture-helper-entitlements app/src-tauri/capture-helper.entitlements.plist \
   --capture-worker-entitlements app/src-tauri/capture-worker.entitlements.plist \
+  --speech-helper-entitlements app/src-tauri/speech-helper.entitlements.plist \
   --expected-team-id "$TEAM_ID"
 
 print -- "[3/3] Verifying signed app"

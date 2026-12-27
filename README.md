@@ -98,6 +98,7 @@ Models download on demand and can be switched in Settings.
 |---|---|---:|---|
 | Parakeet Ultra (default) | Apple Neural Engine | ~630 MB | Multilingual |
 | Parakeet TDT 0.6B v3 | Apple Neural Engine | ~470 MB | Multilingual |
+| Cohere Transcribe 2 (fewest errors) | Metal GPU | ~1.7 GB | Multilingual |
 | Parakeet TDT 0.6B v2 | CPU | ~1.2 GB | English |
 | Whisper Tiny | Metal GPU | ~75 MB | English |
 | Whisper Base | Metal GPU | ~150 MB | English |

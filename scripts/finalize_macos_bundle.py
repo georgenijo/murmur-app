@@ -14,6 +14,7 @@ HELPERS = {
     "murmur-capture-agent": "com.localdictation.capture-agent",
     "murmur-capture-helper": "com.localdictation.capture-helper",
     "murmur-capture-worker": "com.localdictation.capture-worker",
+    "murmur-speech-helper": "com.localdictation.speech-helper",
 }
 CAPTURE_AGENT_PLIST = "com.localdictation.capture-agent.plist"
 CAPTURE_AGENT_MACH_SERVICE = "com.localdictation.capture-agent.xpc"
@@ -217,6 +218,7 @@ def main() -> int:
     parser.add_argument("--capture-helper-entitlements", type=Path, required=True)
     parser.add_argument("--capture-worker-entitlements", type=Path, required=True)
     parser.add_argument("--capture-agent-entitlements", type=Path, required=True)
+    parser.add_argument("--speech-helper-entitlements", type=Path, required=True)
     parser.add_argument("--capture-agent-info-plist", type=Path, required=True)
     parser.add_argument("--capture-helper-info-plist", type=Path, required=True)
     parser.add_argument("--capture-worker-info-plist", type=Path, required=True)
@@ -280,6 +282,12 @@ def main() -> int:
         args.capture_worker_entitlements,
         HELPERS["murmur-capture-worker"],
     )
+    sign(
+        helpers["murmur-speech-helper"],
+        args.identity,
+        args.speech_helper_entitlements,
+        HELPERS["murmur-speech-helper"],
+    )
     sign(main_binary, args.identity, args.main_entitlements)
     sign(app, args.identity, args.main_entitlements)
 
@@ -298,6 +306,11 @@ def main() -> int:
         entitlements(helpers["murmur-capture-worker"]),
         args.capture_worker_entitlements,
         "capture worker",
+    )
+    require_exact(
+        entitlements(helpers["murmur-speech-helper"]),
+        args.speech_helper_entitlements,
+        "speech helper",
     )
     require_exact(entitlements(main_binary), args.main_entitlements, "main executable")
     with launchd_plist.open("rb") as handle:

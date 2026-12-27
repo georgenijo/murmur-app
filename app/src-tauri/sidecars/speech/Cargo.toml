@@ -1,0 +1,13 @@
+[package]
+name = "murmur-speech-helper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+murmur-speech-helper-protocol = { path = "../../crates/speech-helper-protocol" }
+
+# Its own process, not a dependency of the app: this library and whisper-rs each
+# link a different ggml, whose symbols would clash in one executable.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+transcribe-cpp = "=0.6.0"

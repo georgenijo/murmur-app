@@ -170,7 +170,7 @@ jobs:
           # One cargo invocation builds the app, the capture helper and the
           # capture worker (shared dependencies compile once). build.rs drops
           # externalBin for tauri-build only; beforeBundleCommand stages the
-          # three binaries after cargo and before the bundler runs.
+          # four binaries after cargo and before the bundler runs.
           MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"
           # Debuginfo-free native objects (webrtc/abseil, whisper.cpp) and a
           # cached ccache directory make a partial Rust-cache hit cheap.
@@ -199,6 +199,10 @@ jobs:
           if grep -q -- '--stage-only' scripts/build_capture_helpers.py; then
             TAURI_CONFIG='{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs","beforeBundleCommand":"python3 ../scripts/build_capture_helpers.py --release --stage-only"}}'
             CARGO_ARGS=(-- --locked -p ui -p murmur-capture-helper)
+            # An older baseline commit has no speech helper.
+            if grep -q murmur-speech-helper scripts/build_capture_helpers.py; then
+              CARGO_ARGS+=(-p murmur-speech-helper)
+            fi
           else
             unset MURMUR_DEFER_EXTERNAL_BIN_STAGE
             python3 scripts/build_capture_helpers.py --release

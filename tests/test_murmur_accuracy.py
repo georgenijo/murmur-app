@@ -215,6 +215,7 @@ class ArmTests(unittest.TestCase):
             [
                 ("coreml-ultra", "parakeet-ultra-coreml"),
                 ("coreml-v3-auto", "parakeet-tdt-0.6b-v3-coreml"),
+                ("cohere-2", "cohere-transcribe-2"),
                 ("sherpa-v2-en", "parakeet-tdt-0.6b-v2-fp16"),
             ],
         )
