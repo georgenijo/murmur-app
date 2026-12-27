@@ -5,7 +5,9 @@
 use super::tests::test_state;
 use super::*;
 use crate::audio_lifecycle::PeekSince;
-use crate::transcriber::{TranscriptionBackend, COREML_MODEL_NAME, COREML_ULTRA_MODEL_NAME};
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use crate::transcriber::COREML_ULTRA_MODEL_NAME;
+use crate::transcriber::{TranscriptionBackend, COREML_MODEL_NAME};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::vad_stream::SegmentParams;
 use crate::vad_stream::StreamSnapshot;
