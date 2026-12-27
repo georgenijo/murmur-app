@@ -71,6 +71,7 @@ import { Select } from '../ui/Select';
 import { goalOptions } from '../home/DailyGoalCard';
 import { sanitizeDailyWordGoal } from '../../lib/dailyGoal';
 import { HistoryRetentionSetting } from './HistoryRetentionSetting';
+import { KeepRecordingsSetting } from './KeepRecordingsSetting';
 import type { HistoryRetentionDays } from '../../lib/history';
 import { INTERNAL_BENCHMARK_BUILD } from '../../lib/buildFlavor';
 import { playSoundCue, type SoundCue } from '../../lib/soundCues';
@@ -1411,6 +1412,10 @@ export const SettingsPanel = memo(function SettingsPanel({
               onChange={(historyRetentionDays) => onUpdateSettings({ historyRetentionDays })}
               countExpired={countExpiredTranscripts}
               retainHistory={settings.retainHistory}
+            />
+            <KeepRecordingsSetting
+              checked={settings.keepRecordings} defaultChecked={DEFAULT_SETTINGS.keepRecordings}
+              onChange={() => onUpdateSettings({ keepRecordings: !settings.keepRecordings })}
             />
             <SettingToggle
               targetId="history-changes"

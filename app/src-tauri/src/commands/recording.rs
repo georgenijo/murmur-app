@@ -4477,6 +4477,54 @@ struct PipelineStopContext {
     pipeline_op: Option<PipelineOwner>,
 }
 
+/// Hand a delivered dictation to the opt-in private store, off the pipeline
+/// thread and after the paste, so it can never delay one.
+fn keep_recording(
+    app_handle: &tauri::AppHandle,
+    recording_id: u64,
+    samples: &[f32],
+    text: &str,
+    history: &PipelineHistory,
+    context: &DictationContextSnapshot,
+) {
+    let wipes = crate::kept_recordings::wipes();
+    let kept = (context.delivery.keep_recordings && !crate::kept_recordings::secure_input_active())
+        .then(|| {
+            (
+                samples.to_vec(),
+                crate::kept_recordings::KeptDictation {
+                    recording_id,
+                    model_id: context.transcription.model_name.clone(),
+                    language: context.transcription.language.clone(),
+                    raw_text: history.raw_text.clone(),
+                    text: text.to_string(),
+                },
+            )
+        });
+    let app = app_handle.clone();
+    tokio::task::spawn_blocking(move || {
+        let Ok(data) = app.path().app_data_dir() else {
+            return;
+        };
+        let root = crate::kept_recordings::root(&data);
+        let now = crate::kept_recordings::now_ms();
+        if let Some((samples, dictation)) = kept {
+            let result = crate::kept_recordings::keep(&root, &samples, &dictation, now, || {
+                let state = app.state::<State>();
+                let enabled = state.app_state.dictation.lock_or_recover().keep_recordings;
+                enabled
+                    && crate::kept_recordings::wipes() == wipes
+                    && !state.app_state.is_cancelled(recording_id)
+            });
+            if let Err(error) = result {
+                tracing::warn!(target: "pipeline", recording_id, "dictation was not kept: {error}");
+            }
+        }
+        // Also when paused: turning the setting off does not extend the 30 days.
+        crate::kept_recordings::expire(&root, now);
+    });
+}
+
 /// Shared transcription pipeline: model init -> transcribe -> inject text -> set idle.
 /// `recording_id` is checked against `app_state.cancelled_id` at checkpoints;
 /// if cancelled, returns empty text without clipboard write or paste.
@@ -5300,6 +5348,7 @@ async fn run_transcription_pipeline(
     if text.is_empty() {
         delivery_timing.update(|r| dt::set_outcome(r, dt::Outcome::NoText));
     }
+    keep_recording(app_handle, recording_id, samples, &text, &history, &context);
     let paste_ms = t_inject.elapsed().as_millis() as u64;
     gaps.delivery_us = micros(t_inject);
     tracing::info!(target: "pipeline", "inject (clipboard + paste): {:?}", t_inject.elapsed());
@@ -5976,6 +6025,10 @@ pub async fn configure_dictation(
 
     if let Some(save_audio) = options.get("saveAudio").and_then(|v| v.as_bool()) {
         dictation.save_audio = save_audio;
+    }
+
+    if let Some(keep_recordings) = options.get("keepRecordings").and_then(|v| v.as_bool()) {
+        dictation.keep_recordings = keep_recordings;
     }
 
     if let Some(output_dir) = options.get("outputDir").and_then(|v| v.as_str()) {
@@ -11595,6 +11648,9 @@ pub(crate) mod tests {
             }];
             assert!(!smart_destination_eligible(&dictation));
             dictation.auto_paste = true;
+            assert!(smart_destination_eligible(&dictation));
+            // The private store is written after delivery, so it pauses nothing.
+            dictation.keep_recordings = true;
             assert!(smart_destination_eligible(&dictation));
             dictation.save_audio = true;
             assert!(!smart_destination_eligible(&dictation));

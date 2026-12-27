@@ -5,6 +5,7 @@ pub mod dictation_diagnostics;
 pub mod dictation_preview;
 pub mod export;
 pub mod integrations;
+pub mod kept_recordings;
 pub mod keyboard;
 pub mod logging;
 pub mod main_thread_watch;
