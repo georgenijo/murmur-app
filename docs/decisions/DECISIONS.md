@@ -1,5 +1,24 @@
 # Decisions Log
 
+## 2026-12-27: Cohere Transcribe 2 hears short gaps between words
+
+**Decision:** Gaps of up to 2 seconds between stretches of detected speech are
+decoded too with Cohere Transcribe 2. Longer silences and both ends are still cut.
+
+**Why:** Quietly spoken words can score as silence. In one dictation 0.4 s with
+"and the water" was cut out, and the model wrote "The harbor was completely still"
+instead. Keeping short gaps brought the words back. On 70 clips with known words
+(clean, quiet, noisy, short and long pauses) the word errors stayed at 124 and
+errors with punctuation went from 189 to 187, at 2% more decoding time. Keeping
+more audio at the ends, or everything, added errors.
+
+**Limits:** Only when the incremental voice detection ran; its batch fallback still
+cuts gaps. Other engines are unchanged and were not measured.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`, `commands/recording.rs`
+
 ## 2026-12-27: Cohere Transcribe 2 finishes sentences while the user speaks
 
 **Decision:** During a dictation with Cohere Transcribe 2, Murmur decodes what was

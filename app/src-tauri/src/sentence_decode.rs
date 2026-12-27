@@ -8,8 +8,8 @@
 //! which also heard what came next, ends it at the same words and goes on with a
 //! new sentence. The later decode's text is kept. At Stop only the audio after the last finished sentence is left.
 //!
-//! The speech is the kept (VAD-trimmed) audio, rebuilt from the incremental VAD's
-//! segments. At Stop the final kept audio must start with exactly the samples
+//! The speech is the audio between the first and last of the incremental VAD's
+//! segments, without long silences ([`fill_gaps`]). At Stop the final kept audio must start with exactly the samples
 //! the finished sentences were decoded from, or the whole clip is decoded.
 //!
 //! State is keyed by recording id, no lock is held across inference, and nothing
@@ -27,6 +27,24 @@ const ANY_GAP: usize = 5 * 16_000;
 /// fewer words the later one may have written before them.
 const SAME_WORDS: usize = 4;
 const DRIFT: usize = 3;
+/// Gaps between VAD segments up to this long are decoded too.
+const KEEP_GAP: usize = 2 * 16_000;
+
+/// `segments` with every gap up to [`KEEP_GAP`] added to the segment after it.
+/// Quietly spoken words can score as silence. Without them the model does not
+/// only miss those words, it makes up others that fit.
+pub(crate) fn fill_gaps(segments: &[Bounds]) -> Vec<Bounds> {
+    let mut before = None;
+    segments
+        .iter()
+        .map(|&(start, end)| {
+            let from = before
+                .replace(end)
+                .filter(|at| start.saturating_sub(*at) <= KEEP_GAP);
+            (from.unwrap_or(start), end)
+        })
+        .collect()
+}
 
 /// Why Stop decoded the whole clip. Content-free; the `outcome` of
 /// `pipeline.sentence_decode_outcome`.
@@ -58,7 +76,7 @@ impl Reason {
     }
 }
 
-/// Whole VAD segments to add before the next decode.
+/// Whole VAD segments, with the gaps to keep, to add before the next decode.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Plan {
     first: usize,
@@ -190,11 +208,13 @@ impl SentenceDecode {
             return None;
         }
         let new = snapshot.segments.get(self.segments..)?;
+        let filled = fill_gaps(&snapshot.segments);
+        let filled = &filled[self.segments..];
         let decoded = self.open.last().map_or(self.cut, |(end, _)| *end);
         let needed = MIN_NEW.max((decoded - self.cut) / 4);
         let mut waiting = self.kept.len() - decoded;
         let mut last = None;
-        for (index, &(start, end)) in new.iter().enumerate() {
+        for (index, &(start, end)) in filled.iter().enumerate() {
             waiting += end - start;
             let pause = match new.get(index + 1) {
                 Some(next) => waiting >= ANY_GAP || next.0.saturating_sub(end) >= MIN_PAUSE,
@@ -206,7 +226,7 @@ impl SentenceDecode {
         }
         last.map(|last| Plan {
             first: self.segments,
-            segments: new[..=last].to_vec(),
+            segments: filled[..=last].to_vec(),
         })
     }
 

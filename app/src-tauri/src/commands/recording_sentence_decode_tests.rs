@@ -129,6 +129,18 @@ fn stop_decodes_only_what_is_left_or_the_whole_clip() {
 }
 
 #[test]
+fn the_decoded_audio_keeps_short_gaps_only() {
+    let samples: Vec<f32> = (0..100_000).map(|sample| sample as f32).collect();
+    let bounds = [(1_000, 20_000), (26_400, 40_000), (90_000, 95_000)];
+    let kept = with_short_gaps(&samples, &bounds).unwrap();
+    assert_eq!(
+        kept,
+        [&samples[1_000..40_000], &samples[90_000..95_000]].concat()
+    );
+    assert_eq!(with_short_gaps(&samples, &[(0, 100_001)]), None);
+}
+
+#[test]
 fn only_a_lost_buffer_ends_the_session() {
     let session = Mutex::new(SentenceDecode::default());
     let snapshot = || {
@@ -212,7 +224,7 @@ fn sentence_accuracy() {
         let batch =
             || -> Result<crate::vad::VadResult, String> { panic!("incremental VAD failed") };
         let stopped = crate::vad_stream::stop_vad(true, slot.take(id), id, &raw, params, batch);
-        let crate::vad::VadResult::Speech(kept) = stopped.0.unwrap() else {
+        let Some(kept) = stopped.2.and_then(|bounds| with_short_gaps(&raw, &bounds)) else {
             continue;
         };
         let started = std::time::Instant::now();
