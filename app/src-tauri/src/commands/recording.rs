@@ -619,20 +619,19 @@ fn commit_stream_piece(
     }
 }
 
-/// The next finished window to decode, if the kept speech already reaches past it
-/// (`window_decode`). Takes no backend lock and reads only the audio the window
-/// still misses.
+/// The speech to decode ahead, if enough new speech was kept since the last time
+/// (`window_decode`). Takes no backend lock and reads only the new audio.
 fn prepare_window_decode(
     recording_id: u64,
     session: &Mutex<crate::window_decode::WindowDecode>,
     snapshot: impl FnOnce() -> Option<crate::vad_stream::StreamSnapshot>,
     peek: impl FnOnce(usize) -> audio_lifecycle::PeekSince,
-) -> Option<crate::window_decode::Window> {
+) -> Option<crate::window_decode::Ready> {
     if !session.lock_or_recover().is_active(recording_id) {
         return None;
     }
-    // A failed or taken VAD stream only stops new windows; Stop still checks the
-    // decoded ones against the final audio.
+    // A failed or taken VAD stream only stops new decodes; Stop still compares the
+    // earlier ones with the final audio.
     let snapshot = snapshot()?;
     let plan = session.lock_or_recover().plan(recording_id, &snapshot)?;
     let raw = match plan.raw_start().map(peek) {
@@ -648,7 +647,7 @@ fn prepare_window_decode(
     };
     session
         .lock_or_recover()
-        .take_window(recording_id, &plan, &raw)
+        .take_ready(recording_id, &plan, &raw)
 }
 
 async fn decode_one_dictation_partial<R: tauri::Runtime>(
@@ -760,7 +759,7 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                     .lock_or_recover()
                     .begin(recording_id);
             }
-            let mut finished_window = prepare_window_decode(
+            let mut decode_ahead = prepare_window_decode(
                 recording_id,
                 &state.app_state.window_decode,
                 || {
@@ -779,6 +778,7 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                     &transcription.model_name,
                     || dictation_preview_may_start_if_uncontended(&state.app_state, recording_id),
                     |backend| {
+                        backend.set_vocabulary(&transcription.vocabulary);
                         if let Some((plan, piece)) = reuse_commit.take() {
                             // Never hold reuse state across inference. Stop/cancel
                             // may clear it while this non-cancellable decode runs.
@@ -797,11 +797,11 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                                 decoded,
                             );
                         }
-                        if let Some(window) = finished_window.take() {
-                            let decoded = backend.decode_window(window.index, &window.samples);
+                        if let Some(ready) = decode_ahead.take() {
+                            let decoded = backend.decode_ahead(&ready.samples, ready.index == 0);
                             state.app_state.window_decode.lock_or_recover().commit(
                                 recording_id,
-                                window.index,
+                                ready.index,
                                 decoded,
                             );
                         }
@@ -4357,38 +4357,41 @@ fn decode_final_with_windows(
     filtered: &[f32],
     original: &[f32],
     vad_trimmed: bool,
-    windows: Option<Result<Vec<transcriber::WindowTokens>, crate::window_decode::Reason>>,
+    windows: Option<Result<(), crate::window_decode::Reason>>,
     reuse: Result<Option<crate::stream_reuse::FinalPlan>, crate::stream_reuse::Reason>,
 ) -> Result<FinalDecode, String> {
     use crate::window_decode::{emit_outcome, Reason};
+    backend.set_vocabulary(&transcription.vocabulary);
     let fallback = match windows {
         None => None,
         Some(Err(reason)) => Some(reason),
-        Some(Ok(windows)) => match backend.transcribe_with_windows(
-            filtered,
-            &windows,
-            transcription.smart_punctuation,
-        ) {
-            Ok(text) => {
-                emit_outcome(recording_id, "used", windows.len());
-                return finish_coreml_vad_retry_report(
-                    backend,
-                    &transcription.model_name,
-                    text,
-                    filtered.len(),
-                    original,
-                    vad_trimmed,
-                    &transcription.language,
-                    transcription.prompt.as_deref(),
-                    transcription.smart_punctuation,
-                )
-                .map(|attempt| FinalDecode {
-                    attempt,
-                    reuse: None,
-                });
+        Some(Ok(())) => {
+            match backend.transcribe_decoded_ahead(filtered, transcription.smart_punctuation) {
+                Ok((text, windows)) => {
+                    let outcome = match windows {
+                        0 => Reason::AudioMismatch.as_str(),
+                        _ => "used",
+                    };
+                    emit_outcome(recording_id, outcome, windows);
+                    return finish_coreml_vad_retry_report(
+                        backend,
+                        &transcription.model_name,
+                        text,
+                        filtered.len(),
+                        original,
+                        vad_trimmed,
+                        &transcription.language,
+                        transcription.prompt.as_deref(),
+                        transcription.smart_punctuation,
+                    )
+                    .map(|attempt| FinalDecode {
+                        attempt,
+                        reuse: None,
+                    });
+                }
+                Err(_) => Some(Reason::FinalDecodeError),
             }
-            Err(_) => Some(Reason::FinalDecodeError),
-        },
+        }
     };
     if let Some(reason) = fallback {
         emit_outcome(recording_id, reason.as_str(), 0);
@@ -4680,7 +4683,7 @@ async fn run_transcription_pipeline(
                     app_state
                         .window_decode
                         .lock_or_recover()
-                        .take_final(recording_id, &samples_for_transcription)
+                        .take_final(recording_id)
                 });
                 let result = decode_final_with_windows(
                     backend,
@@ -11008,6 +11011,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,
@@ -11065,6 +11069,7 @@ pub(crate) mod tests {
                 language: "auto".into(),
                 vad_sensitivity: sensitivity,
                 prompt: None,
+                vocabulary: Vec::new(),
                 smart_punctuation: true,
                 streaming_pipeline_enabled: streaming,
                 incremental_vad_enabled: false,
@@ -11099,6 +11104,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,
@@ -11130,6 +11136,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,

@@ -76,6 +76,8 @@ pub struct TranscriptionSettings {
     pub language: String,
     pub vad_sensitivity: u32,
     pub prompt: Option<String>,
+    /// Words the Core ML decoder prefers, frozen at recording start.
+    pub vocabulary: Vec<String>,
     pub smart_punctuation: bool,
     /// Streaming setting frozen at recording start (E1 incremental VAD).
     pub streaming_pipeline_enabled: bool,
@@ -255,9 +257,16 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
         smart_formatting_enabled,
     );
 
+    let vocabulary = crate::vocabulary_alias::decoder_terms(
+        &global.vocabulary_entries,
+        inputs.bundle_id,
+        &global.app_profiles,
+    );
     let decode_during_speech_enabled = global.decode_during_speech_enabled
         && !global.streaming_pipeline_enabled
-        && crate::transcriber::is_coreml_model(&global.model_name);
+        && crate::transcriber::is_coreml_model(&global.model_name)
+        // FluidAudio reuses no window decoded with a vocabulary.
+        && vocabulary.is_empty();
 
     DictationContextSnapshot {
         homophone_engine: None,
@@ -273,6 +282,7 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             language: global.language.clone(),
             vad_sensitivity: global.vad_sensitivity,
             prompt: inputs.prompt,
+            vocabulary,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
             // Windows are cut from the incremental VAD's segments.

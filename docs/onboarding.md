@@ -69,7 +69,7 @@ Rust unit tests cover backend dispatch/cache validation, keyboard detection, aud
 
 ## Default Core ML Model
 
-New installs use `parakeet-tdt-0.6b-v3-coreml`, powered by FluidAudio and the Apple Neural Engine. First launch downloads and compiles about 470 MB into `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3/`. This can take tens of seconds the first time. Whisper and the sherpa-onnx CPU Parakeet model remain available in Settings.
+New installs use `parakeet-ultra-coreml`, powered by FluidAudio and the Apple Neural Engine. First launch downloads and compiles about 630 MB into `~/Library/Application Support/FluidAudio/Models/parakeet-ultra/`. This can take tens of seconds the first time. Whisper and the sherpa-onnx CPU Parakeet model remain available in Settings.
 
 CI runs `cargo check`, `cargo test --lib`, `npx tsc --noEmit`, and `npm test` on every push to main and on PRs.
 

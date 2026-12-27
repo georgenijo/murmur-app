@@ -407,6 +407,7 @@ export interface Settings {
 }
 
 export type ModelOption =
+  | 'parakeet-ultra-coreml'
   | 'parakeet-tdt-0.6b-v3-coreml'
   | 'tiny.en'
   | 'base.en'
@@ -419,6 +420,7 @@ export type ModelOption =
 export type TranscriptionBackend = 'whisper' | 'parakeet' | 'coreml';
 
 export const MODEL_OPTIONS: { value: ModelOption; label: string; size: string; backend: TranscriptionBackend }[] = [
+  { value: 'parakeet-ultra-coreml', label: 'Parakeet Ultra', size: '~630 MB', backend: 'coreml' },
   { value: 'parakeet-tdt-0.6b-v3-coreml', label: 'Parakeet Core ML', size: '~470 MB', backend: 'coreml' },
   { value: 'tiny.en', label: 'Whisper Tiny (English)', size: '~75 MB', backend: 'whisper' },
   { value: 'base.en', label: 'Whisper Base (English)', size: '~150 MB', backend: 'whisper' },
@@ -542,7 +544,7 @@ export const LANGUAGE_OPTIONS: { value: string; label: string }[] = [
 export const DEFAULT_SETTINGS: Settings = {
   // FluidAudio runs Parakeet v3 on the Apple Neural Engine. Existing persisted
   // Whisper and sherpa selections remain valid and are never force-migrated.
-  model: 'parakeet-tdt-0.6b-v3-coreml',
+  model: 'parakeet-ultra-coreml',
   doubleTapKey: 'shift_l',
   lidClosedKeyEnabled: false,
   lidClosedKey: 'shift_l',

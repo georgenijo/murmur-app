@@ -28,7 +28,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const COREML: ModelOption = 'parakeet-tdt-0.6b-v3-coreml';
+const COREML: ModelOption = 'parakeet-ultra-coreml';
 
 describe('onboarding model state with native IPC boundaries', () => {
   let container: HTMLDivElement;

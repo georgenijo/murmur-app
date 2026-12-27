@@ -213,6 +213,7 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(
             runs,
             [
+                ("coreml-ultra", "parakeet-ultra-coreml"),
                 ("coreml-v3-auto", "parakeet-tdt-0.6b-v3-coreml"),
                 ("sherpa-v2-en", "parakeet-tdt-0.6b-v2-fp16"),
             ],

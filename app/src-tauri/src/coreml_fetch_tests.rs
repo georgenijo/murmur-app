@@ -1,6 +1,7 @@
 //! Real HTTP against a loopback server that can drop, stall, ignore `Range`,
 //! change or weaken ETags, redirect, throttle and serve wrong bytes.
 use super::*;
+use crate::transcriber::COREML_MODEL_NAME;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -217,7 +218,7 @@ const BIG_BYTES: usize = 3 * 1024 * 1024;
 
 /// The real manifest's paths with small distinct contents and one 3 MiB file.
 fn model() -> HashMap<String, Vec<u8>> {
-    manifest()
+    manifest(COREML_MODEL_NAME)
         .into_iter()
         .enumerate()
         .map(|(index, file)| {
@@ -303,14 +304,34 @@ impl Rig {
 
 #[test]
 fn manifest_is_the_whole_repository_folder_and_safe_to_join() {
-    let files = manifest();
-    assert_eq!(files.len(), 23);
-    assert_eq!(files.iter().map(|f| f.bytes).sum::<u64>(), 483_257_242);
-    assert!(files.is_sorted_by_key(|f| f.bytes), "metadata comes first");
-    for file in &files {
-        assert!(file.sha256.len() == 64 && file.bytes > 0);
-        assert!(!file.path.contains("..") && !file.path.starts_with('/'));
+    for (model, count, bytes) in [
+        (COREML_MODEL_NAME, 23, 483_257_242),
+        (COREML_ULTRA_MODEL_NAME, 20, 632_314_500),
+    ] {
+        let files = manifest(model);
+        assert_eq!(files.len(), count);
+        assert_eq!(files.iter().map(|f| f.bytes).sum::<u64>(), bytes);
+        assert!(files.is_sorted_by_key(|f| f.bytes), "metadata comes first");
+        for file in &files {
+            assert!(file.sha256.len() == 64 && file.bytes > 0);
+            assert!(!file.path.contains("..") && !file.path.starts_with('/'));
+        }
     }
+}
+
+#[test]
+fn an_interrupted_download_of_one_model_never_counts_for_the_other() {
+    let v3 = Path::new("/models/parakeet-tdt-0.6b-v3");
+    let ultra = Path::new("/models/parakeet-ultra");
+    assert_eq!(
+        staging_dir(v3),
+        Some(Path::new("/models").join(STAGING_DIR))
+    );
+    assert_ne!(staging_dir(v3), staging_dir(ultra));
+    assert_eq!(
+        staging_dir(ultra).unwrap().parent(),
+        Some(Path::new("/models"))
+    );
 }
 
 #[tokio::test]
@@ -610,7 +631,7 @@ fn without_a_resumable_install_cleanup_touches_nothing() {
     let cache = root.path().join("parakeet-tdt-0.6b-v3");
     fs::create_dir(&cache).unwrap();
     discard_staging(&cache);
-    assert_eq!(retained_bytes(&cache), 0);
+    assert_eq!(retained_bytes(COREML_MODEL_NAME, &cache), 0);
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
@@ -632,12 +653,12 @@ fn progress_is_emitted_once_per_percent() {
 #[ignore]
 async fn harness_fetch() {
     assert!(registry().starts_with("http://127.0.0.1:"));
-    let cache = cache().unwrap();
+    let cache = cache(COREML_MODEL_NAME).unwrap();
     assert!(cache.starts_with("/private/tmp") || cache.starts_with("/tmp"));
     let mut events = 0;
     let steps = percent_steps(|_, _| events += 1);
     let began = Instant::now();
-    let result = fetch(&cache, &Cancellation::default(), steps).await;
+    let result = fetch(COREML_MODEL_NAME, &cache, &Cancellation::default(), steps).await;
     println!(
         "RESULT {result:?} wall={:.2} events={events}",
         began.elapsed().as_secs_f64()

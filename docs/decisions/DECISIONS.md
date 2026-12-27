@@ -1,5 +1,27 @@
 # Decisions Log
 
+## 2026-12-27: Parakeet Ultra is the default, and saved spellings steer the decoder
+
+**Decision:** Move FluidAudio from 0.14.1 to 0.18.8 and make Parakeet Ultra the
+model for new installs. Existing installs keep the model they chose. Dictation
+gives the decoder its saved spellings (the newest 100 that apply); meetings and
+imports do not. FluidAudio's own window reuse replaces the ported
+`WindowDecoder.swift`.
+
+**Why:** On the Mac mini (M4), 0.18.8 decodes short clips in 45 ms instead of
+67 ms with the same text accuracy. On 400 public LibriSpeech clips (6,984 words)
+Ultra made 2.28% word errors against 2.52% for v3, at the same speed. In the app
+it holds about 140 MB more for a few seconds after a dictation (640 MB against
+496 MB) and the same 31 MB once the Neural Engine lets go. A 15-word list fixed 4 more of 60 spoken names, cost about
+10 ms, and changed Ultra's public-set errors by 0.01 points (v3: 0.11). FluidAudio
+reuses no window decoded with a word list, so decoding while speaking is off for
+those recordings.
+
+**Status:** active; replaces "No decode-time vocabulary biasing for Parakeet yet"
+(2026-10-29)
+
+**References:** `crates/fluidaudio-rs`, `window_decode.rs`, `vocabulary_alias.rs`
+
 ## 2026-11-24: The word wheel pill fits its words, and finished lines never roll back
 
 **Decision:** With Live Words on, the floating pill is the dot and the full
@@ -207,6 +229,9 @@ text with no added latency (20/30 term hits vs 19/30). transcribe.cpp would
 need a second ggml copy, which can't link beside whisper.cpp, or a whole second
 Parakeet runtime in a sidecar. Real-voice accuracy is unmeasured; revisit with
 the #827 accuracy corpus. Details: Transcription.
+
+**Status:** replaced by "Parakeet Ultra is the default, and saved spellings steer
+the decoder" (2026-12-27)
 
 ## 2026-10-28: Mode-aware spoken numbers and context-cued vocabulary
 

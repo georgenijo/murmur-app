@@ -326,10 +326,11 @@ Two patterns do most of the concurrency work:
 
 ### Model runtime (`model_runtime.rs`)
 
-One catalog is the single source of truth for all seven shipped models:
+One catalog is the single source of truth for all eight shipped models:
 
 | Model | Backend | Accelerator | Size |
 |-------|---------|-------------|------|
+| `parakeet-ultra-coreml` | FluidAudio / Core ML | Apple Neural Engine | ~630 MB |
 | `parakeet-tdt-0.6b-v3-coreml` | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
 | `parakeet-tdt-0.6b-v2-fp16` | sherpa-onnx | CPU | ~1.2 GB |
 | `tiny.en` | whisper.cpp | Metal GPU | ~75 MB |

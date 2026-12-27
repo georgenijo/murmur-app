@@ -381,7 +381,7 @@ mockIPC((command, payload) => {
   // Deterministic native-boundary fixtures; the real picker owns all UI states.
   if ((requestedState === 'first-run-model' || requestedState === 'first-run-onboarding') && command === 'get_model_hardware_guidance') return {
     schemaVersion: 1, chip: 'Apple M4', chipTier: 'currentAppleSilicon', physicalMemoryGib: 24,
-    modelMemoryBudgetMib: 8192, recommendedModel: 'parakeet-tdt-0.6b-v3-coreml', warnedModels: [],
+    modelMemoryBudgetMib: 8192, recommendedModel: 'parakeet-ultra-coreml', warnedModels: [],
   };
   if ((requestedState === 'first-run-model' || requestedState === 'first-run-onboarding') && query.has('download')) {
     if (command === 'download_model') {
@@ -639,7 +639,7 @@ mockIPC((command, payload) => {
   if (requestedState === 'settings-folding' && query.get('runtime') === 'failed') {
     if (command === 'get_model_hardware_guidance') return {
       schemaVersion: 1, chip: 'Apple M5 Pro', chipTier: 'currentAppleSilicon', physicalMemoryGib: 48,
-      modelMemoryBudgetMib: 8192, recommendedModel: 'parakeet-tdt-0.6b-v3-coreml', warnedModels: [],
+      modelMemoryBudgetMib: 8192, recommendedModel: 'parakeet-ultra-coreml', warnedModels: [],
     };
     if (command === 'get_model_runtime_catalog') {
       const capabilities = { partialResults: false, initialPrompts: false, multilingual: false, translation: false,
@@ -650,7 +650,7 @@ mockIPC((command, payload) => {
         installState: 'notInstalled', lifecycleState: 'unloaded', failurePresent: false, ...extra,
       });
       return [
-        row('parakeet-tdt-0.6b-v3-coreml', 'Parakeet Core ML', '~470 MB', { backend: 'coreml', accelerator: 'Apple Neural Engine', lifecycleState: 'failed', failurePresent: true, cacheIncomplete: true }),
+        row('parakeet-ultra-coreml', 'Parakeet Ultra', '~630 MB', { backend: 'coreml', accelerator: 'Apple Neural Engine', lifecycleState: 'failed', failurePresent: true, cacheIncomplete: true }),
         row('whisper-tiny.en', 'Whisper Tiny (English)', '~75 MB'),
         row('whisper-base.en', 'Whisper Base (English)', '~150 MB', { installState: 'installed' }),
       ];

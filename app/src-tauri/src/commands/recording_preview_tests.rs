@@ -144,6 +144,7 @@ fn disabled_reuse_passes_identical_pcm_settings_and_output_to_whole_clip_decoder
         language: "en".into(),
         vad_sensitivity: 2,
         prompt: Some("Synthetic vocabulary".into()),
+        vocabulary: Vec::new(),
         smart_punctuation: false,
         streaming_pipeline_enabled: false,
         incremental_vad_enabled: false,

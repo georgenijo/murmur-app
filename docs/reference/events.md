@@ -147,7 +147,7 @@ booleans, never strings:
   the later settle, cleanup or idle emit. Omitted, never zero, when no keyboard
   release owns the stop or no paste was posted.
 - `default_model`: `true` only when the run used the new-install default model
-  (`parakeet-tdt-0.6b-v3-coreml`). The model name itself is still stripped.
+  (`parakeet-ultra-coreml`). The model name itself is still stripped.
 - `auto_paste_posted`: `true` when Murmur posted the native paste event;
   `false` for clipboard-only, refused, failed or stopped delivery.
 
@@ -195,10 +195,11 @@ sanitized in every build; no audio, text or paths. The preview tick outcome
 `stop_pending` marks a tick skipped because the stop gesture had begun (for every dictation, whatever the setting).
 
 `pipeline.window_decode_outcome` (`decodeDuringSpeechEnabled`, off by default)
-records, once per dictation whose setting was on, whether Stop reused the Core ML
-windows decoded during recording: `recording_id`, `outcome` (`used`, or the
+records, once per dictation whose setting was on and that had no vocabulary, whether
+Stop reused the Core ML windows decoded during recording: `recording_id`, `outcome` (`used`, or the
 reason the whole clip was decoded: `inactive`, `no_windows` (under about 16 s of
-speech), `decode_error`, `buffer_reset`, `audio_mismatch`, `final_decode_error`)
+speech), `decode_error`, `buffer_reset`, `audio_mismatch` (no window matched),
+`final_decode_error`)
 and numeric `window_count` (windows reused). Exact-schema sanitized in every
 build; no audio, text or paths.
 

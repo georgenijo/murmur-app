@@ -1,7 +1,9 @@
 use crate::correction::CorrectionMatcher;
 use crate::model_runtime;
 use crate::resource_monitor::get_process_rss_mb;
-use crate::transcriber::{TranscriptionBackend, COREML_MODEL_NAME, WHISPER_SAMPLE_RATE};
+use crate::transcriber::{
+    TranscriptionBackend, COREML_MODEL_NAME, COREML_ULTRA_MODEL_NAME, WHISPER_SAMPLE_RATE,
+};
 use crate::transcript_transform::{
     transform_transcript, TranscriptContext, TranscriptSource, TranscriptStageConfig,
     TranscriptTransformResources,
@@ -1188,10 +1190,15 @@ fn warmup_plan(selected: &[BenchmarkModel]) -> Vec<String> {
         plan.push(model_name);
     }
 
-    for model_name in [COREML_MODEL_NAME, model_runtime::PARAKEET_CPU_MODEL] {
-        if selected.iter().any(|model| model.model_name == model_name) {
-            plan.push(model_name.to_string());
-        }
+    // One family can have several models; the first selected one warms it.
+    for family in [
+        &[COREML_ULTRA_MODEL_NAME, COREML_MODEL_NAME][..],
+        &[model_runtime::PARAKEET_CPU_MODEL],
+    ] {
+        let warmed = family
+            .iter()
+            .find(|name| selected.iter().any(|model| model.model_name == **name));
+        plan.extend(warmed.map(|name| name.to_string()));
     }
 
     plan
@@ -2019,12 +2026,13 @@ mod tests {
             model("large-v3-turbo"),
             model(model_runtime::PARAKEET_CPU_MODEL),
             model(COREML_MODEL_NAME),
+            model(COREML_ULTRA_MODEL_NAME),
         ];
         assert_eq!(
             warmup_plan(&selected),
             vec![
                 "base.en".to_string(),
-                COREML_MODEL_NAME.to_string(),
+                COREML_ULTRA_MODEL_NAME.to_string(),
                 model_runtime::PARAKEET_CPU_MODEL.to_string(),
             ]
         );

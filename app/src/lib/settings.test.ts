@@ -821,7 +821,7 @@ describe('loadSettings', () => {
   });
 
   it('uses Core ML for new installs and exposes the complete macOS catalog', () => {
-    expect(DEFAULT_SETTINGS.model).toBe('parakeet-tdt-0.6b-v3-coreml');
+    expect(DEFAULT_SETTINGS.model).toBe('parakeet-ultra-coreml');
     expect(AVAILABLE_MODEL_OPTIONS).toBe(MODEL_OPTIONS);
     expect(AVAILABLE_MODEL_OPTIONS.some((model) => model.backend === 'coreml')).toBe(true);
   });

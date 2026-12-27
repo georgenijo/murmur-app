@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "fluidaudio-rs"
-version = "0.14.1"
+version = "0.18.8"
 
 [[package]]
 name = "fnv"
