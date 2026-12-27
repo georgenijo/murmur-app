@@ -47,6 +47,7 @@ BUNDLED_EXECUTABLES = (
     "murmur-capture-agent",
     "murmur-capture-helper",
     "murmur-capture-worker",
+    "murmur-speech-helper",
 )
 
 _IDENTITY_LINE = re.compile(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(.+)"\s*$')
@@ -242,6 +243,8 @@ def finalize_command(app: Path, identity: str) -> list[str]:
         str(TAURI_ROOT / "capture-helper.entitlements.plist"),
         "--capture-worker-entitlements",
         str(TAURI_ROOT / "capture-worker.entitlements.plist"),
+        "--speech-helper-entitlements",
+        str(TAURI_ROOT / "speech-helper.entitlements.plist"),
     ]
 
 

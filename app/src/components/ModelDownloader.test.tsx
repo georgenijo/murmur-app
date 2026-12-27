@@ -237,13 +237,13 @@ describe('ModelDownloadPanel', () => {
       physicalMemoryGib: 8,
       modelMemoryBudgetMib: 1536,
       recommendedModel: 'parakeet-ultra-coreml',
-      warnedModels: ['parakeet-tdt-0.6b-v2-fp16', 'medium.en', 'large-v3-turbo'],
+      warnedModels: ['cohere-transcribe-2', 'parakeet-tdt-0.6b-v2-fp16', 'medium.en', 'large-v3-turbo'],
     };
     await renderPanel();
 
     expect(container.textContent).toContain('Recommended for this Mac');
     expect(container.textContent?.match(/Higher memory/g)).toHaveLength(2);
-    const warnedModel = container.querySelector('#download-model-large-v3-turbo') as HTMLButtonElement;
+    const warnedModel = container.querySelector('#download-model-cohere-transcribe-2') as HTMLButtonElement;
     expect(warnedModel.disabled).toBe(false);
 
     await act(async () => warnedModel.click());

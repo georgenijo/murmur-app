@@ -1,8 +1,12 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod cohere;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod coreml;
 pub mod parakeet;
 pub mod whisper;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use cohere::CohereBackend;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use coreml::CoreMlBackend;
 pub use parakeet::ParakeetBackend;
@@ -19,6 +23,9 @@ pub const COREML_MODEL_NAME: &str = "parakeet-tdt-0.6b-v3-coreml";
 
 /// Parakeet Ultra: the same architecture and languages as v3, with fewer errors.
 pub const COREML_ULTRA_MODEL_NAME: &str = "parakeet-ultra-coreml";
+
+/// Cohere Transcribe 2, which runs in the bundled speech helper.
+pub const COHERE_MODEL_NAME: &str = "cohere-transcribe-2";
 
 pub fn is_coreml_model(model_name: &str) -> bool {
     matches!(model_name, COREML_MODEL_NAME | COREML_ULTRA_MODEL_NAME)

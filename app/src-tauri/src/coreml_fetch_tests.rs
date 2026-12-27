@@ -665,3 +665,36 @@ async fn harness_fetch() {
     );
     assert_eq!(result, Ok(()));
 }
+
+#[tokio::test]
+async fn a_single_file_resumes_and_verifies_in_a_linked_models_folder() {
+    let body: Vec<u8> = (0..BIG_BYTES).map(|i| (i * 7 % 251) as u8).collect();
+    let sha256 = format!("{:x}", Sha256::digest(&body));
+    let host = Host::new(HashMap::from([("repo/model.gguf".to_string(), body)]));
+    host.set(|b| b.drop = Some(("model".into(), 1_000_000, 1)));
+    let root = tempfile::tempdir().unwrap();
+    let (real, linked) = (root.path().join("disk"), root.path().join("models"));
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    let fetch = |sha256: String| {
+        let (base, partial) = (host.base.clone(), linked.join("model.gguf.tmp"));
+        async move {
+            let file = SingleFile {
+                repo: "repo",
+                name: "model.gguf",
+                bytes: BIG_BYTES as u64,
+                sha256: &sha256,
+            };
+            fetch_file_from(&base, file, &partial, &Cancellation::default(), |_, _| {}).await
+        }
+    };
+    assert_eq!(fetch(sha256).await, Ok(()));
+    assert_eq!(host.sent(), BIG_BYTES, "the dropped download resumed");
+    let partial = real.join("model.gguf.tmp");
+    assert_eq!(fs::metadata(&partial).unwrap().len(), BIG_BYTES as u64);
+
+    // Wrong contents never survive, whatever the length.
+    fs::remove_file(&partial).unwrap();
+    assert_eq!(fetch("0".repeat(64)).await, Err(FetchError::SourceChanged));
+    assert!(!partial.exists());
+}

@@ -293,6 +293,7 @@ pub enum RuntimeBackendV1 {
     Whisper,
     Parakeet,
     Coreml,
+    Cohere,
     LlamaCpp,
 }
 

@@ -249,10 +249,10 @@ def validate_sherpa_refresh(job: str, build_marker: str) -> None:
 def validate_single_pass_native_build(job: str, step_name: str) -> None:
     """The app, capture helper and capture worker build in one cargo invocation.
 
-    `tauri build` forwards `-p ui -p murmur-capture-helper` to one `cargo build`
-    (the dependency graph the three binaries share compiles once). build.rs drops
+    `tauri build` forwards the app and helper packages to one `cargo build`
+    (the dependency graph the binaries share compiles once). build.rs drops
     externalBin from the tauri-build config only, and beforeBundleCommand stages
-    the three binaries after cargo and before the bundler.
+    the four binaries after cargo and before the bundler.
     """
     step = named_step_block(job, step_name, 6)
     assert 'MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"' in step
@@ -261,6 +261,7 @@ def validate_single_pass_native_build(job: str, step_name: str) -> None:
         '--release --stage-only"' in step
     )
     assert "-- --locked -p ui -p murmur-capture-helper" in step
+    assert "-p murmur-speech-helper" in step
     assert "--bins" not in step, "tauri-cli already appends --bins"
     for marker in (
         "CCACHE_DIR: ${{ github.workspace }}/.ci-ccache",
@@ -520,7 +521,9 @@ def validate_native_ci(job: str) -> None:
     for command in (
         "swiftc -warnings-as-errors",
         "sidecars/capture-agent/main.swift",
-        "cargo build --locked -p murmur-capture-helper --bins",
+        "cargo build --locked -p murmur-capture-helper -p murmur-speech-helper --bins",
+        "cp target/debug/murmur-speech-helper",
+        "binaries/murmur-speech-helper-aarch64-apple-darwin",
         "cp target/debug/murmur-capture-worker",
         "cp target/debug/murmur-capture-helper",
         "binaries/murmur-capture-worker-aarch64-apple-darwin",
@@ -890,6 +893,15 @@ def validate_release_build(workflow: str) -> int:
     assert (
         "--capture-worker-entitlements app/src-tauri/capture-worker.entitlements.plist"
         in workflow
+    )
+    assert (
+        "--speech-helper-entitlements app/src-tauri/speech-helper.entitlements.plist"
+        in workflow
+    )
+    speech_smoke = named_step_block(workflow, "Smoke test signed speech helper", 6)
+    assert "scripts/smoke_test_speech_helper.py" in speech_smoke
+    assert workflow.index("Finalize, notarize, and repackage") < workflow.index(
+        "Smoke test signed speech helper"
     )
     worker_smoke = named_step_block(
         workflow, "Smoke test signed capture worker protocol", 6

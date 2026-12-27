@@ -463,7 +463,7 @@ fn is_safe_model_install_field(key: &str, value: &serde_json::Value) -> bool {
         "attempt_id" => value.as_u64().is_some_and(|value| value > 0),
         "install_kind" => value
             .as_str()
-            .is_some_and(|value| matches!(value, "coreml" | "parakeet" | "whisper")),
+            .is_some_and(|value| matches!(value, "coreml" | "parakeet" | "whisper" | "cohere")),
         "phase" => value.as_str().is_some_and(|value| {
             matches!(
                 value,

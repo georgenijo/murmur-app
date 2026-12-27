@@ -1,5 +1,28 @@
 # Decisions Log
 
+## 2026-12-27: Cohere Transcribe 2 runs in its own helper process
+
+**Decision:** Offer Cohere Transcribe 2 (2B, Q5_K_M) on Apple Silicon. It runs in
+the bundled `murmur-speech-helper`, which Murmur starts, feeds over a private
+pipe and kills to release the model. It uses the word-for-word style, never the
+model's "clean" style. Parakeet Ultra stays the default for new installs.
+
+**Why:** On 20 private prompts read in three conditions (339 words each) it made
+2, 2 and 7 word errors against 10, 10 and 13 for Parakeet Ultra. A short clip
+takes about 220 ms on the Mac mini (M4) and 85 ms on an M5 Pro. The library and
+whisper-rs each link a different ggml, which cannot share one executable; a
+separate process also turns a crash into one retry. The weights are mapped from
+disk, so the helper itself holds about 230 MB. The 1.7 GB download is why it is
+not the default.
+
+**Limits:** no live words, no decoding while speaking, and no decode-time word
+list: saved spellings apply after the decode. One pinned file, checked by SHA-256.
+
+**Status:** active
+
+**References:** `transcriber/cohere.rs`, `sidecars/speech`,
+`crates/speech-helper-protocol`
+
 ## 2026-12-27: Recordings for accuracy work are kept privately, only on request
 
 **Decision:** An opt-in setting keeps each delivered dictation (audio, what the

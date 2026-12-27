@@ -98,6 +98,7 @@ pub(crate) fn install_bytes(model: &str) -> u64 {
         // FluidAudio owns download + compilation; budget temporary compiled copies.
         "parakeet-tdt-0.6b-v3-coreml" => 2_000_000_000,
         "parakeet-ultra-coreml" => 2_600_000_000,
+        "cohere-transcribe-2" => 1_660_023_168,
         _ => 0,
     };
     bytes + RESERVE + 2_000_000 // VAD co-download

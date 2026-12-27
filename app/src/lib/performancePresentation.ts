@@ -332,6 +332,7 @@ export function backendLabel(runtime: RuntimeIdentityV1): string {
     whisper: 'Whisper',
     parakeet: 'Parakeet',
     coreml: 'Core ML',
+    cohere: 'Cohere',
     llamaCpp: 'llama.cpp',
   };
   return labels[runtime.backend];
