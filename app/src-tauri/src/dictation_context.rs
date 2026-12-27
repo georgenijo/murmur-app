@@ -289,8 +289,10 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             vocabulary,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
-            // Windows are cut from the incremental VAD's segments.
-            incremental_vad_enabled: global.incremental_vad_enabled || decode_during_speech_enabled,
+            // Windows and sentences are cut from the incremental VAD's segments.
+            incremental_vad_enabled: global.incremental_vad_enabled
+                || decode_during_speech_enabled
+                || global.model_name == crate::transcriber::COHERE_MODEL_NAME,
             decode_during_speech_enabled,
         },
         transformations: TransformationSettings {

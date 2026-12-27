@@ -376,6 +376,7 @@ pub(crate) fn canonical_event_code(value: &str) -> Option<&'static str> {
         "pipeline.vad_stream_outcome" => Some("pipeline.vad_stream_outcome"),
         "pipeline.stream_reuse_outcome" => Some("pipeline.stream_reuse_outcome"),
         "pipeline.window_decode_outcome" => Some("pipeline.window_decode_outcome"),
+        "pipeline.sentence_decode_outcome" => Some("pipeline.sentence_decode_outcome"),
         "pipeline.dictation_preview_presentation" => {
             Some("pipeline.dictation_preview_presentation")
         }
@@ -693,6 +694,34 @@ fn sanitize_window_decode_outcome_event(data: &mut serde_json::Map<String, serde
                 "used"
                     | "inactive"
                     | "no_windows"
+                    | "decode_error"
+                    | "buffer_reset"
+                    | "audio_mismatch"
+                    | "final_decode_error"
+            )
+        }),
+        _ => false,
+    });
+}
+
+fn is_sentence_decode_outcome_event(data: &serde_json::Map<String, serde_json::Value>) -> bool {
+    data.get("event_code").and_then(serde_json::Value::as_str)
+        == Some("pipeline.sentence_decode_outcome")
+}
+
+/// `sentence_decode`: an enum and numbers only; never audio or text.
+fn sanitize_sentence_decode_outcome_event(data: &mut serde_json::Map<String, serde_json::Value>) {
+    data.retain(|key, value| match key.as_str() {
+        "event_code" => value.as_str() == Some("pipeline.sentence_decode_outcome"),
+        "recording_id" => value.as_u64().is_some_and(|value| value > 0),
+        "sentence_count" => value.as_u64().is_some_and(|value| value <= 10_000),
+        "decoded_ms" => value.as_u64().is_some_and(|value| value <= 3_600_000),
+        "outcome" => value.as_str().is_some_and(|value| {
+            matches!(
+                value,
+                "used"
+                    | "inactive"
+                    | "no_sentence"
                     | "decode_error"
                     | "buffer_reset"
                     | "audio_mismatch"
@@ -1893,6 +1922,7 @@ fn sanitized_summary(
             || is_vad_stream_outcome_event(map)
             || is_stream_reuse_outcome_event(map)
             || is_window_decode_outcome_event(map)
+            || is_sentence_decode_outcome_event(map)
     }) {
         // Constant in every build; the useful facts are the typed fields.
         data["event_code"]
@@ -2346,6 +2376,10 @@ fn sanitize_event_fields(stream: &str, data: &mut serde_json::Value, had_content
     }
     if is_window_decode_outcome_event(obj) {
         sanitize_window_decode_outcome_event(obj);
+        return;
+    }
+    if is_sentence_decode_outcome_event(obj) {
+        sanitize_sentence_decode_outcome_event(obj);
         return;
     }
     if is_dictation_preview_presentation_event(obj) {
@@ -4924,6 +4958,28 @@ mod tests {
             });
             sanitize_event_data("pipeline", &mut free_outcome, debug_build);
             assert!(free_outcome.get("outcome").is_none());
+        }
+    }
+
+    #[test]
+    fn sentence_decode_outcome_schema_is_exact_and_content_free_in_every_build() {
+        for debug_build in [true, false] {
+            for (outcome, kept) in [("used", 5), ("no_sentence", 5), ("SENTINEL", 4)] {
+                let mut data = serde_json::json!({
+                    "event_code": "pipeline.sentence_decode_outcome",
+                    "recording_id": 9,
+                    "outcome": outcome,
+                    "sentence_count": 3,
+                    "decoded_ms": 4_100,
+                    "text": "SENTINEL_TRANSCRIPT",
+                    "path": "/Users/private/project"
+                });
+                sanitize_event_data("pipeline", &mut data, debug_build);
+                assert_eq!(data["sentence_count"], 3);
+                assert_eq!(data["decoded_ms"], 4_100);
+                assert_eq!(data.as_object().unwrap().len(), kept);
+                assert!(!data.to_string().contains("SENTINEL"));
+            }
         }
     }
 

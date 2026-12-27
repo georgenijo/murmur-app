@@ -352,6 +352,8 @@ The manager serializes load/warm/readiness/unload, emits generation-ordered `mod
 
 **Speech helper:** Cohere Transcribe 2 runs in `murmur-speech-helper` (`sidecars/speech`), a child process with no network code and no entitlements. `transcriber/cohere.rs` starts it, sends audio over its stdin, and kills it on unload or when a reply is late; one that died is restarted once and the same recording decoded again. It is separate because its ggml cannot be linked beside whisper-rs's.
 
+**Finished sentences:** with this model, `sentence_decode.rs` decodes at pauses while the user speaks and keeps each sentence that a later decode confirms, so Stop decodes only what follows. The final kept audio must start with exactly the samples those sentences came from; otherwise the whole clip is decoded.
+
 ### `transcriber/` — Inference Backends
 
 ```rust
