@@ -48,6 +48,10 @@ const SENTENCE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
 const PARTIAL_MIN_SAMPLES: usize = 16_000 * 800 / 1_000;
 const PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 20;
 const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
+/// Cohere Transcribe 2 shares its helper with the final decode, which has to wait
+/// for a running one, so live words stay short and leave it idle most of the time.
+const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
+const COHERE_IDLE_PER_DECODE: u32 = 4;
 const WHISPER_PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 type WhisperPreview = Arc<Mutex<Option<transcriber::whisper::WhisperPreviewBackend>>>;
@@ -426,11 +430,12 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     };
     let model = &context.transcription.model_name;
     let whisper = transcriber::whisper::supports_live_preview(model);
-    if !whisper && !transcriber::is_coreml_model(model) {
+    let cohere = model == transcriber::COHERE_MODEL_NAME;
+    if crate::sentence_decode::applies(&context.transcription) {
+        spawn_sentence_decode(app.clone(), recording_id);
+    }
+    if !transcriber::supports_live_words(model) {
         emit_dictation_partial_tick(recording_id, "unsupported_model", 0);
-        if crate::sentence_decode::applies(&context.transcription) {
-            spawn_sentence_decode(app, recording_id);
-        }
         return;
     }
     if !register() {
@@ -443,6 +448,7 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     {
         let state = app.state::<State>();
         if !whisper
+            && !cohere
             && context.transcription.streaming_pipeline_enabled
             && vad::is_enabled(context.transcription.vad_sensitivity)
             && state.app_state.vad_stream.consumed(recording_id).is_some()
@@ -460,9 +466,15 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
         PARTIAL_INTERVAL
     };
     let preview: WhisperPreview = Arc::new(Mutex::new(None));
+    let vad_sensitivity = context.transcription.vad_sensitivity;
+    let pace = cohere.then(|| Arc::new(Mutex::new(LiveWordsPace::default())));
     drop(tauri::async_runtime::spawn(async move {
         let window_app = app.clone();
+        let window_pace = pace.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(pace) = window_pace {
+                pace.lock_or_recover().wanted = live_words_wanted(&window_app);
+            }
             crate::commands::dictation_preview::ensure_window(&window_app, recording_id)
         })
         .await;
@@ -475,10 +487,25 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
             || {
                 // Do not await a decode: ticks skip the global single-flight lease,
                 // and stop/hide must not wait for inference or model initialization.
+                if let Some(pace) = &pace {
+                    let spoken = spoken_until(&app, recording_id, vad_sensitivity);
+                    if !pace
+                        .lock_or_recover()
+                        .begin(std::time::Instant::now(), spoken)
+                    {
+                        return;
+                    }
+                }
                 let tick_app = app.clone();
                 let tick_preview = preview.clone();
+                let tick_pace = pace.clone();
                 drop(tauri::async_runtime::spawn(async move {
+                    let started = std::time::Instant::now();
                     decode_one_dictation_partial(&tick_app, recording_id, tick_preview).await;
+                    if let Some(pace) = tick_pace {
+                        pace.lock_or_recover()
+                            .end(std::time::Instant::now(), started.elapsed());
+                    }
                 }));
             },
             // An accepted stop hands this hide to delivery, which queues it
@@ -487,6 +514,63 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
         )
         .await;
     }));
+}
+
+/// When Cohere Transcribe 2 may decode live words again.
+#[derive(Default)]
+struct LiveWordsPace {
+    /// Live Words is on.
+    wanted: bool,
+    running: bool,
+    /// Where the speech ended that the last decode was started for.
+    spoken: Option<usize>,
+    idle_until: Option<std::time::Instant>,
+}
+
+impl LiveWordsPace {
+    /// Whether to decode now. `spoken` is where speech ends so far, if known:
+    /// nothing is decoded again while the user is silent.
+    fn begin(&mut self, now: std::time::Instant, spoken: Option<usize>) -> bool {
+        let start = self.wanted
+            && !self.running
+            && self.idle_until.is_none_or(|until| now >= until)
+            && spoken.is_none_or(|spoken| self.spoken.is_none_or(|last| spoken > last));
+        if start {
+            self.running = true;
+            self.spoken = spoken;
+        }
+        start
+    }
+
+    fn end(&mut self, now: std::time::Instant, took: std::time::Duration) {
+        self.running = false;
+        self.idle_until = Some(now + took * COHERE_IDLE_PER_DECODE);
+    }
+}
+
+fn live_words_wanted<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let blob = super::settings_store::read_settings_blob(app)
+        .ok()
+        .flatten();
+    crate::commands::dictation_preview::live_words_enabled(blob.as_deref())
+}
+
+/// Where the speech heard so far ends; `None` without voice detection, and 0
+/// before the first word.
+fn spoken_until<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    recording_id: u64,
+    vad_sensitivity: u32,
+) -> Option<usize> {
+    if !vad::is_enabled(vad_sensitivity) {
+        return None;
+    }
+    let threshold = vad::threshold_for_sensitivity(vad_sensitivity);
+    let snapshot = app.state::<State>().app_state.vad_stream.snapshot(
+        recording_id,
+        crate::vad_stream::SegmentParams::murmur(threshold),
+    )?;
+    Some(snapshot.segments.last().map_or(0, |segment| segment.1))
 }
 
 /// The partial ticker task's loop, with its three effects passed in. This is a
@@ -695,7 +779,14 @@ fn decode_open_sentence<R: tauri::Runtime>(app: &tauri::AppHandle<R>, recording_
         return;
     };
     let transcription = &context.transcription;
-    if !dictation_preview_may_start(app_state, recording_id) {
+    // Live words are being decoded: look again at the next tick, before any speech
+    // is taken for a decode that could not start.
+    if !dictation_preview_may_start(app_state, recording_id)
+        || app_state
+            .dictation_partial_in_flight_id
+            .load(Ordering::SeqCst)
+            != 0
+    {
         return;
     }
     let ready = prepare_sentence_decode(
@@ -806,6 +897,8 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
     let whisper = transcriber::whisper::supports_live_preview(&transcription.model_name);
     let window_limit = if whisper {
         WHISPER_PARTIAL_WINDOW_SAMPLES
+    } else if transcription.model_name == transcriber::COHERE_MODEL_NAME {
+        COHERE_PARTIAL_WINDOW_SAMPLES
     } else {
         PARTIAL_WINDOW_SAMPLES
     };

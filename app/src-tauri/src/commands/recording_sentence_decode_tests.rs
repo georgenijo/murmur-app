@@ -304,3 +304,27 @@ fn errors(reference: &str, text: &str, exact: bool) -> usize {
     }
     row[b.len()]
 }
+
+#[test]
+fn live_words_leave_the_model_idle_most_of_the_time() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut pace = LiveWordsPace::default();
+    assert!(!pace.begin(at(0), Some(9)), "Live Words is off");
+    pace.wanted = true;
+    assert!(pace.begin(at(0), Some(9)));
+    assert!(!pace.begin(at(50), Some(20)), "one decode at a time");
+    pace.end(at(100), Duration::from_millis(100));
+    assert!(
+        !pace.begin(at(499), Some(20)),
+        "idle for four times as long"
+    );
+    assert!(!pace.begin(at(500), Some(9)), "nothing new was said");
+    assert!(pace.begin(at(500), Some(20)));
+    pace.end(at(510), Duration::from_millis(10));
+    // Without voice detection there is no telling.
+    assert!(pace.begin(at(600), None));
+    pace.end(at(600), Duration::ZERO);
+    assert!(pace.begin(at(600), None));
+}

@@ -1,5 +1,23 @@
 # Decisions Log
 
+## 2026-12-27: Cohere Transcribe 2 shows live words
+
+**Decision:** While a dictation records with Cohere Transcribe 2 and Live Words is
+on, the last 8 seconds are decoded about every 0.7 seconds and shown like those of
+the other engines. After each decode the model stays idle for four times as long
+as it took, and nothing is decoded while the user is silent.
+
+**Why:** Switching to this model silently removed Live Words, which people miss.
+The final decode has to wait for a running one, so the decodes are short and rare
+rather than covering the 20 seconds the Core ML preview does.
+
+**Limits:** A stop during such a decode waits for it to end. On slower Macs the
+words refresh less often.
+
+**Status:** active
+
+**References:** `commands/recording.rs` (`LiveWordsPace`)
+
 ## 2026-12-27: Sentences are left out of the final decode only in long dictations
 
 **Decision:** With Cohere Transcribe 2, finished sentences are left out of later
@@ -113,8 +131,7 @@ separate process also turns a crash into one retry. The weights are mapped from
 disk, so the helper itself holds about 230 MB. The 1.7 GB download is why it is
 not the default.
 
-**Limits:** no live words and no decode-time word list: saved spellings apply
-after the decode. One pinned file, checked by SHA-256.
+**Limits:** no decode-time word list: saved spellings apply after the decode. One pinned file, checked by SHA-256.
 
 **Status:** active
 
