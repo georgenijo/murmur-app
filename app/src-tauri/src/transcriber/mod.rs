@@ -31,6 +31,13 @@ pub fn is_coreml_model(model_name: &str) -> bool {
     matches!(model_name, COREML_MODEL_NAME | COREML_ULTRA_MODEL_NAME)
 }
 
+/// Whether the words so far can be shown while this model's dictation records.
+pub fn supports_live_words(model_name: &str) -> bool {
+    model_name == COHERE_MODEL_NAME
+        || is_coreml_model(model_name)
+        || whisper::supports_live_preview(model_name)
+}
+
 /// Sample rate required by transcription models (16kHz).
 pub const WHISPER_SAMPLE_RATE: u32 = 16000;
 

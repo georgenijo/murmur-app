@@ -109,7 +109,7 @@ const COREML_CAPABILITIES: ModelCapabilities = ModelCapabilities {
 };
 
 const COHERE_CAPABILITIES: ModelCapabilities = ModelCapabilities {
-    partial_results: false,
+    partial_results: true,
     initial_prompts: false,
     multilingual: true,
     translation: false,
@@ -1434,8 +1434,7 @@ mod tests {
         for model in MODEL_DEFINITIONS {
             assert_eq!(
                 model.capabilities.partial_results,
-                model.backend == BackendKind::Coreml
-                    || crate::transcriber::whisper::supports_live_preview(model.model_name),
+                crate::transcriber::supports_live_words(model.model_name),
                 "{}",
                 model.model_name
             );

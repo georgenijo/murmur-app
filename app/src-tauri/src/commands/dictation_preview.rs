@@ -426,7 +426,7 @@ fn apply_initial_size<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// Whether a settings blob leaves Live Words on. A missing or unreadable value
 /// means the default, which is on.
-fn live_words_enabled(blob: Option<&str>) -> bool {
+pub(crate) fn live_words_enabled(blob: Option<&str>) -> bool {
     blob.and_then(|blob| serde_json::from_str::<serde_json::Value>(blob).ok())
         .and_then(|value| value.get("overlayLiveWords").and_then(|v| v.as_bool()))
         .unwrap_or(true)
