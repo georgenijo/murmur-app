@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.4] - 2026-12-28
+
+<!-- Release notes generated using configuration in .github/release.yml at e466daaf80b8378d435c385fb65a02a0e6105fd3 -->
+
+## What's Changed
+### Other Changes
+* fix: stop sound cues from growing Murmur's memory by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1407
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.3...v0.81.4
+
 ## [0.81.3] - 2026-12-28
 
 <!-- Release notes generated using configuration in .github/release.yml at 0a356aa859a28bf34892e476671555a50bea6507 -->
