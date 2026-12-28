@@ -726,6 +726,7 @@ fn sanitize_sentence_decode_outcome_event(data: &mut serde_json::Map<String, ser
                     | "buffer_reset"
                     | "audio_mismatch"
                     | "final_decode_error"
+                    | "disagreement"
             )
         }),
         _ => false,
@@ -4964,7 +4965,7 @@ mod tests {
     #[test]
     fn sentence_decode_outcome_schema_is_exact_and_content_free_in_every_build() {
         for debug_build in [true, false] {
-            for (outcome, kept) in [("used", 5), ("no_sentence", 5), ("SENTINEL", 4)] {
+            for (outcome, kept) in [("used", 5), ("disagreement", 5), ("SENTINEL", 4)] {
                 let mut data = serde_json::json!({
                     "event_code": "pipeline.sentence_decode_outcome",
                     "recording_id": 9,

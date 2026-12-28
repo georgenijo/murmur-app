@@ -2,7 +2,11 @@
 //!
 //! That model always decodes all the audio it is given, so the wait at Stop grew
 //! with the length of the dictation. While the user speaks, this module offers
-//! the speech since the last finished sentence at each pause. A pause alone does
+//! the speech since the last finished sentence at each pause. If nothing was said
+//! after the last decode, Stop has the text already.
+//!
+//! The model writes best with everything said before, so sentences are only
+//! finished, and left out of later decodes, once [`LONG`] speech is open. A pause alone does
 //! not end a sentence: decoded up to a pause for thought, the model still writes
 //! a full stop there. So a sentence only counts as finished once a later decode,
 //! which also heard what came next, ends it at the same words and goes on with a
@@ -27,6 +31,11 @@ const ANY_GAP: usize = 5 * 16_000;
 /// fewer words the later one may have written before them.
 const SAME_WORDS: usize = 4;
 const DRIFT: usize = 3;
+/// Open speech from which on sentences are finished. Decoding this much takes
+/// about 0.3 s on an M5 Pro.
+const LONG: usize = 30 * 16_000;
+/// Last words of a decode that more audio may change without it meaning anything.
+const LOOSE_END: usize = 3;
 /// Gaps between VAD segments up to this long are decoded too.
 const KEEP_GAP: usize = 2 * 16_000;
 
@@ -61,6 +70,8 @@ pub(crate) enum Reason {
     AudioMismatch,
     /// Decoding the rest at Stop failed or found no words.
     FinalDecodeError,
+    /// The rest reads differently from what was heard while speaking.
+    Disagreement,
 }
 
 impl Reason {
@@ -72,6 +83,7 @@ impl Reason {
             Self::BufferReset => "buffer_reset",
             Self::AudioMismatch => "audio_mismatch",
             Self::FinalDecodeError => "final_decode_error",
+            Self::Disagreement => "disagreement",
         }
     }
 }
@@ -105,6 +117,31 @@ pub(crate) struct Finished {
     /// covers all of it.
     pub rest: Option<usize>,
     pub sentences: usize,
+    /// What the last decode while speaking read in the audio from `rest` on.
+    pub heard: String,
+}
+
+/// Whether `text` starts like what was `heard`, counting words with their case
+/// and punctuation. Cut off from the speech before it, the model sometimes drops
+/// all punctuation and mishears words it had right before.
+pub(crate) fn agrees(heard: &str, text: &str) -> bool {
+    let mut heard: Vec<&str> = heard.split_whitespace().collect();
+    heard.truncate(heard.len().saturating_sub(LOOSE_END));
+    let allowed = (heard.len() * 3 / 20).max(1);
+    let longest = heard.len() + allowed;
+    let text: Vec<&str> = text.split_whitespace().take(longest).collect();
+    // Edit distance to the closest start of `text`.
+    let mut row: Vec<usize> = (0..=text.len()).collect();
+    for (index, left) in heard.iter().enumerate() {
+        let mut diagonal = std::mem::replace(&mut row[0], index + 1);
+        for (at, right) in text.iter().enumerate() {
+            let edits = (diagonal + usize::from(left != right))
+                .min(row[at] + 1)
+                .min(row[at + 1] + 1);
+            diagonal = std::mem::replace(&mut row[at + 1], edits);
+        }
+    }
+    row.into_iter().min().is_some_and(|edits| edits <= allowed)
 }
 
 /// Whether this recording decodes sentences while speaking. Always on for the
@@ -269,6 +306,7 @@ impl SentenceDecode {
         let mut open = decoded.trim();
         let finished = (0..self.open.len())
             .rev()
+            .filter(|_| end - self.cut >= LONG)
             .find_map(|index| Some((index, split(open, &self.open[index].1)?)));
         if let Some((index, (sentences, rest))) = finished {
             let later = self.open.split_off(index + 1);
@@ -290,7 +328,7 @@ impl SentenceDecode {
         if self.id != id || id == 0 {
             return Err(Reason::Inactive);
         }
-        let session = std::mem::replace(self, Self::ended(id, Reason::Inactive));
+        let mut session = std::mem::replace(self, Self::ended(id, Reason::Inactive));
         if let Some(reason) = session.failed {
             return Err(reason);
         }
@@ -300,6 +338,7 @@ impl SentenceDecode {
                     text: join(&session.text, text),
                     rest: None,
                     sentences: session.sentences,
+                    heard: String::new(),
                 });
             }
         }
@@ -313,6 +352,7 @@ impl SentenceDecode {
             text: session.text,
             rest: Some(session.cut),
             sentences: session.sentences,
+            heard: session.open.pop().map(|(_, text)| text).unwrap_or_default(),
         })
     }
 }

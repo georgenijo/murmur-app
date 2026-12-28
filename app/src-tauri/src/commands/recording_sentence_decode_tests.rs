@@ -108,6 +108,7 @@ fn stop_decodes_only_what_is_left_or_the_whole_clip() {
             text: "One, two.".into(),
             rest,
             sentences: 1,
+            heard: "Three. And then some more".into(),
         })
     };
     let (text, calls) = finish(true, vec![Ok(" Three. ")], finished(Some(600)));
@@ -121,7 +122,10 @@ fn stop_decodes_only_what_is_left_or_the_whole_clip() {
     assert_eq!(text.as_deref(), Some("One, two."));
     assert!(calls.is_empty());
 
-    // No words in the rest, a failed decode, or nothing finished.
+    // The rest reads differently from before, has no words, or fails to decode;
+    // or nothing was finished.
+    let other = vec![Ok("free and then some more")];
+    assert_eq!(finish(true, other, finished(Some(600))).0, None);
     assert_eq!(finish(true, vec![Ok(" ")], finished(Some(600))).0, None);
     assert_eq!(finish(true, vec![Err("x")], finished(Some(600))).0, None);
     let (text, calls) = finish(true, vec![], Err(Reason::NoSentence));

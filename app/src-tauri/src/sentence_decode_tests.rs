@@ -39,25 +39,27 @@ fn kept(segments: &[Bounds]) -> Vec<f32> {
         .collect()
 }
 
-/// Pauses here are long enough to be left out, except where a test says so.
-const A: Bounds = (S, 4 * S);
-const B: Bounds = (7 * S, 10 * S);
-const C: Bounds = (13 * S, 16 * S);
+/// Each long enough to finish the sentence before it, with pauses long enough to
+/// be left out, except where a test says so.
+const A: Bounds = (S, 31 * S);
+const B: Bounds = (34 * S, 64 * S);
+const C: Bounds = (67 * S, 97 * S);
 
 #[test]
 fn a_sentence_is_finished_once_a_later_decode_reads_it_the_same() {
     let mut session = session();
-    assert_eq!(step(&mut session, &[A], " One two. "), Some(3 * S));
-    assert_eq!(step(&mut session, &[A, B], "One two. Three."), Some(6 * S));
+    assert_eq!(step(&mut session, &[A], " One two. "), Some(30 * S));
+    assert_eq!(step(&mut session, &[A, B], "One two. Three."), Some(60 * S));
     // The first sentence is no longer decoded.
-    assert_eq!(step(&mut session, &[A, B, C], "Three. Four."), Some(6 * S));
-    let last = (19 * S, 19 * S + 5_000);
+    assert_eq!(step(&mut session, &[A, B, C], "Three. Four."), Some(60 * S));
+    let last = (100 * S, 100 * S + 5_000);
     assert_eq!(
         session.take_final(1, &kept(&[A, B, C, last])),
         Ok(Finished {
             text: "One two. Three.".into(),
-            rest: Some(6 * S),
+            rest: Some(60 * S),
             sentences: 2,
+            heard: "Four.".into(),
         })
     );
     // Used once.
@@ -85,10 +87,10 @@ fn a_pause_for_thought_does_not_end_a_sentence() {
     ] {
         let mut session = session();
         step(&mut session, &[A], "I think we should.");
-        assert_eq!(step(&mut session, &[A, B], later), Some(6 * S));
+        assert_eq!(step(&mut session, &[A, B], later), Some(60 * S));
         // Everything is still open.
-        assert_eq!(step(&mut session, &[A, B, C], "x"), Some(9 * S));
-        let more = kept(&[A, B, C, (19 * S, 20 * S)]);
+        assert_eq!(step(&mut session, &[A, B, C], "x"), Some(90 * S));
+        let more = kept(&[A, B, C, (100 * S, 101 * S)]);
         assert_eq!(session.take_final(1, &more), Err(Reason::NoSentence));
     }
 }
@@ -99,16 +101,16 @@ fn the_latest_finished_sentence_wins_and_later_decodes_stay_usable() {
     step(&mut session, &[A], "One.");
     step(&mut session, &[A, B], "One, two.");
     step(&mut session, &[A, B, C], "One, two. Three.");
-    let d = (19 * S, 22 * S);
+    let d = (100 * S, 130 * S);
     // "Three." is compared without the sentence before it.
     assert_eq!(
         step(&mut session, &[A, B, C, d], "Three. Four."),
-        Some(6 * S)
+        Some(60 * S)
     );
-    let e = (25 * S, 26 * S);
+    let e = (133 * S, 134 * S);
     let finished = session.take_final(1, &kept(&[A, B, C, d, e])).unwrap();
     assert_eq!(finished.text, "One, two. Three.");
-    assert_eq!(finished.rest, Some(9 * S));
+    assert_eq!(finished.rest, Some(90 * S));
 }
 
 #[test]
@@ -123,7 +125,7 @@ fn the_later_decode_may_correct_earlier_words() {
         step(&mut session, &[A, B], later);
         let finished = session.take_final(1, &kept(&[A, B, C])).unwrap();
         assert_eq!(format!("{} It rained.", finished.text), later);
-        assert_eq!(finished.rest, Some(3 * S));
+        assert_eq!(finished.rest, Some(30 * S));
     }
     // The end reads differently, or is somewhere else.
     for later in [
@@ -163,25 +165,66 @@ fn only_a_real_pause_after_enough_speech_starts_a_decode() {
 #[test]
 fn a_short_gap_between_words_is_decoded_too() {
     // Quiet words scored as silence: 0.4 s, then a gap one sample too long.
-    let next = 5 * S + KEEP_GAP + 1;
-    let segments = [(S, 3 * S), (3 * S + 6_400, 5 * S), (next, next + 3 * S)];
-    let filled = [(S, 3 * S), (3 * S, 5 * S), (next, next + 3 * S)];
+    let next = 33 * S + KEEP_GAP + 1;
+    let segments = [(S, 20 * S), (20 * S + 6_400, 33 * S), (next, next + 10 * S)];
+    let filled = [(S, 20 * S), (20 * S, 33 * S), (next, next + 10 * S)];
     assert_eq!(fill_gaps(&segments), filled);
     assert_eq!(fill_gaps(&[]), []);
 
     let mut session = session();
-    assert_eq!(step(&mut session, &segments[..2], "One."), Some(4 * S));
-    assert_eq!(step(&mut session, &segments, "One. Two."), Some(7 * S));
+    assert_eq!(step(&mut session, &segments[..2], "One."), Some(32 * S));
+    assert_eq!(step(&mut session, &segments, "One. Two."), Some(42 * S));
     // The gap after an earlier decode belongs to what follows it.
-    let last = (next + 4 * S, next + 5 * S);
-    let all = [segments[0], segments[1], segments[2], last];
-    let audio = kept(&all);
-    assert_eq!(audio.len(), 9 * S);
+    let last = (next + 11 * S, next + 12 * S);
+    let audio = kept(&[segments[0], segments[1], segments[2], last]);
+    assert_eq!(audio.len(), 44 * S);
     let finished = session.take_final(1, &audio).unwrap();
     assert_eq!(
         (finished.text.as_str(), finished.rest),
-        ("One.", Some(4 * S))
+        ("One.", Some(32 * S))
     );
+}
+
+#[test]
+fn a_shorter_dictation_is_always_decoded_with_everything_said_before() {
+    let segments = [(0, 10 * S), (13 * S, 23 * S), (26 * S, 35 * S)];
+    let mut session = session();
+    step(&mut session, &segments[..1], "One.");
+    step(&mut session, &segments[..2], "One. Two.");
+    let more = [segments[0], segments[1], (26 * S, 27 * S)];
+    let mut stopped = SentenceDecode::default();
+    std::mem::swap(&mut stopped, &mut session);
+    assert_eq!(stopped.take_final(1, &kept(&more)), Err(Reason::NoSentence));
+
+    // Without anything after the last decode, that decode is the result.
+    let mut session = self::session();
+    step(&mut session, &segments[..1], "One.");
+    step(&mut session, &segments, "One. Two. Three.");
+    let finished = session.take_final(1, &kept(&segments)).unwrap();
+    assert_eq!(
+        (finished.text.as_str(), finished.rest),
+        ("One. Two. Three.", None)
+    );
+    assert_eq!(finished.sentences, 0);
+}
+
+#[test]
+fn a_rest_that_lost_its_punctuation_disagrees() {
+    let heard = "We went anyway, of course, and for an hour, the sky stayed clear. Then the \
+                 wind picked up, the boat started rocking, and we ran back, laughing the whole.";
+    let full = format!("{} whole way home.", heard.trim_end_matches(" whole."));
+    assert!(agrees(heard, &full));
+    // One comma less, and one more word, are fine.
+    assert!(agrees(heard, &full.replace("anyway, of", "anyway of")));
+    assert!(agrees(heard, &full.replace("the boat", "the old boat")));
+    assert!(!agrees(heard, &full.replace([',', '.'], "").to_lowercase()));
+    assert!(!agrees(
+        heard,
+        "Then the wind picked up, the boat started rocking."
+    ));
+    // Too little to tell.
+    assert!(agrees("", "Anything."));
+    assert!(agrees("Then we left", "They laughed."));
 }
 
 #[test]
@@ -222,7 +265,7 @@ fn anything_unexpected_means_the_whole_clip() {
     );
 
     let mut reset = session();
-    let plan = reset.plan(1, &snapshot(&[A], 5 * S)).unwrap();
+    let plan = reset.plan(1, &snapshot(&[A], 40 * S)).unwrap();
     assert!(reset.take_ready(1, &plan, &[0.0; 10]).is_none());
     assert_eq!(reset.take_final(1, &kept(&[A])), Err(Reason::BufferReset));
 
@@ -237,8 +280,8 @@ fn anything_unexpected_means_the_whole_clip() {
 #[test]
 fn a_recording_never_touches_another_ones_sentences() {
     let mut session = session();
-    let plan = session.plan(1, &snapshot(&[A], 5 * S)).unwrap();
-    let ready = session.take_ready(1, &plan, &raw(5 * S)[S..]).unwrap();
+    let plan = session.plan(1, &snapshot(&[A], 40 * S)).unwrap();
+    let ready = session.take_ready(1, &plan, &raw(40 * S)[S..]).unwrap();
     session.begin(2);
     session.begin(1);
     // The old recording's decode ends late.

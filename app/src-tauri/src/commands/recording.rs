@@ -4548,7 +4548,7 @@ fn finish_sentences(
     filtered: &[f32],
     finished: Result<crate::sentence_decode::Finished, crate::sentence_decode::Reason>,
 ) -> Option<BackendTranscriptionAttempt> {
-    use crate::sentence_decode::{emit_outcome, join, Reason};
+    use crate::sentence_decode::{agrees, emit_outcome, join, Reason};
     let result = finished.and_then(|finished| {
         let Some(start) = finished.rest else {
             return Ok((finished.text, finished.sentences, 0));
@@ -4560,6 +4560,9 @@ fn finish_sentences(
             transcription.prompt.as_deref(),
             true,
         ) {
+            Ok(text) if !text.trim().is_empty() && !agrees(&finished.heard, &text) => {
+                Err(Reason::Disagreement)
+            }
             Ok(text) if !text.trim().is_empty() => Ok((
                 join(&finished.text, text.trim()),
                 finished.sentences,
