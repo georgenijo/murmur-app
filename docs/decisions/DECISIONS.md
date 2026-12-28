@@ -1,5 +1,24 @@
 # Decisions Log
 
+## 2026-12-27: Sentences are left out of the final decode only in long dictations
+
+**Decision:** With Cohere Transcribe 2, finished sentences are left out of later
+decodes only once 30 seconds of speech are open. The final decode must also start
+like what was heard while speaking; otherwise the whole clip is decoded.
+
+**Why:** Without the sentences before it, the model sometimes writes the rest
+worse: one real dictation lost all its punctuation and got "left in the hallway"
+for "laughing the whole way". On 21 real dictations over 12 seconds the text
+differed from the whole-clip decode by 11 words before and 1 now (34 and 2 with
+punctuation). The whole clip takes about 0.2 s below 25 seconds of speech, so
+little was gained there. Benchmark clips did not show the problem.
+
+**Limits:** From 30 seconds on, a disagreement costs a second decode.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`
+
 ## 2026-12-27: Cohere Transcribe 2 hears short gaps between words
 
 **Decision:** Gaps of up to 2 seconds between stretches of detected speech are
