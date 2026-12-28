@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.3] - 2026-12-28
+
+<!-- Release notes generated using configuration in .github/release.yml at 0a356aa859a28bf34892e476671555a50bea6507 -->
+
+## What's Changed
+### Other Changes
+* Decode short and medium dictations with everything said before by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1420
+* Show live words with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1421
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.2...v0.81.3
+
 ## [0.81.2] - 2026-12-27
 
 <!-- Release notes generated using configuration in .github/release.yml at 483075d342a07725c673f515ec1edfe2b3eae337 -->
