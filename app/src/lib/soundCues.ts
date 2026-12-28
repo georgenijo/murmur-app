@@ -36,6 +36,50 @@ export function cueDurationMs(cue: SoundCue): number {
   return Math.max(...CUE_TONES[cue].map((tone) => tone.offsetMs + tone.durationMs));
 }
 
+type AudioContextConstructor = typeof AudioContext;
+
+/**
+ * One output context for every cue. A context per cue leaked in practice: a
+ * closed context keeps megabytes of native memory until WebKit happens to
+ * collect it, which a hidden window rarely does. It is suspended between cues
+ * so the output device is released exactly as closing it did.
+ */
+let shared: {
+  type: AudioContextConstructor;
+  context: AudioContext;
+  playing: number;
+  suspending: Promise<void> | null;
+} | null = null;
+
+function acquireContext(type: AudioContextConstructor) {
+  if (!shared || shared.type !== type || shared.context.state === 'closed') {
+    shared = { type, context: new type(), playing: 0, suspending: null };
+  }
+  const output = shared;
+  output.playing += 1;
+  const abandon = () => {
+    // A context that cannot run again would silence every later cue.
+    if (shared === output) shared = null;
+    void Promise.resolve(output.context.close()).catch(() => {});
+  };
+  // Resume after a suspend still in flight, so that suspend cannot win.
+  void Promise.resolve(output.suspending)
+    .then(() => output.context.resume())
+    .catch(abandon);
+  return {
+    context: output.context,
+    release: () => {
+      output.playing -= 1;
+      if (output.playing > 0 || shared !== output) return;
+      const suspending = Promise.resolve(output.context.suspend()).catch(abandon).then(() => {
+        if (output.suspending === suspending) output.suspending = null;
+      });
+      output.suspending = suspending;
+    },
+    abandon,
+  };
+}
+
 /**
  * Schedule a short output-only cue and return at once. The generated nodes
  * never share Murmur's Rust microphone/PCM path, and no captured samples are
@@ -53,7 +97,7 @@ export function playSoundCue(cue: SoundCue, volumePercent: number): Promise<void
     ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioContextType) return Promise.resolve();
 
-  const context = new AudioContextType();
+  const { context, release, abandon } = acquireContext(AudioContextType);
   const startedAt = context.currentTime;
   let last: { node: OscillatorNode; end: number } | null = null;
   for (const tone of CUE_TONES[cue]) {
@@ -74,18 +118,25 @@ export function playSoundCue(cue: SoundCue, volumePercent: number): Promise<void
   }
   return new Promise<void>((resolve) => {
     let settled = false;
-    const settle = () => {
+    const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
-      void Promise.resolve(context.close()).catch(() => {});
+      finish();
       resolve();
     };
-    const fallback = window.setTimeout(settle, cueDurationMs(cue) + CUE_SETTLE_FALLBACK_MS);
+    // The audio clock never reached the end: replace the context next time.
+    const fallback = window.setTimeout(
+      () => settle(abandon),
+      cueDurationMs(cue) + CUE_SETTLE_FALLBACK_MS,
+    );
     if (last) {
       last.node.onended = () => {
         const latencyMs = ((context.outputLatency || 0) + (context.baseLatency || 0)) * 1000;
         window.clearTimeout(fallback);
-        window.setTimeout(settle, Math.min(MAX_OUTPUT_LATENCY_MS, latencyMs) + CUE_PLAYOUT_MARGIN_MS);
+        window.setTimeout(
+          () => settle(release),
+          Math.min(MAX_OUTPUT_LATENCY_MS, latencyMs) + CUE_PLAYOUT_MARGIN_MS,
+        );
       };
     }
   });

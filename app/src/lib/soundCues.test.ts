@@ -30,7 +30,10 @@ describe('sound cues', () => {
       destination = {};
       createOscillator = () => oscillator;
       createGain = () => gain;
-      close = vi.fn();
+      state = 'suspended';
+      resume = vi.fn(async () => {});
+      suspend = vi.fn(async () => {});
+      close = vi.fn(async () => {});
     }
     vi.stubGlobal('AudioContext', FakeAudioContext);
     expect(playSoundCue.length).toBe(2);
@@ -50,8 +53,14 @@ describe('sound cues', () => {
 
   function fakeContext(outputLatency: number) {
     const oscillators: Array<{ onended: (() => void) | null }> = [];
-    const close = vi.fn(async () => {});
+    const calls: string[] = [];
+    let created = 0;
+    const close = vi.fn(async () => { calls.push('close'); });
+    const suspend = vi.fn(async () => { calls.push('suspend'); });
+    const resume = vi.fn(async () => { calls.push('resume'); });
     class FakeAudioContext {
+      constructor() { created += 1; }
+      state = 'running';
       currentTime = 0;
       outputLatency = outputLatency;
       baseLatency = 0;
@@ -66,15 +75,17 @@ describe('sound cues', () => {
       };
       createGain = () => ({ gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() }, connect: vi.fn() });
       close = close;
+      suspend = suspend;
+      resume = resume;
     }
     vi.stubGlobal('AudioContext', FakeAudioContext);
-    return { oscillators, close };
+    return { oscillators, close, suspend, resume, calls, created: () => created };
   }
 
   it('settles only after the last tone ends on the audio clock plus output latency and margin', async () => {
     vi.useFakeTimers();
     try {
-      const { oscillators, close } = fakeContext(0.012);
+      const { oscillators, close, suspend } = fakeContext(0.012);
       let settled = false;
       void playSoundCue('success', 45).then(() => { settled = true; });
       // Two tones; the later-ending one owns the play-out signal.
@@ -87,7 +98,88 @@ describe('sound cues', () => {
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toBe(true);
+      expect(suspend).toHaveBeenCalledOnce();
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  const PLAYED_OUT_MS = CUE_PLAYOUT_MARGIN_MS + 1;
+
+  it('plays every cue through one context, suspended in between', async () => {
+    vi.useFakeTimers();
+    try {
+      const { oscillators, calls, created } = fakeContext(0);
+      for (let cue = 0; cue < 5; cue += 1) {
+        const played = playSoundCue('start', 45);
+        oscillators[cue].onended?.();
+        await vi.advanceTimersByTimeAsync(PLAYED_OUT_MS);
+        await played;
+      }
+      expect(created()).toBe(1);
+      expect(calls).toEqual(Array.from({ length: 5 }, () => ['resume', 'suspend']).flat());
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not suspend under a cue that is still playing', async () => {
+    vi.useFakeTimers();
+    try {
+      const { oscillators, suspend } = fakeContext(0);
+      void playSoundCue('start', 45);
+      void playSoundCue('stop', 45);
+      oscillators[0].onended?.();
+      await vi.advanceTimersByTimeAsync(PLAYED_OUT_MS);
+      expect(suspend).not.toHaveBeenCalled();
+      oscillators[1].onended?.();
+      await vi.advanceTimersByTimeAsync(PLAYED_OUT_MS);
+      expect(suspend).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('resumes only after a suspend still in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      const { oscillators, suspend, resume } = fakeContext(0);
+      let finishSuspend = () => {};
+      suspend.mockImplementationOnce(() => new Promise<void>((done) => { finishSuspend = done; }));
+      void playSoundCue('stop', 45);
+      oscillators[0].onended?.();
+      await vi.advanceTimersByTimeAsync(PLAYED_OUT_MS);
+      void playSoundCue('success', 45);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(resume).toHaveBeenCalledOnce();
+      finishSuspend();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(resume).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('replaces a context that never plays or cannot resume', async () => {
+    vi.useFakeTimers();
+    try {
+      const { oscillators, resume, close, created } = fakeContext(0);
+      void playSoundCue('start', 45);
+      await vi.advanceTimersByTimeAsync(cueDurationMs('start') + 1000);
       expect(close).toHaveBeenCalledOnce();
+      resume.mockRejectedValueOnce(new Error('no output device'));
+      void playSoundCue('start', 45);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(close).toHaveBeenCalledTimes(2);
+      void playSoundCue('start', 45);
+      oscillators[2].onended?.();
+      await vi.advanceTimersByTimeAsync(PLAYED_OUT_MS);
+      expect(created()).toBe(3);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
