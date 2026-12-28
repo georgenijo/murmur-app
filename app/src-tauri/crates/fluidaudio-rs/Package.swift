@@ -1,4 +1,4 @@
-// swift-tools-version:5.10
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
@@ -15,7 +15,11 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.14.1"),
+        // Without `traits`, FluidAudio also links its text-to-speech and text
+        // normalization code, which Murmur does not use.
+        .package(
+            url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8",
+            traits: ["Diarizer"]),
     ],
     targets: [
         .target(
@@ -25,5 +29,6 @@ let package = Package(
             ],
             path: "swift"
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

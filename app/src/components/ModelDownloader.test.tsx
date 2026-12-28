@@ -63,7 +63,7 @@ describe('ModelDownloadPanel', () => {
 
   const renderPanel = async (overrides: Partial<ComponentProps<typeof ModelDownloadPanel>> = {}) => {
     const props: ComponentProps<typeof ModelDownloadPanel> = {
-      initialModel: 'parakeet-tdt-0.6b-v3-coreml',
+      initialModel: 'parakeet-ultra-coreml',
       installedModels: {},
       onComplete: vi.fn(),
       ...overrides,
@@ -141,7 +141,7 @@ describe('ModelDownloadPanel', () => {
 
     await click('Download');
     expect(mocks.invoke).toHaveBeenCalledWith('download_model', {
-      modelName: 'parakeet-tdt-0.6b-v3-coreml',
+      modelName: 'parakeet-ultra-coreml',
       requestId: expect.any(String),
     });
 
@@ -159,7 +159,7 @@ describe('ModelDownloadPanel', () => {
 
     await act(async () => mocks.listener?.({
       payload: {
-        modelName: 'parakeet-tdt-0.6b-v3-coreml',
+        modelName: 'parakeet-ultra-coreml',
         requestId: mocks.invoke.mock.calls[0][1].requestId,
         attemptId: 7,
         received: 0,
@@ -172,7 +172,7 @@ describe('ModelDownloadPanel', () => {
 
     await act(async () => mocks.listener?.({
       payload: {
-        modelName: 'parakeet-tdt-0.6b-v3-coreml',
+        modelName: 'parakeet-ultra-coreml',
         requestId: mocks.invoke.mock.calls[0][1].requestId,
         attemptId: 8,
         received: 0,
@@ -184,7 +184,7 @@ describe('ModelDownloadPanel', () => {
 
     await act(async () => pending.resolve());
     await settle();
-    expect(onComplete).toHaveBeenCalledWith('parakeet-tdt-0.6b-v3-coreml');
+    expect(onComplete).toHaveBeenCalledWith('parakeet-ultra-coreml');
     expect(mocks.unlisten).toHaveBeenCalledOnce();
   });
 
@@ -236,14 +236,14 @@ describe('ModelDownloadPanel', () => {
       chipTier: 'legacyAppleSilicon',
       physicalMemoryGib: 8,
       modelMemoryBudgetMib: 1536,
-      recommendedModel: 'parakeet-tdt-0.6b-v3-coreml',
-      warnedModels: ['parakeet-tdt-0.6b-v2-fp16', 'medium.en', 'large-v3-turbo'],
+      recommendedModel: 'parakeet-ultra-coreml',
+      warnedModels: ['cohere-transcribe-2', 'parakeet-tdt-0.6b-v2-fp16', 'medium.en', 'large-v3-turbo'],
     };
     await renderPanel();
 
     expect(container.textContent).toContain('Recommended for this Mac');
     expect(container.textContent?.match(/Higher memory/g)).toHaveLength(2);
-    const warnedModel = container.querySelector('#download-model-large-v3-turbo') as HTMLButtonElement;
+    const warnedModel = container.querySelector('#download-model-cohere-transcribe-2') as HTMLButtonElement;
     expect(warnedModel.disabled).toBe(false);
 
     await act(async () => warnedModel.click());
@@ -263,7 +263,7 @@ describe('ModelDownloadPanel', () => {
     const requestId = mocks.invoke.mock.calls[0][1].requestId;
     await click('Cancel');
     expect(mocks.invoke).toHaveBeenLastCalledWith('cancel_model_download', {
-      modelName: 'parakeet-tdt-0.6b-v3-coreml', requestId,
+      modelName: 'parakeet-ultra-coreml', requestId,
     });
     expect(button('Cancelling…').disabled).toBe(true);
     expect(onDownloadingChange.mock.calls).toEqual([[true]]);
@@ -316,7 +316,7 @@ describe('ModelDownloadPanel', () => {
     const requestId = mocks.invoke.mock.calls[0][1].requestId;
     await act(async () => root.render(null));
     expect(mocks.invoke).toHaveBeenCalledWith('cancel_model_download', {
-      modelName: 'parakeet-tdt-0.6b-v3-coreml', requestId,
+      modelName: 'parakeet-ultra-coreml', requestId,
     });
     await act(async () => download.resolve());
     expect(onComplete).not.toHaveBeenCalled();
@@ -371,7 +371,7 @@ describe('ModelDownloadPanel', () => {
     const download = deferred<void>();
     mocks.invoke.mockReturnValue(download.promise);
     await renderPanel();
-    expect(button('Download').textContent).toBe('Download · ~470 MB');
+    expect(button('Download').textContent).toBe('Download · ~630 MB');
     await act(async () => container.querySelector<HTMLButtonElement>('[id="download-model-base.en"]')!.click());
     expect(button('Download').textContent).toBe('Download · ~150 MB');
     await click('Download');

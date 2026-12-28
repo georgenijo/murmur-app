@@ -1,4 +1,4 @@
-//! Resumable download of the default Core ML model (off by default).
+//! Resumable download of the Core ML models (off by default).
 //!
 //! FluidAudio downloads and loads in one call and deletes its whole cache after
 //! any error, so one dropped connection costs every finished byte. Here Murmur
@@ -16,15 +16,20 @@
 
 use crate::diarization_model::file_matches;
 use crate::model_download::{self, transfer_pinned, Cancellation, PinnedError};
+use crate::transcriber::coreml::{COREML_ULTRA_MODEL_NAME, V3_CACHE_DIR_NAME};
 use serde::Deserialize;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const REPO: &str = concat!(
+const V3_REPO: &str = concat!(
     "FluidInference/parakeet-tdt-0.6b-v3-coreml/resolve/",
     "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+);
+const ULTRA_REPO: &str = concat!(
+    "FluidInference/parakeet-ultra-coreml/resolve/",
+    "95eaa59a39d4394f047a4dc5cce480388a60d1b6"
 );
 const STAGING_DIR: &str = ".murmur-coreml-download-v1";
 const PUBLISH_DIR: &str = ".murmur-coreml-publish-v1";
@@ -45,10 +50,23 @@ struct ModelFile {
 }
 
 /// Smallest first: an upstream change shows up in the metadata files before
-/// the 445 MB encoder is fetched.
-fn manifest() -> Vec<ModelFile> {
-    serde_json::from_str(include_str!("coreml-model-manifest.json"))
-        .expect("compiled Core ML model manifest")
+/// the encoder, nearly all of the download, is fetched.
+fn manifest(model_name: &str) -> Vec<ModelFile> {
+    serde_json::from_str(if model_name == COREML_ULTRA_MODEL_NAME {
+        include_str!("coreml-ultra-model-manifest.json")
+    } else {
+        include_str!("coreml-model-manifest.json")
+    })
+    .expect("compiled Core ML model manifest")
+}
+
+fn staging_dir(cache: &Path) -> Option<PathBuf> {
+    let folder = cache.file_name()?.to_str()?;
+    Some(cache.with_file_name(match folder {
+        // The name from before there was a second model.
+        V3_CACHE_DIR_NAME => STAGING_DIR.to_string(),
+        folder => format!("{STAGING_DIR}-{folder}"),
+    }))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -70,7 +88,7 @@ impl From<PinnedError> for FetchError {
 }
 
 fn storage(error: io::Error) -> FetchError {
-    FetchError::Failed(format!("Could not save the Core ML model: {error}"))
+    FetchError::Failed(format!("Could not save the model: {error}"))
 }
 
 /// Same override FluidAudio honours. Contents are hash-checked either way.
@@ -82,13 +100,19 @@ fn registry() -> String {
 
 /// Make the Core ML cache complete and verified, downloading only what is missing.
 pub(crate) async fn fetch(
+    model_name: &str,
     cache: &Path,
     cancel: &Cancellation,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), FetchError> {
+    let repo = if model_name == COREML_ULTRA_MODEL_NAME {
+        ULTRA_REPO
+    } else {
+        V3_REPO
+    };
     Fetch {
-        base: format!("{}/{REPO}", registry()),
-        files: manifest(),
+        base: format!("{}/{repo}", registry()),
+        files: manifest(model_name),
         cache,
         cancel,
         idle: IDLE,
@@ -98,8 +122,59 @@ pub(crate) async fn fetch(
     .await
 }
 
+/// One published file that is not part of a Core ML set.
+pub(crate) struct SingleFile<'a> {
+    pub repo: &'a str,
+    pub name: &'a str,
+    pub bytes: u64,
+    pub sha256: &'a str,
+}
+
+/// Bring `partial` to a verified, complete copy of `file`, with the same
+/// resume, retry and SHA-256 rules as the Core ML files.
+pub(crate) async fn fetch_file(
+    file: SingleFile<'_>,
+    partial: &Path,
+    cancel: &Cancellation,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), FetchError> {
+    fetch_file_from(&registry(), file, partial, cancel, progress).await
+}
+
+async fn fetch_file_from(
+    registry: &str,
+    file: SingleFile<'_>,
+    partial: &Path,
+    cancel: &Cancellation,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), FetchError> {
+    // The check below refuses links. People may keep the models folder on
+    // another disk through one, so resolve the folder before starting.
+    let (Some(folder), Some(name)) = (partial.parent(), partial.file_name()) else {
+        return Err(storage(io::ErrorKind::InvalidInput.into()));
+    };
+    let partial = folder.canonicalize().map_err(storage)?.join(name);
+    let expected = ModelFile {
+        path: file.name.to_string(),
+        bytes: file.bytes,
+        sha256: file.sha256.to_string(),
+    };
+    Fetch {
+        base: format!("{registry}/{}", file.repo),
+        files: Vec::new(),
+        cache: &partial,
+        cancel,
+        idle: IDLE,
+        backoff: Duration::from_secs(1),
+    }
+    .download(&expected, &partial, |received| {
+        progress(received, file.bytes)
+    })
+    .await
+}
+
 /// Bytes an interrupted install already holds, for the disk preflight.
-pub(crate) fn retained_bytes(cache: &Path) -> u64 {
+pub(crate) fn retained_bytes(model_name: &str, cache: &Path) -> u64 {
     fn size(path: &Path) -> u64 {
         let Ok(entries) = fs::read_dir(path) else {
             return 0;
@@ -116,10 +191,9 @@ pub(crate) fn retained_bytes(cache: &Path) -> u64 {
             })
             .sum()
     }
-    let total = manifest().iter().map(|file| file.bytes).sum();
-    cache
-        .parent()
-        .map_or(0, |parent| size(&parent.join(STAGING_DIR)))
+    let total = manifest(model_name).iter().map(|file| file.bytes).sum();
+    staging_dir(cache)
+        .map_or(0, |staging| size(&staging))
         .min(total)
 }
 
@@ -132,7 +206,9 @@ pub(crate) fn discard_staging(cache: &Path) {
     }
     if let Ok(_lock) = lock(parent) {
         let _ = fs::remove_dir_all(parent.join(PUBLISH_DIR));
-        let _ = fs::remove_dir_all(parent.join(STAGING_DIR));
+        if let Some(staging) = staging_dir(cache) {
+            let _ = fs::remove_dir_all(staging);
+        }
     }
 }
 
@@ -164,7 +240,8 @@ impl Fetch<'_> {
             .cache
             .parent()
             .ok_or_else(|| FetchError::Failed("The Core ML model cache is unavailable.".into()))?;
-        let staging = parent.join(STAGING_DIR);
+        let staging = staging_dir(self.cache)
+            .ok_or_else(|| FetchError::Failed("The Core ML model cache is unavailable.".into()))?;
         let verified = staging.join("files");
         let partials = staging.join("partial");
         fs::create_dir_all(&verified).map_err(storage)?;
@@ -375,7 +452,7 @@ fn swap(one: &Path, other: &Path) -> io::Result<()> {
     }
 }
 
-/// Percent-step filter so a 483 MB download emits about 100 UI events.
+/// Percent-step filter so a large download emits about 100 UI events.
 pub(crate) fn percent_steps(mut emit: impl FnMut(u64, u64)) -> impl FnMut(u64, u64) {
     let mut last = None;
     move |received, total| {
@@ -399,8 +476,8 @@ pub(crate) fn user_message(error: FetchError) -> String {
 }
 
 /// The cache path as FluidAudio expects it.
-pub(crate) fn cache() -> Result<PathBuf, String> {
-    crate::transcriber::coreml::model_dir()
+pub(crate) fn cache(model_name: &str) -> Result<PathBuf, String> {
+    crate::transcriber::coreml::model_dir(model_name)
         .ok_or_else(|| "Could not locate the Core ML model cache".to_string())
 }
 

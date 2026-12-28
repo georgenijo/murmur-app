@@ -7,7 +7,7 @@ import Foundation
 enum BridgeError: Error {
     case notInitialized
     case noResult
-    case badWindow
+    case unknownModel
 }
 
 /// Runs `operation` to completion on the calling (non-Swift-concurrency) thread.
@@ -29,11 +29,20 @@ private func blocking<T>(_ operation: @escaping () async throws -> T) throws -> 
 
 final class Bridge {
     private var manager: AsrManager?
+    /// Windows decoded while the current recording was still growing.
+    private var decodedAhead: BatchWindowReuseContext?
     fileprivate var diarizer: OfflineDiarizerManager?
 
-    func initializeAsr() throws {
+    func initializeAsr(model: String) throws {
+        let version: AsrModelVersion
+        switch model {
+        case "v3": version = .v3
+        case "ultra": version = .ultra
+        default: throw BridgeError.unknownModel
+        }
+        decodedAhead = nil
         manager = try blocking {
-            let models = try await AsrModels.downloadAndLoad()
+            let models = try await AsrModels.downloadAndLoad(version: version)
             let manager = AsrManager()
             try await manager.loadModels(models)
             return manager
@@ -47,13 +56,23 @@ final class Bridge {
         return manager
     }
 
+    /// Words the decoder should prefer in every later transcription. Empty turns it off.
+    func setVocabulary(_ terms: [String]) throws {
+        let manager = try ready()
+        try blocking {
+            await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
+        }
+    }
+
     /// One-shot transcription. Each call starts with a fresh decoder state so one
     /// utterance never biases the next.
-    func transcribe(_ samples: [Float]) throws -> ASRResult {
+    func transcribe(
+        _ samples: [Float], reuse: BatchWindowReuseContext? = nil
+    ) throws -> ASRResult {
         let manager = try ready()
         return try blocking {
             var decoderState = try TdtDecoderState()
-            return try await manager.transcribe(samples, decoderState: &decoderState)
+            return try await manager.transcribe(samples, decoderState: &decoderState, reuse: reuse)
         }
     }
 
@@ -68,33 +87,22 @@ final class Bridge {
         }
     }
 
-    func decodeWindow(index: Int, samples: [Float]) throws -> [WindowToken] {
-        guard samples.count == WindowDecoder.inputCount(index: index) else {
-            throw BridgeError.badWindow
-        }
-        let manager = try ready()
-        return try blocking {
-            try await WindowDecoder.decode(
-                index: index, samples: samples, isLast: false, using: manager)
-        }
+    /// Decode the start of a recording that is still growing, keeping each finished
+    /// window for `transcribeDecodedAhead`. `first` forgets the previous recording.
+    func decodeAhead(_ samples: [Float], first: Bool) throws {
+        if first { decodedAhead = BatchWindowReuseContext(maximumEntries: 32) }
+        guard let decodedAhead else { throw BridgeError.noResult }
+        _ = try transcribe(samples, reuse: decodedAhead)
     }
 
-    /// `transcribe(samples)` with the first `cached.count` windows already decoded.
-    func transcribe(
-        _ samples: UnsafeBufferPointer<Float>, cached: [[WindowToken]]
-    ) throws -> ASRResult {
-        let manager = try ready()
-        let started = Date()
-        let windows = WindowDecoder.windows(total: samples.count)
-        // The last window is decoded differently, so it is never cached.
-        guard samples.count > ASRConstants.maxModelSamples, cached.count < windows.count else {
-            throw BridgeError.badWindow
-        }
-        let rest = windows[cached.count...].map { ($0.index, Array(samples[$0.range]), $0.isLast) }
-        return try blocking {
-            let decoded = try await WindowDecoder.decodeAll(rest, using: manager)
-            return await WindowDecoder.result(cached + decoded, started: started, using: manager)
-        }
+    /// `transcribe(samples)`, skipping windows `decodeAhead` decoded from identical
+    /// audio. Returns how many were skipped.
+    func transcribeDecodedAhead(_ samples: [Float]) throws -> (ASRResult, Int) {
+        guard let reuse = decodedAhead else { return (try transcribe(samples), 0) }
+        decodedAhead = nil
+        let before = try blocking { await reuse.statistics().hits }
+        let result = try transcribe(samples, reuse: reuse)
+        return (result, try blocking { await reuse.statistics().hits } - before)
     }
 }
 
@@ -137,9 +145,11 @@ public func fluidaudio_is_apple_silicon() -> Int32 {
 }
 
 @_cdecl("fluidaudio_initialize_asr")
-public func fluidaudio_initialize_asr(_ pointer: UnsafeMutableRawPointer) -> Int32 {
+public func fluidaudio_initialize_asr(
+    _ pointer: UnsafeMutableRawPointer, _ model: UnsafePointer<CChar>
+) -> Int32 {
     do {
-        try bridge(pointer).initializeAsr()
+        try bridge(pointer).initializeAsr(model: String(cString: model))
         return 0
     } catch {
         print("ASR init error: \(error)")
@@ -150,6 +160,21 @@ public func fluidaudio_initialize_asr(_ pointer: UnsafeMutableRawPointer) -> Int
 @_cdecl("fluidaudio_is_asr_available")
 public func fluidaudio_is_asr_available(_ pointer: UnsafeMutableRawPointer) -> Int32 {
     bridge(pointer).isAsrAvailable ? 1 : 0
+}
+
+/// `terms` holds one term per line.
+@_cdecl("fluidaudio_set_vocabulary")
+public func fluidaudio_set_vocabulary(
+    _ pointer: UnsafeMutableRawPointer, _ terms: UnsafePointer<CChar>
+) -> Int32 {
+    do {
+        let terms = String(cString: terms).split(separator: "\n").map(String.init)
+        try bridge(pointer).setVocabulary(terms)
+        return 0
+    } catch {
+        print("Set vocabulary error")
+        return -1
+    }
 }
 
 private func write(
@@ -200,70 +225,41 @@ public func fluidaudio_transcribe_file(
     }
 }
 
-/// Four `Int32`s per token: id, frame, confidence bits, duration. The caller
-/// frees `outTokens` with `fluidaudio_free`.
-@_cdecl("fluidaudio_decode_window")
-public func fluidaudio_decode_window(
+@_cdecl("fluidaudio_decode_ahead")
+public func fluidaudio_decode_ahead(
     _ pointer: UnsafeMutableRawPointer,
-    _ index: Int,
     _ samples: UnsafePointer<Float>,
     _ sampleCount: Int,
-    _ outTokens: UnsafeMutablePointer<UnsafeMutablePointer<Int32>?>,
-    _ outTokenCount: UnsafeMutablePointer<Int>
+    _ first: Int32
 ) -> Int32 {
     do {
         let samples = Array(UnsafeBufferPointer(start: samples, count: sampleCount))
-        let tokens = try bridge(pointer).decodeWindow(index: index, samples: samples)
-        let words = tokens.flatMap {
-            [
-                Int32($0.token), Int32($0.timestamp), Int32(bitPattern: $0.confidence.bitPattern),
-                Int32($0.duration),
-            ]
-        }
-        let bytes = max(words.count, 1) * MemoryLayout<Int32>.stride
-        guard let buffer = malloc(bytes)?.assumingMemoryBound(to: Int32.self) else { return -1 }
-        words.withUnsafeBufferPointer { source in
-            if let base = source.baseAddress { buffer.update(from: base, count: source.count) }
-        }
-        outTokens.pointee = buffer
-        outTokenCount.pointee = tokens.count
+        try bridge(pointer).decodeAhead(samples, first: first != 0)
         return 0
     } catch {
-        print("Decode window error: \(error)")
+        print("Decode ahead error: \(error)")
         return -1
     }
 }
 
-/// `tokens` holds the windows back to back; `tokenCounts` has one entry per window.
-@_cdecl("fluidaudio_transcribe_with_windows")
-public func fluidaudio_transcribe_with_windows(
+@_cdecl("fluidaudio_transcribe_decoded_ahead")
+public func fluidaudio_transcribe_decoded_ahead(
     _ pointer: UnsafeMutableRawPointer,
     _ samples: UnsafePointer<Float>,
     _ sampleCount: Int,
-    _ tokens: UnsafePointer<Int32>,
-    _ tokenCounts: UnsafePointer<Int>,
-    _ windowCount: Int,
+    _ outReused: UnsafeMutablePointer<Int>,
     _ outText: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>,
     _ outConfidence: UnsafeMutablePointer<Float>,
     _ outProcessingTime: UnsafeMutablePointer<Double>
 ) -> Int32 {
-    var word = tokens
-    let cached: [[WindowToken]] = (0..<windowCount).map { window in
-        (0..<tokenCounts[window]).map { _ in
-            defer { word += 4 }
-            return (
-                token: Int(word[0]), timestamp: Int(word[1]),
-                confidence: Float(bitPattern: UInt32(bitPattern: word[2])), duration: Int(word[3])
-            )
-        }
-    }
     do {
-        let samples = UnsafeBufferPointer(start: samples, count: sampleCount)
-        let result = try bridge(pointer).transcribe(samples, cached: cached)
+        let samples = Array(UnsafeBufferPointer(start: samples, count: sampleCount))
+        let (result, reused) = try bridge(pointer).transcribeDecodedAhead(samples)
+        outReused.pointee = reused
         write(result, outText, outConfidence, outProcessingTime)
         return 0
     } catch {
-        print("Transcribe with windows error: \(error)")
+        print("Transcribe decoded ahead error: \(error)")
         return -1
     }
 }

@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { trackPageWrite } from './pageWork';
 import {
   applyLegacyModes,
   legacyGlobalModelId,
@@ -322,6 +323,10 @@ export interface Settings {
   meetingFastOpenEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
+  /** Opt-in: keep each dictation's audio and text privately for 30 days. */
+  keepRecordings: boolean;
+  /** Follow pasted text for a minute and save spellings corrected three times in a row. */
+  learnFromEdits: boolean;
   /** Mirror each final transcript to a local file NotchPill can show in the notch. */
   mirrorToNotchPill: boolean;
   outputDir: string;
@@ -406,7 +411,9 @@ export interface Settings {
 }
 
 export type ModelOption =
+  | 'parakeet-ultra-coreml'
   | 'parakeet-tdt-0.6b-v3-coreml'
+  | 'cohere-transcribe-2'
   | 'tiny.en'
   | 'base.en'
   | 'small.en'
@@ -415,10 +422,12 @@ export type ModelOption =
   // --- Parakeet backend (removable): delete this member to remove. ---
   | 'parakeet-tdt-0.6b-v2-fp16';
 
-export type TranscriptionBackend = 'whisper' | 'parakeet' | 'coreml';
+export type TranscriptionBackend = 'whisper' | 'parakeet' | 'coreml' | 'cohere';
 
 export const MODEL_OPTIONS: { value: ModelOption; label: string; size: string; backend: TranscriptionBackend }[] = [
+  { value: 'parakeet-ultra-coreml', label: 'Parakeet Ultra', size: '~630 MB', backend: 'coreml' },
   { value: 'parakeet-tdt-0.6b-v3-coreml', label: 'Parakeet Core ML', size: '~470 MB', backend: 'coreml' },
+  { value: 'cohere-transcribe-2', label: 'Cohere Transcribe 2', size: '~1.7 GB', backend: 'cohere' },
   { value: 'tiny.en', label: 'Whisper Tiny (English)', size: '~75 MB', backend: 'whisper' },
   { value: 'base.en', label: 'Whisper Base (English)', size: '~150 MB', backend: 'whisper' },
   { value: 'small.en', label: 'Whisper Small (English)', size: '~500 MB', backend: 'whisper' },
@@ -541,7 +550,7 @@ export const LANGUAGE_OPTIONS: { value: string; label: string }[] = [
 export const DEFAULT_SETTINGS: Settings = {
   // FluidAudio runs Parakeet v3 on the Apple Neural Engine. Existing persisted
   // Whisper and sherpa selections remain valid and are never force-migrated.
-  model: 'parakeet-tdt-0.6b-v3-coreml',
+  model: 'parakeet-ultra-coreml',
   doubleTapKey: 'shift_l',
   lidClosedKeyEnabled: false,
   lidClosedKey: 'shift_l',
@@ -607,6 +616,8 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
+  keepRecordings: false,
+  learnFromEdits: false,
   mirrorToNotchPill: false,
   outputDir: '',
   benchmarkOutputDir: '',
@@ -731,7 +742,7 @@ function mirrorToDisk(blob: string, onError?: () => void): void {
   };
   try {
     if (!isTauri()) return;
-    void invoke('save_settings_blob', { blob }).catch(reportFailure);
+    void trackPageWrite(invoke('save_settings_blob', { blob })).catch(reportFailure);
   } catch {
     reportFailure();
   }
@@ -1172,6 +1183,12 @@ function settingsFromBlob(stored: string | null, repairCache: boolean): Settings
 
       if (typeof parsed.vocabularySuggestions !== 'boolean') {
         parsed.vocabularySuggestions = DEFAULT_SETTINGS.vocabularySuggestions;
+      }
+      if (typeof parsed.keepRecordings !== 'boolean') {
+        parsed.keepRecordings = DEFAULT_SETTINGS.keepRecordings;
+      }
+      if (typeof parsed.learnFromEdits !== 'boolean') {
+        parsed.learnFromEdits = DEFAULT_SETTINGS.learnFromEdits;
       }
       if (typeof parsed.retainHistory !== 'boolean') {
         parsed.retainHistory = DEFAULT_SETTINGS.retainHistory;

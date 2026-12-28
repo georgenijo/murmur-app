@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { ownerStart } from '../dictationOwner';
 
 /** How the current recording was started. */
 export type RecordingOrigin = 'toggle' | 'hold';
@@ -30,7 +31,8 @@ export interface RecordingOriginTracker {
  * origin describes one recording and is cleared when that recording ends.
  */
 export function useRecordingOrigin(): RecordingOriginTracker {
-  const originRef = useRef<RecordingOrigin>('toggle');
+  // A page that takes over mid-hold did not hear the press.
+  const originRef = useRef<RecordingOrigin>(ownerStart().holding ? 'hold' : 'toggle');
 
   useEffect(() => {
     let cancelled = false;

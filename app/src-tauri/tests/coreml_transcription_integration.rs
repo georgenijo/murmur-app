@@ -7,6 +7,7 @@
 
 use ui_lib::transcriber::{
     coreml, parse_wav_to_samples, CoreMlBackend, TranscriptionBackend, COREML_MODEL_NAME,
+    COREML_ULTRA_MODEL_NAME,
 };
 
 #[test]
@@ -14,28 +15,36 @@ use ui_lib::transcriber::{
 fn transcribes_with_installed_coreml_model() {
     let wav_path = std::env::var("MURMUR_COREML_TEST_WAV")
         .expect("set MURMUR_COREML_TEST_WAV to a 16 kHz mono 16-bit PCM WAV");
-    assert!(
-        coreml::specific_model_exists(COREML_MODEL_NAME),
-        "FluidAudio Core ML model cache is not installed or is incomplete"
-    );
-
     let wav = std::fs::read(&wav_path).expect("failed to read MURMUR_COREML_TEST_WAV");
     let samples = parse_wav_to_samples(&wav).expect("fixture must be 16 kHz mono 16-bit PCM");
+    let installed: Vec<_> = [COREML_ULTRA_MODEL_NAME, COREML_MODEL_NAME]
+        .into_iter()
+        .filter(|model| coreml::specific_model_exists(model))
+        .collect();
+    assert!(!installed.is_empty(), "no Core ML model is installed");
     let mut backend = CoreMlBackend::new();
-    backend.load_model(COREML_MODEL_NAME).unwrap();
-    let first = backend
-        .transcribe(&samples, "auto", None, true)
-        .expect("Core ML transcription failed");
-    let second = backend
-        .transcribe(&samples, "auto", None, true)
-        .expect("second Core ML transcription failed");
-
-    assert!(
-        !first.trim().is_empty(),
-        "first Core ML transcription returned empty"
-    );
-    assert_eq!(
-        first, second,
-        "consecutive one-shot Core ML calls must not leak decoder state"
-    );
+    for model in installed {
+        backend.load_model(model).unwrap();
+        let mut transcribe = |vocabulary: &[&str]| {
+            let terms: Vec<_> = vocabulary.iter().map(|term| term.to_string()).collect();
+            backend.set_vocabulary(&terms);
+            backend
+                .transcribe(&samples, "auto", None, true)
+                .expect("Core ML transcription failed")
+        };
+        let first = transcribe(&[]);
+        assert!(!first.trim().is_empty(), "{model} returned no text");
+        assert_eq!(
+            first,
+            transcribe(&[]),
+            "consecutive one-shot Core ML calls must not leak decoder state"
+        );
+        assert!(!transcribe(&["Kubernetes", "PostgreSQL"]).trim().is_empty());
+        assert_eq!(
+            first,
+            transcribe(&[]),
+            "clearing the vocabulary restores the plain decode"
+        );
+        println!("{model}: ok");
+    }
 }

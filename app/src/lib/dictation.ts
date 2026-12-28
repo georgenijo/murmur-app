@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 import type { HistoryStageResult } from './history';
 import { loadSettings, microphoneDeviceNameArg, Settings, AppProfile, VocabularyEntry, type SmartAutoMicrophoneRequest } from './settings';
 
@@ -117,6 +118,8 @@ export interface ConfigureOptions {
   smartPunctuation?: boolean;
   saveTranscript?: boolean;
   saveAudio?: boolean;
+  keepRecordings?: boolean;
+  learnFromEdits?: boolean;
   mirrorToNotchPill?: boolean;
   outputDir?: string;
   appProfiles?: AppProfile[];
@@ -199,6 +202,8 @@ export function buildConfigureOptions(s: Settings): ConfigureOptions {
     smartPunctuation: s.smartPunctuation,
     saveTranscript: s.saveTranscript,
     saveAudio: s.saveAudio,
+    keepRecordings: s.keepRecordings,
+    learnFromEdits: s.learnFromEdits,
     outputDir: s.outputDir,
     appProfiles: s.appProfiles,
     voiceCommandsEnabled: s.voiceCommandsEnabled,
@@ -233,12 +238,12 @@ export async function previewVocabularyAliases(
 
 /** Download a local transcription model by its catalog name. */
 export async function downloadModel(modelName: string, requestId?: string): Promise<void> {
-  await invoke('download_model', {
+  await trackPageJob(invoke('download_model', {
     modelName,
     ...(requestId ? { requestId } : {}),
     // Sent only when opted in, so the default call is unchanged.
     ...(loadSettings().resumableCoremlInstall ? { resumableCoreml: true } : {}),
-  });
+  }));
 }
 
 /** Resolves only when this owner's native install has stopped. */

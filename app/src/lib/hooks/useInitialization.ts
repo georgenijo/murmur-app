@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { initDictation, configure, buildConfigureOptions } from '../dictation';
+import { ownerStart } from '../dictationOwner';
 import { Settings } from '../settings';
 
 // Startup configures the last native-confirmed settings: an optimistic edit
@@ -9,10 +10,14 @@ export function useInitialization(
   getConfirmedSettings: () => Settings,
   getCurrentSettings: () => Settings,
 ) {
-  const [initialized, setInitialized] = useState(false);
+  // A page that replaced a released one adopts the running native state. Writing
+  // it again could undo a menu bar change or disturb a recording in progress.
+  const { resumed } = ownerStart();
+  const [initialized, setInitialized] = useState(resumed);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (resumed) return;
     let cancelled = false;
     initDictation()
       .then(() => {

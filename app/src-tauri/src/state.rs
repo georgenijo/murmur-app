@@ -227,6 +227,10 @@ pub struct DictationState {
     pub mute_speakers_while_dictating: bool,
     pub save_transcript: bool,
     pub save_audio: bool,
+    /// Opt-in: keep each dictation's audio and text privately for 30 days.
+    pub keep_recordings: bool,
+    /// Watch the pasted text briefly for corrected words. Off by default.
+    pub learn_from_edits: bool,
     /// Opt-in: mirror each final transcript to a local file NotchPill can tail.
     pub mirror_to_notchpill: bool,
     pub output_dir: String,
@@ -302,6 +306,8 @@ impl Default for DictationState {
             mute_speakers_while_dictating: false,
             save_transcript: false,
             save_audio: false,
+            keep_recordings: false,
+            learn_from_edits: false,
             mirror_to_notchpill: false,
             output_dir: String::new(),
             app_profiles: Vec::new(),
@@ -402,6 +408,8 @@ pub struct AppState {
     /// Core ML windows decoded so far for the current recording. Inactive unless
     /// the recording asked for it.
     pub window_decode: Mutex<crate::window_decode::WindowDecode>,
+    /// Sentences finished while speaking; owned by its recording id.
+    pub sentence_decode: Mutex<crate::sentence_decode::SentenceDecode>,
     /// Incremental Silero VAD for the current recording (streaming setting).
     pub vad_stream: crate::vad_stream::StreamSlot,
     /// Last generation with a nonempty display-only decode; contains no text.
@@ -554,6 +562,7 @@ impl AppState {
             self.vad_stream.clear(recording_id);
             self.stream_reuse.lock_or_recover().clear(recording_id);
             self.window_decode.lock_or_recover().clear(recording_id);
+            self.sentence_decode.lock_or_recover().clear(recording_id);
             true
         } else {
             false
@@ -592,6 +601,7 @@ impl Default for AppState {
             dictation_partial_in_flight_id: AtomicU64::new(0),
             stream_reuse: Mutex::new(crate::stream_reuse::StreamReuse::default()),
             window_decode: Mutex::new(crate::window_decode::WindowDecode::default()),
+            sentence_decode: Mutex::new(crate::sentence_decode::SentenceDecode::default()),
             vad_stream: crate::vad_stream::StreamSlot::default(),
             dictation_nonempty_preview_id: AtomicU64::new(0),
             dictation_telemetry: crate::dictation_telemetry::DictationTelemetry::default(),

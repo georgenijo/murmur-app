@@ -42,9 +42,16 @@ const CORRECTION_TERMS: usize = 500;
 /// visible to the legacy funnel but cannot be treated as SLO evidence.
 const DICTATION_SLO_CONTRACT: u64 = 1;
 const PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(700);
+/// How often to look for a pause to decode up to (`sentence_decode`); as often as
+/// the incremental VAD scores new audio.
+const SENTENCE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 const PARTIAL_MIN_SAMPLES: usize = 16_000 * 800 / 1_000;
 const PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 20;
 const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
+/// Cohere Transcribe 2 shares its helper with the final decode, which has to wait
+/// for a running one, so live words stay short and leave it idle most of the time.
+const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
+const COHERE_IDLE_PER_DECODE: u32 = 4;
 const WHISPER_PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 type WhisperPreview = Arc<Mutex<Option<transcriber::whisper::WhisperPreviewBackend>>>;
@@ -316,6 +323,10 @@ mod incremental_vad_tests;
 #[path = "recording_window_decode_tests.rs"]
 mod window_decode_tests;
 
+#[cfg(test)]
+#[path = "recording_sentence_decode_tests.rs"]
+mod sentence_decode_tests;
+
 fn try_begin_dictation_partial(app_state: &AppState, recording_id: u64) -> bool {
     dictation_partial_is_current(app_state, recording_id)
         && app_state
@@ -350,6 +361,10 @@ impl<R: tauri::Runtime> Drop for DictationPartialLease<R> {
                 .window_decode
                 .lock_or_recover()
                 .fail(self.recording_id, crate::window_decode::Reason::DecodeError);
+            state.app_state.sentence_decode.lock_or_recover().fail(
+                self.recording_id,
+                crate::sentence_decode::Reason::DecodeError,
+            );
         }
         if finish_dictation_partial(&state.app_state, self.recording_id) {
             state.meeting_suggestions.wake(false);
@@ -415,7 +430,11 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     };
     let model = &context.transcription.model_name;
     let whisper = transcriber::whisper::supports_live_preview(model);
-    if !whisper && !transcriber::is_coreml_model(model) {
+    let cohere = model == transcriber::COHERE_MODEL_NAME;
+    if crate::sentence_decode::applies(&context.transcription) {
+        spawn_sentence_decode(app.clone(), recording_id);
+    }
+    if !transcriber::supports_live_words(model) {
         emit_dictation_partial_tick(recording_id, "unsupported_model", 0);
         return;
     }
@@ -429,6 +448,7 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     {
         let state = app.state::<State>();
         if !whisper
+            && !cohere
             && context.transcription.streaming_pipeline_enabled
             && vad::is_enabled(context.transcription.vad_sensitivity)
             && state.app_state.vad_stream.consumed(recording_id).is_some()
@@ -446,9 +466,15 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
         PARTIAL_INTERVAL
     };
     let preview: WhisperPreview = Arc::new(Mutex::new(None));
+    let vad_sensitivity = context.transcription.vad_sensitivity;
+    let pace = cohere.then(|| Arc::new(Mutex::new(LiveWordsPace::default())));
     drop(tauri::async_runtime::spawn(async move {
         let window_app = app.clone();
+        let window_pace = pace.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(pace) = window_pace {
+                pace.lock_or_recover().wanted = live_words_wanted(&window_app);
+            }
             crate::commands::dictation_preview::ensure_window(&window_app, recording_id)
         })
         .await;
@@ -461,10 +487,25 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
             || {
                 // Do not await a decode: ticks skip the global single-flight lease,
                 // and stop/hide must not wait for inference or model initialization.
+                if let Some(pace) = &pace {
+                    let spoken = spoken_until(&app, recording_id, vad_sensitivity);
+                    if !pace
+                        .lock_or_recover()
+                        .begin(std::time::Instant::now(), spoken)
+                    {
+                        return;
+                    }
+                }
                 let tick_app = app.clone();
                 let tick_preview = preview.clone();
+                let tick_pace = pace.clone();
                 drop(tauri::async_runtime::spawn(async move {
+                    let started = std::time::Instant::now();
                     decode_one_dictation_partial(&tick_app, recording_id, tick_preview).await;
+                    if let Some(pace) = tick_pace {
+                        pace.lock_or_recover()
+                            .end(std::time::Instant::now(), started.elapsed());
+                    }
                 }));
             },
             // An accepted stop hands this hide to delivery, which queues it
@@ -473,6 +514,63 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
         )
         .await;
     }));
+}
+
+/// When Cohere Transcribe 2 may decode live words again.
+#[derive(Default)]
+struct LiveWordsPace {
+    /// Live Words is on.
+    wanted: bool,
+    running: bool,
+    /// Where the speech ended that the last decode was started for.
+    spoken: Option<usize>,
+    idle_until: Option<std::time::Instant>,
+}
+
+impl LiveWordsPace {
+    /// Whether to decode now. `spoken` is where speech ends so far, if known:
+    /// nothing is decoded again while the user is silent.
+    fn begin(&mut self, now: std::time::Instant, spoken: Option<usize>) -> bool {
+        let start = self.wanted
+            && !self.running
+            && self.idle_until.is_none_or(|until| now >= until)
+            && spoken.is_none_or(|spoken| self.spoken.is_none_or(|last| spoken > last));
+        if start {
+            self.running = true;
+            self.spoken = spoken;
+        }
+        start
+    }
+
+    fn end(&mut self, now: std::time::Instant, took: std::time::Duration) {
+        self.running = false;
+        self.idle_until = Some(now + took * COHERE_IDLE_PER_DECODE);
+    }
+}
+
+fn live_words_wanted<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let blob = super::settings_store::read_settings_blob(app)
+        .ok()
+        .flatten();
+    crate::commands::dictation_preview::live_words_enabled(blob.as_deref())
+}
+
+/// Where the speech heard so far ends; `None` without voice detection, and 0
+/// before the first word.
+fn spoken_until<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    recording_id: u64,
+    vad_sensitivity: u32,
+) -> Option<usize> {
+    if !vad::is_enabled(vad_sensitivity) {
+        return None;
+    }
+    let threshold = vad::threshold_for_sensitivity(vad_sensitivity);
+    let snapshot = app.state::<State>().app_state.vad_stream.snapshot(
+        recording_id,
+        crate::vad_stream::SegmentParams::murmur(threshold),
+    )?;
+    Some(snapshot.segments.last().map_or(0, |segment| segment.1))
 }
 
 /// The partial ticker task's loop, with its three effects passed in. This is a
@@ -619,20 +717,19 @@ fn commit_stream_piece(
     }
 }
 
-/// The next finished window to decode, if the kept speech already reaches past it
-/// (`window_decode`). Takes no backend lock and reads only the audio the window
-/// still misses.
+/// The speech to decode ahead, if enough new speech was kept since the last time
+/// (`window_decode`). Takes no backend lock and reads only the new audio.
 fn prepare_window_decode(
     recording_id: u64,
     session: &Mutex<crate::window_decode::WindowDecode>,
     snapshot: impl FnOnce() -> Option<crate::vad_stream::StreamSnapshot>,
     peek: impl FnOnce(usize) -> audio_lifecycle::PeekSince,
-) -> Option<crate::window_decode::Window> {
+) -> Option<crate::window_decode::Ready> {
     if !session.lock_or_recover().is_active(recording_id) {
         return None;
     }
-    // A failed or taken VAD stream only stops new windows; Stop still checks the
-    // decoded ones against the final audio.
+    // A failed or taken VAD stream only stops new decodes; Stop still compares the
+    // earlier ones with the final audio.
     let snapshot = snapshot()?;
     let plan = session.lock_or_recover().plan(recording_id, &snapshot)?;
     let raw = match plan.raw_start().map(peek) {
@@ -648,7 +745,122 @@ fn prepare_window_decode(
     };
     session
         .lock_or_recover()
-        .take_window(recording_id, &plan, &raw)
+        .take_ready(recording_id, &plan, &raw)
+}
+
+/// While `recording_id` records, decode what was said up to the latest pause
+/// (`sentence_decode`). One decode at a time, and none starts once the stop
+/// gesture has begun.
+fn spawn_sentence_decode<R: tauri::Runtime>(app: tauri::AppHandle<R>, recording_id: u64) {
+    app.state::<State>()
+        .app_state
+        .sentence_decode
+        .lock_or_recover()
+        .begin(recording_id);
+    drop(tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(SENTENCE_INTERVAL).await;
+            if !dictation_partial_is_current(&app.state::<State>().app_state, recording_id) {
+                break;
+            }
+            let worker = app.clone();
+            let step = move || decode_open_sentence(&worker, recording_id);
+            if tokio::task::spawn_blocking(step).await.is_err() {
+                break;
+            }
+        }
+    }));
+}
+
+fn decode_open_sentence<R: tauri::Runtime>(app: &tauri::AppHandle<R>, recording_id: u64) {
+    let state = app.state::<State>();
+    let app_state = &state.app_state;
+    let Some(context) = app_state.active_context(recording_id) else {
+        return;
+    };
+    let transcription = &context.transcription;
+    // Live words are being decoded: look again at the next tick, before any speech
+    // is taken for a decode that could not start.
+    if !dictation_preview_may_start(app_state, recording_id)
+        || app_state
+            .dictation_partial_in_flight_id
+            .load(Ordering::SeqCst)
+            != 0
+    {
+        return;
+    }
+    let ready = prepare_sentence_decode(
+        recording_id,
+        &app_state.sentence_decode,
+        || {
+            let threshold = vad::threshold_for_sensitivity(transcription.vad_sensitivity);
+            app_state.vad_stream.snapshot(
+                recording_id,
+                crate::vad_stream::SegmentParams::murmur(threshold),
+            )
+        },
+        |raw_start| audio_lifecycle::peek_dictation_samples_since(recording_id, raw_start),
+    );
+    let Some(ready) = ready else {
+        return;
+    };
+    if !try_begin_dictation_partial(app_state, recording_id) {
+        return;
+    }
+    let _lease = DictationPartialLease {
+        app: app.clone(),
+        recording_id,
+    };
+    let _ = app_state.model_runtime.try_with_ready_backend(
+        &transcription.model_name,
+        || dictation_preview_may_start_if_uncontended(app_state, recording_id),
+        |backend| {
+            // Sentences are told apart by their punctuation; Stop removes it when
+            // the setting is off.
+            let decoded = backend.transcribe_preview(
+                &ready.samples,
+                &transcription.language,
+                transcription.prompt.as_deref(),
+                true,
+                transcriber::PreviewPass::Dictation(recording_id),
+            );
+            // Before the backend is free, so a waiting Stop sees it.
+            app_state
+                .sentence_decode
+                .lock_or_recover()
+                .commit(recording_id, ready.end, decoded);
+            Ok(())
+        },
+    );
+}
+
+/// The speech to decode, if enough was said up to a pause. Takes no backend lock
+/// and reads only the new audio.
+fn prepare_sentence_decode(
+    recording_id: u64,
+    session: &Mutex<crate::sentence_decode::SentenceDecode>,
+    snapshot: impl FnOnce() -> Option<crate::vad_stream::StreamSnapshot>,
+    peek: impl FnOnce(usize) -> audio_lifecycle::PeekSince,
+) -> Option<crate::sentence_decode::Ready> {
+    if !session.lock_or_recover().is_active(recording_id) {
+        return None;
+    }
+    let snapshot = snapshot()?;
+    let plan = session.lock_or_recover().plan(recording_id, &snapshot)?;
+    match peek(plan.raw_start()) {
+        audio_lifecycle::PeekSince::Samples(raw) => {
+            session
+                .lock_or_recover()
+                .take_ready(recording_id, &plan, &raw)
+        }
+        audio_lifecycle::PeekSince::NotCurrent => None,
+        audio_lifecycle::PeekSince::Reset => {
+            session
+                .lock_or_recover()
+                .fail(recording_id, crate::sentence_decode::Reason::BufferReset);
+            None
+        }
+    }
 }
 
 async fn decode_one_dictation_partial<R: tauri::Runtime>(
@@ -685,6 +897,8 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
     let whisper = transcriber::whisper::supports_live_preview(&transcription.model_name);
     let window_limit = if whisper {
         WHISPER_PARTIAL_WINDOW_SAMPLES
+    } else if transcription.model_name == transcriber::COHERE_MODEL_NAME {
+        COHERE_PARTIAL_WINDOW_SAMPLES
     } else {
         PARTIAL_WINDOW_SAMPLES
     };
@@ -760,7 +974,7 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                     .lock_or_recover()
                     .begin(recording_id);
             }
-            let mut finished_window = prepare_window_decode(
+            let mut decode_ahead = prepare_window_decode(
                 recording_id,
                 &state.app_state.window_decode,
                 || {
@@ -779,6 +993,7 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                     &transcription.model_name,
                     || dictation_preview_may_start_if_uncontended(&state.app_state, recording_id),
                     |backend| {
+                        backend.set_vocabulary(&transcription.vocabulary);
                         if let Some((plan, piece)) = reuse_commit.take() {
                             // Never hold reuse state across inference. Stop/cancel
                             // may clear it while this non-cancellable decode runs.
@@ -797,11 +1012,11 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
                                 decoded,
                             );
                         }
-                        if let Some(window) = finished_window.take() {
-                            let decoded = backend.decode_window(window.index, &window.samples);
+                        if let Some(ready) = decode_ahead.take() {
+                            let decoded = backend.decode_ahead(&ready.samples, ready.index == 0);
                             state.app_state.window_decode.lock_or_recover().commit(
                                 recording_id,
-                                window.index,
+                                ready.index,
                                 decoded,
                             );
                         }
@@ -3942,6 +4157,7 @@ pub(crate) fn runtime_identity_for_role(
         model_runtime::BackendKind::Whisper => RuntimeBackendV1::Whisper,
         model_runtime::BackendKind::Parakeet => RuntimeBackendV1::Parakeet,
         model_runtime::BackendKind::Coreml => RuntimeBackendV1::Coreml,
+        model_runtime::BackendKind::Cohere => RuntimeBackendV1::Cohere,
     };
     let accelerator = match model_runtime::model_accelerator(definition) {
         "CPU" => AcceleratorV1::Cpu,
@@ -4357,38 +4573,41 @@ fn decode_final_with_windows(
     filtered: &[f32],
     original: &[f32],
     vad_trimmed: bool,
-    windows: Option<Result<Vec<transcriber::WindowTokens>, crate::window_decode::Reason>>,
+    windows: Option<Result<(), crate::window_decode::Reason>>,
     reuse: Result<Option<crate::stream_reuse::FinalPlan>, crate::stream_reuse::Reason>,
 ) -> Result<FinalDecode, String> {
     use crate::window_decode::{emit_outcome, Reason};
+    backend.set_vocabulary(&transcription.vocabulary);
     let fallback = match windows {
         None => None,
         Some(Err(reason)) => Some(reason),
-        Some(Ok(windows)) => match backend.transcribe_with_windows(
-            filtered,
-            &windows,
-            transcription.smart_punctuation,
-        ) {
-            Ok(text) => {
-                emit_outcome(recording_id, "used", windows.len());
-                return finish_coreml_vad_retry_report(
-                    backend,
-                    &transcription.model_name,
-                    text,
-                    filtered.len(),
-                    original,
-                    vad_trimmed,
-                    &transcription.language,
-                    transcription.prompt.as_deref(),
-                    transcription.smart_punctuation,
-                )
-                .map(|attempt| FinalDecode {
-                    attempt,
-                    reuse: None,
-                });
+        Some(Ok(())) => {
+            match backend.transcribe_decoded_ahead(filtered, transcription.smart_punctuation) {
+                Ok((text, windows)) => {
+                    let outcome = match windows {
+                        0 => Reason::AudioMismatch.as_str(),
+                        _ => "used",
+                    };
+                    emit_outcome(recording_id, outcome, windows);
+                    return finish_coreml_vad_retry_report(
+                        backend,
+                        &transcription.model_name,
+                        text,
+                        filtered.len(),
+                        original,
+                        vad_trimmed,
+                        &transcription.language,
+                        transcription.prompt.as_deref(),
+                        transcription.smart_punctuation,
+                    )
+                    .map(|attempt| FinalDecode {
+                        attempt,
+                        reuse: None,
+                    });
+                }
+                Err(_) => Some(Reason::FinalDecodeError),
             }
-            Err(_) => Some(Reason::FinalDecodeError),
-        },
+        }
     };
     if let Some(reason) = fallback {
         emit_outcome(recording_id, reason.as_str(), 0);
@@ -4401,6 +4620,67 @@ fn decode_final_with_windows(
         vad_trimmed,
         reuse,
     )
+}
+
+/// The speech with the short gaps the voice detection cut out of it
+/// (`sentence_decode::fill_gaps`). `None` if the bounds do not fit the audio.
+fn with_short_gaps(samples: &[f32], bounds: &[(usize, usize)]) -> Option<Vec<f32>> {
+    let spans: Option<Vec<&[f32]>> = crate::sentence_decode::fill_gaps(bounds)
+        .into_iter()
+        .map(|(start, end)| samples.get(start..end))
+        .collect();
+    Some(spans?.concat())
+}
+
+/// The text at Stop when sentences were finished while speaking: only the audio
+/// after them is decoded. `None` when the whole clip has to be decoded.
+fn finish_sentences(
+    backend: &mut dyn transcriber::TranscriptionBackend,
+    transcription: &dictation_context::TranscriptionSettings,
+    recording_id: u64,
+    filtered: &[f32],
+    finished: Result<crate::sentence_decode::Finished, crate::sentence_decode::Reason>,
+) -> Option<BackendTranscriptionAttempt> {
+    use crate::sentence_decode::{agrees, emit_outcome, join, Reason};
+    let result = finished.and_then(|finished| {
+        let Some(start) = finished.rest else {
+            return Ok((finished.text, finished.sentences, 0));
+        };
+        let rest = &filtered[start..];
+        match backend.transcribe(
+            rest,
+            &transcription.language,
+            transcription.prompt.as_deref(),
+            true,
+        ) {
+            Ok(text) if !text.trim().is_empty() && !agrees(&finished.heard, &text) => {
+                Err(Reason::Disagreement)
+            }
+            Ok(text) if !text.trim().is_empty() => Ok((
+                join(&finished.text, text.trim()),
+                finished.sentences,
+                rest.len(),
+            )),
+            _ => Err(Reason::FinalDecodeError),
+        }
+    });
+    match result {
+        Ok((text, sentences, decoded)) => {
+            emit_outcome(recording_id, "used", sentences, decoded);
+            Some(BackendTranscriptionAttempt {
+                text: if transcription.smart_punctuation {
+                    text
+                } else {
+                    transcriber::parakeet::strip_punctuation(&text)
+                },
+                empty_error: None,
+            })
+        }
+        Err(reason) => {
+            emit_outcome(recording_id, reason.as_str(), 0, filtered.len());
+            None
+        }
+    }
 }
 
 fn samples_to_ms(samples: usize) -> u64 {
@@ -4472,6 +4752,54 @@ struct PipelineStopContext {
     /// The pipeline's history entries (H1 `K:Pipeline`, H2): the pipeline's own
     /// `IdleGuard` takes them over (R203.9, 204a).
     pipeline_op: Option<PipelineOwner>,
+}
+
+/// Hand a delivered dictation to the opt-in private store, off the pipeline
+/// thread and after the paste, so it can never delay one.
+fn keep_recording(
+    app_handle: &tauri::AppHandle,
+    recording_id: u64,
+    samples: &[f32],
+    text: &str,
+    history: &PipelineHistory,
+    context: &DictationContextSnapshot,
+) {
+    let wipes = crate::kept_recordings::wipes();
+    let kept = (context.delivery.keep_recordings && !crate::kept_recordings::secure_input_active())
+        .then(|| {
+            (
+                samples.to_vec(),
+                crate::kept_recordings::KeptDictation {
+                    recording_id,
+                    model_id: context.transcription.model_name.clone(),
+                    language: context.transcription.language.clone(),
+                    raw_text: history.raw_text.clone(),
+                    text: text.to_string(),
+                },
+            )
+        });
+    let app = app_handle.clone();
+    tokio::task::spawn_blocking(move || {
+        let Ok(data) = app.path().app_data_dir() else {
+            return;
+        };
+        let root = crate::kept_recordings::root(&data);
+        let now = crate::kept_recordings::now_ms();
+        if let Some((samples, dictation)) = kept {
+            let result = crate::kept_recordings::keep(&root, &samples, &dictation, now, || {
+                let state = app.state::<State>();
+                let enabled = state.app_state.dictation.lock_or_recover().keep_recordings;
+                enabled
+                    && crate::kept_recordings::wipes() == wipes
+                    && !state.app_state.is_cancelled(recording_id)
+            });
+            if let Err(error) = result {
+                tracing::warn!(target: "pipeline", recording_id, "dictation was not kept: {error}");
+            }
+        }
+        // Also when paused: turning the setting off does not extend the 30 days.
+        crate::kept_recordings::expire(&root, now);
+    });
 }
 
 /// Shared transcription pipeline: model init -> transcribe -> inject text -> set idle.
@@ -4633,6 +4961,12 @@ async fn run_transcription_pipeline(
             }
         }
     };
+    let samples_for_transcription = match &final_bounds {
+        Some(bounds) if crate::sentence_decode::applies(transcription) => {
+            with_short_gaps(samples, bounds).unwrap_or(samples_for_transcription)
+        }
+        _ => samples_for_transcription,
+    };
     let vad_ms = t_vad.elapsed().as_millis() as u64;
     gaps.vad_us = micros(t_vad);
     let t_after_vad = std::time::Instant::now();
@@ -4680,24 +5014,42 @@ async fn run_transcription_pipeline(
                     app_state
                         .window_decode
                         .lock_or_recover()
-                        .take_final(recording_id, &samples_for_transcription)
+                        .take_final(recording_id)
                 });
-                let result = decode_final_with_windows(
-                    backend,
-                    transcription,
-                    recording_id,
-                    &samples_for_transcription,
-                    samples,
-                    vad_trimmed,
-                    windows,
-                    reuse_plan,
-                )
-                .map(|decoded| {
-                    if let Some(outcome) = &decoded.reuse {
-                        crate::stream_reuse::emit_outcome(recording_id, outcome);
-                    }
-                    decoded.attempt
-                });
+                let sentences = crate::sentence_decode::applies(transcription)
+                    .then(|| {
+                        let finished = app_state
+                            .sentence_decode
+                            .lock_or_recover()
+                            .take_final(recording_id, &samples_for_transcription);
+                        finish_sentences(
+                            backend,
+                            transcription,
+                            recording_id,
+                            &samples_for_transcription,
+                            finished,
+                        )
+                    })
+                    .flatten();
+                let result = match sentences {
+                    Some(attempt) => Ok(attempt),
+                    None => decode_final_with_windows(
+                        backend,
+                        transcription,
+                        recording_id,
+                        &samples_for_transcription,
+                        samples,
+                        vad_trimmed,
+                        windows,
+                        reuse_plan,
+                    )
+                    .map(|decoded| {
+                        if let Some(outcome) = &decoded.reuse {
+                            crate::stream_reuse::emit_outcome(recording_id, outcome);
+                        }
+                        decoded.attempt
+                    }),
+                };
                 decode_ms = decode_started.elapsed().as_millis() as u64;
                 let decode_ended = std::time::Instant::now();
                 gaps.backend_decode_us = micros_between(decode_started, decode_ended);
@@ -4855,6 +5207,7 @@ async fn run_transcription_pipeline(
 
     // Phase: Text injection (clipboard write + optional verified native paste)
     let t_inject = std::time::Instant::now();
+    let mut pasted_into: Option<i32> = None;
     gaps.post_transform_us = micros_between(transform_ended_at, t_inject);
     performance_guard.enter(PerformanceStageV1::ClipboardPaste);
     let delivery_timing = dt::DeliveryTiming::new(t_inject);
@@ -5012,6 +5365,10 @@ async fn run_transcription_pipeline(
                 }
             }
         }
+        let paste_process = match &delivery_target {
+            crate::frontmost::DeliveryTargetSnapshot::Complete(target) => Some(target.process_id),
+            _ => None,
+        };
         let delivery_route = smart_destination.route_code();
         delivery_timing.update(|r| {
             r.actual_route =
@@ -5247,6 +5604,7 @@ async fn run_transcription_pipeline(
         );
         timings.delivery_confirmed = delivery_confirms_paste(delivery_outcome);
         timings.auto_paste_posted = delivery_outcome == DictationDeliveryOutcome::AutoPastePosted;
+        pasted_into = paste_process.filter(|_| timings.auto_paste_posted);
         timings.paste_posted_at =
             paste_posted_at(delivery_outcome, delivery_timing.posted_instant());
         // Hold the recording-state lock across ownership validation and event
@@ -5296,6 +5654,18 @@ async fn run_transcription_pipeline(
     }
     if text.is_empty() {
         delivery_timing.update(|r| dt::set_outcome(r, dt::Outcome::NoText));
+    }
+    keep_recording(app_handle, recording_id, samples, &text, &history, &context);
+    if let Some(process_id) = pasted_into.filter(|_| context.delivery.learn_from_edits) {
+        crate::edit_watch::follow(
+            app_handle,
+            crate::edit_watch::Pasted {
+                recording_id,
+                process_id,
+                raw: history.raw_text.clone(),
+                text: text.clone(),
+            },
+        );
     }
     let paste_ms = t_inject.elapsed().as_millis() as u64;
     gaps.delivery_us = micros(t_inject);
@@ -5973,6 +6343,23 @@ pub async fn configure_dictation(
 
     if let Some(save_audio) = options.get("saveAudio").and_then(|v| v.as_bool()) {
         dictation.save_audio = save_audio;
+    }
+
+    if let Some(keep_recordings) = options.get("keepRecordings").and_then(|v| v.as_bool()) {
+        dictation.keep_recordings = keep_recordings;
+    }
+
+    if let Some(learn) = options.get("learnFromEdits").and_then(|v| v.as_bool()) {
+        let turned_off = dictation.learn_from_edits && !learn;
+        dictation.learn_from_edits = learn;
+        if turned_off {
+            let app = app_handle.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Ok(data) = app.path().app_data_dir() {
+                    crate::learned_edits::forget(&crate::learned_edits::path(&data));
+                }
+            });
+        }
     }
 
     if let Some(output_dir) = options.get("outputDir").and_then(|v| v.as_str()) {
@@ -11008,6 +11395,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,
@@ -11065,6 +11453,7 @@ pub(crate) mod tests {
                 language: "auto".into(),
                 vad_sensitivity: sensitivity,
                 prompt: None,
+                vocabulary: Vec::new(),
                 smart_punctuation: true,
                 streaming_pipeline_enabled: streaming,
                 incremental_vad_enabled: false,
@@ -11099,6 +11488,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,
@@ -11130,6 +11520,7 @@ pub(crate) mod tests {
             language: "auto".into(),
             vad_sensitivity: 50,
             prompt: None,
+            vocabulary: Vec::new(),
             smart_punctuation: true,
             streaming_pipeline_enabled: true,
             incremental_vad_enabled: false,
@@ -11588,6 +11979,10 @@ pub(crate) mod tests {
             }];
             assert!(!smart_destination_eligible(&dictation));
             dictation.auto_paste = true;
+            assert!(smart_destination_eligible(&dictation));
+            // The private store is written after delivery, so it pauses nothing.
+            dictation.keep_recordings = true;
+            dictation.learn_from_edits = true;
             assert!(smart_destination_eligible(&dictation));
             dictation.save_audio = true;
             assert!(!smart_destination_eligible(&dictation));

@@ -1,5 +1,183 @@
 # Decisions Log
 
+## 2026-12-27: Cohere Transcribe 2 shows live words
+
+**Decision:** While a dictation records with Cohere Transcribe 2 and Live Words is
+on, the last 8 seconds are decoded about every 0.7 seconds and shown like those of
+the other engines. After each decode the model stays idle for four times as long
+as it took, and nothing is decoded while the user is silent.
+
+**Why:** Switching to this model silently removed Live Words, which people miss.
+The final decode has to wait for a running one, so the decodes are short and rare
+rather than covering the 20 seconds the Core ML preview does.
+
+**Limits:** A stop during such a decode waits for it to end. On slower Macs the
+words refresh less often.
+
+**Status:** active
+
+**References:** `commands/recording.rs` (`LiveWordsPace`)
+
+## 2026-12-27: Sentences are left out of the final decode only in long dictations
+
+**Decision:** With Cohere Transcribe 2, finished sentences are left out of later
+decodes only once 30 seconds of speech are open. The final decode must also start
+like what was heard while speaking; otherwise the whole clip is decoded.
+
+**Why:** Without the sentences before it, the model sometimes writes the rest
+worse: one real dictation lost all its punctuation and got "left in the hallway"
+for "laughing the whole way". On 21 real dictations over 12 seconds the text
+differed from the whole-clip decode by 11 words before and 1 now (34 and 2 with
+punctuation). The whole clip takes about 0.2 s below 25 seconds of speech, so
+little was gained there. Benchmark clips did not show the problem.
+
+**Limits:** From 30 seconds on, a disagreement costs a second decode.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`
+
+## 2026-12-27: Cohere Transcribe 2 hears short gaps between words
+
+**Decision:** Gaps of up to 2 seconds between stretches of detected speech are
+decoded too with Cohere Transcribe 2. Longer silences and both ends are still cut.
+
+**Why:** Quietly spoken words can score as silence. In one dictation 0.4 s with
+"and the water" was cut out, and the model wrote "The harbor was completely still"
+instead. Keeping short gaps brought the words back. On 70 clips with known words
+(clean, quiet, noisy, short and long pauses) the word errors stayed at 124 and
+errors with punctuation went from 189 to 187, at 2% more decoding time. Keeping
+more audio at the ends, or everything, added errors.
+
+**Limits:** Only when the incremental voice detection ran; its batch fallback still
+cuts gaps. Other engines are unchanged and were not measured.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`, `commands/recording.rs`
+
+## 2026-12-27: Cohere Transcribe 2 finishes sentences while the user speaks
+
+**Decision:** During a dictation with Cohere Transcribe 2, Murmur decodes what was
+said since the last finished sentence at each pause. A sentence is finished once a
+later decode, which also heard what follows, ends it at the same words and goes on
+with a new sentence. Stop decodes only the rest. Always on for this model unless
+speech detection is off.
+
+**Why:** The model decodes all the audio it is given, so the wait grew with the
+dictation: about 0.8 s after 71 seconds on an M5 Pro, now 0.3 s. On 436 seconds of
+speech with known words the word errors stayed at 49, and errors with punctuation
+fell from 78 to 75. Cutting at every pause was faster still, but put full stops in
+the middle of sentences.
+
+**Limits:** Speech without pauses or sentence ends is decoded whole, as before.
+It roughly doubles the decoding per dictation. If the final audio does not start
+with exactly the samples that were decoded, the whole clip is decoded.
+
+**Status:** active
+
+**References:** `sentence_decode.rs`, `commands/recording.rs`
+
+## 2026-12-27: A stop lets the last word finish
+
+**Decision:** When a dictation is stopped while the user is still speaking, capture
+runs on until 60 ms of quiet, for at most 300 ms. A stop made in silence adds no
+wait. This applies to every way of stopping, on top of the existing tail.
+
+**Why:** A tap to stop ended the audio at once. In 9 of 22 real dictations the
+voice was still going in the last 100 ms, and cutting 300 ms of speech from 20
+benchmark recordings changed the last word in 8 of them. Letting the word finish
+brought that to 3, with an average wait of 130 ms on those stops. The engine was
+not at fault: adding silence to the 22 dictations changed no words.
+
+**Limits:** Voice is judged by level against the last three seconds, so a quiet
+microphone works too, but speech from someone else nearby can use up the 300 ms.
+
+**Status:** active
+
+**References:** `last_word.rs`, `audio_lifecycle.rs`
+
+## 2026-12-27: Learn spellings from edits to pasted text, never from key presses
+
+**Decision:** An opt-in setting reads the text field Murmur just pasted into, once
+a second for up to a minute. A name or term corrected the same way three times in
+a row is saved as a spelling without asking.
+
+**Why:** Names and personal terms are most of the errors that remain. People fix
+them where they write, not in Murmur, and nobody wants to maintain a word list. A
+key logger would see everything typed; this sees one field Murmur wrote to.
+
+**Limits:** Password fields and secure input are never read. The field's text stays
+in memory; only word pairs and counts are stored. A single ordinary English word
+is never replaced, because the rule would apply everywhere. Leaving a word as
+heard resets its count. A learned spelling the user deletes is not learned again.
+
+**Status:** active
+
+**References:** `edit_watch.rs`, `learned_edits.rs`, `useLearnedSpellings.ts`
+
+## 2026-12-27: Cohere Transcribe 2 runs in its own helper process
+
+**Decision:** Offer Cohere Transcribe 2 (2B, Q5_K_M) on Apple Silicon. It runs in
+the bundled `murmur-speech-helper`, which Murmur starts, feeds over a private
+pipe and kills to release the model. It uses the word-for-word style, never the
+model's "clean" style. Parakeet Ultra stays the default for new installs.
+
+**Why:** On 20 private prompts read in three conditions (339 words each) it made
+2, 2 and 7 word errors against 10, 10 and 13 for Parakeet Ultra. A short clip
+takes about 220 ms on the Mac mini (M4) and 85 ms on an M5 Pro. The library and
+whisper-rs each link a different ggml, which cannot share one executable; a
+separate process also turns a crash into one retry. The weights are mapped from
+disk, so the helper itself holds about 230 MB. The 1.7 GB download is why it is
+not the default.
+
+**Limits:** no decode-time word list: saved spellings apply after the decode. One pinned file, checked by SHA-256.
+
+**Status:** active
+
+**References:** `transcriber/cohere.rs`, `sidecars/speech`,
+`crates/speech-helper-protocol`
+
+## 2026-12-27: Recordings for accuracy work are kept privately, only on request
+
+**Decision:** An opt-in setting keeps each delivered dictation (audio, what the
+model heard, what was delivered) in Murmur's data folder for 30 days. It is
+separate from "Save audio to file" and does not turn off auto-paste.
+
+**Why:** Saved transcripts show what the model wrote, not what was said. Finding
+misheard words, or testing another model on real speech, needs the audio.
+"Save audio to file" pauses auto-paste, so nobody can leave it on.
+
+**Limits:** Files are readable only by the user. They are written after the paste,
+never while macOS reports secure input, never uploaded and never logged. Pausing
+does not extend the 30 days. A wipe also cancels a write that has not started.
+
+**Status:** active
+
+**References:** `kept_recordings.rs`, `KeepRecordingsSetting.tsx`
+
+## 2026-12-27: Parakeet Ultra is the default, and saved spellings steer the decoder
+
+**Decision:** Move FluidAudio from 0.14.1 to 0.18.8 and make Parakeet Ultra the
+model for new installs. Existing installs keep the model they chose. Dictation
+gives the decoder its saved spellings (the newest 100 that apply); meetings and
+imports do not. FluidAudio's own window reuse replaces the ported
+`WindowDecoder.swift`.
+
+**Why:** On the Mac mini (M4), 0.18.8 decodes short clips in 45 ms instead of
+67 ms with the same text accuracy. On 400 public LibriSpeech clips (6,984 words)
+Ultra made 2.28% word errors against 2.52% for v3, at the same speed. In the app
+it holds about 140 MB more for a few seconds after a dictation (640 MB against
+496 MB) and the same 31 MB once the Neural Engine lets go. A 15-word list fixed 4 more of 60 spoken names, cost about
+10 ms, and changed Ultra's public-set errors by 0.01 points (v3: 0.11). FluidAudio
+reuses no window decoded with a word list, so decoding while speaking is off for
+those recordings.
+
+**Status:** active; replaces "No decode-time vocabulary biasing for Parakeet yet"
+(2026-10-29)
+
+**References:** `crates/fluidaudio-rs`, `window_decode.rs`, `vocabulary_alias.rs`
+
 ## 2026-11-24: The word wheel pill fits its words, and finished lines never roll back
 
 **Decision:** With Live Words on, the floating pill is the dot and the full
@@ -207,6 +385,9 @@ text with no added latency (20/30 term hits vs 19/30). transcribe.cpp would
 need a second ggml copy, which can't link beside whisper.cpp, or a whole second
 Parakeet runtime in a sidecar. Real-voice accuracy is unmeasured; revisit with
 the #827 accuracy corpus. Details: Transcription.
+
+**Status:** replaced by "Parakeet Ultra is the default, and saved spellings steer
+the decoder" (2026-12-27)
 
 ## 2026-10-28: Mode-aware spoken numbers and context-cued vocabulary
 

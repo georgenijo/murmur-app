@@ -657,7 +657,8 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ("          matrix.suite == 'lint' ||\n", "          matrix.suite == 'internal-benchmark' ||\n"),
             ("          (github.ref == 'refs/heads/main' && matrix.suite == 'default' &&\n", "          (false &&\n"),
             ("        id: rust-cache\n", "        id: renamed-cache\n"),
-            ("-v2-${{ steps.native-deps.outputs.cache }}", "-v1-${{ steps.native-deps.outputs.cache }}"),
+            ("-v3-${{ steps.native-deps.outputs.cache }}", "-v2-${{ steps.native-deps.outputs.cache }}"),
+            ('      SOURCE_DATE_EPOCH: "0"\n', ""),
         ):
             with self.subTest(mutation=old):
                 self.assertIn(old, workflow)
@@ -843,8 +844,8 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
     def test_macos_compile_check_builds_capture_worker(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         mutated = workflow.replace(
-            "          cargo build --locked -p murmur-capture-helper --bins\n",
-            "          cargo build --locked -p murmur-capture-helper\n",
+            "          cargo build --locked -p murmur-capture-helper -p murmur-speech-helper --bins\n",
+            "          cargo build --locked -p murmur-capture-helper -p murmur-speech-helper\n",
             1,
         )
         self.assertNotEqual(workflow, mutated)
@@ -857,7 +858,9 @@ class WorkflowPolicyMutationTests(unittest.TestCase):
             ('          MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"\n', ""),
             ("--release --stage-only", "--release"),
             ("-- --locked -p ui -p murmur-capture-helper", "-- --locked -p ui"),
-            ("-p murmur-capture-helper\n          if command -v", "-p murmur-capture-helper --bins\n          if command -v"),
+            ("-p murmur-speech-helper\n          if command -v", "-p murmur-speech-helper --bins\n          if command -v"),
+            (" -p murmur-speech-helper\n", "\n"),
+            ("          python3 scripts/smoke_test_speech_helper.py", "          true"),
             ("          export MURMUR_APP_VERSION\n", ""),
             ('          CFLAGS: "-g0"\n', ""),
             ("          PKG_CONFIG_LIBDIR: /var/empty\n", ""),

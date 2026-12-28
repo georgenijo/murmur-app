@@ -77,7 +77,7 @@ export interface StageTimingV1 {
 export interface RuntimeIdentityV1 {
   role: 'transcription' | 'instructionAsr' | 'generation';
   modelId: string;
-  backend: 'whisper' | 'parakeet' | 'coreml' | 'llamaCpp';
+  backend: 'whisper' | 'parakeet' | 'coreml' | 'cohere' | 'llamaCpp';
   accelerator: 'cpu' | 'metalGpu' | 'appleNeuralEngine' | 'platformFallback';
   warmState: 'warm' | 'coldLoaded' | 'unknown';
 }
@@ -524,7 +524,7 @@ function isRuntime(value: unknown): value is RuntimeIdentityV1 {
     && hasExactKeys(value, ['role', 'modelId', 'backend', 'accelerator', 'warmState'])
     && ['transcription', 'instructionAsr', 'generation'].includes(String(value.role))
     && typeof value.modelId === 'string'
-    && ['whisper', 'parakeet', 'coreml', 'llamaCpp'].includes(String(value.backend))
+    && ['whisper', 'parakeet', 'coreml', 'cohere', 'llamaCpp'].includes(String(value.backend))
     && ['cpu', 'metalGpu', 'appleNeuralEngine', 'platformFallback'].includes(String(value.accelerator))
     && ['warm', 'coldLoaded', 'unknown'].includes(String(value.warmState));
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { reportHotkeysArmed } from '../dictationOwner';
 import type { DictationKey } from '../settings';
 import type { DictationStatus } from '../types';
 
@@ -67,6 +68,8 @@ export function useDoubleTapToggle({ enabled, initialized, accessibilityGranted,
         await invoke('start_keyboard_listener', { hotkey: doubleTapKey, mode: 'double_tap' });
         if (cancelled) {
           invoke('stop_keyboard_listener').catch(() => {});
+        } else {
+          reportHotkeysArmed();
         }
       } catch (err) {
         console.error('Failed to start double-tap listener:', err);

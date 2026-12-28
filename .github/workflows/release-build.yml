@@ -229,7 +229,7 @@ jobs:
           # One cargo invocation builds the app, the capture helper and the
           # capture worker (shared dependencies compile once). build.rs drops
           # externalBin for tauri-build only; beforeBundleCommand stages the
-          # three binaries after cargo and before the bundler runs.
+          # four binaries after cargo and before the bundler runs.
           MURMUR_DEFER_EXTERNAL_BIN_STAGE: "1"
           # Debuginfo-free native objects (webrtc/abseil, whisper.cpp) and a
           # cached ccache directory make a partial Rust-cache hit cheap.
@@ -263,7 +263,7 @@ jobs:
           fi
           cd app && npx tauri build --no-sign --bundles app --verbose \
             --config '{"build":{"beforeBuildCommand":"node ../scripts/sync_dist.mjs","beforeBundleCommand":"python3 ../scripts/build_capture_helpers.py --release --stage-only"}}' \
-            -- --locked -p ui -p murmur-capture-helper
+            -- --locked -p ui -p murmur-capture-helper -p murmur-speech-helper
           if command -v ccache >/dev/null 2>&1; then ccache --show-stats; fi
 
       - name: Finalize, notarize, and repackage
@@ -302,6 +302,7 @@ jobs:
             --capture-agent-launchd-plist app/src-tauri/macos/com.localdictation.capture-agent.plist \
             --capture-helper-entitlements app/src-tauri/capture-helper.entitlements.plist \
             --capture-worker-entitlements app/src-tauri/capture-worker.entitlements.plist \
+            --speech-helper-entitlements app/src-tauri/speech-helper.entitlements.plist \
             --expected-team-id "$APPLE_TEAM_ID"
 
           # Notarize + staple the finalized app, then rebuild the DMG and the
@@ -324,6 +325,11 @@ jobs:
           APP=$(find app/src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)
           CAPTURE_WORKER="$APP/Contents/MacOS/murmur-capture-worker"
           python3 scripts/smoke_test_capture_worker.py --worker "$CAPTURE_WORKER"
+
+      - name: Smoke test signed speech helper
+        run: |
+          APP=$(find app/src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)
+          python3 scripts/smoke_test_speech_helper.py --helper "$APP/Contents/MacOS/murmur-speech-helper"
 
       - name: Smoke test signed application
         run: |

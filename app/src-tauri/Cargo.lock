@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "fluidaudio-rs"
-version = "0.14.1"
+version = "0.18.8"
 
 [[package]]
 name = "fnv"
@@ -2721,6 +2721,18 @@ dependencies = [
 
 [[package]]
 name = "murmur-dictation-core"
+version = "0.1.0"
+
+[[package]]
+name = "murmur-speech-helper"
+version = "0.1.0"
+dependencies = [
+ "murmur-speech-helper-protocol",
+ "transcribe-cpp",
+]
+
+[[package]]
+name = "murmur-speech-helper-protocol"
 version = "0.1.0"
 
 [[package]]
@@ -5828,6 +5840,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "transcribe-cpp"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed958c9cb5e615db6d234747d45c02d20dafd7f61a67a89fde9c4cba4523ebba"
+dependencies = [
+ "log",
+ "thiserror 2.0.18",
+ "transcribe-cpp-sys",
+ "transcribe-cpp-types",
+]
+
+[[package]]
+name = "transcribe-cpp-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f20aca77f01e07a7080ee850286b03518e65514b7478348287d2c7a7c69473e"
+dependencies = [
+ "cmake",
+ "serde_json",
+]
+
+[[package]]
+name = "transcribe-cpp-types"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e7f97482b15eaef61f3233de7ddbf6b0fcef437e87df2f714408c4b79112d91"
+
+[[package]]
 name = "transpose"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5890,13 +5930,14 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.78.0"
+version = "0.81.3"
 dependencies = [
  "aho-corasick",
  "arboard",
  "base64 0.22.1",
  "block2",
  "bzip2 0.5.2",
+ "cc",
  "chrono",
  "core-foundation",
  "core-graphics",
@@ -5908,6 +5949,7 @@ dependencies = [
  "memory-stats",
  "murmur-capture-helper-protocol",
  "murmur-dictation-core",
+ "murmur-speech-helper-protocol",
  "objc2",
  "objc2-app-kit",
  "objc2-core-audio",

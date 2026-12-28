@@ -23,6 +23,7 @@ fn main() {
     // (commands::permissions::check_microphone_permission). AppKit does not load it.
     println!("cargo:rustc-link-lib=framework=AVFoundation");
     build_foundation_models_bridge();
+    build_scheme_task_guard();
     defer_external_bin_stage();
     tauri_build::build()
 }
@@ -104,6 +105,18 @@ fn build_foundation_models_bridge() {
     if sdk_has_foundation_models() {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
     }
+}
+
+/// Compile the Objective-C guard that keeps closing a web view from aborting the
+/// app while an IPC answer is in flight (`commands::webview_close`).
+fn build_scheme_task_guard() {
+    let source = "macos/SchemeTaskGuard.m";
+    println!("cargo:rerun-if-changed={source}");
+    cc::Build::new()
+        .file(source)
+        .flag("-fobjc-arc")
+        .flag("-fobjc-exceptions")
+        .compile("murmur_scheme_task_guard");
 }
 
 fn sdk_has_foundation_models() -> bool {

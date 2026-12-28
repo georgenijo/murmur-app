@@ -122,6 +122,8 @@ interface Settings {
   meetingSoundCuesEnabled: boolean;
   saveTranscript: boolean;
   saveAudio: boolean;
+  keepRecordings: boolean;                 // private 30-day store; does not affect auto-paste
+  learnFromEdits: boolean;                 // follow pasted text for a minute, learn corrected words
   mirrorToNotchPill: boolean;
   outputDir: string;
 
@@ -138,7 +140,7 @@ interface Settings {
   incrementalVadEnabled: boolean;          // regular VAD model while recording; streamingPipelineEnabled wins
   resumableCoremlInstall: boolean;         // experimental; Settings → AI & models → Transcription → Advanced
   diskBackedImport: boolean;               // experimental; Settings → AI & models → Transcription → Advanced
-  decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins
+  decodeDuringSpeechEnabled: boolean;      // decode finished Core ML windows while recording (implies incremental VAD); streamingPipelineEnabled wins, and it is off for a recording with vocabulary
   voiceCommandsEnabled: boolean;           // shown as "Spoken formatting"
   vocabularyEntries: VocabularyEntry[];
   customVocabulary: string;                // @deprecated derived mirror
@@ -163,7 +165,7 @@ interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   // FluidAudio runs Parakeet v3 on the Apple Neural Engine. Existing persisted
   // Whisper and sherpa selections remain valid and are never force-migrated.
-  model: 'parakeet-tdt-0.6b-v3-coreml',
+  model: 'parakeet-ultra-coreml',
   doubleTapKey: 'shift_l',
   lidClosedKeyEnabled: false,
   lidClosedKey: 'shift_l',
@@ -226,6 +228,8 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingFastOpenEnabled: false,
   saveTranscript: false,
   saveAudio: false,
+  keepRecordings: false,
+  learnFromEdits: false,
   mirrorToNotchPill: false,
   outputDir: '',
   benchmarkOutputDir: '',
@@ -259,14 +263,16 @@ export const DEFAULT_SETTINGS: Settings = {
 
 | Setting | Type | Default | Valid Options/Range | Description |
 |---------|------|---------|-------------------|-------------|
-| `model` | `ModelOption` | Core ML Parakeet v3 | Seven catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
+| `model` | `ModelOption` | Parakeet Ultra | Nine catalog identifiers listed below | The exact transcription model to use. Unknown identifiers fail closed; Murmur does not automatically choose another model. |
 | `language` | `string` | `'auto'` | A value from `LANGUAGE_OPTIONS` | Transcription language. `'auto'` lets multilingual models detect the language; the runtime capability catalog disables language selection for English-only models. |
 
 ### Model Options
 
 | Value | Label | Size | Backend |
 |-------|-------|------|---------|
+| `parakeet-ultra-coreml` | Parakeet Ultra | ~630 MB | FluidAudio (Apple Neural Engine) |
 | `parakeet-tdt-0.6b-v3-coreml` | Parakeet Core ML | ~470 MB | FluidAudio (Apple Neural Engine) |
+| `cohere-transcribe-2` | Cohere Transcribe 2 | ~1.7 GB | transcribe.cpp in the speech helper (Metal GPU) |
 | `parakeet-tdt-0.6b-v2-fp16` | Parakeet TDT 0.6B (English, fast) | ~1.2 GB | sherpa-onnx (CPU) |
 | `tiny.en` | Whisper Tiny (English) | ~75 MB | Whisper (Metal GPU) |
 | `base.en` | Whisper Base (English) | ~150 MB | Whisper (Metal GPU) |
@@ -338,6 +344,8 @@ model-selection side effects.
 | `historyRetentionDays` | `0 \| 1 \| 7 \| 30 \| 90` | `0` | `0` (Never), `1`, `7`, `30`, `90` | When non-zero, old unpinned entries leave History on enable, at launch, and hourly while the app is open. They move to Trash for 30 days if Save transcription history is on; otherwise they are removed directly. Age runs from the original timestamp or the most recent restore. Pinned, future-dated, and unusably dated entries are kept. Choosing a window that removes existing entries asks for confirmation naming the count. Statistics, meetings, and files written by file output are not affected. Invalid values fall back to `0`. |
 | `saveTranscript` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's transcript is written to a sequentially numbered `.txt` (`murmur-0001`, `murmur-0002`, …) in the output folder. When `saveTranscript` or `saveAudio` is on, auto-paste is suppressed (clipboard copy still happens). |
 | `saveAudio` | `boolean` | `false` | `true` / `false` | When enabled, each live dictation's audio is written to a matching `.wav` (16kHz mono, 16-bit PCM) in the output folder. |
+| `keepRecordings` | `boolean` | `false` | `true` / `false` | Keeps each delivered dictation privately for 30 days in `kept-recordings` inside Murmur's data folder: a 16 kHz mono WAV and a JSON file with what the model heard and what was delivered. Written after the paste, so auto-paste still works. Skipped while macOS reports a password field or other secure input, and for clips under half a second or over ten minutes. Turning it off keeps what is stored until its 30 days end; **Delete recordings** removes everything at once. The store holds at most 2 GB, oldest removed first. Nothing is uploaded. |
+| `learnFromEdits` | `boolean` | `false` | `true` / `false` | After an auto-paste, reads that one text field through Accessibility once a second for up to a minute, until the text is gone, another dictation is pasted, or macOS reports secure input. Password fields and fields over 20,000 characters are skipped. A short word-for-word replacement of a name or term, made the same way three times in a row, becomes a saved spelling. Leaving the word as heard starts the count again, and a single ordinary English word is never replaced. Only the word pairs and their counts are stored, in `learned-edits.json` inside Murmur's data folder; turning the setting off deletes them. A learned spelling that is removed in Aliases is not learned again. |
 | `mirrorToNotchPill` | `boolean` | `false` | `true` / `false` | When enabled, the final transcript of each dictation is mirrored to `~/Library/Application Support/local-dictation/latest-caption.json` as `{text, timestamp}`, so NotchPill can display what was just said. The toggle is shown only when macOS Launch Services finds NotchPill's `com.local.notchpill` bundle. If NotchPill is removed, mirroring becomes dormant and the caption file is deleted without overwriting the saved preference; reinstalling the app restores the prior choice. Off by default. The file is owner-only (`0600`), holds only the most recent caption — each write replaces the last — and is written after the clipboard, best-effort, so it can never delay or affect dictation output. Nothing leaves the device. Switching the setting off deletes the file. |
 | `outputDir` | `string` | `''` | Any absolute folder path, or `''` for default | Destination for saved transcript/audio files. Empty means the app default (`Documents/Murmur`, created on first write). Set via a folder picker (`dialog:allow-open`). |
 | `benchmarkOutputDir` | `string` | `''` | Any absolute folder path, or `''` for default | Destination for saved Performance Lab benchmark reports (`benchmark-<version>-<machine>-<createdAt>.json`). Empty means the app default (`Documents/Murmur`, created on first write). Kept separate from `outputDir` so benchmark JSON doesn't mix with dictation transcripts/audio. Set via a folder picker in the Performance Lab. |
@@ -370,7 +378,7 @@ delivery) and media apps without a remembered field stay clipboard-only.
 
 ## Vocabulary Settings
 
-`vocabularyEntries` is an array of `{ id, written, aliases, enabled, scope }`. `written` is the canonical surface form used by Whisper prompt bias and post-model correction. `aliases` contains exact spoken variants applied locally on every backend. Settings currently creates `{ kind: 'global' }` scopes; typed app/project scopes are selected from the existing immutable dictation context. The legacy `customVocabulary` string is migration-only and is re-derived from enabled global canonical terms. Built-in and scanned developer terms are a separate pool: the global toggle makes that pool available, while a matching Code / technical profile or Local IDE project-context opt-in activates it for a recording. Unmatched apps never receive that pool.
+`vocabularyEntries` is an array of `{ id, written, aliases, enabled, scope }`. `written` is the canonical surface form used by Whisper prompt bias, the Core ML decoder's word preference (the newest 100 that apply, dictation only) and post-model correction. `aliases` contains exact spoken variants applied locally on every backend. Settings currently creates `{ kind: 'global' }` scopes; typed app/project scopes are selected from the existing immutable dictation context. The legacy `customVocabulary` string is migration-only and is re-derived from enabled global canonical terms. Built-in and scanned developer terms are a separate pool: the global toggle makes that pool available, while a matching Code / technical profile or Local IDE project-context opt-in activates it for a recording. Unmatched apps never receive that pool.
 
 Aliases are limited to 16 per entry and values to 256 characters. Ambiguous aliases, canonical collisions, collisions with built-in spoken formatting phrases, and direct or indirect cycles are rejected atomically.
 
@@ -528,6 +536,8 @@ When settings change, `useSettings.updateSettings` pushes the following fields t
 | `vadSensitivity` | `vadSensitivity` | Yes |
 | `saveTranscript` | `saveTranscript` | Yes |
 | `saveAudio` | `saveAudio` | Yes |
+| `keepRecordings` | `keepRecordings` | Yes |
+| `learnFromEdits` | `learnFromEdits` | Yes |
 | `mirrorToNotchPill` | `mirrorToNotchPill` | Yes |
 | `outputDir` | `outputDir` | Yes |
 | `doubleTapKey` | _(sent via `update_keyboard_key`)_ | Via keyboard hooks |

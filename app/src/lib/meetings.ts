@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 import type { SmartAutoMicrophoneRequest } from './settings';
 import { save } from '@tauri-apps/plugin-dialog';
 
@@ -216,7 +217,7 @@ export async function getDiarizationModelStatus(): Promise<DiarizationModelStatu
 }
 
 export async function downloadDiarizationModel(): Promise<void> {
-  await invoke('download_model', { modelName: MEETING_DIARIZATION_MODEL_ID });
+  await trackPageJob(invoke('download_model', { modelName: MEETING_DIARIZATION_MODEL_ID }));
 }
 
 export async function removeDiarizationModel(): Promise<void> {

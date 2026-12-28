@@ -6,6 +6,92 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.3] - 2026-12-28
+
+<!-- Release notes generated using configuration in .github/release.yml at 0a356aa859a28bf34892e476671555a50bea6507 -->
+
+## What's Changed
+### Other Changes
+* Decode short and medium dictations with everything said before by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1420
+* Show live words with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1421
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.2...v0.81.3
+
+## [0.81.2] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 483075d342a07725c673f515ec1edfe2b3eae337 -->
+
+## What's Changed
+### Other Changes
+* Decode short gaps between words with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1419
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.1...v0.81.2
+
+## [0.81.1] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 2b2a4122b23290b4a0895553a731ca431d52196b -->
+
+## What's Changed
+### Other Changes
+* Let the last word finish when a dictation is stopped by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1417
+* Finish sentences while the user speaks with Cohere Transcribe 2 by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1418
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.0...v0.81.1
+
+## [0.81.0] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at c40f2e91b506d024bdb88b3f1f76445754398f51 -->
+
+## What's Changed
+### Other Changes
+* Learn spellings from words corrected after a paste by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1413
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.80.1...v0.81.0
+
+## [0.80.1] - 2026-12-27
+
+### Added
+
+* Cohere Transcribe 2, a more accurate speech model for Apple Silicon. Choose it in Settings, under AI & models. It is a 1.7 GB download and does not show words while you speak. ([#1412](https://github.com/georgenijo/murmur-app/pull/1412))
+
+### Fixed
+
+* The release check for the new speech helper. ([#1414](https://github.com/georgenijo/murmur-app/pull/1414))
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.79.0...v0.80.1
+
+## [0.80.0] - 2026-12-27
+
+Not published. A faulty release check stopped the build. The changes are in 0.80.1.
+
+## [0.79.0] - 2026-12-27
+
+<!-- Release notes generated using configuration in .github/release.yml at 23870b4084c6791641c4697a453f3dbb64776fdc -->
+
+## What's Changed
+### Other Changes
+* feat: default to Parakeet Ultra and give the decoder saved spellings by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1410
+* feat: keep recordings privately for 30 days when asked by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1411
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.78.1...v0.79.0
+
+## [0.78.1] - 2026-12-26
+
+<!-- Release notes generated using configuration in .github/release.yml at f66943082046d4019311623c7a5959cc0923327b -->
+
+## What's Changed
+### Other Changes
+* fix: stop Murmur crashing when the Live Words window idles out by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1408
+* Release the main window's web process while it is closed by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1409
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.78.0...v0.78.1
+
 ## [0.78.0] - 2026-12-25
 
 <!-- Release notes generated using configuration in .github/release.yml at b928f67fd4aa25fba25a3235d39dcaee7f5ce531 -->

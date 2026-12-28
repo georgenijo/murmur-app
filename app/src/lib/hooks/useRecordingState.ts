@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { cancelRecording, startRecording, stopRecording, syncFnCaptureInput, type DictationStopTrigger } from '../dictation';
+import { noteCompletedRecording, ownerStart } from '../dictationOwner';
 import type { SmartAutoMicrophoneRequest } from '../settings';
 import { isDictationStatus } from '../types';
 import type { DictationStatus } from '../types';
@@ -58,10 +60,12 @@ function isStallNotice(error: RecordingErrorPresentation | null): boolean {
 }
 
 export function useRecordingState({ addEntry, microphone, smartAuto = null, canStart, meetingBusy = false, emitAudioLevelState = true }: UseRecordingStateProps) {
-  const [status, setStatus] = useState<DictationStatus>('idle');
+  const [status, setStatus] = useState<DictationStatus>(() => ownerStart().status);
   const [transcription, setTranscription] = useState('');
   const [errorPresentation, setErrorPresentation] = useState<RecordingErrorPresentation | null>(null);
-  const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
+  const [recordingStartTime, setRecordingStartTime] = useState<number | null>(
+    () => (ownerStart().status === 'recording' ? Date.now() : null),
+  );
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
   const audioLevelRef = useRef(0);
@@ -216,7 +220,8 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
-    listen<string>('recording-status-changed', (event) => {
+    let heard = false;
+    const apply = (event: { payload: string }) => {
       if (isDictationStatus(event.payload)) {
         const previousStatus = statusRef.current;
         // Update the ref synchronously. Hotkey events can arrive before React
@@ -268,9 +273,21 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
           }
         }
       }
-    }).then((fn) => {
-      if (cancelled) { fn(); } else { unlisten = fn; }
-    });
+    };
+    listen<string>('recording-status-changed', (event) => {
+      heard = true;
+      apply(event);
+    }).then(async (fn) => {
+      if (cancelled) { fn(); return; }
+      unlisten = fn;
+      if (!ownerStart().resumed) return;
+      // The recording this page took over may have moved on before the
+      // listener registered. Any event heard since is newer than this read.
+      const snapshot = await invoke<{ state?: unknown } | null>('get_status');
+      if (!cancelled && !heard && isDictationStatus(snapshot?.state) && snapshot.state !== statusRef.current) {
+        apply({ payload: snapshot.state });
+      }
+    }).catch(() => {});
     return () => { cancelled = true; unlisten?.(); };
   }, []);
 
@@ -513,6 +530,7 @@ export function useRecordingState({ addEntry, microphone, smartAuto = null, canS
         if (recording) {
           if (completedRecordingIds.current.has(recording.recordingId)) return;
           completedRecordingIds.current.add(recording.recordingId);
+          noteCompletedRecording(recording.recordingId);
         }
         setTranscription(text);
         const details = typeof rawText === 'string' && recording

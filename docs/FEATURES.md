@@ -110,7 +110,9 @@ This inventory tracks the current main branch. For system structure see [ARCHITE
 
 | Model | Engine | Accelerator | Size |
 |-------|--------|-------------|------|
+| Parakeet Ultra (default) | FluidAudio / Core ML | Apple Neural Engine | ~630 MB |
 | Parakeet v3 | FluidAudio / Core ML | Apple Neural Engine | ~470 MB |
+| Cohere Transcribe 2 (fewest errors) | transcribe.cpp, own process | Metal GPU | ~1.7 GB |
 | Parakeet v2 | sherpa-onnx | CPU | ~1.2 GB |
 | Whisper Tiny / Base / Small / Medium (`.en`) | whisper.cpp | Metal GPU | 75 MB – 1.5 GB |
 | Whisper Large v3 Turbo | whisper.cpp | Metal GPU | ~1.6 GB |
@@ -153,6 +155,8 @@ Deterministic formatting for spoken npm/npx, Git, Cargo, Docker, kubectl and sim
 - **Smart Correction** — post-model correction applied to *every* backend's output. Tier 1 exact map, Tier 2 phonetic "sounds-like" restricted to structured identifiers (camelCase / snake_case / digit) so ordinary English isn't rewritten.
 - **Explicit spoken aliases**: Map exact recognized variants ("Tori", "Tory") to a canonical written term ("Tauri"). Ambiguity, cycles, and conflicts with built-in spoken phrases are rejected atomically.
 - **Suggestions from history** — opt-in (`vocabularySuggestions`, off by default). Lists recurring names and identifiers from saved transcripts that are not yet saved spellings, for an explicit Add or Dismiss. Computed in memory on this Mac; delivered text is unchanged unless the user adds a term.
+- **Keep recordings to improve accuracy**: opt-in (`keepRecordings`, off by default). Each delivered dictation's audio and text stay on this Mac for 30 days, readable only by the user, so they can be rechecked later. Saved after the paste; skipped while a password field is active.
+- **Learn from my edits**: opt-in (`learnFromEdits`, off by default). For up to a minute after a paste, Murmur checks that one text field for words you fix. A name or term fixed the same way three times in a row becomes a saved spelling in Aliases, where it can be removed. No key presses are recorded, password fields are skipped, and only the corrected words are stored, on this Mac.
 - **Context-cued variants** — built-in fixes such as `Tori` → `Tauri`, `Postgres SQL` → `PostgreSQL`, and `Maine` → `main` apply only in a Technical/Terminal register, with project context, or near a cue word. Counter-cues fail closed, so a person named Tori is untouched.
 
 ### Per-app dictation context
@@ -355,7 +359,7 @@ headless runner, and regression gate are excluded from normal distribution.
 
 | Area | Location |
 |------|----------|
-| Rust backend | `app/src-tauri/src/` — 173 registered commands |
+| Rust backend | `app/src-tauri/src/` — 184 registered commands |
 | Frontend | `app/src/` — React 18 + TypeScript + Tailwind 4 |
 | Capture worker | `app/src-tauri/sidecars/capture/`, protocol in `crates/capture-helper-protocol` |
 | Diagnostics MCP tool | `tools/murmur-diag/` |

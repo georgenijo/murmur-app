@@ -1068,6 +1068,7 @@ const NOT_MODELED: &[(&str, &str)] = &[
     ("hand_preview_to", "the preview handoff: the model's start accepts a handoff only as a start (PD-20's shell fixture drives and cites it)"),
     ("invalidate_input_health", "a health-cache write with no lifecycle effect"),
     ("is_microphone_benchmark", "an owner-kind predicate on a non-dictation owner"),
+    ("is_still_speaking", "how long the tail stays pending; the model's `sup_timer` already lets a pending tail not elapse any number of times"),
     ("kind", "an owner-kind name for logs"),
     ("log_speculative_discard", "logging of the speculative phase"),
     ("log_speculative_failure", "logging of the speculative phase"),
@@ -1084,6 +1085,7 @@ const NOT_MODELED: &[(&str, &str)] = &[
     ("supervisor", "the process-wide supervisor handle"),
     ("tail_deadline", "the stop tail's length; the tail is a timer step in the model"),
     ("telemetry_id", "an owner's id for logs"),
+    ("voice_level", "a level measured from samples the model does not carry; it only bounds how long the tail stays pending"),
     ("warm_epoch", "a warm-standby topology probe; standby is not modeled"),
     ("warm_topology_is_current", "a warm-standby topology probe; standby is not modeled"),
 ];
@@ -1092,7 +1094,7 @@ const NOT_MODELED: &[(&str, &str)] = &[
 const AUDIO_PINS: &[(&str, u64)] = &[("spawn_capture_worker", 0x18d7e43cb5dc29ce)];
 
 /// The whole production source of `audio_lifecycle.rs` (D-S2b-17 (a)).
-const LIFECYCLE_FILE_PIN: u64 = 0xc9495953f76a20b5;
+const LIFECYCLE_FILE_PIN: u64 = 0xe262f7ea858d4ae3;
 
 /// Every production function, method, constant and static of `audio_lifecycle.rs`.
 const LIFECYCLE_PINS: &[(&str, u64)] = &[
@@ -1148,7 +1150,9 @@ const LIFECYCLE_PINS: &[(&str, u64)] = &[
         "<ProductionLifecycleSink as LifecycleSink>::notify",
         0x588f22d4922eae79,
     ),
+    ("Attempt::is_still_speaking", 0xc4509936dcd2c3cc),
     ("Attempt::send_worker_stop", 0xaf715ff93b076ad2),
+    ("Attempt::voice_level", 0x6dc46f0b4c2cf374),
     ("Attempt::warm_epoch", 0x968ed6d23767fd6c),
     ("Attempt::warm_topology_is_current", 0x02bbc749ce64eae9),
     ("Attempt::active_initialization_elapsed", 0xf3e32dd22086f012),
@@ -1160,8 +1164,8 @@ const LIFECYCLE_PINS: &[(&str, u64)] = &[
     ("spawn_supervisor", 0x41f455dfa7e57327),
     ("run_supervisor", 0x34e09b2855bb18ca),
     ("deadline_wait", 0xbd355e4aaeb8fe2b),
-    ("handle_message", 0xfcb0d2e39a716eb5),
-    ("handle_start", 0x32b7acb2718dbb75),
+    ("handle_message", 0xe264035d7fde4215),
+    ("handle_start", 0x557b462b36ec1a72),
     ("publish_gesture_ready", 0x559343a1d7f57d62),
     ("log_speculative_discard", 0xc012c3899bfdf74c),
     ("log_speculative_failure", 0x925e85479d4c7815),
@@ -1183,7 +1187,7 @@ const LIFECYCLE_PINS: &[(&str, u64)] = &[
     ("interrupted_captures", 0x3e7dcd33996b8e43),
     ("take_interrupted_dictation", 0xc5a3f253df856183),
     ("report_failure_once", 0xaf629931edec741e),
-    ("handle_deadlines_at", 0xf9bc30f69d09c855),
+    ("handle_deadlines_at", 0x958e716f5fe2390a),
     ("report_cleanup_stalled", 0xdecc87dd4d535bb8),
     ("send_start", 0xa9dea90369a93eb0),
     ("send_start_with_permit", 0x3ebd2ceeb173e05c),

@@ -202,6 +202,7 @@ impl Default for InstallTerminalEvidence {
 fn install_kind_code(kind: InstallKind) -> &'static str {
     match kind {
         InstallKind::Coreml => "coreml",
+        InstallKind::Cohere => "cohere",
         InstallKind::Parakeet => "parakeet",
         InstallKind::Whisper => "whisper",
     }
@@ -389,7 +390,7 @@ fn remove_installed_artifact(model_name: &str) -> Result<(), String> {
                 if !crate::coreml_installer::clear_quarantined_installer() {
                     return Err("Wait for the previous Core ML installer to exit before removing this model".to_string());
                 }
-                let cache = crate::coreml_fetch::cache()?;
+                let cache = crate::coreml_fetch::cache(model_name)?;
                 remove_catalog_artifact(&cache, true)?;
                 crate::coreml_fetch::discard_staging(&cache);
                 Ok(())
@@ -397,7 +398,24 @@ fn remove_installed_artifact(model_name: &str) -> Result<(), String> {
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             Err("Core ML transcription requires Apple Silicon macOS".to_string())
         }
+        InstallKind::Cohere => {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                let path = transcriber::cohere::model_path()?;
+                remove_catalog_artifact(&path, false)?;
+                let _ = std::fs::remove_file(partial_path(&path));
+                Ok(())
+            }
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            Err("Cohere Transcribe requires Apple Silicon macOS".to_string())
+        }
     }
+}
+
+/// Where an unfinished Cohere download waits to be resumed.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_extension("gguf.tmp")
 }
 
 #[tauri::command]
@@ -523,8 +541,12 @@ pub async fn download_model(
                     .iter().filter_map(|name| std::fs::metadata(models_dir.join(name)).ok().map(|m| m.len())).max().unwrap_or(0).min(1_200_000_000)
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            InstallKind::Coreml if resumable_coreml => crate::coreml_fetch::retained_bytes(&crate::coreml_fetch::cache()?),
+            InstallKind::Coreml if resumable_coreml => crate::coreml_fetch::retained_bytes(&model_name, &crate::coreml_fetch::cache(&model_name)?),
             InstallKind::Coreml => 0,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            InstallKind::Cohere => std::fs::metadata(partial_path(&transcriber::cohere::model_path()?)).map_or(0, |m| m.len()),
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            InstallKind::Cohere => 0,
         };
         model_download::preflight(&storage, model_download::install_bytes(&model_name).saturating_sub(retained))?;
         if definition.install_kind == InstallKind::Coreml { model_download::preflight(&models_dir, model_download::RESERVE + 2_000_000)?; }
@@ -535,11 +557,11 @@ pub async fn download_model(
                 let mut local_only = false;
                 if resumable_coreml {
                     use crate::coreml_fetch::{self, FetchError};
-                    let cache = coreml_fetch::cache()?;
+                    let cache = coreml_fetch::cache(&model_name)?;
                     let emit = coreml_fetch::percent_steps(|received, total| {
                         emit_download_progress(&app_handle, progress_context, received, total, "downloading", false);
                     });
-                    match coreml_fetch::fetch(&cache, &cancel, emit).await {
+                    match coreml_fetch::fetch(&model_name, &cache, &cancel, emit).await {
                         Ok(()) => local_only = true,
                         // The pinned manifest is out of date. Let FluidAudio
                         // install what is published now, as without the setting.
@@ -593,7 +615,7 @@ pub async fn download_model(
                     Ok(Ok(receipt)) => {
                         terminal_evidence.repaired_cache = receipt.repaired_cache;
                         terminal_evidence.repeated_repair = receipt.repeated_repair;
-                        crate::coreml_fetch::discard_staging(&crate::coreml_fetch::cache()?);
+                        crate::coreml_fetch::discard_staging(&crate::coreml_fetch::cache(&model_name)?);
                     }
                     Ok(Err(failure)) => {
                         terminal_evidence = InstallTerminalEvidence {
@@ -621,6 +643,41 @@ pub async fn download_model(
                 progress_context,
             )
             .await?;
+        } else if definition.install_kind == InstallKind::Cohere {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                use crate::coreml_fetch::{self, FetchError};
+                use transcriber::cohere;
+                let path = cohere::model_path()?;
+                let partial = partial_path(&path);
+                let emit = coreml_fetch::percent_steps(|received, total| {
+                    emit_download_progress(&app_handle, progress_context, received, total, "downloading", false);
+                });
+                if let Err(error) = coreml_fetch::fetch_file(
+                    coreml_fetch::SingleFile {
+                        repo: cohere::MODEL_REPO,
+                        name: cohere::MODEL_FILE,
+                        bytes: cohere::MODEL_BYTES,
+                        sha256: cohere::MODEL_SHA256,
+                    },
+                    &partial,
+                    &cancel,
+                    emit,
+                )
+                .await
+                {
+                    terminal_evidence.outcome_code = "download_failed";
+                    return Err(match error {
+                        FetchError::Cancelled => model_download::CANCELLED.to_string(),
+                        FetchError::SourceChanged => "The published Cohere Transcribe file no longer matches the one Murmur expects. Update Murmur, then try again.".to_string(),
+                        FetchError::Failed(detail) => detail,
+                    });
+                }
+                cancel.check()?;
+                tokio::fs::rename(&partial, &path)
+                    .await
+                    .map_err(|error| format!("Failed to finalize download: {error}"))?;
+            }
         } else {
             download_whisper_model(&app_handle, &model_name, &models_dir, progress_context).await?;
         }

@@ -434,6 +434,7 @@ pub(crate) fn sync_window_chrome(
     );
     if ready && window.label() == "main" {
         reveal_once(&window, &state)?;
+        crate::commands::native_window::main_window_painted(&window);
     }
     Ok(())
 }

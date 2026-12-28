@@ -5,15 +5,16 @@
 //! this the new-install default while keeping the existing Whisper and
 //! sherpa-onnx paths selectable.
 
-use super::{PreviewPass, TranscriptionBackend, WindowTokens};
-use fluidaudio_rs::FluidAudio;
+use super::{PreviewPass, TranscriptionBackend};
+use fluidaudio_rs::{AsrModel, FluidAudio};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-pub use super::{is_coreml_model, COREML_MODEL_NAME};
-const CACHE_DIR_NAME: &str = "parakeet-tdt-0.6b-v3";
+pub use super::{is_coreml_model, COREML_MODEL_NAME, COREML_ULTRA_MODEL_NAME};
+pub(crate) const V3_CACHE_DIR_NAME: &str = "parakeet-tdt-0.6b-v3";
+const ULTRA_CACHE_DIR_NAME: &str = "parakeet-ultra";
 const REQUIRED_MODELS: &[&str] = &[
     "Preprocessor.mlmodelc",
     "Encoder.mlmodelc",
@@ -61,8 +62,29 @@ fn cache_root() -> Option<PathBuf> {
     dirs::data_dir().map(|path| path.join("FluidAudio").join("Models"))
 }
 
-pub(crate) fn model_dir() -> Option<PathBuf> {
-    cache_root().map(|path| path.join(CACHE_DIR_NAME))
+/// FluidAudio's name for `model_name` and the cache folder it uses.
+fn fluid_model(model_name: &str) -> Option<(AsrModel, &'static str)> {
+    match model_name {
+        COREML_MODEL_NAME => Some((AsrModel::ParakeetV3, V3_CACHE_DIR_NAME)),
+        COREML_ULTRA_MODEL_NAME => Some((AsrModel::ParakeetUltra, ULTRA_CACHE_DIR_NAME)),
+        _ => None,
+    }
+}
+
+pub(crate) fn model_dir(model_name: &str) -> Option<PathBuf> {
+    let (_, folder) = fluid_model(model_name)?;
+    cache_root().map(|path| path.join(folder))
+}
+
+/// Records that `model_path` was found incomplete and is being installed again.
+fn repair_marker(model_path: &Path) -> Option<PathBuf> {
+    let folder = model_path.file_name()?.to_str()?;
+    let marker = match folder {
+        // The name from before there was a second model.
+        V3_CACHE_DIR_NAME => REPAIR_MARKER.to_string(),
+        folder => format!("{REPAIR_MARKER}-{folder}"),
+    };
+    Some(model_path.with_file_name(marker))
 }
 
 fn nonempty_file(path: &Path) -> bool {
@@ -163,7 +185,7 @@ where
 /// True when the cache directory exists but is not a complete model. A model that
 /// was never downloaded, or was cleanly removed, has no directory and is false.
 pub(crate) fn model_cache_incomplete(model_name: &str) -> bool {
-    model_cache_incomplete_at(model_name, model_dir().as_deref())
+    model_cache_incomplete_at(model_name, model_dir(model_name).as_deref())
 }
 
 fn model_cache_incomplete_at(model_name: &str, cache: Option<&Path>) -> bool {
@@ -175,9 +197,10 @@ pub fn specific_model_exists(model_name: &str) -> bool {
     if std::env::var("MURMUR_COREML_FORCE_NOT_INSTALLED").as_deref() == Ok("1") {
         return false;
     }
-    is_coreml_model(model_name)
-        && cfg!(target_arch = "aarch64")
-        && model_dir().as_deref().is_some_and(model_exists_at)
+    cfg!(target_arch = "aarch64")
+        && model_dir(model_name)
+            .as_deref()
+            .is_some_and(model_exists_at)
 }
 
 fn new_engine() -> Result<FluidAudio, String> {
@@ -203,11 +226,10 @@ pub(crate) fn prepare_model_with_observer<F>(
 where
     F: FnMut(ModelPreparationPhase),
 {
-    let model_path = model_dir().ok_or(ModelPreparationError::CacheUnavailable)?;
-    let repair_marker = model_path
-        .parent()
-        .ok_or(ModelPreparationError::CacheUnavailable)?
-        .join(REPAIR_MARKER);
+    let (model, _) = fluid_model(model_name).ok_or(ModelPreparationError::UnknownModel)?;
+    let model_path = model_dir(model_name).ok_or(ModelPreparationError::CacheUnavailable)?;
+    let repair_marker =
+        repair_marker(&model_path).ok_or(ModelPreparationError::CacheUnavailable)?;
     prepare_model_at(
         model_name,
         &model_path,
@@ -222,7 +244,7 @@ where
             let engine =
                 new_engine().map_err(|_| ModelPreparationError::NativeInitializationFailed)?;
             engine
-                .init_asr()
+                .init_asr(model)
                 .map_err(|_| ModelPreparationError::NativeInitializationFailed)
         },
     )
@@ -230,8 +252,8 @@ where
 
 enum Input<'a> {
     Samples(&'a [f32]),
-    /// Samples whose first windows were decoded beforehand.
-    Windows(&'a [f32], &'a [WindowTokens]),
+    /// Samples whose start went through `decode_ahead`.
+    DecodedAhead(&'a [f32], &'a mut usize),
     /// A WAV and its sample count.
     Wav(&'a Path, usize),
 }
@@ -240,6 +262,8 @@ enum Input<'a> {
 pub struct CoreMlBackend {
     engine: Option<FluidAudio>,
     loaded_model_name: Option<String>,
+    /// What the loaded engine was last given.
+    vocabulary: Vec<String>,
 }
 
 impl CoreMlBackend {
@@ -259,12 +283,15 @@ impl CoreMlBackend {
         let recording_id = pass.and_then(PreviewPass::recording_id);
         let engine = self.engine()?;
         let (sample_count, result) = match input {
-            Input::Samples(samples) | Input::Windows(samples, []) => {
-                (samples.len(), engine.transcribe_samples(samples))
-            }
-            Input::Windows(samples, windows) => (
+            Input::Samples(samples) => (samples.len(), engine.transcribe_samples(samples)),
+            Input::DecodedAhead(samples, reused) => (
                 samples.len(),
-                engine.transcribe_with_windows(samples, windows),
+                engine
+                    .transcribe_decoded_ahead(samples)
+                    .map(|(result, windows)| {
+                        *reused = windows;
+                        result
+                    }),
             ),
             Input::Wav(path, sample_count) => (sample_count, engine.transcribe_file(path)),
         };
@@ -318,9 +345,9 @@ impl TranscriptionBackend for CoreMlBackend {
             );
             return Ok(());
         }
-        if !is_coreml_model(model_name) {
+        let Some((model, _)) = fluid_model(model_name) else {
             return Err(format!("Unknown Core ML model '{model_name}'"));
-        }
+        };
         if !specific_model_exists(model_name) {
             return Err(NOT_DOWNLOADED_MESSAGE.to_string());
         }
@@ -328,7 +355,7 @@ impl TranscriptionBackend for CoreMlBackend {
         self.reset();
         let engine = new_engine()?;
         engine
-            .init_asr()
+            .init_asr(model)
             .map_err(|error| format!("Failed to load Core ML model: {error}"))?;
         if !engine.is_asr_available() {
             return Err("FluidAudio initialized without an available ASR model".to_string());
@@ -383,17 +410,33 @@ impl TranscriptionBackend for CoreMlBackend {
         self.transcribe_pass(Input::Wav(path, sample_count), smart_punctuation, None)
     }
 
-    fn decode_window(&mut self, index: usize, samples: &[f32]) -> Result<WindowTokens, String> {
-        self.engine()?.decode_window(index, samples)
+    fn set_vocabulary(&mut self, terms: &[String]) {
+        if self.vocabulary == terms {
+            return;
+        }
+        // Dictation still works without the words, so this never fails it.
+        match self
+            .engine()
+            .and_then(|engine| engine.set_vocabulary(terms))
+        {
+            Ok(()) => self.vocabulary = terms.to_vec(),
+            Err(_) => tracing::warn!(target: "pipeline", "coreml_vocabulary_not_set"),
+        }
     }
 
-    fn transcribe_with_windows(
+    fn decode_ahead(&mut self, samples: &[f32], first: bool) -> Result<(), String> {
+        self.engine()?.decode_ahead(samples, first)
+    }
+
+    fn transcribe_decoded_ahead(
         &mut self,
         samples: &[f32],
-        windows: &[WindowTokens],
         smart_punctuation: bool,
-    ) -> Result<String, String> {
-        self.transcribe_pass(Input::Windows(samples, windows), smart_punctuation, None)
+    ) -> Result<(String, usize), String> {
+        let mut reused = 0;
+        let input = Input::DecodedAhead(samples, &mut reused);
+        let text = self.transcribe_pass(input, smart_punctuation, None)?;
+        Ok((text, reused))
     }
 
     fn token_count(&self, _text: &str) -> Option<usize> {
@@ -401,7 +444,9 @@ impl TranscriptionBackend for CoreMlBackend {
     }
 
     fn model_exists(&self) -> bool {
-        specific_model_exists(COREML_MODEL_NAME)
+        [COREML_ULTRA_MODEL_NAME, COREML_MODEL_NAME]
+            .into_iter()
+            .any(specific_model_exists)
     }
 
     fn models_dir(&self) -> Result<PathBuf, String> {
@@ -414,6 +459,7 @@ impl TranscriptionBackend for CoreMlBackend {
         }
         self.engine = None;
         self.loaded_model_name = None;
+        self.vocabulary.clear();
     }
 }
 
@@ -785,7 +831,7 @@ mod tests {
     #[test]
     fn partial_cache_is_repaired_and_marker_is_cleared_after_success() {
         let root = test_dir();
-        let model = root.join(CACHE_DIR_NAME);
+        let model = root.join(V3_CACHE_DIR_NAME);
         let marker = root.join(REPAIR_MARKER);
         fs::create_dir_all(&model).unwrap();
         fs::write(model.join(VOCAB_FILE), b"partial").unwrap();
@@ -819,7 +865,7 @@ mod tests {
     #[test]
     fn repeated_incomplete_cache_repair_is_detected_across_attempts() {
         let root = test_dir();
-        let model = root.join(CACHE_DIR_NAME);
+        let model = root.join(V3_CACHE_DIR_NAME);
         let marker = root.join(REPAIR_MARKER);
         fs::create_dir_all(&model).unwrap();
         fs::write(model.join(VOCAB_FILE), b"partial").unwrap();
@@ -852,7 +898,7 @@ mod tests {
     #[test]
     fn initializer_success_without_complete_artifacts_fails_validation() {
         let root = test_dir();
-        let model = root.join(CACHE_DIR_NAME);
+        let model = root.join(V3_CACHE_DIR_NAME);
         let marker = root.join(REPAIR_MARKER);
         let mut phases = Vec::new();
 
@@ -878,8 +924,20 @@ mod tests {
     #[test]
     fn classifies_only_the_explicit_coreml_model() {
         assert!(is_coreml_model(COREML_MODEL_NAME));
+        assert!(is_coreml_model(COREML_ULTRA_MODEL_NAME));
         assert!(!is_coreml_model("parakeet-tdt-0.6b-v2-fp16"));
         assert!(!is_coreml_model("base.en"));
+    }
+
+    #[test]
+    fn each_coreml_model_has_its_own_folder_and_repair_marker() {
+        let v3 = model_dir(COREML_MODEL_NAME).unwrap();
+        let ultra = model_dir(COREML_ULTRA_MODEL_NAME).unwrap();
+        assert!(v3.ends_with("FluidAudio/Models/parakeet-tdt-0.6b-v3"));
+        assert!(ultra.ends_with("FluidAudio/Models/parakeet-ultra"));
+        assert_eq!(model_dir("base.en"), None);
+        assert!(repair_marker(&v3).unwrap().ends_with(REPAIR_MARKER));
+        assert_ne!(repair_marker(&v3), repair_marker(&ultra));
     }
 
     #[test]

@@ -46,12 +46,12 @@ const MIN_NEW_AUDIO: usize = 3 * SAMPLE_RATE;
 pub(crate) const MAX_WINDOW: usize = 20 * SAMPLE_RATE;
 const MAX_RECORDING: usize = 10 * 60 * SAMPLE_RATE;
 /// Padded silence between two segments before a cut may fall between them.
-const MIN_PAUSE: usize = 4_800;
+pub(crate) const MIN_PAUSE: usize = 4_800;
 /// With no later segment yet, a cut needs this much silence after the segment.
 /// This also makes the segment provably final: a segment still pending in the
 /// VAD (shorter than its 250 ms minimum) starts within the last 4,000 samples,
 /// and merging or splitting padding needs it within 3,840 of the segment's end.
-const EDGE_MARGIN: usize = 9_600;
+pub(crate) const EDGE_MARGIN: usize = 9_600;
 /// A piece whose new text has fewer words than this is not committed yet.
 const MIN_SUFFIX_WORDS: usize = 3;
 /// A re-decoded overlap that reads differently is not committed; the piece waits

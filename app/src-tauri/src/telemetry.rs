@@ -355,6 +355,7 @@ pub(crate) fn canonical_event_code(value: &str) -> Option<&'static str> {
         "audio.speculative_capture_closed" => Some("audio.speculative_capture_closed"),
         "audio.preview_handed_off" => Some("audio.preview_handed_off"),
         "audio.preview_yielded" => Some("audio.preview_yielded"),
+        "audio.last_word_finished" => Some("audio.last_word_finished"),
         "audio.capture_failed" => Some("audio.capture_failed"),
         "audio.output_quieting" => Some("audio.output_quieting"),
         "audio.lifecycle_failed" => Some("audio.lifecycle_failed"),
@@ -375,6 +376,7 @@ pub(crate) fn canonical_event_code(value: &str) -> Option<&'static str> {
         "pipeline.vad_stream_outcome" => Some("pipeline.vad_stream_outcome"),
         "pipeline.stream_reuse_outcome" => Some("pipeline.stream_reuse_outcome"),
         "pipeline.window_decode_outcome" => Some("pipeline.window_decode_outcome"),
+        "pipeline.sentence_decode_outcome" => Some("pipeline.sentence_decode_outcome"),
         "pipeline.dictation_preview_presentation" => {
             Some("pipeline.dictation_preview_presentation")
         }
@@ -463,7 +465,7 @@ fn is_safe_model_install_field(key: &str, value: &serde_json::Value) -> bool {
         "attempt_id" => value.as_u64().is_some_and(|value| value > 0),
         "install_kind" => value
             .as_str()
-            .is_some_and(|value| matches!(value, "coreml" | "parakeet" | "whisper")),
+            .is_some_and(|value| matches!(value, "coreml" | "parakeet" | "whisper" | "cohere")),
         "phase" => value.as_str().is_some_and(|value| {
             matches!(
                 value,
@@ -696,6 +698,35 @@ fn sanitize_window_decode_outcome_event(data: &mut serde_json::Map<String, serde
                     | "buffer_reset"
                     | "audio_mismatch"
                     | "final_decode_error"
+            )
+        }),
+        _ => false,
+    });
+}
+
+fn is_sentence_decode_outcome_event(data: &serde_json::Map<String, serde_json::Value>) -> bool {
+    data.get("event_code").and_then(serde_json::Value::as_str)
+        == Some("pipeline.sentence_decode_outcome")
+}
+
+/// `sentence_decode`: an enum and numbers only; never audio or text.
+fn sanitize_sentence_decode_outcome_event(data: &mut serde_json::Map<String, serde_json::Value>) {
+    data.retain(|key, value| match key.as_str() {
+        "event_code" => value.as_str() == Some("pipeline.sentence_decode_outcome"),
+        "recording_id" => value.as_u64().is_some_and(|value| value > 0),
+        "sentence_count" => value.as_u64().is_some_and(|value| value <= 10_000),
+        "decoded_ms" => value.as_u64().is_some_and(|value| value <= 3_600_000),
+        "outcome" => value.as_str().is_some_and(|value| {
+            matches!(
+                value,
+                "used"
+                    | "inactive"
+                    | "no_sentence"
+                    | "decode_error"
+                    | "buffer_reset"
+                    | "audio_mismatch"
+                    | "final_decode_error"
+                    | "disagreement"
             )
         }),
         _ => false,
@@ -1892,6 +1923,7 @@ fn sanitized_summary(
             || is_vad_stream_outcome_event(map)
             || is_stream_reuse_outcome_event(map)
             || is_window_decode_outcome_event(map)
+            || is_sentence_decode_outcome_event(map)
     }) {
         // Constant in every build; the useful facts are the typed fields.
         data["event_code"]
@@ -2347,6 +2379,10 @@ fn sanitize_event_fields(stream: &str, data: &mut serde_json::Value, had_content
         sanitize_window_decode_outcome_event(obj);
         return;
     }
+    if is_sentence_decode_outcome_event(obj) {
+        sanitize_sentence_decode_outcome_event(obj);
+        return;
+    }
     if is_dictation_preview_presentation_event(obj) {
         sanitize_dictation_preview_presentation_event(obj);
         return;
@@ -2491,6 +2527,8 @@ pub(crate) const EVENT_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const EVENT_LOG_GENERATIONS: u8 = 2;
 /// The human-readable `app.log` is capped separately; it is never shipped.
 const APP_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// About 256 KB. Lines beyond it are dropped and counted, as with any size.
+const PRETTY_LOG_QUEUE_LINES: usize = 8 * 1024;
 const APP_LOG_GENERATIONS: u8 = 1;
 /// After a failed rotation, wait for this much more data before retrying so a
 /// persistent rename failure does not cost two renames per event.
@@ -3075,7 +3113,12 @@ pub fn init(app_handle: tauri::AppHandle) {
         format!("WARN log file was unavailable; {dropped} log lines were dropped\n")
     });
     register_writer(&pretty_file);
-    let (pretty_writer, pretty_guard) = tracing_appender::non_blocking(pretty_file);
+    // The queue is allocated up front: the default of 128,000 lines keeps about
+    // 4 MB resident for a log that only carries warnings.
+    let (pretty_writer, pretty_guard) =
+        tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(PRETTY_LOG_QUEUE_LINES)
+            .finish(pretty_file);
     // `events.jsonl` is the record of every info event, so this text log holds
     // warn and above unless debug is on. Debug and trace lines are written by
     // the emitter layer, through the full sanitizer; this layer never sees them.
@@ -4916,6 +4959,28 @@ mod tests {
             });
             sanitize_event_data("pipeline", &mut free_outcome, debug_build);
             assert!(free_outcome.get("outcome").is_none());
+        }
+    }
+
+    #[test]
+    fn sentence_decode_outcome_schema_is_exact_and_content_free_in_every_build() {
+        for debug_build in [true, false] {
+            for (outcome, kept) in [("used", 5), ("disagreement", 5), ("SENTINEL", 4)] {
+                let mut data = serde_json::json!({
+                    "event_code": "pipeline.sentence_decode_outcome",
+                    "recording_id": 9,
+                    "outcome": outcome,
+                    "sentence_count": 3,
+                    "decoded_ms": 4_100,
+                    "text": "SENTINEL_TRANSCRIPT",
+                    "path": "/Users/private/project"
+                });
+                sanitize_event_data("pipeline", &mut data, debug_build);
+                assert_eq!(data["sentence_count"], 3);
+                assert_eq!(data["decoded_ms"], 4_100);
+                assert_eq!(data.as_object().unwrap().len(), kept);
+                assert!(!data.to_string().contains("SENTINEL"));
+            }
         }
     }
 

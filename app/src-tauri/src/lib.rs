@@ -63,6 +63,7 @@ mod dictation_diagnostics;
 #[cfg(test)]
 mod dictation_diagnostics_contract;
 mod dictation_executor;
+mod dictation_owner;
 // Dev-only scripted permission answers for native onboarding tests (#972). Only
 // `npm run tauri:dev:fake-permissions` enables the feature, it refuses to build
 // without debug assertions, and it is idle unless MURMUR_FAKE_PERMISSIONS is set.
@@ -71,6 +72,7 @@ mod dictation_executor;
 compile_error!("the `fake-permissions` feature is dev-only: it must never be in a release build");
 mod dictation_telemetry;
 mod dock_watch;
+mod edit_watch;
 pub mod evaluation;
 mod events;
 #[cfg(feature = "fake-permissions")]
@@ -109,8 +111,11 @@ mod import_scratch {
 }
 mod injector;
 mod insertion_spacing;
+mod kept_recordings;
 mod keyboard;
+mod last_word;
 pub mod launch;
+mod learned_edits;
 mod legacy_query_cleanup;
 mod legacy_transform_cleanup;
 mod lid_watch;
@@ -138,6 +143,7 @@ mod output_quieting;
 mod performance_metrics;
 mod platform;
 mod resource_monitor;
+mod sentence_decode;
 mod silero_ggml;
 mod smart_auto_probe;
 mod smart_destination;
@@ -429,6 +435,14 @@ pub fn run() {
             commands::microphone_startup_benchmark::cancel_microphone_startup_benchmark,
             commands::microphone_startup_benchmark::save_microphone_startup_benchmark_report,
             commands::integrations::is_notchpill_installed,
+            dictation_owner::main_page_boot,
+            dictation_owner::claim_dictation_owner,
+            dictation_owner::dictation_owner_yielded,
+            dictation_owner::dictation_owner_listening,
+            dictation_owner::overlay_owns_dictation,
+            dictation_owner::forward_to_main,
+            dictation_owner::wake_main_window,
+            dictation_owner::set_main_window_releasable,
             commands::keyboard::start_keyboard_listener,
             commands::keyboard::stop_keyboard_listener,
             commands::keyboard::update_keyboard_key,
@@ -497,6 +511,9 @@ pub fn run() {
             commands::theme::read_theme_file,
             commands::theme::write_theme_file,
             commands::logging::get_log_contents,
+            commands::kept_recordings::get_kept_recordings_summary,
+            commands::kept_recordings::delete_kept_recordings,
+            commands::learned_edits::take_learned_spellings,
             commands::logging::clear_logs,
             commands::logging::log_frontend,
             capture_health::get_capture_health_history,
@@ -571,8 +588,9 @@ pub fn run() {
                     }
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    // Main hides instead of closing: its webview owns dictation
-                    // state. Diagnostics really closes and is rebuilt on demand.
+                    // Main hides instead of closing: its page may still be
+                    // working. `dictation_owner` releases it once it is idle.
+                    // Diagnostics really closes and is rebuilt on demand.
                     if window.label() == "main" {
                         api.prevent_close();
                         commands::microphone_preview::cancel_for_window_close(
@@ -586,6 +604,7 @@ pub fn run() {
         })
         .setup(|app| {
             window_state::initialize(app.handle())?;
+            dictation_owner::initialize(app.handle());
             telemetry::init(app.handle().clone());
             #[cfg(feature = "fake-permissions")]
             fake_permissions::announce();
@@ -634,6 +653,10 @@ pub fn run() {
             if legacy_transform_cleanup::cleanup(&app_data_root).is_err() {
                 tracing::warn!(target: "system", "legacy transform capture cleanup failed");
             }
+            let kept_recordings_root = kept_recordings::root(&app_data_root);
+            tauri::async_runtime::spawn_blocking(move || {
+                kept_recordings::expire(&kept_recordings_root, kept_recordings::now_ms())
+            });
             let performance_root = app_data_root.join("diagnostics");
             if let Err(error) = app
                 .state::<State>()
@@ -796,9 +819,7 @@ pub fn run() {
                 .on_menu_event(move |app_handle, event| {
                     main_thread_watch::callback("tray.menu_event", || match event.id().as_ref() {
                         "show" => {
-                            if let Some(win) = app_handle.get_webview_window("main") {
-                                let _ = commands::native_window::show_main_window(&win);
-                            }
+                            commands::native_window::open_main_window(app_handle);
                         }
                         "toggle_disabled" => {
                             let new_disabled = !keyboard::is_app_disabled();
@@ -810,9 +831,7 @@ pub fn run() {
                             delivery_recovery::spawn_retry(app_handle.clone());
                         }
                         "check_updates" => {
-                            if let Some(win) = app_handle.get_webview_window("main") {
-                                let _ = commands::native_window::show_main_window(&win);
-                            }
+                            commands::native_window::open_main_window(app_handle);
                             let _ = app_handle.emit("check-for-updates-requested", ());
                         }
                         "quit" => {
@@ -827,9 +846,7 @@ pub fn run() {
                         button_state: MouseButtonState::Up,
                         ..
                     }) {
-                        if let Some(win) = handle.get_webview_window("main") {
-                            let _ = commands::native_window::show_main_window(&win);
-                        }
+                        commands::native_window::open_main_window(&handle);
                     });
                 })
                 .build(app)?;
@@ -855,9 +872,7 @@ pub fn run() {
             } = &_event
             {
                 if !has_visible_windows {
-                    if let Some(win) = _app_handle.get_webview_window("main") {
-                        let _ = commands::native_window::show_main_window(&win);
-                    }
+                    commands::native_window::open_main_window(_app_handle);
                 }
             }
 

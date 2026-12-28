@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { cn } from '../lib/sona-utils';
 import { cancelModelDownload, downloadModel } from '../lib/dictation';
-import { AVAILABLE_MODEL_OPTIONS, type ModelOption } from '../lib/settings';
+import { AVAILABLE_MODEL_OPTIONS, DEFAULT_SETTINGS, type ModelOption } from '../lib/settings';
 import { preferredInstalledModel, useInstalledModels } from '../lib/hooks/useInstalledModels';
 import {
   correlatedModelDownloadAttempt,
@@ -20,9 +20,11 @@ import {
 } from '../lib/modelHardwareGuidance';
 
 const MODEL_DESCRIPTIONS: Record<string, string> = {
-  'parakeet-tdt-0.6b-v3-coreml': 'Fastest transcription on Apple Silicon · Multilingual',
+  'parakeet-ultra-coreml': 'Fastest transcription on Apple Silicon · Multilingual',
+  'parakeet-tdt-0.6b-v3-coreml': 'Smaller and as fast, with more errors · Multilingual',
+  'cohere-transcribe-2': 'Fewest errors · Multilingual',
   'parakeet-tdt-0.6b-v2-fp16': 'Fast transcription · English only',
-  'large-v3-turbo': 'Highest accuracy · Multilingual',
+  'large-v3-turbo': 'Most accurate Whisper model · Multilingual',
   'base.en': 'Balanced speed and accuracy · English only',
 };
 
@@ -31,13 +33,13 @@ const MODEL_DESCRIPTIONS: Record<string, string> = {
  * Installed models outside this curated list are also offered.
  */
 export const DOWNLOAD_MODEL_KEYS: ModelOption[] = [
-  'parakeet-tdt-0.6b-v3-coreml',
+  'parakeet-ultra-coreml',
   'parakeet-tdt-0.6b-v2-fp16',
-  'large-v3-turbo',
+  'cohere-transcribe-2',
   'base.en',
 ];
 const MODELS = AVAILABLE_MODEL_OPTIONS.map((opt) => ({
-  name: opt.value, label: opt.label, size: opt.size, description: MODEL_DESCRIPTIONS[opt.value] ?? '',
+  name: opt.value, label: opt.label, size: opt.size, backend: opt.backend, description: MODEL_DESCRIPTIONS[opt.value] ?? '',
 }));
 
 interface Props {
@@ -257,7 +259,7 @@ export function ModelDownloadPanel({
     {downloadState.phase === 'error' && <div role="alert" className="model-download-error"><CircleAlert size={18} aria-hidden="true" /><span>{downloadState.message}</span></div>}
     {!renderPrimaryAction && <button type="button" onClick={action.onActivate} disabled={action.disabled} className={cn('model-download-action', isDownloading ? 'dialog-pill-btn' : 'first-run-primary')}>{action.label}</button>}
     {isDownloading && <p className="model-download-help">You can cancel and choose another model.</p>}
-    {downloadState.phase === 'error' && selected === 'parakeet-tdt-0.6b-v3-coreml' && <div className="model-fallback-actions">
+    {downloadState.phase === 'error' && MODELS.find((model) => model.name === selected)?.backend === 'coreml' && <div className="model-fallback-actions">
       <button type="button" onClick={() => chooseFallback('base.en')} className="dialog-pill-btn">Use Whisper base</button>
       <button type="button" onClick={() => chooseFallback('parakeet-tdt-0.6b-v2-fp16')} className="dialog-pill-btn">Use CPU Parakeet</button>
     </div>}
@@ -275,7 +277,7 @@ export function ModelDownloadPanel({
           </span>
           <span className="model-option-size">{installedModels?.[model.name] ? 'Installed' : model.size}</span>
         </div>
-        <p>{model.name === 'parakeet-tdt-0.6b-v3-coreml' && hardwareGuidance?.chipTier !== 'unknown' && hardwareGuidance ? 'Fastest transcription on this Mac · Multilingual' : model.description}</p>
+        <p>{model.name === DEFAULT_SETTINGS.model && hardwareGuidance?.chipTier !== 'unknown' && hardwareGuidance ? 'Fastest transcription on this Mac · Multilingual' : model.description}</p>
         {selected === model.name && <Check className="model-selection" size={14} aria-hidden="true" />}
       </button>)}
     </div>

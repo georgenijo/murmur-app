@@ -2105,8 +2105,7 @@ fn ticker_can_start(app_state: &AppState, recording_id: u64) -> bool {
     let Some(context) = app_state.active_context(recording_id) else {
         return false;
     };
-    let model = &context.transcription.model_name;
-    transcriber::whisper::supports_live_preview(model) || transcriber::is_coreml_model(model)
+    transcriber::supports_live_words(&context.transcription.model_name)
 }
 
 /// One named sub-run of a scenario.

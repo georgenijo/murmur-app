@@ -6,6 +6,7 @@
  * recording never downloads it; without the model the batch VAD runs.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 
 /** Pinned silero_vad.onnx. */
 export const STREAMING_VAD_MODEL_SIZE_LABEL = '2.3 MB';
@@ -25,7 +26,7 @@ export function streamingVadModelStatus(): Promise<StreamingVadModelStatus> {
 }
 
 export function downloadStreamingVadModel(): Promise<void> {
-  return invoke('download_streaming_vad_model');
+  return trackPageJob(invoke('download_streaming_vad_model'));
 }
 
 export function removeStreamingVadModel(): Promise<void> {

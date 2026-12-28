@@ -41,9 +41,19 @@ struct ModelMemoryCost {
 // are never consumed by the download or runtime lifecycle.
 const MODEL_MEMORY_COSTS: &[ModelMemoryCost] = &[
     ModelMemoryCost {
+        model_name: "parakeet-ultra-coreml",
+        catalog_size: "~630 MB",
+        working_memory_mib: 1_536,
+    },
+    ModelMemoryCost {
         model_name: "parakeet-tdt-0.6b-v3-coreml",
         catalog_size: "~470 MB",
         working_memory_mib: 1_536,
+    },
+    ModelMemoryCost {
+        model_name: "cohere-transcribe-2",
+        catalog_size: "~1.7 GB",
+        working_memory_mib: 3_072,
     },
     ModelMemoryCost {
         model_name: "parakeet-tdt-0.6b-v2-fp16",
@@ -203,7 +213,7 @@ fn guidance_for(chip: Option<String>, physical_memory_gib: Option<u64>) -> Model
     let recommended_model = if tier == ChipTier::Unknown {
         "base.en"
     } else {
-        "parakeet-tdt-0.6b-v3-coreml"
+        crate::model_runtime::NEW_INSTALL_DEFAULT_MODEL
     };
 
     ModelHardwareGuidance {
@@ -242,9 +252,14 @@ mod tests {
         assert_eq!(guidance.model_memory_budget_mib, 1_536);
         assert_eq!(
             guidance.warned_models,
-            vec!["parakeet-tdt-0.6b-v2-fp16", "medium.en", "large-v3-turbo"]
+            vec![
+                "cohere-transcribe-2",
+                "parakeet-tdt-0.6b-v2-fp16",
+                "medium.en",
+                "large-v3-turbo"
+            ]
         );
-        assert_eq!(guidance.recommended_model, "parakeet-tdt-0.6b-v3-coreml");
+        assert_eq!(guidance.recommended_model, "parakeet-ultra-coreml");
     }
 
     #[test]
@@ -262,7 +277,7 @@ mod tests {
     fn high_spec_current_apple_silicon_keeps_default_and_has_no_warnings() {
         let guidance = guidance_for(Some("Apple M5 Pro".to_string()), Some(48));
         assert_eq!(guidance.chip_tier, ChipTier::CurrentAppleSilicon);
-        assert_eq!(guidance.recommended_model, "parakeet-tdt-0.6b-v3-coreml");
+        assert_eq!(guidance.recommended_model, "parakeet-ultra-coreml");
         assert!(guidance.warned_models.is_empty());
     }
 }

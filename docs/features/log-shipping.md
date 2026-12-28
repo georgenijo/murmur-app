@@ -371,7 +371,7 @@ and configuration cohorts.
 hold release or a double-tap's stop-key release, to the instant the native
 paste event was posted; the same value as the local `releaseToPaste`
 Diagnostics stage for a posted paste), `default_model` (the
-run used the new-install default model, `parakeet-tdt-0.6b-v3-coreml`), and
+run used the new-install default model, `parakeet-ultra-coreml`), and
 `auto_paste_posted` (Murmur posted the native paste event, rather than a
 clipboard-only delivery). The model name itself is still stripped from release
 telemetry; only the boolean leaves the Mac. `release_to_paste_ms` is omitted,

@@ -9,9 +9,7 @@
 
 use crate::managed_child::ManagedChild;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-use crate::transcriber::coreml::{
-    self, ModelPreparationError, ModelPreparationPhase, COREML_MODEL_NAME,
-};
+use crate::transcriber::coreml::{self, ModelPreparationError, ModelPreparationPhase};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -360,7 +358,7 @@ pub fn run_cli_if_requested() -> Option<i32> {
         || mode
             .as_deref()
             .is_some_and(|mode| mode != WORKER_LOCAL_ONLY)
-        || model_name != COREML_MODEL_NAME
+        || !coreml::is_coreml_model(&model_name)
     {
         return Some(64);
     }

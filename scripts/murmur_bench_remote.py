@@ -31,6 +31,7 @@ EXTERNAL_BINARIES = (
     "murmur-capture-agent-aarch64-apple-darwin",
     "murmur-capture-helper-aarch64-apple-darwin",
     "murmur-capture-worker-aarch64-apple-darwin",
+    "murmur-speech-helper-aarch64-apple-darwin",
     "murmur-llm-sidecar-aarch64-apple-darwin",
 )
 CACHE_POLICY = "conditioned-timed-path-v4"

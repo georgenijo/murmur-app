@@ -15,6 +15,7 @@
 //! Both modes reject trigger-key combos (for example Shift+A or F8+A).
 
 use crate::audio_lifecycle::gesture::Candidate;
+use crate::dictation_owner::Signal;
 use crate::MutexExt;
 #[cfg(target_os = "macos")]
 use rdev::set_is_main_thread;
@@ -936,9 +937,9 @@ fn emit_hold_start(handle: &tauri::AppHandle, candidate: Option<Candidate>) {
     if let Some(candidate) = candidate {
         fn_capture::confirm(candidate.token);
     }
-    let _ = handle.emit(
-        "hold-down-start",
-        serde_json::json!({ "gestureToken": token }),
+    crate::dictation_owner::signal(
+        handle,
+        Signal::HoldStart(serde_json::json!({ "gestureToken": token })),
     );
 }
 fn emit_dictation_toggle(handle: &tauri::AppHandle) {
@@ -955,9 +956,9 @@ fn emit_dictation_toggle(handle: &tauri::AppHandle) {
     if let Some(candidate) = candidate {
         fn_capture::confirm(candidate.token);
     }
-    let _ = handle.emit(
-        "double-tap-toggle",
-        serde_json::json!({ "gestureToken": token }),
+    crate::dictation_owner::signal(
+        handle,
+        Signal::Toggle(serde_json::json!({ "gestureToken": token })),
     );
 }
 
@@ -1605,7 +1606,7 @@ fn schedule_hold_promotion(
             || {
                 if over_recording {
                     tracing::info!(target: "keyboard", "BOTH -> emit hold-over-recording-start");
-                    let _ = app_handle.emit("hold-over-recording-start", ());
+                    crate::dictation_owner::signal(&app_handle, Signal::HoldOverStart);
                 } else {
                     tracing::info!(
                         target: "keyboard",
@@ -2000,7 +2001,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                         event_code = "keyboard.escape_cancel",
                         "escape-cancel emitted"
                     );
-                    let _ = handle.emit("escape-cancel", ());
+                    crate::dictation_owner::signal(&handle, Signal::Escape);
                     return;
                 }
 
@@ -2102,7 +2103,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                 }
                                 HoldDownSignal::Stop => {
                                     stamp_hold_release(&handle, &event.event_type);
-                                    let _ = handle.emit("hold-down-stop", ());
+                                    crate::dictation_owner::signal(&handle, Signal::HoldStop);
                                 }
                                 HoldDownSignal::Arm {
                                     press_id,
@@ -2240,11 +2241,11 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                     if let Some(over_recording) = promoted {
                                         if !promoted_hold_stops_recording(over_recording, &event.event_type) {
                                             tracing::info!(target: "keyboard", "BOTH -> emit hold-over-recording-end (combo; recording continues)");
-                                            let _ = handle.emit("hold-over-recording-end", ());
+                                            crate::dictation_owner::signal(&handle, Signal::HoldOverEnd);
                                         } else {
                                             tracing::info!(target: "keyboard", "BOTH -> emit hold-down-stop (promoted hold)");
                                             stamp_hold_release(&handle, &event.event_type);
-                                            let _ = handle.emit("hold-down-stop", ());
+                                            crate::dictation_owner::signal(&handle, Signal::HoldStop);
                                         }
                                         true
                                     } else if dtap_fired {
@@ -2279,7 +2280,7 @@ pub(crate) fn ensure_listener_thread_spawned(app_handle: tauri::AppHandle) {
                                     HOLD_PROMOTION.finish(|promoted| {
                                         if promoted.is_some() {
                                             tracing::info!(target: "keyboard", "BOTH -> emit hold-over-recording-end (combo; recording continues)");
-                                            let _ = handle.emit("hold-over-recording-end", ());
+                                            crate::dictation_owner::signal(&handle, Signal::HoldOverEnd);
                                         }
                                     });
                                 } else if arming.first_ignored_key() {
@@ -2419,7 +2420,7 @@ pub fn begin_key_capture(app_handle: tauri::AppHandle, kind: &str) -> Result<u64
     fn_capture::abandon(crate::audio_lifecycle::speculative::DiscardReason::ListenerChanged);
     let token = key_capture::begin(kind);
     if was_held {
-        let _ = app_handle.emit("hold-down-stop", ());
+        crate::dictation_owner::signal(&app_handle, Signal::HoldStop);
     }
     ensure_listener_thread_spawned(app_handle);
     Ok(token)

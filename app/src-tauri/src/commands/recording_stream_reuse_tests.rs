@@ -74,6 +74,7 @@ fn settings(streaming: bool) -> dictation_context::TranscriptionSettings {
         language: "auto".into(),
         vad_sensitivity: 50,
         prompt: None,
+        vocabulary: Vec::new(),
         smart_punctuation: true,
         streaming_pipeline_enabled: streaming,
         incremental_vad_enabled: false,

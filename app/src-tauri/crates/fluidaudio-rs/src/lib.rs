@@ -8,8 +8,9 @@ extern "C" {
     fn fluidaudio_bridge_create() -> *mut c_void;
     fn fluidaudio_bridge_destroy(bridge: *mut c_void);
     fn fluidaudio_is_apple_silicon() -> i32;
-    fn fluidaudio_initialize_asr(bridge: *mut c_void) -> i32;
+    fn fluidaudio_initialize_asr(bridge: *mut c_void, model: *const c_char) -> i32;
     fn fluidaudio_is_asr_available(bridge: *mut c_void) -> i32;
+    fn fluidaudio_set_vocabulary(bridge: *mut c_void, terms: *const c_char) -> i32;
     fn fluidaudio_transcribe_samples(
         bridge: *mut c_void,
         samples: *const f32,
@@ -25,21 +26,17 @@ extern "C" {
         out_confidence: *mut f32,
         out_processing_time: *mut f64,
     ) -> i32;
-    fn fluidaudio_decode_window(
+    fn fluidaudio_decode_ahead(
         bridge: *mut c_void,
-        index: isize,
         samples: *const f32,
         sample_count: isize,
-        out_tokens: *mut *mut i32,
-        out_token_count: *mut isize,
+        first: i32,
     ) -> i32;
-    fn fluidaudio_transcribe_with_windows(
+    fn fluidaudio_transcribe_decoded_ahead(
         bridge: *mut c_void,
         samples: *const f32,
         sample_count: isize,
-        tokens: *const i32,
-        token_counts: *const isize,
-        window_count: isize,
+        out_reused: *mut isize,
         out_text: *mut *mut c_char,
         out_confidence: *mut f32,
         out_processing_time: *mut f64,
@@ -72,9 +69,12 @@ pub struct DiarizationSegment {
     pub quality_score: f32,
 }
 
-/// The decoder's output for one window: token id, encoder frame, confidence bits
-/// and duration in frames.
-pub type WindowTokens = Vec<[i32; 4]>;
+/// A FluidAudio speech model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsrModel {
+    ParakeetV3,
+    ParakeetUltra,
+}
 
 pub struct FluidAudio {
     bridge: *mut c_void,
@@ -102,11 +102,26 @@ impl FluidAudio {
     }
 
     /// Download if missing, compile and load the speech model.
-    pub fn init_asr(&self) -> Result<(), String> {
+    pub fn init_asr(&self, model: AsrModel) -> Result<(), String> {
+        let model = match model {
+            AsrModel::ParakeetV3 => c"v3",
+            AsrModel::ParakeetUltra => c"ultra",
+        };
         // SAFETY: `bridge` is live until drop.
-        match unsafe { fluidaudio_initialize_asr(self.bridge) } {
+        match unsafe { fluidaudio_initialize_asr(self.bridge, model.as_ptr()) } {
             0 => Ok(()),
             _ => Err("Failed to initialize ASR".to_string()),
+        }
+    }
+
+    /// Words the decoder prefers in every later transcription; empty turns it off.
+    /// FluidAudio ignores terms under three letters.
+    pub fn set_vocabulary(&self, terms: &[String]) -> Result<(), String> {
+        let terms = CString::new(terms.join("\n")).map_err(|_| "Invalid term".to_string())?;
+        // SAFETY: `terms` outlives the synchronous call.
+        match unsafe { fluidaudio_set_vocabulary(self.bridge, terms.as_ptr()) } {
+            0 => Ok(()),
+            _ => Err("Failed to set the vocabulary".to_string()),
         }
     }
 
@@ -151,65 +166,43 @@ impl FluidAudio {
         })
     }
 
-    /// Decode window `index` of a longer clip. `samples` are that window's own,
-    /// including its left context; any other length is refused. The window must
-    /// not be the clip's last.
-    pub fn decode_window(&self, index: usize, samples: &[f32]) -> Result<WindowTokens, String> {
-        let mut tokens: *mut i32 = std::ptr::null_mut();
-        let mut count = 0_isize;
-        // SAFETY: `samples` outlives the synchronous call; the out pointers are valid.
-        let status = unsafe {
-            fluidaudio_decode_window(
+    /// Decode the start of a recording that is still growing, for
+    /// [`Self::transcribe_decoded_ahead`]. `first` forgets the previous recording.
+    /// FluidAudio skips the windows it already decoded, unless a vocabulary is set.
+    pub fn decode_ahead(&self, samples: &[f32], first: bool) -> Result<(), String> {
+        // SAFETY: `samples` outlives the synchronous call.
+        match unsafe {
+            fluidaudio_decode_ahead(
                 self.bridge,
-                index as isize,
                 samples.as_ptr(),
                 samples.len() as isize,
-                &mut tokens,
-                &mut count,
+                first.into(),
             )
-        };
-        if status != 0 || tokens.is_null() {
-            return Err("Window decode failed".to_string());
+        } {
+            0 => Ok(()),
+            _ => Err("Decoding ahead failed".to_string()),
         }
-        // SAFETY: on success `tokens` holds `count` groups of four `i32`s from `malloc`.
-        let decoded = unsafe {
-            let decoded = std::slice::from_raw_parts(tokens.cast::<[i32; 4]>(), count as usize);
-            let decoded = decoded.to_vec();
-            fluidaudio_free(tokens.cast());
-            decoded
-        };
-        Ok(decoded)
     }
 
-    /// [`Self::transcribe_samples`] with the clip's first windows already decoded.
-    /// Only the remaining windows run through the model.
-    pub fn transcribe_with_windows(
-        &self,
-        samples: &[f32],
-        windows: &[WindowTokens],
-    ) -> Result<AsrResult, String> {
-        let tokens: Vec<i32> = windows
-            .iter()
-            .flat_map(|window| window.iter().flatten().copied())
-            .collect();
-        let counts: Vec<isize> = windows.iter().map(|window| window.len() as isize).collect();
-        read_result(|text, confidence, processing_time| {
-            // SAFETY: every slice outlives the synchronous call and `counts` sums
-            // to the number of token groups.
+    /// [`Self::transcribe_samples`], skipping the windows [`Self::decode_ahead`]
+    /// decoded from identical audio. Returns how many were skipped.
+    pub fn transcribe_decoded_ahead(&self, samples: &[f32]) -> Result<(AsrResult, usize), String> {
+        let mut reused = 0_isize;
+        let result = read_result(|text, confidence, processing_time| {
+            // SAFETY: `samples` outlives the synchronous call; the out pointers are valid.
             unsafe {
-                fluidaudio_transcribe_with_windows(
+                fluidaudio_transcribe_decoded_ahead(
                     self.bridge,
                     samples.as_ptr(),
                     samples.len() as isize,
-                    tokens.as_ptr(),
-                    counts.as_ptr(),
-                    counts.len() as isize,
+                    &mut reused,
                     text,
                     confidence,
                     processing_time,
                 )
             }
-        })
+        })?;
+        Ok((result, reused as usize))
     }
 
     /// Load the speaker diarization models.

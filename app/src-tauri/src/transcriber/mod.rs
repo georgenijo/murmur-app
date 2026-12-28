@@ -1,8 +1,12 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod cohere;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod coreml;
 pub mod parakeet;
 pub mod whisper;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use cohere::CohereBackend;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use coreml::CoreMlBackend;
 pub use parakeet::ParakeetBackend;
@@ -17,8 +21,21 @@ use std::path::PathBuf;
 /// persisted selection without compiling or linking FluidAudio.
 pub const COREML_MODEL_NAME: &str = "parakeet-tdt-0.6b-v3-coreml";
 
+/// Parakeet Ultra: the same architecture and languages as v3, with fewer errors.
+pub const COREML_ULTRA_MODEL_NAME: &str = "parakeet-ultra-coreml";
+
+/// Cohere Transcribe 2, which runs in the bundled speech helper.
+pub const COHERE_MODEL_NAME: &str = "cohere-transcribe-2";
+
 pub fn is_coreml_model(model_name: &str) -> bool {
-    model_name == COREML_MODEL_NAME
+    matches!(model_name, COREML_MODEL_NAME | COREML_ULTRA_MODEL_NAME)
+}
+
+/// Whether the words so far can be shown while this model's dictation records.
+pub fn supports_live_words(model_name: &str) -> bool {
+    model_name == COHERE_MODEL_NAME
+        || is_coreml_model(model_name)
+        || whisper::supports_live_preview(model_name)
 }
 
 /// Sample rate required by transcription models (16kHz).
@@ -39,10 +56,6 @@ impl PreviewPass {
         }
     }
 }
-
-/// One decoded Core ML window: token id, encoder frame, confidence bits, duration.
-/// The same type as `fluidaudio_rs::WindowTokens`, for targets without it.
-pub type WindowTokens = Vec<[i32; 4]>;
 
 /// Abstraction over transcription engines (whisper, etc.)
 pub trait TranscriptionBackend: Send + Sync {
@@ -87,19 +100,23 @@ pub trait TranscriptionBackend: Send + Sync {
         self.transcribe(samples, language, initial_prompt, smart_punctuation)
     }
 
-    /// Decode window `index` of a longer clip (`window_decode`). Core ML only.
-    fn decode_window(&mut self, _index: usize, _samples: &[f32]) -> Result<WindowTokens, String> {
-        Err("window decoding is not supported by this backend".to_string())
+    /// Words later decodes should prefer; empty clears them. Core ML only.
+    fn set_vocabulary(&mut self, _terms: &[String]) {}
+
+    /// Decode the start of a recording that is still growing (`window_decode`).
+    /// `first` forgets the previous recording. Core ML only.
+    fn decode_ahead(&mut self, _samples: &[f32], _first: bool) -> Result<(), String> {
+        Err("decoding ahead is not supported by this backend".to_string())
     }
 
-    /// [`Self::transcribe`] with the clip's first windows already decoded. Core ML only.
-    fn transcribe_with_windows(
+    /// [`Self::transcribe`], skipping what [`Self::decode_ahead`] already decoded
+    /// from identical audio. Returns how many windows that was. Core ML only.
+    fn transcribe_decoded_ahead(
         &mut self,
         _samples: &[f32],
-        _windows: &[WindowTokens],
         _smart_punctuation: bool,
-    ) -> Result<String, String> {
-        Err("window decoding is not supported by this backend".to_string())
+    ) -> Result<(String, usize), String> {
+        Err("decoding ahead is not supported by this backend".to_string())
     }
 
     /// Count tokens in text using the model's tokenizer. Returns None if model not loaded.

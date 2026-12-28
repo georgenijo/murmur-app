@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { trackPageJob } from './pageWork';
 import {
   isNonNegativeInteger as isNonNegativeSafeInteger,
   isPositiveInteger as isPositiveSafeInteger,
@@ -532,9 +533,9 @@ export async function runMicrophoneStartupBenchmark(
   deviceId: string,
   cycles = MICROPHONE_STARTUP_BENCHMARK_CYCLES,
 ): Promise<MicrophoneStartupBenchmarkReport> {
-  const value: unknown = await invoke('run_microphone_startup_benchmark', {
+  const value: unknown = await trackPageJob(invoke('run_microphone_startup_benchmark', {
     request: { runId, deviceId, cycles },
-  });
+  }));
   const parsed = parseMicrophoneStartupBenchmarkReport(value);
   if (!parsed || parsed.runId !== runId) {
     throw new Error('Murmur returned an invalid microphone startup report.');

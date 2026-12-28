@@ -76,6 +76,8 @@ pub struct TranscriptionSettings {
     pub language: String,
     pub vad_sensitivity: u32,
     pub prompt: Option<String>,
+    /// Words the Core ML decoder prefers, frozen at recording start.
+    pub vocabulary: Vec<String>,
     pub smart_punctuation: bool,
     /// Streaming setting frozen at recording start (E1 incremental VAD).
     pub streaming_pipeline_enabled: bool,
@@ -132,6 +134,10 @@ pub struct DeliverySettings {
     pub paste_delay_ms: u64,
     pub save_transcript: bool,
     pub save_audio: bool,
+    /// Opt-in private store, written after delivery. Does not affect auto-paste.
+    pub keep_recordings: bool,
+    /// Opt-in: follow the pasted text briefly for corrected words.
+    pub learn_from_edits: bool,
     /// Opt-in: mirror the final transcript to NotchPill's caption file.
     pub mirror_to_notchpill: bool,
     pub output_dir: String,
@@ -255,9 +261,16 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
         smart_formatting_enabled,
     );
 
+    let vocabulary = crate::vocabulary_alias::decoder_terms(
+        &global.vocabulary_entries,
+        inputs.bundle_id,
+        &global.app_profiles,
+    );
     let decode_during_speech_enabled = global.decode_during_speech_enabled
         && !global.streaming_pipeline_enabled
-        && crate::transcriber::is_coreml_model(&global.model_name);
+        && crate::transcriber::is_coreml_model(&global.model_name)
+        // FluidAudio reuses no window decoded with a vocabulary.
+        && vocabulary.is_empty();
 
     DictationContextSnapshot {
         homophone_engine: None,
@@ -273,10 +286,13 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             language: global.language.clone(),
             vad_sensitivity: global.vad_sensitivity,
             prompt: inputs.prompt,
+            vocabulary,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
-            // Windows are cut from the incremental VAD's segments.
-            incremental_vad_enabled: global.incremental_vad_enabled || decode_during_speech_enabled,
+            // Windows and sentences are cut from the incremental VAD's segments.
+            incremental_vad_enabled: global.incremental_vad_enabled
+                || decode_during_speech_enabled
+                || global.model_name == crate::transcriber::COHERE_MODEL_NAME,
             decode_during_speech_enabled,
         },
         transformations: TransformationSettings {
@@ -315,6 +331,8 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             paste_delay_ms: global.auto_paste_delay_ms,
             save_transcript: global.save_transcript,
             save_audio: global.save_audio,
+            keep_recordings: global.keep_recordings,
+            learn_from_edits: global.learn_from_edits,
             mirror_to_notchpill: global.mirror_to_notchpill,
             output_dir: global.output_dir.clone(),
         },

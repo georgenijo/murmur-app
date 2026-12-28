@@ -2029,7 +2029,7 @@ pub fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
         })
         .map_err(|e| e.to_string()),
         None => {
-            tracing::warn!(target: "system", "show_main_window: main window not found");
+            crate::commands::native_window::open_main_window(&app);
             Ok(())
         }
     }

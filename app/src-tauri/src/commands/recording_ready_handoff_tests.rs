@@ -696,7 +696,7 @@ fn handoff_defects(source: &str) -> Vec<String> {
 const PINS: [(&str, &str); 4] = [
     (
         "the ticker spawner (`spawn_dictation_partial_ticker`)",
-        "87634db0678714d8",
+        "94c516e4adb0a8e1",
     ),
     ("the VAD spawner (`spawn_vad_stream`)", "0585b0cfd2a475f9"),
     (

@@ -98,7 +98,7 @@ fn app_models_dir(data_dir: &Path) -> PathBuf {
         .fold(data_dir.to_path_buf(), |p, s| p.join(s))
 }
 
-fn data_models_dir() -> Option<PathBuf> {
+pub(super) fn data_models_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| app_models_dir(&d))
 }
 
@@ -272,7 +272,7 @@ impl TranscriptionBackend for ParakeetBackend {
 /// Strip sentence and quotation punctuation while preserving contractions
 /// (apostrophes between letters) and compound-word hyphens. Kept local so this
 /// backend stays self-contained and removable.
-fn strip_punctuation(input: &str) -> String {
+pub(crate) fn strip_punctuation(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut result = String::with_capacity(input.len());
 

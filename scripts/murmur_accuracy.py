@@ -52,10 +52,15 @@ MIN_RECOMMENDATION_FIXTURES = 20
 # Model arms the issue asks to compare. `model` is a runtime catalog ID; arms
 # without one are reported as not runnable with the documented reason.
 ARMS: dict[str, dict[str, str | None]] = {
+    "coreml-ultra": {
+        "label": "Parakeet Ultra Core ML",
+        "model": "parakeet-ultra-coreml",
+        "note": "Production default backend.",
+    },
     "coreml-v3-auto": {
         "label": "Parakeet TDT 0.6b v3 Core ML (language auto)",
         "model": "parakeet-tdt-0.6b-v3-coreml",
-        "note": "Production default backend; FluidAudio detects language itself.",
+        "note": "The default before Parakeet Ultra; FluidAudio detects language itself.",
     },
     "coreml-v3-en": {
         "label": "Parakeet TDT 0.6b v3 Core ML (language en)",
@@ -65,6 +70,11 @@ ARMS: dict[str, dict[str, str | None]] = {
             "no language hint and Murmur's Core ML backend ignores `language`, "
             "so this arm would be byte-identical to language auto."
         ),
+    },
+    "cohere-2": {
+        "label": "Cohere Transcribe 2 (speech helper)",
+        "model": "cohere-transcribe-2",
+        "note": "Largest and most accurate; runs in its own process on the GPU.",
     },
     "sherpa-v2-en": {
         "label": "Parakeet TDT 0.6b v2 English (sherpa-onnx CPU)",

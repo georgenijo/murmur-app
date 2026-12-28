@@ -198,6 +198,13 @@ being repaired.
 
 If artifacts expired or `main` has advanced, rerun the original version-bump
 workflow rather than building arbitrary PR or tag code with signing secrets.
+If the commit itself is at fault, a rerun fails the same way, and **Release
+Murmur** refuses to start because that version was never published. Merge the
+fix, run `python3 scripts/release_version.py prepare X.Y.Z` for the next version
+on a branch, and squash-merge that PR with the title
+`chore: bump version to X.Y.Z`. The merge is the trusted push that starts the
+build. Mark the skipped version as not published in the CHANGELOG.
+
 Promotion remains blocked until a successful trusted push build and the
 SHA-named macOS artifact exists for the version-bump commit.
 
