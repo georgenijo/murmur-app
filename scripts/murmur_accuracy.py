@@ -154,6 +154,10 @@ def tokenize(text: str) -> list[Token]:
 
 
 def align(reference: list[Token], hypothesis: list[Token]) -> list[tuple[int | None, int | None]]:
+    return align_words([token.norm for token in reference], [token.norm for token in hypothesis])
+
+
+def align_words(reference: list[str], hypothesis: list[str]) -> list[tuple[int | None, int | None]]:
     """Levenshtein alignment on normalized words with a deterministic
     backtrace (match/substitution, then deletion, then insertion)."""
     rows, cols = len(reference), len(hypothesis)
@@ -164,7 +168,7 @@ def align(reference: list[Token], hypothesis: list[Token]) -> list[tuple[int | N
         cost[0][j] = j
     for i in range(1, rows + 1):
         for j in range(1, cols + 1):
-            substitution = int(reference[i - 1].norm != hypothesis[j - 1].norm)
+            substitution = int(reference[i - 1] != hypothesis[j - 1])
             cost[i][j] = min(
                 cost[i - 1][j - 1] + substitution,
                 cost[i - 1][j] + 1,
@@ -174,7 +178,7 @@ def align(reference: list[Token], hypothesis: list[Token]) -> list[tuple[int | N
     i, j = rows, cols
     while i > 0 or j > 0:
         if i > 0 and j > 0:
-            substitution = int(reference[i - 1].norm != hypothesis[j - 1].norm)
+            substitution = int(reference[i - 1] != hypothesis[j - 1])
             if cost[i][j] == cost[i - 1][j - 1] + substitution:
                 ops.append((i - 1, j - 1))
                 i, j = i - 1, j - 1
