@@ -1,0 +1,1383 @@
+{
+  "version": 1,
+  "inputsSha256": "5c2bf0178f5a7cf07e1d1e4ca634524dcb2d04e55691e84a94e7e7166d81c410",
+  "arms": [
+    {
+      "arm": "uncorrected",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 8,
+          "codingTerm": 10,
+          "nearHomophone": 11,
+          "guard": 28
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 7,
+          "codingTerm": 11,
+          "nearHomophone": 10,
+          "guard": 28
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 8,
+          "codingTerm": 13,
+          "nearHomophone": 12,
+          "guard": 27
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 7,
+          "codingTerm": 9,
+          "nearHomophone": 12,
+          "guard": 28
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 8,
+          "codingTerm": 9,
+          "nearHomophone": 14,
+          "guard": 28
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 7,
+          "codingTerm": 13,
+          "nearHomophone": 13,
+          "guard": 27
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 28
+        }
+      },
+      "broken": []
+    },
+    {
+      "arm": "defaults",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 8,
+          "codingTerm": 10,
+          "nearHomophone": 11,
+          "guard": 28
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 7,
+          "codingTerm": 11,
+          "nearHomophone": 10,
+          "guard": 28
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 8,
+          "codingTerm": 13,
+          "nearHomophone": 12,
+          "guard": 27
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 7,
+          "codingTerm": 9,
+          "nearHomophone": 12,
+          "guard": 28
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 8,
+          "codingTerm": 9,
+          "nearHomophone": 14,
+          "guard": 28
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 7,
+          "codingTerm": 13,
+          "nearHomophone": 13,
+          "guard": 27
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 28
+        }
+      },
+      "broken": []
+    },
+    {
+      "arm": "technical",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 9,
+          "codingTerm": 16,
+          "nearHomophone": 11,
+          "guard": 21
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 9,
+          "codingTerm": 18,
+          "nearHomophone": 10,
+          "guard": 21
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 9,
+          "codingTerm": 19,
+          "nearHomophone": 12,
+          "guard": 20
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 8,
+          "codingTerm": 15,
+          "nearHomophone": 12,
+          "guard": 21
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 9,
+          "codingTerm": 16,
+          "nearHomophone": 14,
+          "guard": 21
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 8,
+          "codingTerm": 18,
+          "nearHomophone": 13,
+          "guard": 20
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 21
+        }
+      },
+      "broken": [
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        }
+      ]
+    },
+    {
+      "arm": "vocabularyExact",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 11,
+          "codingTerm": 13,
+          "nearHomophone": 11,
+          "guard": 26
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 10,
+          "codingTerm": 14,
+          "nearHomophone": 11,
+          "guard": 26
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 11,
+          "codingTerm": 15,
+          "nearHomophone": 12,
+          "guard": 25
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 10,
+          "codingTerm": 11,
+          "nearHomophone": 12,
+          "guard": 26
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 11,
+          "codingTerm": 11,
+          "nearHomophone": 14,
+          "guard": 26
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 9,
+          "codingTerm": 14,
+          "nearHomophone": 13,
+          "guard": 25
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 26
+        }
+      },
+      "broken": [
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "name-vitest",
+          "expected": "Port",
+          "actual": "Support",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "name-sherpa-onnx",
+          "expected": "backend",
+          "actual": "back and",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        }
+      ]
+    },
+    {
+      "arm": "vocabulary",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 11,
+          "codingTerm": 14,
+          "nearHomophone": 11,
+          "guard": 26
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 10,
+          "codingTerm": 15,
+          "nearHomophone": 11,
+          "guard": 26
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 11,
+          "codingTerm": 16,
+          "nearHomophone": 12,
+          "guard": 25
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 10,
+          "codingTerm": 12,
+          "nearHomophone": 12,
+          "guard": 26
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 11,
+          "codingTerm": 12,
+          "nearHomophone": 14,
+          "guard": 26
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 9,
+          "codingTerm": 16,
+          "nearHomophone": 13,
+          "guard": 25
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 26
+        }
+      },
+      "broken": [
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "name-vitest",
+          "expected": "Port",
+          "actual": "Support",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "name-sherpa-onnx",
+          "expected": "backend",
+          "actual": "back and",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        }
+      ]
+    },
+    {
+      "arm": "technicalVocabulary",
+      "exact": {
+        "parakeet-tdt-0.6b-v3-coreml/Daniel": {
+          "projectName": 11,
+          "codingTerm": 20,
+          "nearHomophone": 11,
+          "guard": 19
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Karen": {
+          "projectName": 11,
+          "codingTerm": 22,
+          "nearHomophone": 11,
+          "guard": 19
+        },
+        "parakeet-tdt-0.6b-v3-coreml/Samantha": {
+          "projectName": 12,
+          "codingTerm": 22,
+          "nearHomophone": 12,
+          "guard": 18
+        },
+        "parakeet-ultra-coreml/Daniel": {
+          "projectName": 10,
+          "codingTerm": 18,
+          "nearHomophone": 12,
+          "guard": 19
+        },
+        "parakeet-ultra-coreml/Karen": {
+          "projectName": 11,
+          "codingTerm": 19,
+          "nearHomophone": 14,
+          "guard": 19
+        },
+        "parakeet-ultra-coreml/Samantha": {
+          "projectName": 10,
+          "codingTerm": 21,
+          "nearHomophone": 13,
+          "guard": 18
+        },
+        "perfect-recognition": {
+          "projectName": 22,
+          "codingTerm": 28,
+          "nearHomophone": 14,
+          "guard": 19
+        }
+      },
+      "broken": [
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "perfect-recognition",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Samantha",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "name-vitest",
+          "expected": "Port",
+          "actual": "Support",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Daniel",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "term-rebase",
+          "expected": "Rebase",
+          "actual": "rebase",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-ultra-coreml/Karen",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Samantha",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Daniel",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "name-sherpa-onnx",
+          "expected": "backend",
+          "actual": "back and",
+          "cause": "decoder"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-tori",
+          "expected": "Tori",
+          "actual": "Tauri",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-standard-error",
+          "expected": "standard error",
+          "actual": "stderr",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-standard-in",
+          "expected": "standard in",
+          "actual": "stdin",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-state",
+          "expected": "use state",
+          "actual": "useState",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-context",
+          "expected": "use context",
+          "actual": "useContext",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-use-effects",
+          "expected": "use effects",
+          "actual": "useEffect",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-retry-policy",
+          "expected": "retry policy",
+          "actual": "retryPolicy",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-fluid-audio",
+          "expected": "fluid audio",
+          "actual": "FluidAudio",
+          "cause": "correction"
+        },
+        {
+          "lane": "parakeet-tdt-0.6b-v3-coreml/Karen",
+          "case": "guard-web",
+          "expected": "web sockets",
+          "actual": "WebSocket",
+          "cause": "correction"
+        }
+      ]
+    }
+  ]
+}

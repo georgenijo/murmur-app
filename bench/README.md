@@ -109,6 +109,46 @@ cargo test transcript_transform::tests::vocabulary_alias_eval -- --exact
 
 The corpus includes `Tori`/`Tory` -> `Tauri`, command casing, punctuation, ordinary-prose false positives, and idempotence. Backend independence is guaranteed by running after recognition; raw audio WER remains separately reported above.
 
+## Developer vocabulary benchmark
+
+`developer-vocabulary.json` holds 88 synthetic sentences: project names, coding
+terms, near-homophones, and ordinary English that only resembles them. Scoring
+replays committed recognizer output through the production settings resolver and
+Smart Correction, so it needs no model or audio and gives the same result on
+every machine:
+
+```bash
+cd app/src-tauri
+cargo run --example vocab-bench -- score
+```
+
+It prints a report and writes `report.md` and `report.json` to
+`target/vocab-bench`. For each setting the report shows:
+
+- **Exact terms**: written as intended, including case and punctuation.
+- **Format only, substituted, missing**: how the other terms went wrong, with
+  what each one became.
+- **Regression risk**: words that were right without the setting and wrong with
+  it, and whether the decoder or Smart Correction caused it. The
+  `perfect-recognition` lane feeds in correct text, so any change is a mistake.
+
+`score` fails, and so does the Rust test
+`committed_captures_do_not_regress_from_the_baseline`, when a setting loses an
+exact term or breaks a word that `developer-vocabulary-baseline.json` does not
+list. Improvements pass. To accept a reviewed change, run
+`score --write-baseline` and commit the file.
+
+After changing a sentence, its `spoken` text, or `userVocabulary`, record new
+captures on an Apple Silicon Mac with Parakeet Ultra and Parakeet v3 Core ML installed, then review and
+write the baseline:
+
+```bash
+cargo run --release --example vocab-bench -- capture
+```
+
+The captures come from macOS voices, not people. Use them to compare settings
+and catch regressions, not to predict accuracy on real speech.
+
 ## Full pipeline observation
 
 A separate native dev-app smoke recorded 4.47 seconds and pasted the exact
