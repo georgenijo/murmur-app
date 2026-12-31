@@ -693,7 +693,10 @@ impl CorrectionMatcher {
                     return None;
                 }
                 Some(ExplicitAlias {
-                    spoken: format!("{left}-{right}").to_ascii_lowercase().chars().collect(),
+                    spoken: format!("{left}-{right}")
+                        .to_ascii_lowercase()
+                        .chars()
+                        .collect(),
                     written: written.to_string(),
                 })
             })
@@ -1015,9 +1018,11 @@ fn add_personal_variant_segments(
             };
             left && right
         });
-        expanded.extend(matches.into_iter().map(|(span, written)| {
-            (offset + span.start..offset + span.end, written)
-        }));
+        expanded.extend(
+            matches
+                .into_iter()
+                .map(|(span, written)| (offset + span.start..offset + span.end, written)),
+        );
     }
     expanded
 }

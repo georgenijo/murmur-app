@@ -1580,6 +1580,96 @@ mod tests {
     }
 
     #[test]
+    fn personal_alias_variants_respect_scope_source_and_verbatim() {
+        use crate::state::{TextRegister, VocabularyEntry, VocabularyScope};
+        use crate::vocabulary_alias::CorrectionMatcherSet;
+
+        let app = "com.example.Editor";
+        let entries = [
+            VocabularyEntry {
+                id: "north".into(),
+                written: "twenty books".into(),
+                aliases: vec!["north star".into()],
+                enabled: true,
+                scope: VocabularyScope::App {
+                    bundle_id: app.into(),
+                },
+            },
+            VocabularyEntry {
+                id: "east".into(),
+                written: "EastBank".into(),
+                aliases: vec!["east bank".into()],
+                enabled: true,
+                scope: VocabularyScope::Global,
+            },
+            VocabularyEntry {
+                id: "east-explicit".into(),
+                written: "East Branch".into(),
+                aliases: vec!["east-bank".into()],
+                enabled: true,
+                scope: VocabularyScope::Global,
+            },
+        ];
+        let build = |enabled| {
+            CorrectionMatcherSet::build_with_contextual_code_terms(
+                &[],
+                &entries,
+                &[],
+                false,
+                false,
+                enabled,
+            )
+        };
+        let baseline = build(false);
+        let experimental = build(true);
+        let live = live_context(correction_and_numbers(TextRegister::Everyday));
+        let file = TranscriptContext {
+            source: TranscriptSource::File,
+            ..live.clone()
+        };
+        let verbatim = live_context(TranscriptStageConfig::verbatim());
+        let run = |set: &CorrectionMatcherSet, app, context, raw: &str| {
+            transform_transcript(
+                raw.to_string(),
+                context,
+                TranscriptTransformResources {
+                    correction_matcher: Some(set.select(app)),
+                    ..TranscriptTransformResources::empty()
+                },
+            )
+            .unwrap()
+            .text
+        };
+        let raw = "(NORTH-STAR), then east-bank.";
+        assert_eq!(
+            run(&baseline, Some(app), &live, raw),
+            "(NORTH-STAR), then East Branch."
+        );
+        assert_eq!(
+            run(&experimental, Some(app), &live, raw),
+            "(twenty books), then East Branch."
+        );
+        assert_eq!(
+            run(&experimental, None, &live, raw),
+            run(&baseline, None, &live, raw)
+        );
+        assert_eq!(
+            run(&experimental, Some(app), &file, raw),
+            run(&baseline, Some(app), &file, raw)
+        );
+        assert_eq!(run(&experimental, Some(app), &verbatim, raw), raw);
+        for raw in [
+            "north-star.net",
+            "north-star_backup",
+            "super-north-star",
+            "north-star\u{301}",
+            "north — star",
+        ] {
+            assert_eq!(run(&experimental, Some(app), &live, raw), raw);
+        }
+    }
+
+    #[test]
     fn digit_rule_re_match_never_repeats_a_correction() {
         // Review B1: `read 5` became `read five pages pages`.
         let aliases = [("5".to_string(), "five pages".to_string())];
