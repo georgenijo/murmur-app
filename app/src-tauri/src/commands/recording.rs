@@ -52,7 +52,8 @@ pub(crate) const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
 /// for a running one, so live words stay short and leave it idle most of the time.
 pub(crate) const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
 pub(crate) const COHERE_IDLE_PER_DECODE: u32 = 4;
-pub(crate) const WHISPER_PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+pub(crate) const WHISPER_PARTIAL_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(1500);
 pub(crate) const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 type WhisperPreview = Arc<Mutex<Option<transcriber::whisper::WhisperPreviewBackend>>>;
 
