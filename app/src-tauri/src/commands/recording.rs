@@ -1478,16 +1478,6 @@ pub(crate) fn rebuild_correction_matcher(
     app_state: &AppState,
     dictation: &crate::state::DictationState,
 ) {
-    let experiments = crate::vocabulary_alias::VocabularyExperiments::from_env();
-    rebuild_correction_matcher_with(app_state, dictation, experiments);
-}
-
-/// [`rebuild_correction_matcher`] with the launch flags given, for evaluation.
-pub(crate) fn rebuild_correction_matcher_with(
-    app_state: &AppState,
-    dictation: &crate::state::DictationState,
-    experiments: crate::vocabulary_alias::VocabularyExperiments,
-) {
     let code_enabled = dictation.code_vocab_enabled;
     let mut terms = Vec::new();
     if code_enabled {
@@ -1513,7 +1503,8 @@ pub(crate) fn rebuild_correction_matcher_with(
         dictation.correction_fuzzy,
         // Gate the std* abbrev builtins on the dev-context (code-vocab) signal.
         code_enabled,
-        experiments,
+        std::env::var_os("MURMUR_EXPERIMENT_PERSONAL_ALIASES").as_deref()
+            == Some(std::ffi::OsStr::new("1")),
     );
     *app_state.correction_matcher.lock_or_recover() = Some(std::sync::Arc::new(matcher));
 }

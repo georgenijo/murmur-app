@@ -20,15 +20,12 @@
 //! transcription. [`CorrectionMatcher::apply`] is the hot path and is a couple of
 //! linear passes over a short transcript.
 
-mod prose_guard;
-
 use aho_corasick::{AhoCorasick, MatchKind};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::state::TextRegister;
-use prose_guard::{Guarded, ProseGuard};
 
 /// Common dev abbreviations whose written form can't be derived from how they're
 /// spoken (you say "standard error", you write "stderr"). Only loaded when the
@@ -202,9 +199,6 @@ struct ContextRule {
     spoken: Vec<String>,
     written: &'static str,
     requirement: ContextRequirement,
-    /// The spoken form is also a person's name, so with the prose guard the
-    /// register alone does not prove the meaning.
-    person: bool,
 }
 
 const DEVELOPER_REGISTERS: &[TextRegister] = &[TextRegister::Technical, TextRegister::Terminal];
@@ -319,7 +313,6 @@ static BUILTIN_CONTEXT_RULES: LazyLock<Vec<ContextRule>> = LazyLock::new(|| {
             project_context: true,
             ..ContextRequirement::default()
         },
-        person: false,
     };
     let main_branch = |spoken: &str, changes_clause: Vec<CueWindow>| ContextRule {
         spoken: vec![spoken.to_string()],
@@ -329,7 +322,6 @@ static BUILTIN_CONTEXT_RULES: LazyLock<Vec<ContextRule>> = LazyLock::new(|| {
             blockers: vec![CueWindow::new(MAIN_GEOGRAPHY_WORDS, 4, 4)],
             ..ContextRequirement::default()
         },
-        person: false,
     };
     let tauri = |spoken: &str, blockers: Vec<CueWindow>| ContextRule {
         spoken: vec![spoken.to_string()],
@@ -340,7 +332,6 @@ static BUILTIN_CONTEXT_RULES: LazyLock<Vec<ContextRule>> = LazyLock::new(|| {
             clauses: vec![vec![CueWindow::new(TAURI_CUE_WORDS, 8, 8)]],
             blockers,
         },
-        person: true,
     };
     let mut rules = vec![
         // The recognizer hears the git branch `main` as `Maine` or `me`. `me`
@@ -517,8 +508,6 @@ pub struct CorrectionMatcher {
     /// an explicit alias never broadens correction beyond the entered phrase.
     explicit_aliases: ExplicitAliasSet,
     personal_alias_variants: Option<Box<ExplicitAliasSet>>,
-    /// Present only in the safer-vocabulary experiment.
-    prose_guard: Option<Box<ProseGuard>>,
     /// Tier-1 automaton over spoken phrases (case-insensitive, leftmost-longest).
     ac: Option<AhoCorasick>,
     /// Written replacement for each Tier-1 pattern, parallel to the automaton's
@@ -678,7 +667,6 @@ impl CorrectionMatcher {
         CorrectionMatcher {
             explicit_aliases,
             personal_alias_variants: None,
-            prose_guard: None,
             ac,
             replacements,
             fuzzy,
@@ -716,16 +704,6 @@ impl CorrectionMatcher {
         if !aliases.is_empty() {
             self.personal_alias_variants = Some(Box::new(ExplicitAliasSet::build(aliases)));
         }
-        self
-    }
-
-    /// Leave phrases of ordinary words alone unless their sentence sounds
-    /// technical. Applies to live dictation only.
-    /// `terms` are the written forms the matcher was built from.
-    pub(crate) fn with_prose_guard(mut self, terms: &[String]) -> Self {
-        let spoken = terms.iter().map(|term| derive_spoken_form(term));
-        let builtin = BUILTIN_ABBREVS.iter().map(|(spoken, _)| spoken.to_string());
-        self.prose_guard = Some(Box::new(ProseGuard::new(spoken.chain(builtin).collect())));
         self
     }
 
@@ -789,10 +767,6 @@ impl CorrectionMatcher {
         };
         let mut output = String::with_capacity(text.len());
         let mut explicit = Vec::new();
-        let guard = self
-            .prose_guard
-            .as_deref()
-            .filter(|_| live && context.register != TextRegister::Verbatim);
         let run_fuzzy = self.fuzzy && !self.fuzzy_terms.is_empty();
         let mut segments = explicit_segments(&self.explicit_aliases, text, |_| true);
         if live && context.register != TextRegister::Verbatim {
@@ -809,28 +783,16 @@ impl CorrectionMatcher {
                 }
                 None => {
                     let slice = &text[range.clone()];
-                    let after = &text[range.end..];
                     let contextual_owned;
                     let contextual = if has_context_trigger {
-                        contextual_owned =
-                            apply_context_rules(text, range, &tokens, context, guard);
+                        contextual_owned = apply_context_rules(text, range, &tokens, context);
                         contextual_owned.as_str()
                     } else {
                         slice
                     };
-                    let around = |middle| {
-                        guard.map(|guard| Guarded {
-                            guard,
-                            context,
-                            before: &output,
-                            middle,
-                            after,
-                        })
-                    };
-                    let exact = self.apply_tier1(contextual, around(contextual));
+                    let exact = self.apply_tier1(contextual);
                     if run_fuzzy {
-                        let similar = self.apply_tier2(&exact, around(&exact));
-                        output.push_str(&similar);
+                        output.push_str(&self.apply_tier2(&exact));
                     } else {
                         output.push_str(&exact);
                     }
@@ -868,7 +830,7 @@ impl CorrectionMatcher {
     }
 
     /// Tier 1: single Aho-Corasick pass, replacing only word-boundary matches.
-    fn apply_tier1(&self, text: &str, guard: Option<Guarded<'_>>) -> String {
+    fn apply_tier1(&self, text: &str) -> String {
         let ac = match &self.ac {
             Some(ac) => ac,
             None => return text.to_string(),
@@ -883,7 +845,7 @@ impl CorrectionMatcher {
             // effective". Spoken forms can contain internal spaces, which is fine.
             let before_ok = s == 0 || !bytes[s - 1].is_ascii_alphanumeric();
             let after_ok = e == bytes.len() || !bytes[e].is_ascii_alphanumeric();
-            if before_ok && after_ok && guard.is_none_or(|guard| guard.allows_exact(s, e)) {
+            if before_ok && after_ok {
                 out.push_str(&text[last..s]);
                 out.push_str(&self.replacements[m.pattern().as_usize()]);
                 last = e;
@@ -896,7 +858,7 @@ impl CorrectionMatcher {
     /// Tier 2: for each 1- and 2-word window, if it phonetically matches a vocab
     /// term within the edit-distance cutoff (and isn't already a written form),
     /// rewrite it. Single left-to-right pass; longer (2-word) windows win.
-    fn apply_tier2(&self, text: &str, guard: Option<Guarded<'_>>) -> String {
+    fn apply_tier2(&self, text: &str) -> String {
         if self.fuzzy_terms.is_empty() {
             return text.to_string();
         }
@@ -920,10 +882,7 @@ impl CorrectionMatcher {
                 let start = tokens[i].1;
                 let end = tokens[i + span - 1].2;
                 let phrase = &text[start..end];
-                let term = self.fuzzy_lookup(phrase).filter(|term| {
-                    guard.is_none_or(|guard| guard.allows_similar(start, end, &term.spoken))
-                });
-                if let Some(FuzzyTerm { written, .. }) = term {
+                if let Some(written) = self.fuzzy_lookup(phrase) {
                     out.push_str(&text[last..start]);
                     out.push_str(written);
                     last = end;
@@ -943,8 +902,8 @@ impl CorrectionMatcher {
         out
     }
 
-    /// Return the term if `phrase` is a sounds-like match for a vocab term.
-    fn fuzzy_lookup(&self, phrase: &str) -> Option<&FuzzyTerm> {
+    /// Return the written form if `phrase` is a sounds-like match for a vocab term.
+    fn fuzzy_lookup(&self, phrase: &str) -> Option<&str> {
         if phrase.len() < MIN_FUZZY_LEN && phrase.is_ascii() {
             return None;
         }
@@ -1022,7 +981,7 @@ impl CorrectionMatcher {
                 best = Some((dist, term));
             }
         }
-        best.map(|(_, term)| term)
+        best.map(|(_, t)| t.written.as_str())
     }
 }
 
@@ -1189,7 +1148,6 @@ fn apply_context_rules(
     range: Range<usize>,
     tokens: &[ContextToken],
     context: CorrectionContext,
-    guard: Option<&ProseGuard>,
 ) -> String {
     let first = tokens.partition_point(|token| token.start < range.start);
     let end = tokens.partition_point(|token| token.end <= range.end);
@@ -1208,18 +1166,6 @@ fn apply_context_rules(
                 || !rule
                     .requirement
                     .allows(context, tokens, index, index + length)
-                || (rule.person
-                    && guard.is_some_and(|guard| {
-                        let whole = Guarded {
-                            guard,
-                            context,
-                            before: "",
-                            middle: text,
-                            after: "",
-                        };
-                        let (start, end) = (tokens[index].start, tokens[index + length - 1].end);
-                        !whole.sounds_technical(start, end)
-                    }))
             {
                 continue;
             }

@@ -255,10 +255,7 @@ fn build(entries: &[VocabularyEntry], experiment: bool) -> CorrectionMatcherSet 
         &[],
         settings.correction_fuzzy,
         settings.code_vocab_enabled,
-        crate::vocabulary_alias::VocabularyExperiments {
-            personal_alias_variants: experiment,
-            ..Default::default()
-        },
+        experiment,
     )
 }
 

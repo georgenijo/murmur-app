@@ -4,7 +4,6 @@
 //! field held after a paste; only short word-for-word swaps are ever stored. A
 //! swap becomes a saved spelling after [`TEACH_AFTER`] corrections in a row.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -24,7 +23,7 @@ const MAX_WORDS: usize = 3;
 const MAX_CHARS: usize = 48;
 /// Characters kept from each side of the pasted text to find it again.
 const CONTEXT_CHARS: usize = 40;
-pub(crate) const WORD_LIST: &str = "/usr/share/dict/words";
+const WORD_LIST: &str = "/usr/share/dict/words";
 
 static STORE: Mutex<()> = Mutex::new(());
 
@@ -172,7 +171,7 @@ fn says(text: &str, phrase: &str) -> bool {
 }
 
 /// The forms of a word the dictionary may list it under.
-pub(crate) fn stems(word: &str) -> Vec<String> {
+fn stems(word: &str) -> Vec<String> {
     let mut stems = vec![word.to_string()];
     for (ending, replacement) in [
         ("'s", ""),
@@ -202,13 +201,8 @@ pub(crate) fn stems(word: &str) -> Vec<String> {
 
 /// Which of `candidates` (lowercase) are ordinary English words. Without the
 /// system word list every word counts as ordinary, so nothing is learned.
-pub(crate) fn ordinary(candidates: &[String], list: &Path) -> Vec<bool> {
-    let mut by_stem: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, word) in candidates.iter().enumerate() {
-        for stem in stems(word) {
-            by_stem.entry(stem).or_default().push(index);
-        }
-    }
+fn ordinary(candidates: &[String], list: &Path) -> Vec<bool> {
+    let stems: Vec<Vec<String>> = candidates.iter().map(|word| stems(word)).collect();
     // "I", "a" and the letters of a spelled-out word, also in "I'm".
     let letter = |word: &String| word.split(['\'', '\u{2019}']).next().map(str::len) == Some(1);
     let mut found: Vec<bool> = candidates.iter().map(letter).collect();
@@ -220,8 +214,8 @@ pub(crate) fn ordinary(candidates: &[String], list: &Path) -> Vec<bool> {
             return vec![true; candidates.len()];
         };
         // Capitalized entries are names, which are what we want to learn.
-        for &index in by_stem.get(&line).into_iter().flatten() {
-            found[index] = true;
+        for (found, stems) in found.iter_mut().zip(&stems) {
+            *found |= stems.contains(&line);
         }
     }
     found
