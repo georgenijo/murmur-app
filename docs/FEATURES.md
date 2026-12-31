@@ -337,6 +337,8 @@ Benchmark installed models against bundled fixtures on your own machine. Three a
 
 Strict versioned fixtures, a deterministic no-hardware CI tier, an opt-in installed-model/audio tier, and machine-readable recognition/transformation/delivery reports via `murmur-eval`.
 
+**Personal alias experiment.** Launch Murmur with `MURMUR_EXPERIMENT_PERSONAL_ALIASES=1` and a saved two-word spelling such as `tail scale` also corrects `tail-scale`. It is off by default because it also rewrites hyphenated phrases that were meant as written. Verbatim and file imports never use it. `cargo run --release --example murmur-eval -- personal-aliases` (from `app/src-tauri`) learns spellings from synthetic edits, then compares accuracy, false corrections, latency and memory on held-out sentences.
+
 ### Internal performance harness
 
 Developer-only `Murmur Bench` build and Fleet Mac runner for replaying a private,
