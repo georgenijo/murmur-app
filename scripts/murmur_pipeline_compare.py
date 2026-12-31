@@ -217,6 +217,8 @@ def summarize_streaming(report: dict[str, Any]) -> dict[str, Any]:
         "decodeMaxMs": max(entry["decodeMaxMs"] or 0 for entry in stability),
         "decodeDuty": sum(clip["stability"]["decodeDuty"] * clip["audioSeconds"] for clip in clips)
         / sum(clip["audioSeconds"] for clip in clips),
+        # Peaks only grow, so the last clip has the peak of the whole run.
+        "process": clips[-1]["work"]["process"],
         "perMinute": cost_per_minute(report, [clip["work"] for clip in clips]),
     }
 
@@ -324,7 +326,7 @@ def tables(report: dict[str, Any]) -> list[dict[str, Any]]:
                 number(live["decodeMaxMs"], unit=" ms"), percent(live["decodeDuty"]),
                 str(live["skippedTicks"]),
             ])
-            cost_rows.append(cost_row(label, "live words", live["perMinute"], None))
+            cost_rows.append(cost_row(label, "live words", live["perMinute"], live["process"]))
     return [
         {
             "title": "Cold start",
@@ -363,7 +365,9 @@ def tables(report: dict[str, Any]) -> list[dict[str, Any]]:
             "title": "Live words",
             "note": "Each clip is replayed on the app's own schedule and window. A rewrite is a "
             "word already on screen that a later update changed or removed; a word cut by the "
-            "edge of the window is not counted.",
+            "edge of the window is not counted. Whisper updates every 1.5 s from the last 6 s, "
+            "Core ML every 0.7 s from the last 20 s, so more updates give it more chances to "
+            "rewrite.",
             "head": ["Model", "First words", "Rewrites per 100 words",
                      "With case and punctuation", "Updates that rewrite", "Error rate on screen",
                      "Slowest decode", "Time spent decoding", "Skipped updates"],
