@@ -1,0 +1,70 @@
+{
+  "pairs": [
+    {
+      "reference": "Queue the blue lantern now.",
+      "hypothesis": "cue the blue lantern now",
+      "edits": [["substitution", ["queue"], ["cue"], 1]]
+    },
+    {
+      "reference": "please queue the batch",
+      "hypothesis": "please cue the batch",
+      "edits": [["substitution", ["queue"], ["cue"], 1]]
+    },
+    {
+      "reference": "move the paper crane carefully",
+      "hypothesis": "move the pepper train carefully",
+      "edits": [
+        ["substitution", ["paper"], ["pepper"], 1],
+        ["substitution", ["crane"], ["train"], 1],
+        ["phrase", ["paper", "crane"], ["pepper", "train"], 2]
+      ]
+    },
+    {
+      "reference": "a paper crane landed",
+      "hypothesis": "a pepper train landed",
+      "edits": [
+        ["substitution", ["paper"], ["pepper"], 1],
+        ["substitution", ["crane"], ["train"], 1],
+        ["phrase", ["paper", "crane"], ["pepper", "train"], 2]
+      ]
+    },
+    {
+      "reference": "leaves rustle softly",
+      "hypothesis": "leaves uh rustle softly",
+      "edits": [["insertion", [], ["uh"], 1]]
+    },
+    {
+      "reference": "rivers flow slowly",
+      "hypothesis": "rivers uh flow slowly",
+      "edits": [["insertion", [], ["uh"], 1]]
+    },
+    {
+      "reference": "turn left at the wide gate",
+      "hypothesis": "turn left at the gate",
+      "edits": [["deletion", ["wide"], [], 1]]
+    },
+    {
+      "reference": "pick the wide ribbon",
+      "hypothesis": "pick the ribbon",
+      "edits": [["deletion", ["wide"], [], 1]]
+    },
+    {
+      "reference": "the moon rises",
+      "hypothesis": "the red moon rises",
+      "edits": [["insertion", [], ["red"], 1]]
+    },
+    {
+      "reference": "Morning, starts.",
+      "hypothesis": "morning starts",
+      "edits": []
+    },
+    {
+      "reference": "queue then queue",
+      "hypothesis": "cue then cue",
+      "edits": [
+        ["substitution", ["queue"], ["cue"], 1],
+        ["substitution", ["queue"], ["cue"], 1]
+      ]
+    }
+  ]
+}
