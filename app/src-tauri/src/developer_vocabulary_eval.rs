@@ -373,7 +373,10 @@ fn squash(text: &str) -> String {
 fn align(units: &[Unit], hypothesis: &str) -> Vec<String> {
     // Letter costs dominate; the small terms only break ties.
     const LETTER: usize = 16;
+    // Absorbing an unrelated word must lose to inserting it, or a correct word
+    // beside an insertion would count as wrong.
     const INSERTED_WORD: usize = 3;
+    const ABSORBED_WORD: usize = 4;
     #[derive(Clone, Copy)]
     enum Step {
         Insert,
@@ -400,10 +403,10 @@ fn align(units: &[Unit], hypothesis: &str) -> Vec<String> {
             }
             let unit = &units[row - 1];
             let target = squash(&unit.text);
-            let (max_span, extra_word) = if unit.term {
-                (MAX_TERM_SPAN, 1)
+            let max_span = if unit.term {
+                MAX_TERM_SPAN
             } else {
-                (MAX_WORD_SPAN, 2)
+                MAX_WORD_SPAN
             };
             for span in 0..=max_span.min(col) {
                 let before = cost[row - 1][col - span];
@@ -413,7 +416,7 @@ fn align(units: &[Unit], hypothesis: &str) -> Vec<String> {
                 let heard = squashed[col - span..col].concat();
                 let next = before
                     + levenshtein(&target, &heard) * LETTER
-                    + span.saturating_sub(1) * extra_word;
+                    + span.saturating_sub(1) * ABSORBED_WORD;
                 if next < cost[row][col] {
                     cost[row][col] = next;
                     step[row][col] = Step::Unit(span);
@@ -912,8 +915,8 @@ pub fn render_markdown(report: &Report) -> String {
     }
 
     out.push_str("\n## Broken words\n\n");
-    let mut broken: BTreeMap<(&str, &str, &str, Cause), (BTreeSet<Arm>, BTreeSet<&str>)> =
-        BTreeMap::new();
+    type BrokenRow<'a> = (&'a str, &'a str, &'a str, Cause);
+    let mut broken: BTreeMap<BrokenRow, (BTreeSet<Arm>, BTreeSet<&str>)> = BTreeMap::new();
     for arm in &report.arms {
         for word in &arm.broken {
             let row = broken
@@ -1061,6 +1064,10 @@ mod tests {
         assert_eq!(
             spans("Install it.", &[], "Well, install it."),
             ["install", "it"]
+        );
+        assert_eq!(
+            spans("Try Tauri today.", &["Tauri"], "Try the Tauri today."),
+            ["Try", "Tauri", "today"]
         );
     }
 
