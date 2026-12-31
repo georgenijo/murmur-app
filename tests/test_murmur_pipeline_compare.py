@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -124,3 +125,13 @@ def test_reports_are_written_and_escape_labels(tmp_path) -> None:
     assert "Big &lt;Model&gt;" in page and "<Model>" not in page
     for table in compare.tables(report):
         assert all(len(row) == len(table["head"]) for row in table["rows"]), table["title"]
+
+
+def test_the_built_worker_gets_the_speech_helper_beside_it(tmp_path, monkeypatch) -> None:
+    worker = tmp_path / "pipeline_compare"
+    built = json.dumps({"target": {"name": "pipeline_compare"}, "executable": str(worker)})
+    monkeypatch.setattr(compare.subprocess, "run",
+                        lambda *_, **__: subprocess.CompletedProcess([], 0, stdout=built))
+    assert compare.build_worker() == worker
+    helper = tmp_path / "murmur-speech-helper-aarch64-apple-darwin"
+    assert helper.stat().st_mode & 0o111

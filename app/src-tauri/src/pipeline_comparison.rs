@@ -87,8 +87,8 @@ pub struct Options {
     pub model: String,
     pub audio_dir: PathBuf,
     pub iterations: usize,
-    /// The clip [`Mode::Cold`] decodes.
-    pub cold_fixture: String,
+    /// The clip [`Mode::Cold`] decodes; see [`cold_fixture`].
+    pub cold_fixture: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -321,6 +321,17 @@ fn load_fixtures(audio_dir: &Path) -> Result<Vec<Fixture>, String> {
         .collect()
 }
 
+/// The named clip. Without a name, "medium" if the folder has it, else the first.
+fn cold_fixture<'a>(fixtures: &'a [Fixture], name: Option<&str>) -> Result<&'a Fixture, String> {
+    let named = |name: &str| fixtures.iter().find(|fixture| fixture.name == name);
+    match name {
+        Some(name) => named(name).ok_or_else(|| format!("there is no fixture named {name}")),
+        None => named("medium")
+            .or(fixtures.first())
+            .ok_or_else(|| "there are no fixtures".to_string()),
+    }
+}
+
 /// Voice detection as at Stop: the model only hears what is left.
 fn speech_only(fixture: &Fixture) -> Result<Vec<f32>, String> {
     let model = crate::vad::vad_model_path()
@@ -538,10 +549,7 @@ fn run_cold(
     backend: &mut dyn TranscriptionBackend,
     meter: &mut dyn HardwareMeter,
 ) -> Result<Cold, String> {
-    let fixture = fixtures
-        .iter()
-        .find(|fixture| fixture.name == options.cold_fixture)
-        .ok_or_else(|| format!("there is no fixture named {}", options.cold_fixture))?;
+    let fixture = cold_fixture(fixtures, options.cold_fixture.as_deref())?;
     let samples = speech_only(fixture)?;
     let audio_seconds = samples.len() as f64 / SAMPLES_PER_MS / 1_000.0;
     let ((load_ms, first_decode_ms), work) = measure(meter, audio_seconds, || {
@@ -849,6 +857,17 @@ mod tests {
         assert_eq!(missing, "fixture-1 has no reference text");
         std::fs::write(folder.path().join("salary talk.txt"), "words").unwrap();
         assert_eq!(load_fixtures(folder.path()).unwrap()[0].name, "fixture-1");
+
+        // A copied folder of bundled clips keeps their names, so there is no
+        // "fixture-1" in it.
+        let some = tempfile::tempdir().unwrap();
+        for file in ["short.wav", "short.txt"] {
+            std::fs::copy(bundled_dir().join(file), some.path().join(file)).unwrap();
+        }
+        let some = load_fixtures(some.path()).unwrap();
+        assert_eq!(cold_fixture(&some, None).unwrap().name, "short");
+        assert_eq!(cold_fixture(&fixtures, None).unwrap().name, "medium");
+        assert!(cold_fixture(&some, Some("medium")).is_err());
     }
 
     #[test]
@@ -955,7 +974,7 @@ mod tests {
             model: "no-such-model".to_string(),
             audio_dir: bundled_dir(),
             iterations: 1,
-            cold_fixture: "medium".to_string(),
+            cold_fixture: None,
         };
         assert!(run(&options, &mut Unused).is_err());
     }
