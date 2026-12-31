@@ -38,6 +38,9 @@ Neural Engine counters cover the whole machine.
 `<clip>.intended.txt` holds what the speaker wants written, where that differs
 from what is said (`8080` for "eight zero eight zero").
 
+[Large speech model benchmark](../docs/large-model-benchmark.md) runs bigger open models on this
+corpus, on an NVIDIA GPU.
+
 ## Apple M4 results
 
 Measured on the same M4 MacBook and release binary on 2026-07-16. Each warm
