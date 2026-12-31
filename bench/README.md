@@ -18,6 +18,26 @@ cargo run --release --example transcription_bench -- --engine coreml --iteration
 cargo run --release --example transcription_bench -- --engine parakeet --iterations 5
 ```
 
+## Compare models and text paths
+
+`scripts/murmur_pipeline_compare.py` measures every installed model on this
+corpus: cold and warm latency, word errors, how steady live words are, memory,
+and energy proxies. It also scores the same recognized text under several app
+settings. Each measurement gets a fresh process, and nothing is downloaded.
+
+```bash
+python3 scripts/murmur_pipeline_compare.py
+python3 scripts/murmur_pipeline_compare.py --models tiny.en --cold-trials 3
+```
+
+Reports (`report.html`, `report.md`, `report.json`, `raw.json`) go to
+`~/Library/Application Support/Murmur Bench/comparisons`, or `--output-dir`.
+They hold no transcript text. Run it on an otherwise idle Mac: the GPU and
+Neural Engine counters cover the whole machine.
+
+`<clip>.intended.txt` holds what the speaker wants written, where that differs
+from what is said (`8080` for "eight zero eight zero").
+
 ## Apple M4 results
 
 Measured on the same M4 MacBook and release binary on 2026-07-16. Each warm
