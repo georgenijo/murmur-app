@@ -337,6 +337,8 @@ Benchmark installed models against bundled fixtures on your own machine. Three a
 
 Strict versioned fixtures, a deterministic no-hardware CI tier, an opt-in installed-model/audio tier, and machine-readable recognition/transformation/delivery reports via `murmur-eval`.
 
+A [developer vocabulary benchmark](../bench/README.md#developer-vocabulary-benchmark) (`vocab-bench`) compares exact terms, substitutions, and words broken by each vocabulary setting against a committed baseline.
+
 ### Internal performance harness
 
 Developer-only `Murmur Bench` build and Fleet Mac runner for replaying a private,

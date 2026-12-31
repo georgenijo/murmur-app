@@ -250,6 +250,7 @@ stay local and never reach logs or telemetry.
 | `commands/microphone_preview.rs` | Main-window microphone test lifecycle, input validation, VAD sensitivity, and exact-owner stop |
 | `commands/updater.rs` | App-translocation status and opt-in updater canary file transport |
 | `evaluation.rs` | Versioned fixture evaluation harness (`murmur-eval`) |
+| `developer_vocabulary_eval.rs` | Developer vocabulary benchmark and regression baseline (`vocab-bench`) |
 | `file_output.rs` | Numbered `.txt` / `.wav` output |
 | `frontmost.rs` | Native frontmost-app query + running-application list |
 | `dock_watch.rs` | Live Dock accessibility geometry → floating-pill limit, glide, static fallback |

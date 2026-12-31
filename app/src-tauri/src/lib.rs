@@ -52,6 +52,7 @@ mod coreml_fetch;
 pub mod coreml_installer;
 mod correction;
 mod delivery_recovery;
+pub mod developer_vocabulary_eval;
 mod diarization_assignment;
 mod diarization_audio;
 mod diarization_model;
