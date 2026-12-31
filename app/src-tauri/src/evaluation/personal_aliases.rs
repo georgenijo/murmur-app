@@ -384,6 +384,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        ignore = "learning needs the macOS word list"
+    )]
     fn held_out_split_shows_the_gain_and_the_cost_of_the_experiment() {
         let report = run(&corpus(), 0).unwrap();
         let heard: Vec<&str> = report.learned.iter().map(|(heard, _)| &**heard).collect();
