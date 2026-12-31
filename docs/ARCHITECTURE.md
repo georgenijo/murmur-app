@@ -251,6 +251,7 @@ stay local and never reach logs or telemetry.
 | `commands/updater.rs` | App-translocation status and opt-in updater canary file transport |
 | `evaluation.rs` | Versioned fixture evaluation harness (`murmur-eval`) |
 | `developer_vocabulary_eval.rs` | Developer vocabulary benchmark and regression baseline (`vocab-bench`) |
+| `pipeline_comparison.rs` | One-model, one-process measurements for `scripts/murmur_pipeline_compare.py`: cold and warm decodes, live-words stability, text paths, memory and energy proxies |
 | `file_output.rs` | Numbered `.txt` / `.wav` output |
 | `frontmost.rs` | Native frontmost-app query + running-application list |
 | `dock_watch.rs` | Live Dock accessibility geometry → floating-pill limit, glide, static fallback |
