@@ -89,7 +89,7 @@ def run(label: str, hints: str = "none", busy: int = 3, **heard: str) -> dict:
 
 def test_either_number_style_is_right_but_the_app_score_is_kept():
     written = (compare.BENCH / "audio" / "numbers.intended.txt").read_text(encoding="utf-8")
-    score = compare.score_run(run("Digits", numbers=written.replace("cap", "gap")))
+    score = compare.score_run(run("Digits", numbers=written.replace("cap", "gap").replace("PM", "p.m.")))
     assert score["errors"] > 5
     assert (score["lenientErrors"], score["wrong"]) == (1, {"numbers#cap#1": "gap"})
 

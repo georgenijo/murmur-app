@@ -360,6 +360,7 @@ ENGINES = {"cohere": Cohere, "qwen": Qwen, "granite": Granite, "whisper": Whispe
 def gpu_busy_percent(samples: int = 5) -> int | None:
     """Highest GPU use seen while this process is idle, so it is someone else's."""
     seen = []
+    time.sleep(3)  # The driver averages, so let this process's own work fade first.
     for _ in range(samples):
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits", "-i", "0"],
@@ -473,11 +474,12 @@ def score_run(run: dict[str, Any]) -> dict[str, Any]:
         words += count
         errors += edit_count(edits)
         if run["corpus"] == "clips":
-            # "8080" and "eight zero eight zero" are both right, and so is leaving out "um".
+            # "8080" and "eight zero eight zero" are both right, and so are "p.m." and no "um".
             intended = folder / f"{result['id']}.intended.txt"
             if intended.exists():
                 other = intended.read_text(encoding="utf-8")
-                other_edits = word_edits(other, result["text"])[1]
+                written = re.sub(r"\b([ap])\.m\b\.?", r"\1m", result["text"], flags=re.IGNORECASE)
+                other_edits = word_edits(other, written)[1]
                 if edit_count(other_edits) < edit_count(edits):
                     reference, edits = other, other_edits
             lenient += edit_count(edits)
