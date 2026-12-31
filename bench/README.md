@@ -171,6 +171,27 @@ user vocabulary**, a candidate must:
 If a candidate changes after its held-out result is known, write a new held-out
 set for the final numbers.
 
+**Result so far.** One candidate has been scored, once, over two engines and
+three voices. It rewrote a phrase of ordinary words only when the sentence also
+held a software word (one in a technical app, two elsewhere), a code-shaped
+name, or grammar that only fits a name. The rule is in commit `cbad2312`. It
+missed the mark and is not in the app:
+
+| Setting | Words fixed | Words broken | Broken in ordinary prose | Broken in perfect text |
+| --- | ---: | ---: | ---: | ---: |
+| Defaults | 0 | 0 of 9,311 | 0 of 5,063 | 0 |
+| User vocabulary | 158 | 149 | 145 (2.86%) | 24 |
+| Technical app + user vocabulary | 182 | 161 | 157 (3.10%) | 26 |
+| Candidate, in a technical app | 135 | 74 | 70 (1.38%) | 11 |
+
+On the tuning sentences the same rule kept all 81 fixes and left 5 breaks of
+59, so that set alone is too easy to judge a rule by. Ordinary office sentences
+about a due date or a user ID share their words with software, and real developer sentences
+often hold no software word at all. Of the 161 breaks, 14 come from the decoder,
+which no correction rule can undo.
+
+These sentences have now been seen. Score the next candidate on a new set.
+
 ## Full pipeline observation
 
 A separate native dev-app smoke recorded 4.47 seconds and pasted the exact

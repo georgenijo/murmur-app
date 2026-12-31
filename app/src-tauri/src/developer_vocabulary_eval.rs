@@ -1105,6 +1105,9 @@ mod tests {
 
     const CORPUS: &str = include_str!("../../../bench/developer-vocabulary.json");
     const CAPTURES: &str = include_str!("../../../bench/developer-vocabulary-captures.json");
+    const HELD_OUT: &str = include_str!("../../../bench/developer-vocabulary-heldout.json");
+    const HELD_OUT_CAPTURES: &str =
+        include_str!("../../../bench/developer-vocabulary-heldout-captures.json");
     const BASELINE: &str = include_str!("../../../bench/developer-vocabulary-baseline.json");
 
     fn spans(reference: &str, terms: &[&str], hypothesis: &str) -> Vec<String> {
@@ -1158,6 +1161,33 @@ mod tests {
             problems.join("\n")
         );
         assert!(arm(&report, Arm::Uncorrected).broken.is_empty());
+    }
+
+    #[test]
+    fn held_out_captures_are_current_and_prose_is_counted_apart() {
+        let corpus = Corpus::parse(HELD_OUT).unwrap();
+        let captures = Captures::parse(HELD_OUT_CAPTURES, &corpus).unwrap();
+        assert!(corpus
+            .cases
+            .iter()
+            .any(|case| case.category == Category::Everyday && case.terms.is_empty()));
+        let report = run(&corpus, &captures).unwrap();
+        let strongest = arm(&report, Arm::TechnicalVocabulary);
+        let all = strongest.totals(None);
+        assert!(0 < all.prose_broken && all.prose_broken <= all.broken);
+        assert!(all.prose_at_risk < all.at_risk);
+        let engines: BTreeSet<&str> = strongest
+            .recognized()
+            .map(|lane| engine_of(&lane.lane))
+            .collect();
+        assert_eq!(
+            engines
+                .iter()
+                .map(|engine| strongest.totals(Some(engine)).broken)
+                .sum::<usize>(),
+            all.broken
+        );
+        assert_eq!(arm(&report, Arm::Uncorrected).totals(None).broken, 0);
     }
 
     #[test]
