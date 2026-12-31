@@ -21,6 +21,11 @@ import sys
 from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.retained_benchmark import place_speech_helper  # noqa: E402
+
 TAURI_ROOT = REPO_ROOT / "app" / "src-tauri"
 DEFAULT_OUTPUT = (
     Path.home() / "Library" / "Application Support" / "Murmur Bench" / "comparisons"
@@ -39,7 +44,9 @@ def build_worker() -> Path:
         message = json.loads(line)
         if message.get("target", {}).get("name") == "pipeline_compare":
             if message.get("executable"):
-                return Path(message["executable"])
+                worker = Path(message["executable"])
+                place_speech_helper(worker)
+                return worker
     raise RuntimeError("cargo did not report the worker it built")
 
 
@@ -72,10 +79,9 @@ def collect(
             return None
 
     # Interleaved, so a slow minute on the Mac does not land on one model.
-    cold_clip = ["--cold-fixture", "fixture-1"] if audio_dir else []
     for _ in range(cold_trials):
         for model in models:
-            if report := attempt(model, "cold", *cold_clip):
+            if report := attempt(model, "cold"):
                 raw[model]["cold"].append(report)
     for model in models:
         raw[model]["warm"] = attempt(model, "warm", "--iterations", str(iterations))

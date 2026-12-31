@@ -556,6 +556,16 @@ def render(report: dict[str, Any]) -> str:
 # --- Running the models --------------------------------------------------------
 
 
+def place_speech_helper(executable: Path) -> None:
+    """Cohere runs in a helper that Murmur looks for beside its own executable.
+    Git stores that helper without its execute bit."""
+    helper = REPO_ROOT / "app" / "src-tauri" / "binaries" / SPEECH_HELPER
+    if helper.is_file():
+        beside = executable.with_name(SPEECH_HELPER)
+        shutil.copyfile(helper, beside)
+        beside.chmod(0o755)
+
+
 def run_models(corpus: Path, raw_path: Path, models: list[str], thorough: bool) -> dict[str, Any]:
     """Build the existing headless harness, then run it with the network denied.
     The build happens first and separately, so it never sees the corpus."""
@@ -565,15 +575,10 @@ def run_models(corpus: Path, raw_path: Path, models: list[str], thorough: bool) 
          "--no-run", "--message-format=json-render-diagnostics"],
         cwd=tauri, check=True, stdout=subprocess.PIPE, text=True,
     )
-    # Cohere runs in a helper that Murmur looks for beside its own executable.
-    # Git stores that helper without its execute bit.
-    helper = tauri / "binaries" / SPEECH_HELPER
     for line in build.stdout.splitlines():
         executable = json.loads(line).get("executable") if line.startswith("{") else None
-        if executable and Path(executable).name.startswith("headless_benchmark-") and helper.is_file():
-            beside = Path(executable).with_name(SPEECH_HELPER)
-            shutil.copyfile(helper, beside)
-            beside.chmod(0o755)
+        if executable and Path(executable).name.startswith("headless_benchmark-"):
+            place_speech_helper(Path(executable))
     command = [
         "/usr/bin/sandbox-exec", "-p", DENY_NETWORK,
         sys.executable, str(REPO_ROOT / "scripts" / "murmur_bench.py"), "run",
