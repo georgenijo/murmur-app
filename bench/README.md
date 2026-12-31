@@ -83,7 +83,7 @@ list. Improvements pass. To accept a reviewed change, run
 `score --write-baseline` and commit the file.
 
 After changing a sentence, its `spoken` text, or `userVocabulary`, record new
-captures on an Apple Silicon Mac with both models installed, then review and
+captures on an Apple Silicon Mac with Parakeet Ultra and Parakeet v3 Core ML installed, then review and
 write the baseline:
 
 ```bash

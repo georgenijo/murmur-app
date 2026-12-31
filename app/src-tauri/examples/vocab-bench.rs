@@ -18,7 +18,7 @@ const USAGE: &str = "Usage: cargo run --example vocab-bench -- \
     score [--output DIR] [--write-baseline] | \
     capture [--voices Samantha,Daniel,Karen] [--models ID,ID]";
 const DEFAULT_VOICES: &str = "Samantha,Daniel,Karen";
-const DEFAULT_MODELS: &str = "parakeet-ultra-coreml,parakeet-tdt-0.6b-v2-fp16";
+const DEFAULT_MODELS: &str = "parakeet-ultra-coreml,parakeet-tdt-0.6b-v3-coreml";
 
 fn main() {
     if let Err(error) = dispatch() {
@@ -99,10 +99,7 @@ fn score(bench: &Path, output: &Path, write_baseline: bool) -> Result<(), String
         println!("Baseline: no regression.");
         return Ok(());
     }
-    Err(format!(
-        "worse than the baseline:\n{}",
-        problems.join("\n")
-    ))
+    Err(format!("worse than the baseline:\n{}", problems.join("\n")))
 }
 
 fn backend(model: &str) -> Result<Box<dyn TranscriptionBackend>, String> {
@@ -217,5 +214,8 @@ fn macos_version() -> String {
         .output()
         .ok()
         .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map_or_else(|| "unknown".to_string(), |version| version.trim().to_string())
+        .map_or_else(
+            || "unknown".to_string(),
+            |version| version.trim().to_string(),
+        )
 }

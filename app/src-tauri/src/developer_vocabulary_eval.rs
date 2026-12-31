@@ -388,9 +388,8 @@ fn align(units: &[Unit], hypothesis: &str) -> Vec<String> {
     for row in 0..=rows {
         for col in 0..=cols {
             if col > 0 && cost[row][col - 1] != usize::MAX {
-                let next = cost[row][col - 1]
-                    + squashed[col - 1].chars().count() * LETTER
-                    + INSERTED_WORD;
+                let next =
+                    cost[row][col - 1] + squashed[col - 1].chars().count() * LETTER + INSERTED_WORD;
                 if next < cost[row][col] {
                     cost[row][col] = next;
                     step[row][col] = Step::Insert;
@@ -603,12 +602,14 @@ pub fn run(corpus: &Corpus, captures: &Captures) -> Result<Report, String> {
             .collect(),
         boosted: None,
     }];
-    lanes.extend(owned.iter().map(|(id, plain, boosted)| LaneInput {
-        id: id.clone(),
-        plain: plain.iter().map(String::as_str).collect(),
-        boosted: boosted
-            .as_ref()
-            .map(|texts| texts.iter().map(String::as_str).collect()),
+    lanes.extend(owned.iter().map(|(id, plain, boosted)| {
+        LaneInput {
+            id: id.clone(),
+            plain: plain.iter().map(String::as_str).collect(),
+            boosted: boosted
+                .as_ref()
+                .map(|texts| texts.iter().map(String::as_str).collect()),
+        }
     }));
 
     let arms = Arm::ALL
@@ -1030,15 +1031,27 @@ mod tests {
     #[test]
     fn alignment_follows_split_joined_misheard_and_missing_terms() {
         assert_eq!(
-            spans("Move it into useEffect.", &["useEffect"], "Move it into use effect."),
+            spans(
+                "Move it into useEffect.",
+                &["useEffect"],
+                "Move it into use effect."
+            ),
             ["Move", "it", "into", "use effect"]
         );
         assert_eq!(
-            spans("The Tauri window opens.", &["Tauri"], "The tow ree windows open."),
+            spans(
+                "The Tauri window opens.",
+                &["Tauri"],
+                "The tow ree windows open."
+            ),
             ["The", "tow ree", "windows", "open"]
         );
         assert_eq!(
-            spans("Ask Claude Code now.", &["Claude Code"], "Ask ClaudeCode now."),
+            spans(
+                "Ask Claude Code now.",
+                &["Claude Code"],
+                "Ask ClaudeCode now."
+            ),
             ["Ask", "ClaudeCode", "now"]
         );
         assert_eq!(
@@ -1093,7 +1106,11 @@ mod tests {
         assert_eq!(vocabulary.lanes[1].fixed_words, 1);
         assert_eq!(vocabulary.terms(Category::Guard).exact, 0);
         assert_eq!(
-            vocabulary.broken.iter().map(|word| word.lane.as_str()).collect::<Vec<_>>(),
+            vocabulary
+                .broken
+                .iter()
+                .map(|word| word.lane.as_str())
+                .collect::<Vec<_>>(),
             [PERFECT_LANE, "engine/voice"]
         );
         assert!(vocabulary
