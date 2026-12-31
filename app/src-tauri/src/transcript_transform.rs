@@ -80,7 +80,6 @@ impl TranscriptStageConfig {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn verbatim() -> Self {
         Self {
             cleanup_enabled: false,
@@ -651,8 +650,11 @@ impl TranscriptTransform for SmartCorrectionStage {
         }
         match &self.matcher {
             Some(matcher) if !matcher.is_empty() => {
-                let (text, explicit) =
-                    matcher.apply_traced(text, context.stages.correction_context());
+                let (text, explicit) = matcher.apply_traced_with_variants(
+                    text,
+                    context.stages.correction_context(),
+                    context.source == TranscriptSource::Live,
+                );
                 *self.trace.lock_or_recover() = Some(CorrectionTrace {
                     text: text.clone(),
                     explicit,
@@ -1573,6 +1575,96 @@ mod tests {
             spoken_numbers_enabled: true,
             text_register: register,
             ..TranscriptStageConfig::verbatim()
+        }
+    }
+
+    #[test]
+    fn personal_alias_variants_respect_scope_source_and_verbatim() {
+        use crate::state::{TextRegister, VocabularyEntry, VocabularyScope};
+        use crate::vocabulary_alias::CorrectionMatcherSet;
+
+        let app = "com.example.Editor";
+        let entries = [
+            VocabularyEntry {
+                id: "north".into(),
+                written: "twenty books".into(),
+                aliases: vec!["north star".into()],
+                enabled: true,
+                scope: VocabularyScope::App {
+                    bundle_id: app.into(),
+                },
+            },
+            VocabularyEntry {
+                id: "east".into(),
+                written: "EastBank".into(),
+                aliases: vec!["east bank".into()],
+                enabled: true,
+                scope: VocabularyScope::Global,
+            },
+            VocabularyEntry {
+                id: "east-explicit".into(),
+                written: "East Branch".into(),
+                aliases: vec!["east-bank".into()],
+                enabled: true,
+                scope: VocabularyScope::Global,
+            },
+        ];
+        let build = |enabled| {
+            CorrectionMatcherSet::build_with_contextual_code_terms(
+                &[],
+                &entries,
+                &[],
+                false,
+                false,
+                enabled,
+            )
+        };
+        let baseline = build(false);
+        let experimental = build(true);
+        let live = live_context(correction_and_numbers(TextRegister::Everyday));
+        let file = TranscriptContext {
+            source: TranscriptSource::File,
+            ..live.clone()
+        };
+        let verbatim = live_context(TranscriptStageConfig::verbatim());
+        let run = |set: &CorrectionMatcherSet, app, context, raw: &str| {
+            transform_transcript(
+                raw.to_string(),
+                context,
+                TranscriptTransformResources {
+                    correction_matcher: Some(set.select(app)),
+                    ..TranscriptTransformResources::empty()
+                },
+            )
+            .unwrap()
+            .text
+        };
+        let raw = "(NORTH-STAR), then east-bank.";
+        assert_eq!(
+            run(&baseline, Some(app), &live, raw),
+            "(NORTH-STAR), then East Branch."
+        );
+        assert_eq!(
+            run(&experimental, Some(app), &live, raw),
+            "(twenty books), then East Branch."
+        );
+        assert_eq!(
+            run(&experimental, None, &live, raw),
+            run(&baseline, None, &live, raw)
+        );
+        assert_eq!(
+            run(&experimental, Some(app), &file, raw),
+            run(&baseline, Some(app), &file, raw)
+        );
+        assert_eq!(run(&experimental, Some(app), &verbatim, raw), raw);
+        for raw in [
+            "north-star.net",
+            "north-star_backup",
+            "super-north-star",
+            "north-star\u{301}",
+            "north — star",
+        ] {
+            assert_eq!(run(&experimental, Some(app), &live, raw), raw);
         }
     }
 

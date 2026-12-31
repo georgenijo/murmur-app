@@ -726,7 +726,7 @@ pub(crate) fn normalized_word_errors(reference: &str, hypothesis: &str) -> (usiz
     (edit_distance(&reference, &hypothesis), reference.len())
 }
 
-fn percentile(values: &[f64], percentile: f64) -> Option<f64> {
+pub(crate) fn percentile(values: &[f64], percentile: f64) -> Option<f64> {
     if values.is_empty() {
         return None;
     }
@@ -908,7 +908,7 @@ fn whisper_initial_prompt(model_name: &str) -> Option<String> {
 /// resolves to: global default settings, no per-app profile. Derived from the
 /// production resolver (`dictation_context::resolve`) so the delivered text is
 /// produced by the same stage selection real users get. See issue #271.
-fn default_delivery_context() -> TranscriptContext {
+pub(crate) fn default_delivery_context() -> TranscriptContext {
     let global = crate::state::DictationState::default();
     let snapshot = crate::dictation_context::resolve(crate::dictation_context::ResolverInputs {
         bundle_id: None,

@@ -1503,6 +1503,8 @@ pub(crate) fn rebuild_correction_matcher(
         dictation.correction_fuzzy,
         // Gate the std* abbrev builtins on the dev-context (code-vocab) signal.
         code_enabled,
+        std::env::var_os("MURMUR_EXPERIMENT_PERSONAL_ALIASES").as_deref()
+            == Some(std::ffi::OsStr::new("1")),
     );
     *app_state.correction_matcher.lock_or_recover() = Some(std::sync::Arc::new(matcher));
 }

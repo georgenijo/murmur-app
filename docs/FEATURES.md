@@ -337,12 +337,22 @@ Benchmark installed models against bundled fixtures on your own machine. Three a
 
 Strict versioned fixtures, a deterministic no-hardware CI tier, an opt-in installed-model/audio tier, and machine-readable recognition/transformation/delivery reports via `murmur-eval`.
 
+**Personal alias experiment.** Launch Murmur with `MURMUR_EXPERIMENT_PERSONAL_ALIASES=1` and a saved two-word spelling such as `tail scale` also corrects `tail-scale`. It is off by default because it also rewrites hyphenated phrases that were meant as written. Verbatim and file imports never use it. `cargo run --release --example murmur-eval -- personal-aliases` (from `app/src-tauri`) learns spellings from synthetic edits, then compares accuracy, false corrections, latency and memory on held-out sentences.
+
 ### Internal performance harness
 
 Developer-only `Murmur Bench` build and Fleet Mac runner for replaying a private,
 SHA-256-verified 20-clip voice corpus against baseline and candidate commits.
 The compile-time feature, recorder IPC, separate bundle/data/log namespace,
 headless runner, and regression gate are excluded from normal distribution.
+
+### Retained dictation benchmark
+
+Developer-only `scripts/retained_benchmark.py` scores installed models on
+dictations kept with "Keep recordings to improve accuracy". It has its own opt-in,
+and uses a clip only after a person listens to it and types the reference text.
+Clips get a permanent dev or holdout split, and reports hold pooled numbers only.
+See [`bench/README.md`](../bench/README.md#retained-dictation-benchmark).
 
 ## 9. Platform, privacy, distribution
 
