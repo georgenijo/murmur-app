@@ -341,6 +341,8 @@ A [developer vocabulary benchmark](../bench/README.md#developer-vocabulary-bench
 
 **Personal alias experiment.** Launch Murmur with `MURMUR_EXPERIMENT_PERSONAL_ALIASES=1` and a saved two-word spelling such as `tail scale` also corrects `tail-scale`. It is off by default because it also rewrites hyphenated phrases that were meant as written. Verbatim and file imports never use it. `cargo run --release --example murmur-eval -- personal-aliases` (from `app/src-tauri`) learns spellings from synthetic edits, then compares accuracy, false corrections, latency and memory on held-out sentences.
 
+**Safer vocabulary experiment.** Launch Murmur with `MURMUR_EXPERIMENT_SAFE_VOCABULARY=1` and vocabulary correction leaves a phrase of ordinary words alone unless its own sentence sounds technical, so "readers use context" stays while "wrap the component in use context" becomes `useContext`. In a technical app one software word is enough; elsewhere it takes a clearly technical word or two weaker ones. Phrases you saved yourself are always applied. It is off by default, works entirely on this Mac, and never changes Verbatim or file imports. `bench/README.md` describes the comparison.
+
 ### Internal performance harness
 
 Developer-only `Murmur Bench` build and Fleet Mac runner for replaying a private,

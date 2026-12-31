@@ -193,16 +193,22 @@ pub enum Arm {
     Vocabulary,
     /// Code vocabulary plus user vocabulary in a technical app.
     TechnicalVocabulary,
+    /// `Vocabulary` with `MURMUR_EXPERIMENT_SAFE_VOCABULARY=1`.
+    SafeVocabulary,
+    /// `TechnicalVocabulary` with `MURMUR_EXPERIMENT_SAFE_VOCABULARY=1`.
+    SafeTechnicalVocabulary,
 }
 
 impl Arm {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Uncorrected,
         Self::Defaults,
         Self::Technical,
         Self::VocabularyExact,
         Self::Vocabulary,
         Self::TechnicalVocabulary,
+        Self::SafeVocabulary,
+        Self::SafeTechnicalVocabulary,
     ];
 
     pub fn label(self) -> &'static str {
@@ -213,6 +219,8 @@ impl Arm {
             Self::VocabularyExact => "User vocabulary, exact only",
             Self::Vocabulary => "User vocabulary",
             Self::TechnicalVocabulary => "Technical app + user vocabulary",
+            Self::SafeVocabulary => "User vocabulary, safer",
+            Self::SafeTechnicalVocabulary => "Technical app + user vocabulary, safer",
         }
     }
 
@@ -220,11 +228,19 @@ impl Arm {
         matches!(
             self,
             Self::VocabularyExact | Self::Vocabulary | Self::TechnicalVocabulary
-        )
+        ) || self.is_experiment()
+    }
+
+    /// Off-by-default rules are held to the held-out pass mark, not the baseline.
+    fn is_experiment(self) -> bool {
+        matches!(self, Self::SafeVocabulary | Self::SafeTechnicalVocabulary)
     }
 
     fn is_technical(self) -> bool {
-        matches!(self, Self::Technical | Self::TechnicalVocabulary)
+        matches!(
+            self,
+            Self::Technical | Self::TechnicalVocabulary | Self::SafeTechnicalVocabulary
+        )
     }
 }
 
@@ -278,7 +294,14 @@ impl Corrector {
             ..DictationState::default()
         };
         let app_state = AppState::default();
-        crate::commands::recording::rebuild_correction_matcher(&app_state, &settings);
+        crate::commands::recording::rebuild_correction_matcher_with(
+            &app_state,
+            &settings,
+            crate::vocabulary_alias::VocabularyExperiments {
+                prose_guard: arm.is_experiment(),
+                ..Default::default()
+            },
+        );
         let matcher = app_state
             .correction_matcher
             .lock_or_recover()
@@ -867,6 +890,7 @@ impl Baseline {
             arms: report
                 .arms
                 .iter()
+                .filter(|arm| !arm.arm.is_experiment())
                 .map(|arm| BaselineArm {
                     arm: arm.arm,
                     exact: exact_terms(arm),
@@ -886,7 +910,7 @@ impl Baseline {
             ];
         }
         let mut problems = Vec::new();
-        for arm in &report.arms {
+        for arm in report.arms.iter().filter(|arm| !arm.arm.is_experiment()) {
             let Some(accepted) = self.arms.iter().find(|accepted| accepted.arm == arm.arm) else {
                 problems.push(format!("{}: not in the baseline", arm.arm.label()));
                 continue;

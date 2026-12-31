@@ -1581,7 +1581,7 @@ mod tests {
     #[test]
     fn personal_alias_variants_respect_scope_source_and_verbatim() {
         use crate::state::{TextRegister, VocabularyEntry, VocabularyScope};
-        use crate::vocabulary_alias::CorrectionMatcherSet;
+        use crate::vocabulary_alias::{CorrectionMatcherSet, VocabularyExperiments};
 
         let app = "com.example.Editor";
         let entries = [
@@ -1616,7 +1616,10 @@ mod tests {
                 &[],
                 false,
                 false,
-                enabled,
+                VocabularyExperiments {
+                    personal_alias_variants: enabled,
+                    ..Default::default()
+                },
             )
         };
         let baseline = build(false);
@@ -1665,6 +1668,90 @@ mod tests {
             "north — star",
         ] {
             assert_eq!(run(&experimental, Some(app), &live, raw), raw);
+        }
+    }
+
+    #[test]
+    fn safe_vocabulary_changes_only_live_dictation_with_the_flag_on() {
+        use crate::state::{TextRegister, VocabularyEntry, VocabularyScope};
+        use crate::vocabulary_alias::{CorrectionMatcherSet, VocabularyExperiments};
+
+        let entries = ["useContext", "retryPolicy", "Tauri"].map(|written| VocabularyEntry {
+            id: written.into(),
+            written: written.into(),
+            aliases: if written == "retryPolicy" {
+                vec!["try again rule".into()]
+            } else {
+                Vec::new()
+            },
+            enabled: true,
+            scope: VocabularyScope::Global,
+        });
+        let build = |prose_guard| {
+            CorrectionMatcherSet::build_with_contextual_code_terms(
+                &[],
+                &entries,
+                &[],
+                true,
+                false,
+                VocabularyExperiments {
+                    prose_guard,
+                    ..Default::default()
+                },
+            )
+        };
+        let (off, on) = (build(false), build(true));
+        let live = live_context(correction_and_numbers(TextRegister::Technical));
+        let file = TranscriptContext {
+            source: TranscriptSource::File,
+            ..live.clone()
+        };
+        let verbatim = live_context(TranscriptStageConfig::verbatim());
+        let run = |set: &CorrectionMatcherSet, context, raw: &str| {
+            transform_transcript(
+                raw.to_string(),
+                context,
+                TranscriptTransformResources {
+                    correction_matcher: Some(set.select(None)),
+                    ..TranscriptTransformResources::empty()
+                },
+            )
+            .unwrap()
+            .text
+        };
+        for (raw, flag_off, flag_on) in [
+            (
+                "Readers use context to guess.",
+                "Readers useContext to guess.",
+                "Readers use context to guess.",
+            ),
+            (
+                "The school has a retry policy.",
+                "The school has a retryPolicy.",
+                "The school has a retry policy.",
+            ),
+            (
+                "Tori is coming to dinner.",
+                "Tauri is coming to dinner.",
+                "Tori is coming to dinner.",
+            ),
+            (
+                "Pass the retry policy to the client.",
+                "Pass the retryPolicy to the client.",
+                "Pass the retryPolicy to the client.",
+            ),
+            // A phrase the user saved is always applied.
+            (
+                "Try again rule for exams.",
+                "retryPolicy for exams.",
+                "retryPolicy for exams.",
+            ),
+        ] {
+            assert_eq!(run(&off, &live, raw), flag_off);
+            assert_eq!(run(&on, &live, raw), flag_on);
+            assert_eq!(run(&on, &file, raw), run(&off, &file, raw));
+            assert_eq!(run(&on, &file, raw), flag_off);
+            assert_eq!(run(&on, &verbatim, raw), raw);
         }
     }
 
