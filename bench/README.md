@@ -149,6 +149,28 @@ cargo run --release --example vocab-bench -- capture
 The captures come from macOS voices, not people. Use them to compare settings
 and catch regressions, not to predict accuracy on real speech.
 
+### Held-out sentences
+
+`developer-vocabulary-heldout.json` has the same format plus `everyday`
+sentences: plain dictation with no developer term. It was written before any
+tuning, by an author who was not told how the correction would change. Tune
+only on `developer-vocabulary.json`, and score a finished candidate once:
+
+```bash
+cargo run --release --example vocab-bench -- score --set heldout
+```
+
+The pass mark was fixed before the first run. Compared with **Technical app +
+user vocabulary**, a candidate must:
+
+- keep at least 70% of the words it fixes;
+- break at most a quarter as many words, whatever the cause;
+- break at most 1% of the words in ordinary sentences (`guard` and `everyday`);
+- fix clearly more words than it breaks on every engine.
+
+If a candidate changes after its held-out result is known, write a new held-out
+set for the final numbers.
+
 ## Full pipeline observation
 
 A separate native dev-app smoke recorded 4.47 seconds and pasted the exact
