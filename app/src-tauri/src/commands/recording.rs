@@ -41,19 +41,19 @@ const CORRECTION_TERMS: usize = 500;
 /// live-dictation request. Historical attempts without this marker remain
 /// visible to the legacy funnel but cannot be treated as SLO evidence.
 const DICTATION_SLO_CONTRACT: u64 = 1;
-const PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(700);
+pub(crate) const PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(700);
 /// How often to look for a pause to decode up to (`sentence_decode`); as often as
 /// the incremental VAD scores new audio.
 const SENTENCE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
-const PARTIAL_MIN_SAMPLES: usize = 16_000 * 800 / 1_000;
-const PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 20;
-const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
+pub(crate) const PARTIAL_MIN_SAMPLES: usize = 16_000 * 800 / 1_000;
+pub(crate) const PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 20;
+pub(crate) const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
 /// Cohere Transcribe 2 shares its helper with the final decode, which has to wait
 /// for a running one, so live words stay short and leave it idle most of the time.
-const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
-const COHERE_IDLE_PER_DECODE: u32 = 4;
-const WHISPER_PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
-const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+pub(crate) const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
+pub(crate) const COHERE_IDLE_PER_DECODE: u32 = 4;
+pub(crate) const WHISPER_PARTIAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+pub(crate) const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 type WhisperPreview = Arc<Mutex<Option<transcriber::whisper::WhisperPreviewBackend>>>;
 
 struct SuccessfulPrivateCapture<'a> {

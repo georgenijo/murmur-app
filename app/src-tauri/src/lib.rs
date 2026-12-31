@@ -141,6 +141,7 @@ mod model_hardware_guidance;
 mod model_runtime;
 mod output_quieting;
 mod performance_metrics;
+pub mod pipeline_comparison;
 mod platform;
 mod resource_monitor;
 mod sentence_decode;
