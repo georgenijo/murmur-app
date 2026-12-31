@@ -80,7 +80,6 @@ impl TranscriptStageConfig {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn verbatim() -> Self {
         Self {
             cleanup_enabled: false,
