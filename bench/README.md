@@ -42,6 +42,42 @@ longest technical fixture include `Tauri` to `Tori`, `Parakeet` to `Para Key`,
 and `sherpa-onnx` to `Sherpa Onx`; Murmur's post-model vocabulary correction may
 repair some domain terms in normal app use, but the benchmark does not apply it.
 
+## Retained dictation benchmark
+
+Scores installed models on your own speech: clips the app stored because **Keep
+recordings to improve accuracy** was on. Everything runs on this Mac.
+
+```bash
+python3 scripts/retained_benchmark.py opt-in    # separate from the app setting
+python3 scripts/retained_benchmark.py review    # listen, then type the right text
+python3 scripts/retained_benchmark.py run       # compare models on the dev split
+python3 scripts/retained_benchmark.py run --split holdout --models MODEL_ID
+python3 scripts/retained_benchmark.py opt-out   # erase references, splits, reports
+```
+
+- **Reference text** is what Murmur should have written, typed by a person. Murmur's own text is shown only on
+  request (`/d`), and those clips are reported as their own stratum because
+  accepting a model's draft favors that model.
+- **Splits** are about 70% dev and 30% holdout within each duration and language.
+  A clip keeps its split, except that an edited reference matching a dev clip moves
+  to dev. Clips with the same words share a split. Pick a model on dev, then
+  confirm it once on holdout; every holdout run is counted in the report.
+- **Reports** hold word error rates with 95% intervals by duration, pace, content,
+  reference method and language. Groups under five distinct texts are pooled.
+- **Privacy:** inference runs with the network denied, and its transcripts are
+  deleted before the report is written. A reference is stored beside its recording,
+  so the app's 30-day expiry and **Delete recordings** erase it too. Because of that
+  expiry, results from different months cover different clips.
+
+A run stops if a clip has no detectable speech and prints that clip's name;
+`exclude NAME` drops it. To try the whole flow without recordings, build a
+synthetic store (macOS `say` plus the clips in `bench/audio`):
+
+```bash
+python3 scripts/retained_benchmark.py --store /tmp/rb/store --state /tmp/rb/state fixtures
+python3 scripts/retained_benchmark.py --store /tmp/rb/store --state /tmp/rb/state run
+```
+
 ## Vocabulary alias text evaluation
 
 `vocabulary-aliases.json` is a backend-neutral deterministic transform corpus. It exercises the production Smart Correction and CLI composition path without loading an audio model:

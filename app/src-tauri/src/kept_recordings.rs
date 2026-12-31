@@ -2,6 +2,8 @@
 //!
 //! Each kept dictation is one 16 kHz WAV and one JSON file with the same stem.
 //! The JSON is written last, so a reader treats a WAV without one as unfinished.
+//! `scripts/retained_benchmark.py` may add `<stem>.reference`, the text a person
+//! wrote for that clip; it expires and is deleted with the recording.
 //! Everything stays in Murmur's own data folder, readable only by this user, for
 //! [`RETENTION_MS`]. Nothing here is uploaded or logged beyond counts.
 
@@ -180,7 +182,10 @@ fn stored_files(root: &Path) -> Vec<StoredFile> {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if !matches!(path.extension()?.to_str()?, "wav" | "json" | "partial") {
+            if !matches!(
+                path.extension()?.to_str()?,
+                "wav" | "json" | "partial" | "reference"
+            ) {
                 return None;
             }
             let (created_at_ms, recording_id) = path.file_stem()?.to_str()?.split_once('-')?;
@@ -329,6 +334,26 @@ mod tests {
         delete_all(&root).unwrap();
         assert_eq!(summary(&root), KeptRecordingsSummary::default());
         assert!(root.join("notes.json").exists());
+    }
+
+    #[test]
+    fn a_benchmark_reference_is_erased_with_its_recording() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = root(temp.path());
+        let add = |id: u64, at: u64| {
+            keep(&root, &second(), &dictation(id), at, || true).unwrap();
+            let reference = root.join(format!("{at}-{id}.reference"));
+            fs::write(&reference, "{}").unwrap();
+            reference
+        };
+        let old = add(1, 0);
+        let recent = add(2, DAY_MS);
+        assert_eq!(summary(&root).count, 2);
+        assert_eq!(expire(&root, 30 * DAY_MS), 3);
+        assert!(!old.exists());
+        assert!(recent.exists());
+        delete_all(&root).unwrap();
+        assert!(!recent.exists());
     }
 
     #[test]
