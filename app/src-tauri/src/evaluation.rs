@@ -5,6 +5,8 @@
 //! models. Neither tier reads dictation history, app settings, the system
 //! clipboard, microphone input, or frontmost-window state.
 
+pub mod personal_aliases;
+
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

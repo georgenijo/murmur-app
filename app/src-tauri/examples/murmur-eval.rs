@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use ui_lib::evaluation::{self, EvaluationTier, RunOptions};
+use ui_lib::evaluation::{self, personal_aliases, EvaluationTier, RunOptions};
 
 fn usage() -> &'static str {
-    "Usage: cargo run --example murmur-eval -- <deterministic|hardware> [--fixtures DIR] [--output FILE] [--workspace-root DIR] [--machine-label LABEL]"
+    "Usage: cargo run --example murmur-eval -- <deterministic|hardware> [--fixtures DIR] [--output FILE] [--workspace-root DIR] [--machine-label LABEL]\n       cargo run --release --example murmur-eval -- personal-aliases [OUTPUT_FILE]"
 }
 
 fn main() {
@@ -18,6 +18,7 @@ fn run() -> Result<(), String> {
     let tier = match args.next().as_deref() {
         Some("deterministic") => EvaluationTier::Deterministic,
         Some("hardware") => EvaluationTier::Hardware,
+        Some("personal-aliases") => return personal_aliases(args.next().map(PathBuf::from)),
         Some("--help" | "-h") => {
             println!("{}", usage());
             return Ok(());
@@ -63,6 +64,42 @@ fn run() -> Result<(), String> {
     );
     if report.summary.failed > 0 {
         return Err("evaluation failures were reported".to_string());
+    }
+    Ok(())
+}
+
+/// Held-out comparison for `MURMUR_EXPERIMENT_PERSONAL_ALIASES`.
+fn personal_aliases(output: Option<PathBuf>) -> Result<(), String> {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("eval/personal-aliases/v1.json");
+    let report = personal_aliases::run(&corpus, 200)?;
+    println!(
+        "{} spellings learned from {} training edits",
+        report.learned.len(),
+        report.training_edits
+    );
+    println!("arm                  corrected  false  word errors  p50 us  p95 us  build us  bytes");
+    for (name, arm) in [
+        ("no saved spellings", &report.no_saved_spellings),
+        ("unchanged", &report.unchanged),
+        ("experiment", &report.experiment),
+    ] {
+        let tally = |tally: personal_aliases::Tally| format!("{}/{}", tally.count, tally.total);
+        let cost = &arm.cost;
+        println!(
+            "{name:<20} {:>9} {:>6} {:>12} {:>7.1} {:>7.1} {:>9.0} {:>6}",
+            tally(arm.corrected),
+            tally(arm.false_corrections),
+            tally(arm.word_errors),
+            cost.transform_p50_us.unwrap_or_default(),
+            cost.transform_p95_us.unwrap_or_default(),
+            cost.build_p50_us.unwrap_or_default(),
+            cost.matcher_bytes.unwrap_or_default(),
+        );
+    }
+    if let Some(output) = output {
+        let json = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
+        std::fs::write(&output, json)
+            .map_err(|error| format!("Could not write {}: {error}", output.display()))?;
     }
     Ok(())
 }

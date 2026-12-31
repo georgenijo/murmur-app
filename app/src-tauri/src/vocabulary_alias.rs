@@ -30,6 +30,7 @@ impl CorrectionMatcherSet {
             fuzzy,
             include_builtins,
             false,
+            false,
         )
     }
 
@@ -42,6 +43,7 @@ impl CorrectionMatcherSet {
         app_profiles: &[AppProfile],
         fuzzy: bool,
         include_builtins: bool,
+        personal_alias_variants: bool,
     ) -> Self {
         Self::build_with_policy(
             base_terms,
@@ -50,6 +52,7 @@ impl CorrectionMatcherSet {
             fuzzy,
             include_builtins,
             true,
+            personal_alias_variants,
         )
     }
 
@@ -60,6 +63,7 @@ impl CorrectionMatcherSet {
         fuzzy: bool,
         include_builtins: bool,
         contextual_code_terms: bool,
+        personal_alias_variants: bool,
     ) -> Self {
         let global_entries = applicable_entries(entries, None, app_profiles);
         let global_base_terms = if contextual_code_terms {
@@ -72,6 +76,7 @@ impl CorrectionMatcherSet {
             &global_entries,
             fuzzy,
             include_builtins && !contextual_code_terms,
+            personal_alias_variants,
         ));
 
         let mut bundle_ids = app_profiles
@@ -108,6 +113,7 @@ impl CorrectionMatcherSet {
                         &applicable,
                         fuzzy,
                         include_builtins && code_terms_enabled,
+                        personal_alias_variants,
                     ))
                 };
                 (bundle_id, matcher)
@@ -133,6 +139,7 @@ fn build_matcher(
     entries: &[&VocabularyEntry],
     fuzzy: bool,
     include_builtins: bool,
+    personal_alias_variants: bool,
 ) -> CorrectionMatcher {
     let mut terms = base_terms.to_vec();
     let mut pairs = Vec::new();
@@ -146,8 +153,13 @@ fn build_matcher(
         .iter()
         .filter_map(|entry| crate::homophone_context::vocabulary_word(&entry.written))
         .collect();
-    CorrectionMatcher::build(&terms, &pairs, fuzzy, include_builtins)
-        .with_homophone_terms(homophone_terms)
+    let matcher = CorrectionMatcher::build(&terms, &pairs, fuzzy, include_builtins)
+        .with_homophone_terms(homophone_terms);
+    if personal_alias_variants {
+        matcher.with_personal_alias_variants(&pairs)
+    } else {
+        matcher
+    }
 }
 
 fn applicable_entries<'a>(
@@ -622,6 +634,7 @@ mod tests {
             &[ordinary, technical, indexed],
             false,
             false,
+            false,
         );
         let prose = "Tori will deploy this on all the machines before going to be offline";
         let ordinary_expected =
@@ -672,6 +685,7 @@ mod tests {
             &[first.clone(), second],
             false,
             false,
+            false,
         );
         assert_eq!(
             set.select(Some("com.example.Editor"))
@@ -685,6 +699,7 @@ mod tests {
             &terms,
             &[],
             &[first],
+            false,
             false,
             false,
         );
