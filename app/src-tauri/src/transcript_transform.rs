@@ -651,8 +651,11 @@ impl TranscriptTransform for SmartCorrectionStage {
         }
         match &self.matcher {
             Some(matcher) if !matcher.is_empty() => {
-                let (text, explicit) =
-                    matcher.apply_traced(text, context.stages.correction_context());
+                let (text, explicit) = matcher.apply_traced_with_variants(
+                    text,
+                    context.stages.correction_context(),
+                    context.source == TranscriptSource::Live,
+                );
                 *self.trace.lock_or_recover() = Some(CorrectionTrace {
                     text: text.clone(),
                     explicit,

@@ -507,6 +507,7 @@ pub struct CorrectionMatcher {
     /// User-authored exact aliases. Kept separate from generic fuzzy terms so
     /// an explicit alias never broadens correction beyond the entered phrase.
     explicit_aliases: ExplicitAliasSet,
+    personal_alias_variants: Option<Box<ExplicitAliasSet>>,
     /// Tier-1 automaton over spoken phrases (case-insensitive, leftmost-longest).
     ac: Option<AhoCorasick>,
     /// Written replacement for each Tier-1 pattern, parallel to the automaton's
@@ -665,6 +666,7 @@ impl CorrectionMatcher {
         let has_terms = !map.is_empty();
         CorrectionMatcher {
             explicit_aliases,
+            personal_alias_variants: None,
             ac,
             replacements,
             fuzzy,
@@ -674,6 +676,32 @@ impl CorrectionMatcher {
             numeric_aliases,
             homophone_terms: Vec::new(),
         }
+    }
+
+    /// Try a literal hyphenated variant of an explicitly entered two-word
+    /// alias. Do not derive guesses from written forms or built-in vocabulary.
+    pub(crate) fn with_personal_alias_variants(mut self, pairs: &[(String, String)]) -> Self {
+        let aliases = pairs
+            .iter()
+            .filter_map(|(spoken, written)| {
+                let written = written.trim();
+                let (left, right) = spoken.trim().split_once(' ')?;
+                let eligible_word = |word: &str| {
+                    word.len() >= 3 && word.bytes().all(|byte| byte.is_ascii_alphabetic())
+                };
+                if written.is_empty() || !eligible_word(left) || !eligible_word(right) {
+                    return None;
+                }
+                Some(ExplicitAlias {
+                    spoken: format!("{left}-{right}").to_ascii_lowercase().chars().collect(),
+                    written: written.to_string(),
+                })
+            })
+            .collect::<Vec<_>>();
+        if !aliases.is_empty() {
+            self.personal_alias_variants = Some(Box::new(ExplicitAliasSet::build(aliases)));
+        }
+        self
     }
 
     /// Attach the user vocabulary spellings the homophone context pass may
@@ -719,6 +747,15 @@ impl CorrectionMatcher {
         text: &str,
         context: CorrectionContext,
     ) -> (String, Vec<Range<usize>>) {
+        self.apply_traced_with_variants(text, context, false)
+    }
+
+    pub(crate) fn apply_traced_with_variants(
+        &self,
+        text: &str,
+        context: CorrectionContext,
+        live: bool,
+    ) -> (String, Vec<Range<usize>>) {
         let has_context_trigger = CONTEXT_RULE_TRIGGERS_AC.find(text).is_some();
         let tokens = if has_context_trigger {
             context_tokens(text)
@@ -728,7 +765,13 @@ impl CorrectionMatcher {
         let mut output = String::with_capacity(text.len());
         let mut explicit = Vec::new();
         let run_fuzzy = self.fuzzy && !self.fuzzy_terms.is_empty();
-        for (range, protected) in explicit_segments(&self.explicit_aliases, text, |_| true) {
+        let mut segments = explicit_segments(&self.explicit_aliases, text, |_| true);
+        if live && context.register != TextRegister::Verbatim {
+            if let Some(variants) = &self.personal_alias_variants {
+                segments = add_personal_variant_segments(text, segments, variants);
+            }
+        }
+        for (range, protected) in segments {
             match protected {
                 Some(written) => {
                     let start = output.len();
@@ -937,6 +980,46 @@ impl CorrectionMatcher {
         }
         best.map(|(_, t)| t.written.as_str())
     }
+}
+
+/// Only inspect gaps left by exact aliases. Evaluate edge characters against
+/// the original text so a gap beside an exact match cannot create a boundary.
+fn add_personal_variant_segments(
+    text: &str,
+    segments: Vec<(Range<usize>, Option<String>)>,
+    variants: &ExplicitAliasSet,
+) -> Vec<(Range<usize>, Option<String>)> {
+    if !text.as_bytes().contains(&b'-') {
+        return segments;
+    }
+    let mut expanded = Vec::with_capacity(segments.len());
+    for (range, written) in segments {
+        if written.is_some() {
+            expanded.push((range, written));
+            continue;
+        }
+        let offset = range.start;
+        let matches = explicit_segments(variants, &text[range], |span| {
+            let before = text[..offset + span.start].chars().next_back();
+            let mut after = text[offset + span.end..].chars();
+            let left = before.is_none_or(|character| {
+                character.is_whitespace() || matches!(character, '(' | '[' | '"' | '“')
+            });
+            let right = match after.next() {
+                None => true,
+                Some(')' | ']' | '"' | '”') => true,
+                Some('.' | ',' | '!' | '?' | ':' | ';') => {
+                    after.next().is_none_or(char::is_whitespace)
+                }
+                Some(character) => character.is_whitespace(),
+            };
+            left && right
+        });
+        expanded.extend(matches.into_iter().map(|(span, written)| {
+            (offset + span.start..offset + span.end, written)
+        }));
+    }
+    expanded
 }
 
 /// Split `text` into explicit-alias spans (`Some(written)`, protected from
