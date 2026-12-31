@@ -42,6 +42,15 @@ pub enum Category {
     NearHomophone,
     /// Ordinary English that resembles a developer term and must survive.
     Guard,
+    /// Plain dictation with no trap and no developer term.
+    Everyday,
+}
+
+impl Category {
+    /// Ordinary English: nothing in the sentence should change.
+    fn is_prose(self) -> bool {
+        matches!(self, Self::Guard | Self::Everyday)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,8 +91,8 @@ impl Corpus {
             if !ids.insert(case.id.as_str()) {
                 return Err(format!("duplicate case '{}'", case.id));
             }
-            if case.terms.is_empty() {
-                return Err(format!("case '{}' has no terms", case.id));
+            if case.terms.is_empty() != (case.category == Category::Everyday) {
+                return Err(format!("case '{}' has the wrong terms", case.id));
             }
             let units = reference_units(&case.reference, &case.terms);
             for term in &case.terms {
@@ -196,7 +205,7 @@ impl Arm {
         Self::TechnicalVocabulary,
     ];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Uncorrected => "Uncorrected",
             Self::Defaults => "Defaults",
@@ -508,6 +517,9 @@ pub struct LaneScore {
     pub fixed_words: usize,
     /// Words that were right without the setting: the ones it could break.
     pub words_at_risk: usize,
+    /// The same two counts for ordinary-English sentences only.
+    pub prose_words_at_risk: usize,
+    pub prose_broken_words: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -526,9 +538,41 @@ pub struct ArmReport {
     pub broken: Vec<BrokenWord>,
     /// Every inexact non-guard term in recognized speech, most frequent first.
     pub substitutions: Vec<Substitution>,
+    /// Final text by lane and sentence.
+    pub outputs: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// One engine's recognized speech, over every voice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub fixed: usize,
+    pub broken: usize,
+    pub at_risk: usize,
+    pub prose_broken: usize,
+    pub prose_at_risk: usize,
 }
 
 impl ArmReport {
+    /// Totals for recognized speech, for one engine or for all of them.
+    pub fn totals(&self, engine: Option<&str>) -> Totals {
+        let mut total = Totals::default();
+        for lane in self
+            .recognized()
+            .filter(|lane| engine.is_none_or(|engine| engine_of(&lane.lane) == engine))
+        {
+            total.fixed += lane.fixed_words;
+            total.at_risk += lane.words_at_risk;
+            total.prose_at_risk += lane.prose_words_at_risk;
+            total.prose_broken += lane.prose_broken_words;
+            total.broken += self
+                .broken
+                .iter()
+                .filter(|word| word.lane == lane.lane)
+                .count();
+        }
+        total
+    }
+
     fn recognized(&self) -> impl Iterator<Item = &LaneScore> {
         self.lanes.iter().filter(|lane| lane.lane != PERFECT_LANE)
     }
@@ -569,6 +613,10 @@ pub struct Report {
     pub speech_fingerprint: String,
     pub cases: usize,
     pub arms: Vec<ArmReport>,
+}
+
+fn engine_of(lane: &str) -> &str {
+    lane.split('/').next().unwrap_or(lane)
 }
 
 struct LaneInput<'a> {
@@ -632,6 +680,7 @@ fn run_arm(arm: Arm, corpus: &Corpus, lanes: &[LaneInput<'_>]) -> Result<ArmRepo
     let mut broken = Vec::new();
     let mut substitutions: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut scores = Vec::new();
+    let mut outputs = BTreeMap::new();
     for lane in lanes {
         let inputs = match &lane.boosted {
             Some(boosted) if arm.uses_vocabulary() => boosted,
@@ -644,7 +693,10 @@ fn run_arm(arm: Arm, corpus: &Corpus, lanes: &[LaneInput<'_>]) -> Result<ArmRepo
             exact_sentences: 0,
             fixed_words: 0,
             words_at_risk: 0,
+            prose_words_at_risk: 0,
+            prose_broken_words: 0,
         };
+        let mut texts = BTreeMap::new();
         for (index, case) in corpus.cases.iter().enumerate() {
             let units = reference_units(&case.reference, &case.terms);
             let output = corrector.apply(inputs[index])?;
@@ -658,8 +710,11 @@ fn run_arm(arm: Arm, corpus: &Corpus, lanes: &[LaneInput<'_>]) -> Result<ArmRepo
                 let actual = &after[position];
                 let is_right = *actual == unit.text;
                 if before[position] == unit.text {
+                    let prose = usize::from(case.category.is_prose());
                     score.words_at_risk += 1;
+                    score.prose_words_at_risk += prose;
                     if !is_right {
+                        score.prose_broken_words += prose;
                         broken.push(BrokenWord {
                             lane: lane.id.clone(),
                             case: case.id.clone(),
@@ -681,14 +736,16 @@ fn run_arm(arm: Arm, corpus: &Corpus, lanes: &[LaneInput<'_>]) -> Result<ArmRepo
                         .entry(case.category)
                         .or_default()
                         .record(&unit.text, actual);
-                    if !is_right && lane.id != PERFECT_LANE && case.category != Category::Guard {
+                    if !is_right && lane.id != PERFECT_LANE && !case.category.is_prose() {
                         *substitutions
                             .entry((unit.text.clone(), actual.clone()))
                             .or_default() += 1;
                     }
                 }
             }
+            texts.insert(case.id.clone(), output);
         }
+        outputs.insert(lane.id.clone(), texts);
         scores.push(score);
     }
     let mut substitutions: Vec<Substitution> = substitutions
@@ -705,7 +762,61 @@ fn run_arm(arm: Arm, corpus: &Corpus, lanes: &[LaneInput<'_>]) -> Result<ArmRepo
         lanes: scores,
         broken,
         substitutions,
+        outputs,
     })
+}
+
+/// Correction time per dictation for one setting, in microseconds.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cost {
+    pub arm: Arm,
+    pub p50_us: f64,
+    pub p95_us: f64,
+    pub max_us: f64,
+    /// Building the matcher, which happens when settings change.
+    pub build_us: f64,
+}
+
+/// Time the transform for every recorded sentence, best of `rounds` each, so
+/// that other work on the machine does not count.
+pub fn measure(corpus: &Corpus, captures: &Captures, rounds: usize) -> Result<Vec<Cost>, String> {
+    use std::time::Instant;
+    let mut costs = Vec::new();
+    for arm in Arm::ALL {
+        let mut build_us = f64::MAX;
+        for _ in 0..5 {
+            let started = Instant::now();
+            let _ = Corrector::new(arm, corpus);
+            build_us = build_us.min(started.elapsed().as_secs_f64() * 1e6);
+        }
+        let corrector = Corrector::new(arm, corpus);
+        let mut times = Vec::new();
+        for text in captures.lanes.iter().flat_map(|lane| lane.plain.values()) {
+            let mut best = f64::MAX;
+            for _ in 0..rounds.max(1) {
+                let started = Instant::now();
+                std::hint::black_box(corrector.apply(text)?);
+                best = best.min(started.elapsed().as_secs_f64() * 1e6);
+            }
+            times.push(best);
+        }
+        times.sort_by(f64::total_cmp);
+        let at = |share: usize| {
+            times
+                .get(times.len().saturating_sub(1) * share / 100)
+                .copied()
+                .unwrap_or_default()
+        };
+        costs.push(Cost {
+            arm,
+            p50_us: at(50),
+            p95_us: at(95),
+            max_us: at(100),
+            build_us,
+        });
+    }
+    Ok(costs)
 }
 
 // --- Baseline ----------------------------------------------------------------
@@ -914,6 +1025,24 @@ pub fn render_markdown(report: &Report) -> String {
         );
     }
 
+    out.push_str("\n## By engine\n\n");
+    out.push_str("| Engine | Setting | Words fixed | Words broken | Broken in ordinary prose |\n");
+    out.push_str("| --- | --- | ---: | ---: | ---: |\n");
+    let engines: BTreeSet<&str> = lanes.iter().map(|lane| engine_of(lane)).collect();
+    for engine in engines {
+        for arm in &report.arms {
+            let total = arm.totals(Some(engine));
+            let _ = writeln!(
+                out,
+                "| {engine} | {} | {} | {} | {} |",
+                arm.arm.label(),
+                total.fixed,
+                share(total.broken, total.at_risk),
+                share(total.prose_broken, total.prose_at_risk)
+            );
+        }
+    }
+
     out.push_str("\n## Broken words\n\n");
     type BrokenRow<'a> = (&'a str, &'a str, &'a str, Cause);
     let mut broken: BTreeMap<BrokenRow, (BTreeSet<Arm>, BTreeSet<&str>)> = BTreeMap::new();
@@ -976,6 +1105,9 @@ mod tests {
 
     const CORPUS: &str = include_str!("../../../bench/developer-vocabulary.json");
     const CAPTURES: &str = include_str!("../../../bench/developer-vocabulary-captures.json");
+    const HELD_OUT: &str = include_str!("../../../bench/developer-vocabulary-heldout.json");
+    const HELD_OUT_CAPTURES: &str =
+        include_str!("../../../bench/developer-vocabulary-heldout-captures.json");
     const BASELINE: &str = include_str!("../../../bench/developer-vocabulary-baseline.json");
 
     fn spans(reference: &str, terms: &[&str], hypothesis: &str) -> Vec<String> {
@@ -1029,6 +1161,33 @@ mod tests {
             problems.join("\n")
         );
         assert!(arm(&report, Arm::Uncorrected).broken.is_empty());
+    }
+
+    #[test]
+    fn held_out_captures_are_current_and_prose_is_counted_apart() {
+        let corpus = Corpus::parse(HELD_OUT).unwrap();
+        let captures = Captures::parse(HELD_OUT_CAPTURES, &corpus).unwrap();
+        assert!(corpus
+            .cases
+            .iter()
+            .any(|case| case.category == Category::Everyday && case.terms.is_empty()));
+        let report = run(&corpus, &captures).unwrap();
+        let strongest = arm(&report, Arm::TechnicalVocabulary);
+        let all = strongest.totals(None);
+        assert!(0 < all.prose_broken && all.prose_broken <= all.broken);
+        assert!(all.prose_at_risk < all.at_risk);
+        let engines: BTreeSet<&str> = strongest
+            .recognized()
+            .map(|lane| engine_of(&lane.lane))
+            .collect();
+        assert_eq!(
+            engines
+                .iter()
+                .map(|engine| strongest.totals(Some(engine)).broken)
+                .sum::<usize>(),
+            all.broken
+        );
+        assert_eq!(arm(&report, Arm::Uncorrected).totals(None).broken, 0);
     }
 
     #[test]
