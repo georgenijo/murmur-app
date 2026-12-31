@@ -21,6 +21,7 @@ python3 scripts/build_capture_helpers.py   # once, before the first Rust build
 ## Judgment calls no check enforces
 
 - A behaviour bug (fails, flickers, timing, state, permissions, audio): reproduce it in the running native app before changing code and repeat the steps on the fixed build. A screenshot already reproduces an appearance bug.
+- Test Murmur changes on the Mac mini, not the MacBook.
 - Verify UI changes in the built native app, not a browser preview. Without native verification, open the PR as a draft.
 - A layout fix gets a geometry or DOM assertion.
 - Keep transcript, audio, clipboard, selection, and private-corpus content out of logs and reports.

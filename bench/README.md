@@ -149,6 +149,49 @@ cargo run --release --example vocab-bench -- capture
 The captures come from macOS voices, not people. Use them to compare settings
 and catch regressions, not to predict accuracy on real speech.
 
+### Held-out sentences
+
+`developer-vocabulary-heldout.json` has the same format plus `everyday`
+sentences: plain dictation with no developer term. It was written before any
+tuning, by an author who was not told how the correction would change. Tune
+only on `developer-vocabulary.json`, and score a finished candidate once:
+
+```bash
+cargo run --release --example vocab-bench -- score --set heldout
+```
+
+The pass mark was fixed before the first run. Compared with **Technical app +
+user vocabulary**, a candidate must:
+
+- keep at least 70% of the words it fixes;
+- break at most a quarter as many words, whatever the cause;
+- break at most 1% of the words in ordinary sentences (`guard` and `everyday`);
+- fix clearly more words than it breaks on every engine.
+
+If a candidate changes after its held-out result is known, write a new held-out
+set for the final numbers.
+
+**Result so far.** One candidate has been scored, once, over two engines and
+three voices. It rewrote a phrase of ordinary words only when the sentence also
+held a software word (one in a technical app, two elsewhere), a code-shaped
+name, or grammar that only fits a name. The rule is in commit `cbad2312`. It
+missed the mark and is not in the app:
+
+| Setting | Words fixed | Words broken | Broken in ordinary prose | Broken in perfect text |
+| --- | ---: | ---: | ---: | ---: |
+| Defaults | 0 | 0 of 9,311 | 0 of 5,063 | 0 |
+| User vocabulary | 158 | 149 | 145 (2.86%) | 24 |
+| Technical app + user vocabulary | 182 | 161 | 157 (3.10%) | 26 |
+| Candidate, in a technical app | 135 | 74 | 70 (1.38%) | 11 |
+
+On the tuning sentences the same rule kept all 81 fixes and left 5 breaks of
+59, so that set alone is too easy to judge a rule by. Ordinary office sentences
+about a due date or a user ID share their words with software, and real developer sentences
+often hold no software word at all. Of the 161 breaks, 14 come from the decoder,
+which no correction rule can undo.
+
+These sentences have now been seen. Score the next candidate on a new set.
+
 ## Full pipeline observation
 
 A separate native dev-app smoke recorded 4.47 seconds and pasted the exact

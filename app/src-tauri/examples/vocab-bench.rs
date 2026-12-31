@@ -8,15 +8,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ui_lib::developer_vocabulary_eval::{
-    inputs_sha256, render_markdown, run, Baseline, Captures, Corpus, Lane, VERSION,
+    inputs_sha256, measure, render_markdown, run, Baseline, Captures, Corpus, Lane, VERSION,
 };
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use ui_lib::transcriber::CoreMlBackend;
 use ui_lib::transcriber::{parse_wav_to_samples, ParakeetBackend, TranscriptionBackend};
 
 const USAGE: &str = "Usage: cargo run --example vocab-bench -- \
-    score [--output DIR] [--write-baseline] | \
-    capture [--voices Samantha,Daniel,Karen] [--models ID,ID]";
+    score [--set heldout] [--output DIR] [--write-baseline] | \
+    capture [--set heldout] [--voices Samantha,Daniel,Karen] [--models ID,ID]";
 const DEFAULT_VOICES: &str = "Samantha,Daniel,Karen";
 const DEFAULT_MODELS: &str = "parakeet-ultra-coreml,parakeet-tdt-0.6b-v3-coreml";
 
@@ -34,11 +34,16 @@ fn dispatch() -> Result<(), String> {
     let bench = manifest_dir.join("../../bench");
     let mut output = manifest_dir.join("target/vocab-bench");
     let mut write_baseline = false;
+    let mut set = "developer-vocabulary".to_string();
     let mut voices = DEFAULT_VOICES.to_string();
     let mut models = DEFAULT_MODELS.to_string();
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("missing value for {flag}"));
         match (command.as_str(), flag.as_str()) {
+            ("score" | "capture", "--set") => match value()?.as_str() {
+                "heldout" => set.push_str("-heldout"),
+                other => return Err(format!("unknown set '{other}'")),
+            },
             ("score", "--output") => output = PathBuf::from(value()?),
             ("score", "--write-baseline") => write_baseline = true,
             ("capture", "--voices") => voices = value()?,
@@ -47,8 +52,8 @@ fn dispatch() -> Result<(), String> {
         }
     }
     match command.as_str() {
-        "score" => score(&bench, &output, write_baseline),
-        "capture" => capture(&bench, &voices, &models),
+        "score" => score(&bench, &set, &output, write_baseline),
+        "capture" => capture(&bench, &set, &voices, &models),
         "--help" | "-h" => {
             println!("{USAGE}");
             Ok(())
@@ -71,10 +76,10 @@ fn json<T: serde::Serialize>(value: &T) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
-fn score(bench: &Path, output: &Path, write_baseline: bool) -> Result<(), String> {
-    let corpus_json = read(&bench.join("developer-vocabulary.json"))?;
-    let captures_json = read(&bench.join("developer-vocabulary-captures.json"))?;
-    let baseline_path = bench.join("developer-vocabulary-baseline.json");
+fn score(bench: &Path, set: &str, output: &Path, write_baseline: bool) -> Result<(), String> {
+    let corpus_json = read(&bench.join(format!("{set}.json")))?;
+    let captures_json = read(&bench.join(format!("{set}-captures.json")))?;
+    let baseline_path = bench.join(format!("{set}-baseline.json"));
     let corpus = Corpus::parse(&corpus_json)?;
     let captures = Captures::parse(&captures_json, &corpus)?;
     let report = run(&corpus, &captures)?;
@@ -84,7 +89,28 @@ fn score(bench: &Path, output: &Path, write_baseline: bool) -> Result<(), String
     let markdown = render_markdown(&report);
     write(&output.join("report.json"), &json(&report)?)?;
     write(&output.join("report.md"), &markdown)?;
-    println!("{markdown}\nReport: {}", output.display());
+    println!("{markdown}\n## Added time per dictation\n");
+    println!(
+        "| Setting | p50 | p95 | Max | Settings change |\n| --- | ---: | ---: | ---: | ---: |"
+    );
+    let costs = measure(&corpus, &captures, 50)?;
+    for cost in &costs {
+        println!(
+            "| {} | {:.1} us | {:.1} us | {:.1} us | {:.2} ms |",
+            cost.arm.label(),
+            cost.p50_us,
+            cost.p95_us,
+            cost.max_us,
+            cost.build_us / 1000.0
+        );
+    }
+    write(&output.join("cost.json"), &json(&costs)?)?;
+    println!("\nReport: {}", output.display());
+
+    // The held-out set has a fixed pass mark, not a baseline.
+    if set != "developer-vocabulary" {
+        return Ok(());
+    }
 
     if write_baseline {
         write(
@@ -147,8 +173,8 @@ fn synthesize(directory: &Path, voice: &str, spoken: &str) -> Result<Vec<f32>, S
     Ok(samples)
 }
 
-fn capture(bench: &Path, voices: &str, models: &str) -> Result<(), String> {
-    let corpus = Corpus::parse(&read(&bench.join("developer-vocabulary.json"))?)?;
+fn capture(bench: &Path, set: &str, voices: &str, models: &str) -> Result<(), String> {
+    let corpus = Corpus::parse(&read(&bench.join(format!("{set}.json")))?)?;
     let vocabulary = corpus.decoder_vocabulary();
     let directory = std::env::temp_dir().join(format!("vocab-bench-{}", std::process::id()));
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
@@ -201,10 +227,10 @@ fn capture(bench: &Path, voices: &str, models: &str) -> Result<(), String> {
         lanes,
     };
     write(
-        &bench.join("developer-vocabulary-captures.json"),
+        &bench.join(format!("{set}-captures.json")),
         &json(&captures)?,
     )?;
-    println!("Captures written. Review them, then run `score --write-baseline`.");
+    println!("Captures written. Review them, then run `score`.");
     Ok(())
 }
 

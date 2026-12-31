@@ -16,7 +16,7 @@ fn options(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Options
         model: String::new(),
         audio_dir: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/audio")),
         iterations: 5,
-        cold_fixture: "medium".to_string(),
+        cold_fixture: None,
     };
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(USAGE)?;
@@ -24,7 +24,7 @@ fn options(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Options
             "--model" => options.model = value,
             "--audio-dir" => options.audio_dir = PathBuf::from(value),
             "--iterations" => options.iterations = value.parse().map_err(|_| USAGE)?,
-            "--cold-fixture" => options.cold_fixture = value,
+            "--cold-fixture" => options.cold_fixture = Some(value),
             _ => return Err(USAGE.to_string()),
         }
     }
