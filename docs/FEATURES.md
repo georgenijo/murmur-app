@@ -346,6 +346,14 @@ SHA-256-verified 20-clip voice corpus against baseline and candidate commits.
 The compile-time feature, recorder IPC, separate bundle/data/log namespace,
 headless runner, and regression gate are excluded from normal distribution.
 
+### Retained dictation benchmark
+
+Developer-only `scripts/retained_benchmark.py` scores installed models on
+dictations kept with "Keep recordings to improve accuracy". It has its own opt-in,
+and uses a clip only after a person listens to it and types the reference text.
+Clips get a permanent dev or holdout split, and reports hold pooled numbers only.
+See [`bench/README.md`](../bench/README.md#retained-dictation-benchmark).
+
 ## 9. Platform, privacy, distribution
 
 - macOS 14+ on Apple Silicon. App builds fail explicitly for non-macOS targets.
