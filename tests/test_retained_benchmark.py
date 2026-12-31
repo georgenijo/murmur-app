@@ -288,6 +288,23 @@ class NetworkTests(Base):
         self.assertNotIn(str(self.root), " ".join(build))
         self.assertEqual(inference[:3], ["/usr/bin/sandbox-exec", "-p", bench.DENY_NETWORK])
 
+    def test_the_speech_helper_lands_executable_beside_the_harness(self) -> None:
+        raw = self.root / "raw.json"
+        raw.write_text('{"results": []}')
+        helper = self.root / "app/src-tauri/binaries" / bench.SPEECH_HELPER
+        helper.parent.mkdir(parents=True)
+        helper.write_text("helper")
+        helper.chmod(0o644)  # as Git checks it out
+        built = json.dumps({"executable": str(self.root / "headless_benchmark-1")})
+        finished = subprocess.CompletedProcess([], 0, stdout=built, stderr="")
+        with (
+            mock.patch.object(bench, "REPO_ROOT", self.root),
+            mock.patch.object(subprocess, "run", return_value=finished),
+            mock.patch("builtins.print"),
+        ):
+            bench.run_models(self.root, raw, [], False)
+        self.assertTrue(os.access(self.root / bench.SPEECH_HELPER, os.X_OK))
+
     @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "macOS only")
     def test_the_sandbox_profile_blocks_connections(self) -> None:
         code = "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(); socket.create_connection(s.getsockname())"

@@ -566,11 +566,14 @@ def run_models(corpus: Path, raw_path: Path, models: list[str], thorough: bool) 
         cwd=tauri, check=True, stdout=subprocess.PIPE, text=True,
     )
     # Cohere runs in a helper that Murmur looks for beside its own executable.
+    # Git stores that helper without its execute bit.
     helper = tauri / "binaries" / SPEECH_HELPER
     for line in build.stdout.splitlines():
         executable = json.loads(line).get("executable") if line.startswith("{") else None
         if executable and Path(executable).name.startswith("headless_benchmark-") and helper.is_file():
-            shutil.copy2(helper, Path(executable).with_name(SPEECH_HELPER))
+            beside = Path(executable).with_name(SPEECH_HELPER)
+            shutil.copyfile(helper, beside)
+            beside.chmod(0o755)
     command = [
         "/usr/bin/sandbox-exec", "-p", DENY_NETWORK,
         sys.executable, str(REPO_ROOT / "scripts" / "murmur_bench.py"), "run",
