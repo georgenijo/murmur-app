@@ -1,20 +1,21 @@
-//! Transcribe finished sentences while speaking, for Cohere Transcribe 2.
+//! Transcribe while speaking, for models that decode all the audio they are given.
 //!
-//! That model always decodes all the audio it is given, so the wait at Stop grew
-//! with the length of the dictation. While the user speaks, this module offers
-//! the speech since the last finished sentence at each pause. If nothing was said
-//! after the last decode, Stop has the text already.
+//! With such a model the wait at Stop grows with the dictation. While the user
+//! speaks, this module offers the latest speech at each pause, and now and then
+//! when there is none. If nothing was said after the last decode, Stop has the
+//! text already. Otherwise it decodes only the end.
 //!
-//! The model writes best with everything said before, so sentences are only
-//! finished, and left out of later decodes, once [`LONG`] speech is open. A pause alone does
-//! not end a sentence: decoded up to a pause for thought, the model still writes
-//! a full stop there. So a sentence only counts as finished once a later decode,
-//! which also heard what came next, ends it at the same words and goes on with a
-//! new sentence. The later decode's text is kept. At Stop only the audio after the last finished sentence is left.
+//! A decode is trusted up to where an earlier one ended, once it also heard
+//! [`RIGHT`] more speech: up to a pause for thought the model writes a full stop
+//! that it takes back when it hears the rest. Later decodes leave that part out,
+//! except for its last [`LEFT`] or more. The model needs to hear what was said
+//! before, or it drops punctuation and mishears words. That speech has its text
+//! already, so its words show where the new ones begin ([`resume`]).
 //!
 //! The speech is the audio between the first and last of the incremental VAD's
-//! segments, without long silences ([`fill_gaps`]). At Stop the final kept audio must start with exactly the samples
-//! the finished sentences were decoded from, or the whole clip is decoded.
+//! segments, without long silences ([`fill_gaps`]). At Stop the final kept audio
+//! must start with exactly the samples the trusted text was decoded from, and its
+//! end must read like what was heard before, or the whole clip is decoded.
 //!
 //! State is keyed by recording id, no lock is held across inference, and nothing
 //! logs audio or text.
@@ -22,18 +23,35 @@
 use crate::stream_reuse::{Bounds, EDGE_MARGIN, MIN_PAUSE};
 use crate::vad_stream::StreamSnapshot;
 
-/// New speech before the next decode.
+/// New speech before the next decode at a pause the user has already ended. At a
+/// pause that is still going on any new speech will do: Stop may come next.
 const MIN_NEW: usize = 2 * 16_000;
+/// Silence after the last VAD segment that counts as a pause.
+const QUIET: usize = 3_200;
 /// With this much new speech any gap between VAD segments will do, not only a
 /// [`MIN_PAUSE`]: fluent speech leaves less than that between sentences.
-const ANY_GAP: usize = 5 * 16_000;
-/// Words before a full stop that two decodes must agree on, and how many more or
-/// fewer words the later one may have written before them.
+const ANY_GAP: usize = 3 * 16_000;
+/// With this much new speech and no gap at all, it is cut at its quietest place
+/// in the last [`SEARCH`].
+const TALKING: usize = 3 * 16_000;
+const SEARCH: usize = 16_000;
+/// The next decode also waits for this share of what it would decode again, so
+/// that the work stays bounded when nothing can be left out. The second is for a
+/// pause that is still going on.
+const SHARE: usize = 8;
+const PAUSED_SHARE: usize = 20;
+/// Words before a place in the text that two decodes must agree on, and how many
+/// more or fewer words the later one may have written before them.
 const SAME_WORDS: usize = 4;
 const DRIFT: usize = 3;
-/// Open speech from which on sentences are finished. Decoding this much takes
-/// about 0.3 s on an M5 Pro.
-const LONG: usize = 30 * 16_000;
+/// Nothing is left out of a decode shorter than this.
+const WHOLE: usize = 12 * 16_000;
+/// Speech a decode must have heard after a place to be trusted before it.
+const RIGHT: usize = 4 * 16_000;
+/// Trusted speech that is decoded again for the words after it, and how much more
+/// of it to start at a sentence.
+const LEFT: usize = 4 * 16_000;
+const TO_SENTENCE: usize = 3 * 16_000;
 /// Last words of a decode that more audio may change without it meaning anything.
 const LOOSE_END: usize = 3;
 /// Gaps between VAD segments up to this long are decoded too.
@@ -61,7 +79,7 @@ pub(crate) fn fill_gaps(segments: &[Bounds]) -> Vec<Bounds> {
 pub(crate) enum Reason {
     /// No session: Stop came before the first tick, or it was cancelled.
     Inactive,
-    /// No sentence was known to be finished.
+    /// Nothing could be left out yet.
     NoSentence,
     DecodeError,
     /// The capture buffer was reset while recording.
@@ -88,18 +106,36 @@ impl Reason {
     }
 }
 
-/// Whole VAD segments, with the gaps to keep, to add before the next decode.
+/// Speech to add before the next decode, with the gaps to keep.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Plan {
-    first: usize,
-    segments: Vec<Bounds>,
+    from: usize,
+    spans: Vec<Bounds>,
+    /// The speech goes on: end at the quietest place near the end instead.
+    talking: bool,
 }
 
 impl Plan {
     /// Where to start reading the raw recording.
     pub fn raw_start(&self) -> usize {
-        self.segments[0].0
+        self.spans[0].0
     }
+}
+
+/// How much shorter `span` is when it ends at its quietest place.
+fn quietest(span: &[f32]) -> usize {
+    const FRAME: usize = 480;
+    let near = &span[span.len().saturating_sub(SEARCH)..];
+    let loudness = |at: usize| -> f32 {
+        near[at..at + FRAME]
+            .iter()
+            .map(|sample| sample * sample)
+            .sum()
+    };
+    (0..near.len().saturating_sub(FRAME))
+        .step_by(FRAME / 3)
+        .min_by(|a, b| loudness(*a).total_cmp(&loudness(*b)))
+        .map_or(0, |at| near.len() - at - FRAME / 2)
 }
 
 /// Speech to decode: everything kept since the last finished sentence.
@@ -112,24 +148,41 @@ pub(crate) struct Ready {
 /// What Stop may use.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Finished {
+    /// The text before `known`, or all of it.
     pub text: String,
     /// Where the audio that is left to decode starts; `None` when `text` already
     /// covers all of it.
     pub rest: Option<usize>,
+    /// Trusted parts of the text.
     pub sentences: usize,
-    /// What the last decode while speaking read in the audio from `rest` on.
+    /// The trusted text that the audio from `rest` on starts with.
+    pub known: String,
+    /// What the last decode while speaking read after `known`.
     pub heard: String,
 }
 
-/// Whether `text` starts like what was `heard`, counting words with their case
-/// and punctuation. Cut off from the speech before it, the model sometimes drops
+/// Whether `text` starts like what was `heard`: nearly the same words, and not much
+/// less punctuation. Cut off from the speech before it, the model sometimes drops
 /// all punctuation and mishears words it had right before.
 pub(crate) fn agrees(heard: &str, text: &str) -> bool {
-    let mut heard: Vec<&str> = heard.split_whitespace().collect();
+    /// Words, and after how many of them a mark comes.
+    fn read(text: &str) -> (Vec<String>, Vec<usize>) {
+        let (mut words, mut marks) = (Vec::new(), Vec::new());
+        for token in text.split(|c: char| c.is_whitespace() || c == '-') {
+            let word = plain(token);
+            if !word.is_empty() {
+                words.push(word);
+            }
+            if token.ends_with([',', '.', '?', '!', ';', ':']) {
+                marks.push(words.len());
+            }
+        }
+        (words, marks)
+    }
+    let ((mut heard, heard_marks), (mut text, marks)) = (read(heard), read(text));
     heard.truncate(heard.len().saturating_sub(LOOSE_END));
-    let allowed = (heard.len() * 3 / 20).max(1);
-    let longest = heard.len() + allowed;
-    let text: Vec<&str> = text.split_whitespace().take(longest).collect();
+    let allowed = (heard.len() * 3).div_ceil(20).max(1);
+    text.truncate(heard.len() + allowed);
     // Edit distance to the closest start of `text`.
     let mut row: Vec<usize> = (0..=text.len()).collect();
     for (index, left) in heard.iter().enumerate() {
@@ -141,13 +194,16 @@ pub(crate) fn agrees(heard: &str, text: &str) -> bool {
             diagonal = std::mem::replace(&mut row[at + 1], edits);
         }
     }
+    let up_to = |marks: &[usize], words| marks.iter().filter(|at| **at <= words).count();
     row.into_iter().min().is_some_and(|edits| edits <= allowed)
+        && 2 * up_to(&marks, text.len()) >= up_to(&heard_marks, heard.len())
 }
 
-/// Whether this recording decodes sentences while speaking. Always on for the
-/// model; pauses come from the incremental VAD, so not with the VAD off.
+/// Whether this recording decodes while speaking like this. Pauses come from the
+/// incremental VAD, so not with the VAD off.
 pub(crate) fn applies(settings: &crate::dictation_context::TranscriptionSettings) -> bool {
-    settings.model_name == crate::transcriber::COHERE_MODEL_NAME
+    crate::model_runtime::stop_strategy(&settings.model_name)
+        == Some(crate::model_runtime::StopStrategy::Overlap)
         && crate::vad::is_enabled(settings.vad_sensitivity)
         && (settings.streaming_pipeline_enabled || settings.incremental_vad_enabled)
 }
@@ -156,15 +212,15 @@ pub(crate) fn applies(settings: &crate::dictation_context::TranscriptionSettings
 pub(crate) struct SentenceDecode {
     id: u64,
     failed: Option<Reason>,
-    /// VAD segments moved into `kept`.
-    segments: usize,
+    /// Where in the raw recording `kept` ends.
+    taken: usize,
     /// Kept speech so far: a prefix of the final kept audio.
     kept: Vec<f32>,
-    /// Finished sentences, and where in `kept` they end.
-    text: String,
+    /// The trusted text in parts, and where in `kept` each starts.
+    parts: Vec<(usize, String)>,
+    /// Where in `kept` the trusted text ends.
     cut: usize,
-    sentences: usize,
-    /// Decodes since `cut`: where in `kept` each ended, and its text.
+    /// Decodes since `cut`: where in `kept` each ended, and its text from `cut` on.
     open: Vec<(usize, String)>,
 }
 
@@ -175,32 +231,75 @@ pub(crate) fn join(a: &str, b: &str) -> String {
     }
 }
 
-/// Split `later` where `earlier` ended, if both end a sentence there with the same
-/// words and `later` goes on with a new one.
-fn split<'a>(later: &'a str, earlier: &str) -> Option<(&'a str, &'a str)> {
-    if !earlier.ends_with(['.', '?', '!']) {
+/// A word without its case and punctuation.
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// How many words of `later` `earlier` ended after, if both read the same there.
+fn place(later: &[&str], earlier: &str) -> Option<usize> {
+    let old: Vec<String> = earlier.split_whitespace().map(plain).collect();
+    let new: Vec<String> = later.iter().map(|word| plain(word)).collect();
+    let same = &old[old.len().saturating_sub(SAME_WORDS)..];
+    if same.is_empty() {
         return None;
     }
-    let old: Vec<&str> = earlier.split(' ').collect();
-    let new: Vec<&str> = later.split(' ').collect();
-    let same = &old[old.len().saturating_sub(SAME_WORDS)..];
     let drift = if same.len() < SAME_WORDS { 0 } else { DRIFT };
-    let words = (same.len()..new.len())
+    (same.len()..=new.len())
         .filter(|&words| {
-            words.abs_diff(old.len()) <= drift
-                && new[words - same.len()..words] == *same
-                && new[words].starts_with(char::is_uppercase)
+            words.abs_diff(old.len()) <= drift && new[words - same.len()..words] == *same
         })
-        .min_by_key(|&words| words.abs_diff(old.len()))?;
-    let end = new[..words]
-        .iter()
-        .map(|word| word.len() + 1)
-        .sum::<usize>()
-        - 1;
-    Some((&later[..end], &later[end + 1..]))
+        .min_by_key(|&words| words.abs_diff(old.len()))
+}
+
+/// `known` continued by `text`, which starts with the same words: the words of
+/// `known` with its last one as `text` has it, and what `text` says after them.
+pub(crate) fn resume(known: &str, text: &str) -> Option<(String, String)> {
+    if known.is_empty() {
+        return Some((String::new(), text.to_string()));
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let at = place(&words, known)?;
+    let mut all: Vec<&str> = known.split_whitespace().collect();
+    *all.last_mut()? = words[at - 1];
+    Some((all.join(" "), words[at..].join(" ")))
 }
 
 impl SentenceDecode {
+    /// The trusted speech to decode again: where in `kept` it starts, and its text.
+    fn known(&self) -> (usize, String) {
+        let sentence =
+            |index: usize| index == 0 || self.parts[index - 1].1.ends_with(['.', '?', '!']);
+        let far = |index: usize, enough: usize| self.cut - self.parts[index].0 >= enough;
+        let first = (0..self.parts.len())
+            .rev()
+            .find(|&index| {
+                far(index, LEFT)
+                    && (sentence(index) || index == 0 || far(index - 1, LEFT + TO_SENTENCE))
+            })
+            .unwrap_or(0);
+        let text = self.parts[first.min(self.parts.len())..]
+            .iter()
+            .fold(String::new(), |text, (_, more)| join(&text, more));
+        (self.parts.get(first).map_or(self.cut, |part| part.0), text)
+    }
+
+    fn text(&self) -> String {
+        self.parts
+            .iter()
+            .fold(String::new(), |text, (_, more)| join(&text, more))
+    }
+
+    /// Trust the text only up to `from`.
+    fn reopen(&mut self, from: usize) {
+        self.parts.retain(|(start, _)| *start < from);
+        self.cut = from;
+        self.open.clear();
+    }
+
     fn ended(id: u64, reason: Reason) -> Self {
         Self {
             id,
@@ -237,59 +336,90 @@ impl SentenceDecode {
         id != 0 && self.id == id && self.failed.is_none()
     }
 
-    /// The next decode: up to the latest pause, once enough was said since the
-    /// last one. The longer a sentence stays open the more is needed, so decoding
-    /// it again and again stays proportional to its length.
+    /// The next decode: up to the latest pause, or near the end of the speech if
+    /// that goes on without one, once enough was said since the last decode.
     pub fn plan(&self, id: u64, snapshot: &StreamSnapshot) -> Option<Plan> {
         if !self.is_active(id) {
             return None;
         }
-        let new = snapshot.segments.get(self.segments..)?;
-        let filled = fill_gaps(&snapshot.segments);
-        let filled = &filled[self.segments..];
         let decoded = self.open.last().map_or(self.cut, |(end, _)| *end);
-        let needed = MIN_NEW.max((decoded - self.cut) / 4);
+        let window = decoded - self.known().0;
+        let filled = fill_gaps(&snapshot.segments);
         let mut waiting = self.kept.len() - decoded;
-        let mut last = None;
+        let mut spans = Vec::new();
+        let mut best = None;
         for (index, &(start, end)) in filled.iter().enumerate() {
+            let start = start.max(self.taken);
+            if start >= end {
+                continue;
+            }
+            spans.push((start, end));
             waiting += end - start;
-            let pause = match new.get(index + 1) {
-                Some(next) => waiting >= ANY_GAP || next.0.saturating_sub(end) >= MIN_PAUSE,
-                None => snapshot.scored_samples.saturating_sub(end) >= EDGE_MARGIN,
+            let (pause, needed) = match snapshot.segments.get(index + 1) {
+                Some(next) => (
+                    waiting >= ANY_GAP || next.0.saturating_sub(end) >= MIN_PAUSE,
+                    MIN_NEW.max(window / SHARE),
+                ),
+                None => (
+                    snapshot.scored_samples.saturating_sub(end) >= QUIET,
+                    window / PAUSED_SHARE,
+                ),
             };
-            if waiting >= needed && pause {
-                last = Some(index);
+            if pause && waiting >= needed {
+                best = Some(spans.len());
             }
         }
-        last.map(|last| Plan {
-            first: self.segments,
-            segments: filled[..=last].to_vec(),
+        if let Some(count) = best {
+            spans.truncate(count);
+            return Some(Plan {
+                from: self.taken,
+                spans,
+                talking: false,
+            });
+        }
+        let until = snapshot.scored_samples.saturating_sub(EDGE_MARGIN);
+        let (start, end) = spans.pop()?;
+        let over = end.saturating_sub(until);
+        if over == 0 || until <= start + SEARCH || waiting - over < TALKING.max(window / SHARE) {
+            return None;
+        }
+        spans.push((start, until));
+        Some(Plan {
+            from: self.taken,
+            spans,
+            talking: true,
         })
     }
 
     /// Add `plan`'s speech, given the raw samples from [`Plan::raw_start`] on, and
     /// return what to decode.
     pub fn take_ready(&mut self, id: u64, plan: &Plan, raw: &[f32]) -> Option<Ready> {
-        if !self.is_active(id) || plan.first != self.segments {
+        if !self.is_active(id) || plan.from != self.taken {
             return None;
         }
         let from = plan.raw_start();
         let spans: Option<Vec<&[f32]>> = plan
-            .segments
+            .spans
             .iter()
             .map(|(start, end)| raw.get(start - from..end - from))
             .collect();
-        let Some(spans) = spans else {
+        let Some(mut spans) = spans else {
             self.fail(id, Reason::BufferReset);
             return None;
         };
+        self.taken = plan.spans.last()?.1;
+        if plan.talking {
+            let last = spans.last_mut()?;
+            let less = quietest(last);
+            self.taken -= less;
+            *last = &last[..last.len() - less];
+        }
         for span in spans {
             self.kept.extend_from_slice(span);
         }
-        self.segments += plan.segments.len();
         Some(Ready {
             end: self.kept.len(),
-            samples: self.kept[self.cut..].to_vec(),
+            samples: self.kept[self.known().0..].to_vec(),
         })
     }
 
@@ -303,24 +433,61 @@ impl SentenceDecode {
             self.fail(id, Reason::DecodeError);
             return;
         };
-        let mut open = decoded.trim();
-        let finished = (0..self.open.len())
-            .rev()
-            .filter(|_| end - self.cut >= LONG)
-            .find_map(|index| Some((index, split(open, &self.open[index].1)?)));
-        if let Some((index, (sentences, rest))) = finished {
-            let later = self.open.split_off(index + 1);
-            let (cut, earlier) = self.open.remove(index);
-            self.text = join(&self.text, sentences);
-            self.cut = cut;
-            self.sentences += 1;
+        let (from, known) = self.known();
+        let decoded = decoded.trim();
+        let open = match resume(&known, decoded) {
+            Some((known, open)) => {
+                // This decode heard what follows the last known word, so its
+                // punctuation and case are the right ones.
+                if let Some((last, word)) =
+                    self.parts.last_mut().zip(known.split_whitespace().last())
+                {
+                    let at = last.1.rfind(' ').map_or(0, |space| space + 1);
+                    last.1.replace_range(at.., word);
+                }
+                open
+            }
+            None if agrees(&known, decoded) => {
+                self.reopen(from);
+                decoded.to_string()
+            }
+            // Something is wrong, here or before: the next decode hears more of
+            // what was said before.
+            None => {
+                let back = self.parts.last().map_or(0, |part| part.0);
+                return self.reopen(back);
+            }
+        };
+        let words: Vec<&str> = open.split_whitespace().collect();
+        // Where this decode places the ends of the earlier ones.
+        let mut ends: Vec<(usize, usize)> = Vec::new();
+        if end - from >= WHOLE {
+            for (end, text) in &self.open {
+                // The last word may have been cut in half.
+                let at = place(&words, text).or_else(|| {
+                    let (before, _) = text.rsplit_once(' ')?;
+                    Some(place(&words, before)? + 1)
+                });
+                let after = ends.last().map_or(0, |(_, words)| *words);
+                ends.extend(
+                    at.filter(|at| (after + 1..words.len()).contains(at))
+                        .map(|at| (*end, at)),
+                );
+            }
+        }
+        let later = ends.split_off(ends.partition_point(|(at, _)| end - at >= RIGHT));
+        let mut read = 0;
+        for (end, at) in ends {
+            self.parts.push((self.cut, words[read..at].join(" ")));
+            (self.cut, read) = (end, at);
+        }
+        if read > 0 {
             self.open = later
                 .into_iter()
-                .filter_map(|(end, text)| Some((end, split(&text, &earlier)?.1.to_string())))
+                .map(|(end, at)| (end, words[read..at].join(" ")))
                 .collect();
-            open = rest;
         }
-        self.open.push((end, open.to_string()));
+        self.open.push((end, words[read..].join(" ")));
     }
 
     /// Consume the session at Stop, given the final kept audio.
@@ -335,9 +502,10 @@ impl SentenceDecode {
         if let Some((end, text)) = session.open.last() {
             if !text.is_empty() && *end == kept.len() && session.kept == kept {
                 return Ok(Finished {
-                    text: join(&session.text, text),
+                    text: join(&session.text(), text),
                     rest: None,
-                    sentences: session.sentences,
+                    known: String::new(),
+                    sentences: session.parts.len(),
                     heard: String::new(),
                 });
             }
@@ -348,17 +516,22 @@ impl SentenceDecode {
         if kept.len() <= session.cut || kept[..session.cut] != session.kept[..session.cut] {
             return Err(Reason::AudioMismatch);
         }
+        let (from, known) = session.known();
+        let heard = session.open.pop().map(|(_, text)| text).unwrap_or_default();
+        let sentences = session.parts.len();
+        session.reopen(from);
         Ok(Finished {
-            text: session.text,
-            rest: Some(session.cut),
-            sentences: session.sentences,
-            heard: session.open.pop().map(|(_, text)| text).unwrap_or_default(),
+            text: session.text(),
+            rest: Some(from),
+            known,
+            sentences,
+            heard,
         })
     }
 }
 
-/// Emitted once per recording made with the model. `sentences` were finished
-/// before Stop; `decoded_samples` were left for Stop.
+/// Emitted once per recording that decodes like this. `sentences` are the parts
+/// trusted before Stop; `decoded_samples` were left for Stop.
 pub(crate) fn emit_outcome(
     recording_id: u64,
     outcome: &'static str,

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use ui_lib::pipeline_comparison::{models, run, Mode, Options};
 
-const USAGE: &str = "Usage: pipeline_compare models | pipeline_compare <cold|warm|streaming> \
+const USAGE: &str = "Usage: pipeline_compare models | pipeline_compare <cold|warm|streaming|stop> \
 --model NAME [--audio-dir DIR] [--iterations N] [--cold-fixture NAME]";
 
 fn options(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -42,6 +42,7 @@ fn main() -> Result<(), String> {
         Some("cold") => Mode::Cold,
         Some("warm") => Mode::Warm,
         Some("streaming") => Mode::Streaming,
+        Some("stop") => Mode::Stop,
         _ => return Err(USAGE.to_string()),
     };
     let report = run(&options(mode, args)?, &mut hardware::SystemCounters::new())?;

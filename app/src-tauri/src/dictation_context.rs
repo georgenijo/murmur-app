@@ -8,6 +8,7 @@
 use crate::cli_command::CliFormattingMode;
 use crate::correction::CorrectionMatcher;
 use crate::ide_context::IdeContextIndex;
+use crate::model_runtime::StopStrategy;
 use crate::state::{AppProfile, DictationState, WritingStyle};
 use std::sync::Arc;
 
@@ -266,9 +267,10 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
         inputs.bundle_id,
         &global.app_profiles,
     );
+    let stop_strategy = crate::model_runtime::stop_strategy(&global.model_name);
     let decode_during_speech_enabled = global.decode_during_speech_enabled
         && !global.streaming_pipeline_enabled
-        && crate::transcriber::is_coreml_model(&global.model_name)
+        && stop_strategy == Some(StopStrategy::CoreMl)
         // FluidAudio reuses no window decoded with a vocabulary.
         && vocabulary.is_empty();
 
@@ -289,10 +291,10 @@ pub fn resolve(inputs: ResolverInputs<'_>) -> DictationContextSnapshot {
             vocabulary,
             smart_punctuation: global.smart_punctuation,
             streaming_pipeline_enabled: global.streaming_pipeline_enabled,
-            // Windows and sentences are cut from the incremental VAD's segments.
+            // Windows and overlapping parts are cut from the incremental VAD's segments.
             incremental_vad_enabled: global.incremental_vad_enabled
                 || decode_during_speech_enabled
-                || global.model_name == crate::transcriber::COHERE_MODEL_NAME,
+                || stop_strategy == Some(StopStrategy::Overlap),
             decode_during_speech_enabled,
         },
         transformations: TransformationSettings {

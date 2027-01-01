@@ -1,5 +1,39 @@
 # Decisions Log
 
+## 2027-01-01: Every model states how it stays fast at Stop, and overlap is the default
+
+**Decision:** Each model in the catalog names a `StopStrategy`. A new one gets
+`Overlap`: the speech is decoded at every pause, or about every 3 seconds without
+one, and later decodes start 4 to 7 seconds before the end of the text that is
+already trusted, instead of leaving out finished sentences from 30 seconds on. CI
+fails when a model leaves more than 17 seconds to decode at Stop. Whisper and the
+CPU Parakeet keep decoding everything, as listed exceptions.
+
+**Why:** Switching to Cohere Transcribe 2 silently lost the speed built for
+Parakeet, because the fast paths were chosen by model name. The known speech before
+the cut gives the model the context it lacked when sentences were simply left out.
+
+**Evidence:** On an M5 Pro the median wait after dictations of 30 seconds and more
+went from about 230 to 1,350 ms, by set and length, to about 50 to 215 ms, and to
+none after a pause. On speech with known words that was not used for tuning there
+are 74 word errors now, 74 before and 75 for the whole clip (6,584 words). On 164
+real dictations 8 of 3,160 words differ from the whole-clip decode; leaving out the
+first 50 ms of audio changes 58. Those have no reference text, so a difference is
+not an error.
+
+**Limits:** Speech is decoded about 5 times over in long dictations, before 2 to 3
+times. Dictations under 12 seconds are still decoded whole at Stop unless they end
+with a pause. When the end reads differently from before, which 2 of 45 real
+dictations over 10 seconds did, the whole clip is decoded after all and the wait is
+longer than before. Whisper and the CPU Parakeet were not measured with overlap.
+
+**Status:** active; supersedes "Sentences are left out of the final decode only in
+long dictations" and the cutting rule of "Cohere Transcribe 2 finishes sentences
+while the user speaks"
+
+**References:** `sentence_decode.rs`, `model_runtime.rs`,
+`commands/recording_stop_speed_tests.rs`, `scripts/murmur_pipeline_compare.py`
+
 ## 2026-12-27: Cohere Transcribe 2 shows live words
 
 **Decision:** While a dictation records with Cohere Transcribe 2 and Live Words is
@@ -33,7 +67,7 @@ little was gained there. Benchmark clips did not show the problem.
 
 **Limits:** From 30 seconds on, a disagreement costs a second decode.
 
-**Status:** active
+**Status:** superseded by "Every model states how it stays fast at Stop" (2027-01-01)
 
 **References:** `sentence_decode.rs`
 
@@ -74,7 +108,7 @@ the middle of sentences.
 It roughly doubles the decoding per dictation. If the final audio does not start
 with exactly the samples that were decoded, the whole clip is decoded.
 
-**Status:** active
+**Status:** active, except for how the speech is cut (2027-01-01)
 
 **References:** `sentence_decode.rs`, `commands/recording.rs`
 

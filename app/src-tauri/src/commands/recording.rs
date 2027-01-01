@@ -4,7 +4,7 @@ use crate::dictation_context::{self, DictationContextSnapshot, ResolverInputs};
 use crate::dictation_diagnostics::DictationCaptureCompletion;
 use crate::dictation_telemetry::{DictationErrorCode, DictationTerminalOutcome};
 use crate::microphone_auto::SmartAutoRequest;
-use crate::model_runtime::{self, PreparationReason};
+use crate::model_runtime::{self, PreparationReason, StopStrategy};
 use crate::performance_metrics::{delivery as dt, MeasurementV1 as DeliveryMeasurement};
 use crate::performance_metrics::{
     AcceleratorV1, ContentFreeInputSummaryV1, ModelWarmStateV1, PerformanceRunGuard,
@@ -48,10 +48,11 @@ const SENTENCE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
 pub(crate) const PARTIAL_MIN_SAMPLES: usize = 16_000 * 800 / 1_000;
 pub(crate) const PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 20;
 pub(crate) const WHISPER_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 6;
-/// Cohere Transcribe 2 shares its helper with the final decode, which has to wait
-/// for a running one, so live words stay short and leave it idle most of the time.
-pub(crate) const COHERE_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
-pub(crate) const COHERE_IDLE_PER_DECODE: u32 = 4;
+/// With [`StopStrategy::Overlap`] live words share the model with the decodes that
+/// keep Stop fast, and Stop has to wait for a running one. So they stay short and
+/// leave it idle most of the time.
+pub(crate) const SHARED_PARTIAL_WINDOW_SAMPLES: usize = 16_000 * 8;
+pub(crate) const IDLE_PER_SHARED_DECODE: u32 = 4;
 pub(crate) const WHISPER_PARTIAL_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(1500);
 pub(crate) const WHISPER_PARTIAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -328,6 +329,12 @@ mod window_decode_tests;
 #[path = "recording_sentence_decode_tests.rs"]
 mod sentence_decode_tests;
 
+pub(crate) mod stop_replay;
+
+#[cfg(test)]
+#[path = "recording_stop_speed_tests.rs"]
+mod stop_speed_tests;
+
 fn try_begin_dictation_partial(app_state: &AppState, recording_id: u64) -> bool {
     dictation_partial_is_current(app_state, recording_id)
         && app_state
@@ -431,7 +438,7 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     };
     let model = &context.transcription.model_name;
     let whisper = transcriber::whisper::supports_live_preview(model);
-    let cohere = model == transcriber::COHERE_MODEL_NAME;
+    let strategy = model_runtime::stop_strategy(model);
     if crate::sentence_decode::applies(&context.transcription) {
         spawn_sentence_decode(app.clone(), recording_id);
     }
@@ -448,8 +455,7 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     // clip at Stop, exactly as before.
     {
         let state = app.state::<State>();
-        if !whisper
-            && !cohere
+        if strategy == Some(StopStrategy::CoreMl)
             && context.transcription.streaming_pipeline_enabled
             && vad::is_enabled(context.transcription.vad_sensitivity)
             && state.app_state.vad_stream.consumed(recording_id).is_some()
@@ -468,7 +474,8 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     };
     let preview: WhisperPreview = Arc::new(Mutex::new(None));
     let vad_sensitivity = context.transcription.vad_sensitivity;
-    let pace = cohere.then(|| Arc::new(Mutex::new(LiveWordsPace::default())));
+    let pace = (strategy == Some(StopStrategy::Overlap))
+        .then(|| Arc::new(Mutex::new(LiveWordsPace::default())));
     drop(tauri::async_runtime::spawn(async move {
         let window_app = app.clone();
         let window_pace = pace.clone();
@@ -517,7 +524,8 @@ fn spawn_dictation_partial_ticker<R: tauri::Runtime>(
     }));
 }
 
-/// When Cohere Transcribe 2 may decode live words again.
+/// When a model that also decodes ahead for Stop ([`StopStrategy::Overlap`]) may
+/// decode live words again.
 #[derive(Default)]
 struct LiveWordsPace {
     /// Live Words is on.
@@ -545,7 +553,7 @@ impl LiveWordsPace {
 
     fn end(&mut self, now: std::time::Instant, took: std::time::Duration) {
         self.running = false;
-        self.idle_until = Some(now + took * COHERE_IDLE_PER_DECODE);
+        self.idle_until = Some(now + took * IDLE_PER_SHARED_DECODE);
     }
 }
 
@@ -898,8 +906,9 @@ async fn decode_one_dictation_partial<R: tauri::Runtime>(
     let whisper = transcriber::whisper::supports_live_preview(&transcription.model_name);
     let window_limit = if whisper {
         WHISPER_PARTIAL_WINDOW_SAMPLES
-    } else if transcription.model_name == transcriber::COHERE_MODEL_NAME {
-        COHERE_PARTIAL_WINDOW_SAMPLES
+    } else if model_runtime::stop_strategy(&transcription.model_name) == Some(StopStrategy::Overlap)
+    {
+        SHARED_PARTIAL_WINDOW_SAMPLES
     } else {
         PARTIAL_WINDOW_SAMPLES
     };
@@ -4644,7 +4653,7 @@ fn finish_sentences(
     filtered: &[f32],
     finished: Result<crate::sentence_decode::Finished, crate::sentence_decode::Reason>,
 ) -> Option<BackendTranscriptionAttempt> {
-    use crate::sentence_decode::{agrees, emit_outcome, join, Reason};
+    use crate::sentence_decode::{agrees, emit_outcome, join, resume, Reason};
     let result = finished.and_then(|finished| {
         let Some(start) = finished.rest else {
             return Ok((finished.text, finished.sentences, 0));
@@ -4656,14 +4665,15 @@ fn finish_sentences(
             transcription.prompt.as_deref(),
             true,
         ) {
-            Ok(text) if !text.trim().is_empty() && !agrees(&finished.heard, &text) => {
-                Err(Reason::Disagreement)
+            Ok(text) if !text.trim().is_empty() => {
+                let text = text.trim();
+                if !agrees(&join(&finished.known, &finished.heard), text) {
+                    return Err(Reason::Disagreement);
+                }
+                let all = resume(&finished.known, text)
+                    .map_or_else(|| text.to_string(), |(known, new)| join(&known, &new));
+                Ok((join(&finished.text, &all), finished.sentences, rest.len()))
             }
-            Ok(text) if !text.trim().is_empty() => Ok((
-                join(&finished.text, text.trim()),
-                finished.sentences,
-                rest.len(),
-            )),
             _ => Err(Reason::FinalDecodeError),
         }
     });
@@ -4708,7 +4718,7 @@ fn take_stream_reuse_plan(
     // Setting on, but this recording could not have a reuse session (no VAD to
     // cut pieces from, or a model other than Core ML): say so, decode whole.
     if !vad::is_enabled(transcription.vad_sensitivity)
-        || !transcriber::is_coreml_model(&transcription.model_name)
+        || model_runtime::stop_strategy(&transcription.model_name) != Some(StopStrategy::CoreMl)
     {
         return Err(Reason::Inactive);
     }
