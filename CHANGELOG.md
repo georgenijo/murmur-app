@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-## [0.81.5] - 2027-01-02
+## [0.81.6] - 2027-01-02
 
-<!-- Release notes generated using configuration in .github/release.yml at 7f3bc018d6fda5fc29f14c87fc29c091cc411805 -->
+<!-- Release notes generated using configuration in .github/release.yml at 47a1324e4694d38a8bd9686c43e164c65fd4deb1 -->
 
 ## What's Changed
 ### Other Changes
@@ -22,9 +22,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 * Tell agents to test on the Mac mini, not the MacBook by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1429
 * Benchmark large open speech models on Murmur's clips by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1430
 * Keep Stop fast for every speech model by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1431
+* Pin the Pace Trend test clock across New Year by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1432
 
 
-**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.4...v0.81.5
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.4...v0.81.6
+
+## [0.81.5] - 2027-01-02
+
+Skipped after release validation failed. Its changes are included in 0.81.6.
 
 ## [0.81.4] - 2026-12-28
 
