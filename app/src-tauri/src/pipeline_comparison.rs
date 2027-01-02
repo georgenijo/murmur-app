@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::cli_command::CliLexicon;
 use crate::commands::recording as live;
 use crate::correction::CorrectionMatcher;
-use crate::model_runtime;
+use crate::model_runtime::{self, StopStrategy};
 use crate::transcriber::whisper::WhisperPreviewBackend;
 use crate::transcriber::{self, PreviewPass, TranscriptionBackend};
 use crate::transcript_transform::{
@@ -34,6 +34,7 @@ pub use usage::{read as read_usage, ProcessUsage};
 
 pub const REPORT_VERSION: u32 = 1;
 const SAMPLES_PER_MS: f64 = 16.0;
+const SAMPLES_PER_SECOND: usize = 16_000;
 const VAD_THRESHOLD: f32 = 0.5;
 /// Text paths take microseconds, so one run is mostly timer noise.
 const TRANSFORM_RUNS: usize = 25;
@@ -80,6 +81,8 @@ pub enum Mode {
     Warm,
     /// Live words replayed on the app's schedule.
     Streaming,
+    /// The wait after Stop, for dictations of every length.
+    Stop,
 }
 
 pub struct Options {
@@ -116,6 +119,7 @@ pub struct Report {
     pub cold: Option<Cold>,
     pub warm: Option<Warm>,
     pub streaming: Option<Vec<StreamedFixture>>,
+    pub stops: Option<Vec<StopTime>>,
 }
 
 /// What a stretch of work cost.
@@ -215,6 +219,19 @@ pub struct StreamedFixture {
     pub audio_seconds: f64,
     pub stability: Stability,
     pub work: Work,
+}
+
+/// One dictation, stopped in the middle of whatever was being said.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopTime {
+    pub dictation_seconds: f64,
+    /// For a decode still running, and for those started then.
+    pub stop_ms: f64,
+    /// Speech those had to decode, of all there was.
+    pub decoded_seconds: f64,
+    pub speech_seconds: f64,
+    pub whole_clip_ms: f64,
 }
 
 struct Fixture {
@@ -682,7 +699,7 @@ fn run_warm(
 
 fn schedule(model: &str) -> ReplaySchedule {
     let whisper = transcriber::whisper::supports_live_preview(model);
-    let cohere = model == transcriber::COHERE_MODEL_NAME;
+    let shared = model_runtime::stop_strategy(model) == Some(StopStrategy::Overlap);
     let interval = if whisper {
         live::WHISPER_PARTIAL_INTERVAL
     } else {
@@ -692,14 +709,14 @@ fn schedule(model: &str) -> ReplaySchedule {
         interval_ms: interval.as_secs_f64() * 1_000.0,
         window_samples: if whisper {
             live::WHISPER_PARTIAL_WINDOW_SAMPLES
-        } else if cohere {
-            live::COHERE_PARTIAL_WINDOW_SAMPLES
+        } else if shared {
+            live::SHARED_PARTIAL_WINDOW_SAMPLES
         } else {
             live::PARTIAL_WINDOW_SAMPLES
         },
         min_samples: live::PARTIAL_MIN_SAMPLES,
-        idle_per_decode: if cohere {
-            f64::from(live::COHERE_IDLE_PER_DECODE)
+        idle_per_decode: if shared {
+            f64::from(live::IDLE_PER_SHARED_DECODE)
         } else {
             0.0
         },
@@ -771,6 +788,78 @@ fn run_streaming(
         .collect()
 }
 
+/// Where to stop, in seconds: often, because how much is left depends on what was
+/// just said.
+fn stop_places(length: usize) -> impl Iterator<Item = usize> {
+    (1..)
+        .map(|step| step * 5 * SAMPLES_PER_SECOND)
+        .skip(1)
+        .take_while(move |end| *end <= length.min(120 * SAMPLES_PER_SECOND))
+}
+
+/// Dictate all clips as one and stop again and again on the way, with the app's
+/// default settings.
+fn run_stops(
+    options: &Options,
+    fixtures: &[Fixture],
+    backend: &mut dyn TranscriptionBackend,
+) -> Result<Vec<StopTime>, String> {
+    use live::stop_replay::{hear, replay, Remembered, TimedModel};
+    let vad = crate::vad::vad_model_path()
+        .filter(|path| path.exists())
+        .ok_or("the voice detection model is not installed")?;
+    let global = crate::state::DictationState {
+        model_name: options.model.clone(),
+        ..Default::default()
+    };
+    let settings = crate::dictation_context::resolve(crate::dictation_context::ResolverInputs {
+        bundle_id: None,
+        global: &global,
+        prompt: None,
+        correction_matcher: None,
+        ide_context_index: None,
+        vocabulary_version: 0,
+    })
+    .transcription
+    .clone();
+    let speech: Vec<f32> = fixtures
+        .iter()
+        .flat_map(|fixture| fixture.samples.iter().copied())
+        .collect();
+    backend.load_model(&options.model)?;
+    // The first decodes of a process are slower.
+    for end in [5, 20] {
+        backend.transcribe(
+            &speech[..speech.len().min(end * SAMPLES_PER_SECOND)],
+            "auto",
+            None,
+            true,
+        )?;
+    }
+    let mut model = Remembered::new(backend);
+    let seconds = |samples: usize| samples as f64 / SAMPLES_PER_SECOND as f64;
+    stop_places(speech.len())
+        .map(|end| {
+            let raw = &speech[..end];
+            let heard = hear(&vad, raw).ok_or("no speech found")?;
+            let stopped = replay(&mut model, &settings, raw, &heard, false)?;
+            let kept: Vec<f32> = heard
+                .bounds
+                .iter()
+                .flat_map(|&(start, end)| &raw[start..end])
+                .copied()
+                .collect();
+            Ok(StopTime {
+                dictation_seconds: seconds(end),
+                stop_ms: stopped.wait_ms + stopped.decode_ms,
+                decoded_seconds: seconds(stopped.decoded),
+                speech_seconds: seconds(stopped.kept),
+                whole_clip_ms: model.decode(&kept)?.1,
+            })
+        })
+        .collect()
+}
+
 fn load_average() -> f64 {
     let mut averages = [0.0_f64; 3];
     // SAFETY: the buffer holds the three values asked for.
@@ -806,6 +895,7 @@ pub fn run(options: &Options, meter: &mut dyn HardwareMeter) -> Result<Report, S
         cold: None,
         warm: None,
         streaming: None,
+        stops: None,
     };
     let backend = backend.as_mut();
     match options.mode {
@@ -814,6 +904,7 @@ pub fn run(options: &Options, meter: &mut dyn HardwareMeter) -> Result<Report, S
         Mode::Streaming => {
             report.streaming = Some(run_streaming(options, &fixtures, backend, meter)?)
         }
+        Mode::Stop => report.stops = Some(run_stops(options, &fixtures, backend)?),
     }
     backend.reset();
     Ok(report)
@@ -924,6 +1015,17 @@ mod tests {
         assert_eq!(windows, [24_000, 48_000, 72_000, 96_000, 96_000]);
         assert_eq!(skipped, 0);
         assert_eq!(meter.finish("one two", skipped, 9_000.0).rewritten_words, 0);
+    }
+
+    #[test]
+    fn dictations_are_stopped_every_five_seconds() {
+        let seconds = |length: usize| -> Vec<usize> {
+            stop_places(length * SAMPLES_PER_SECOND)
+                .map(|end| end / SAMPLES_PER_SECOND)
+                .collect()
+        };
+        assert_eq!(seconds(24), [10, 15, 20]);
+        assert_eq!(seconds(500).last(), Some(&120));
     }
 
     #[test]

@@ -76,7 +76,7 @@ fn resolve(
 }
 
 #[test]
-fn every_cohere_recording_with_voice_detection_finishes_sentences() {
+fn every_cohere_recording_with_voice_detection_decodes_while_speaking() {
     for streaming in [false, true] {
         let settings = resolve(COHERE_MODEL_NAME, 50, streaming, true);
         // The pauses come from the incremental VAD, so it always runs.
@@ -108,23 +108,34 @@ fn stop_decodes_only_what_is_left_or_the_whole_clip() {
             text: "One, two.".into(),
             rest,
             sentences: 1,
+            known: "We should go.".into(),
             heard: "Three. And then some more".into(),
         })
     };
-    let (text, calls) = finish(true, vec![Ok(" Three. ")], finished(Some(600)));
-    assert_eq!(text.as_deref(), Some("One, two. Three."));
+    // The known words lead to the new ones, with the punctuation heard last.
+    let rest = vec![Ok(" We should go, Three. And so. ")];
+    let (text, calls) = finish(true, rest.clone(), finished(Some(600)));
+    assert_eq!(
+        text.as_deref(),
+        Some("One, two. We should go, Three. And so.")
+    );
     assert_eq!(calls, [400]);
+    let (text, _) = finish(false, rest, finished(Some(600)));
+    assert_eq!(text.as_deref(), Some("One two We should go Three And so"));
 
-    let (text, _) = finish(false, vec![Ok("Three.")], finished(Some(600)));
-    assert_eq!(text.as_deref(), Some("One two Three"));
+    // They read a little differently: what is left was decoded well all the same.
+    let other = vec![Ok("We should got. Three. And then some more.")];
+    let (text, _) = finish(true, other, finished(Some(600)));
+    let all = "One, two. We should got. Three. And then some more.";
+    assert_eq!(text.as_deref(), Some(all));
 
     let (text, calls) = finish(true, vec![], finished(None));
     assert_eq!(text.as_deref(), Some("One, two."));
     assert!(calls.is_empty());
 
     // The rest reads differently from before, has no words, or fails to decode;
-    // or nothing was finished.
-    let other = vec![Ok("free and then some more")];
+    // or nothing could be left out.
+    let other = vec![Ok("we should go free and then some more")];
     assert_eq!(finish(true, other, finished(Some(600))).0, None);
     assert_eq!(finish(true, vec![Ok(" ")], finished(Some(600))).0, None);
     assert_eq!(finish(true, vec![Err("x")], finished(Some(600))).0, None);
@@ -170,102 +181,119 @@ fn only_a_lost_buffer_ends_the_session() {
     assert_eq!(taken, Err(Reason::BufferReset));
 }
 
-/// Seconds; errors of the whole clip and of the finished sentences, each as words
-/// and with punctuation; milliseconds; sentences.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-type Row = (usize, [usize; 2], [usize; 2], [u128; 3], usize);
-
-/// Scores the production path on speech with known words. Prints numbers only.
-/// `MURMUR_VAD_MODEL`, `MURMUR_SENTENCE_CLIPS` (a folder of 16 kHz `x.wav` files,
-/// each with the words in `x.txt`), an installed model, and the speech helper
-/// next to the test binary:
+/// Replays recordings through the production path and compares the text with a
+/// decode of the whole clip, and with the known words when `x.txt` is there.
+/// Prints numbers only, so it may run on private recordings.
+///
+/// `MURMUR_VAD_MODEL`, `MURMUR_SENTENCE_CLIPS` (a folder of 16 kHz `x.wav` files),
+/// an installed model, and the speech helper next to the test binary. Optional:
+/// `MURMUR_SENTENCE_PART=1/3` takes every third clip, `MURMUR_SENTENCE_MIN_S` the
+/// longer ones, and `MURMUR_SENTENCE_LIVE=1` also decodes live words:
 /// `cargo test --lib sentence_accuracy -- --ignored --nocapture`
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-#[ignore = "needs the installed model and speech with known words"]
+#[ignore = "needs the installed model and recorded speech"]
 fn sentence_accuracy() {
-    let vad_model = PathBuf::from(std::env::var_os("MURMUR_VAD_MODEL").unwrap());
-    let clips = std::env::var_os("MURMUR_SENTENCE_CLIPS").unwrap();
+    use super::stop_replay::{hear, replay, Remembered, TimedModel};
+    let var = |name: &str| std::env::var(format!("MURMUR_{name}")).ok();
+    let vad_model = PathBuf::from(var("VAD_MODEL").unwrap());
+    let part = var("SENTENCE_PART").unwrap_or("0/1".into());
+    let (part, parts) = part.split_once('/').unwrap();
+    let (part, parts): (usize, usize) = (part.parse().unwrap(), parts.parse().unwrap());
+    let shortest: usize = var("SENTENCE_MIN_S").map_or(0, |s| s.parse().unwrap());
+    let live_words = var("SENTENCE_LIVE").is_some();
     let settings = resolve(COHERE_MODEL_NAME, 50, false, true);
-    let params =
-        crate::vad_stream::SegmentParams::murmur(crate::vad::threshold_for_sensitivity(50));
     let mut backend = crate::transcriber::CohereBackend::new();
     backend.load_model(COHERE_MODEL_NAME).unwrap();
     let _ = backend.transcribe(&[0.0; 16_000], "auto", None, true);
-    let mut rows: Vec<Row> = Vec::new();
-    let mut paths: Vec<_> = std::fs::read_dir(clips)
+    let mut model = Remembered::new(&mut backend);
+    let mut paths: Vec<_> = std::fs::read_dir(var("SENTENCE_CLIPS").unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|kind| kind == "wav"))
         .collect();
     paths.sort();
-    for (index, path) in paths.iter().enumerate() {
-        let id = index as u64 + 1;
+    /// Up to this many seconds: stop times, and those of the whole clip.
+    const LENGTHS: [usize; 6] = [10, 20, 30, 45, 75, usize::MAX];
+    let mut times = [const { (Vec::new(), Vec::new()) }; LENGTHS.len()];
+    let (mut clips, mut said, mut known, mut changed) = (0, 0, 0, 0);
+    // Word edits, without and with punctuation.
+    let (mut moved, mut jitter) = ([0; 2], [0; 2]);
+    let (mut wrong_whole, mut wrong_now) = ([0; 2], [0; 2]);
+    let (mut left, mut kept, mut ahead, mut twice) = (0, 0, 0, 0);
+    for path in paths.iter().skip(part).step_by(parts) {
         let wav = std::fs::read(path).unwrap();
-        let raw = crate::transcriber::parse_wav_to_samples(&wav).unwrap();
-        let words = std::fs::read_to_string(path.with_extension("txt")).unwrap();
-        let slot = crate::vad_stream::StreamSlot::default();
-        let session = Mutex::new(SentenceDecode::default());
-        session.lock_or_recover().begin(id);
-        assert!(slot.begin_with(id, crate::silero_ggml::GgmlScorer::new(vad_model.clone())));
-        let mut ahead_ms = 0;
-        for at in (0..raw.len()).step_by(3_200) {
-            let end = (at + 3_200).min(raw.len());
-            assert!(slot.push(id, at, &raw[at..end]));
-            let ready = prepare_sentence_decode(
-                id,
-                &session,
-                || slot.snapshot(id, params),
-                |from| PeekSince::Samples(raw[from..end].to_vec()),
-            );
-            if let Some(ready) = ready {
-                let started = std::time::Instant::now();
-                let decoded = backend.transcribe(&ready.samples, "auto", None, true);
-                ahead_ms += started.elapsed().as_millis();
-                session.lock_or_recover().commit(id, ready.end, decoded);
-            }
-        }
-        let batch =
-            || -> Result<crate::vad::VadResult, String> { panic!("incremental VAD failed") };
-        let stopped = crate::vad_stream::stop_vad(true, slot.take(id), id, &raw, params, batch);
-        let Some(kept) = stopped.2.and_then(|bounds| with_short_gaps(&raw, &bounds)) else {
+        let Ok(raw) = crate::transcriber::parse_wav_to_samples(&wav) else {
             continue;
         };
-        let started = std::time::Instant::now();
-        let whole = backend.transcribe(&kept, "auto", None, true).unwrap();
-        let whole_ms = started.elapsed().as_millis();
-        let finished = session.lock_or_recover().take_final(id, &kept);
-        let sentences = finished.as_ref().map_or(0, |finished| finished.sentences);
-        let started = std::time::Instant::now();
-        let text = finish_sentences(&mut backend, &settings, id, &kept, finished).map_or_else(
-            || backend.transcribe(&kept, "auto", None, true).unwrap(),
-            |a| a.text,
-        );
-        let ms = started.elapsed().as_millis();
-        rows.push((
-            raw.len() / 16_000,
-            [errors(&words, &whole, false), errors(&words, &whole, true)],
-            [errors(&words, &text, false), errors(&words, &text, true)],
-            [whole_ms, ms, ahead_ms],
-            sentences,
-        ));
+        if raw.len() < shortest * 16_000 {
+            continue;
+        }
+        let Some(heard) = hear(&vad_model, &raw) else {
+            continue;
+        };
+        let speech = with_short_gaps(&raw, &heard.bounds).unwrap();
+        let (whole, whole_ms) = model.decode(&speech).unwrap();
+        // How much the model changes its mind over nothing.
+        let (again, _) = model.decode(&speech[800..]).unwrap();
+        let stopped = replay(&mut model, &settings, &raw, &heard, live_words).unwrap();
+        for (index, exact) in [false, true].into_iter().enumerate() {
+            moved[index] += errors(&whole, &stopped.text, exact);
+            jitter[index] += errors(&whole, &again, exact);
+        }
+        changed += usize::from(errors(&whole, &stopped.text, true) > 0);
+        if let Ok(words) = std::fs::read_to_string(path.with_extension("txt")) {
+            known += words.split_whitespace().count();
+            for (index, exact) in [false, true].into_iter().enumerate() {
+                wrong_whole[index] += errors(&words, &whole, exact);
+                wrong_now[index] += errors(&words, &stopped.text, exact);
+            }
+        }
+        clips += 1;
+        said += whole.split_whitespace().count();
+        left += stopped.decoded;
+        kept += stopped.kept;
+        ahead += stopped.ahead;
+        twice += usize::from(stopped.decoded > stopped.kept);
+        let length = raw.len() / 16_000;
+        let bucket = LENGTHS.iter().position(|most| length < *most).unwrap();
+        times[bucket].0.push(stopped.wait_ms + stopped.decode_ms);
+        times[bucket].1.push(whole_ms);
     }
-    println!("seconds | words wrong, with punctuation: whole, now | ms at stop: whole, now, ahead | sentences");
-    for row in &rows {
+    println!("under | clips | ms at stop: median, 90% | whole clip: median");
+    for (most, (now, whole)) in LENGTHS.iter().zip(&mut times) {
+        if now.is_empty() {
+            continue;
+        }
+        now.sort_by(f64::total_cmp);
+        whole.sort_by(f64::total_cmp);
+        let at = |values: &[f64], share: usize| {
+            values[(values.len() * share / 100).min(values.len() - 1)]
+        };
+        let most = if *most == usize::MAX {
+            "more".into()
+        } else {
+            format!("{most} s")
+        };
         println!(
-            "{:3} | {:?} {:?} | {:?} | {}",
-            row.0, row.1, row.2, row.3, row.4
+            "{most:>5} | {:3} | {:.0}, {:.0} | {:.0}",
+            now.len(),
+            at(now, 50),
+            at(now, 90),
+            at(whole, 50)
         );
     }
-    let sum = |pick: fn(&Row) -> usize| -> usize { rows.iter().map(pick).sum() };
     println!(
-        "total: {} s, words wrong {} -> {}, with punctuation {} -> {}, sentences {}",
-        sum(|row| row.0),
-        sum(|row| row.1[0]),
-        sum(|row| row.2[0]),
-        sum(|row| row.1[1]),
-        sum(|row| row.2[1]),
-        sum(|row| row.4),
+        "{clips} clips, {said} words. Edits from the whole-clip decode, without and with \
+         punctuation: {moved:?} in {changed} clips; of the whole clip without its first 50 ms: \
+         {jitter:?}"
+    );
+    println!("{known} known words, wrong: whole clip {wrong_whole:?}, now {wrong_now:?}");
+    println!(
+        "{:.1} of {:.1} s left at stop, {:.1} times the speech decoded before, {twice} decoded twice",
+        left as f64 / 16e3 / clips as f64,
+        kept as f64 / 16e3 / clips as f64,
+        ahead as f64 / kept as f64
     );
 }
 

@@ -4,6 +4,10 @@
 Every measurement runs in its own process (`examples/pipeline_compare`), so a
 cold load is cold and one model's memory never counts against the next. Nothing
 is downloaded or uploaded, and the reports hold no transcript text.
+
+``--check-stop`` instead measures the wait after Stop by length of dictation, and
+fails when it is over the budget. Run it before adding a model or changing the
+default one.
 """
 
 from __future__ import annotations
@@ -31,6 +35,10 @@ DEFAULT_OUTPUT = (
     Path.home() / "Library" / "Application Support" / "Murmur Bench" / "comparisons"
 )
 SCHEMA_VERSION = 1
+# The median wait after Stop that a dictation of any length may have, on the M5 Pro
+# this was measured on. Parakeet and Cohere Transcribe 2 stay under it.
+STOP_BUDGET_MS = 250
+STOP_LENGTHS = ((10, 30), (30, 60), (60, 121))
 Run = Callable[[list[str]], dict[str, Any]]
 
 
@@ -497,6 +505,43 @@ def write_report(report: dict[str, Any], raw: dict[str, Any], folder: Path) -> N
     (folder / "report.html").write_text(render_html(report), encoding="utf-8")
 
 
+def stop_times(stops: list[dict[str, Any]], budget_ms: float) -> tuple[list[list[str]], bool]:
+    """Table rows by length of dictation, and whether every median is within budget."""
+    rows, within = [], bool(stops)
+    for low, high in STOP_LENGTHS:
+        chosen = [stop for stop in stops if low <= stop["dictationSeconds"] < high]
+        if not chosen:
+            within = False  # Too little speech to judge this length.
+            continue
+        waits = spread([stop["stopMs"] for stop in chosen])
+        over = waits["median"] > budget_ms
+        within &= not over
+        rows.append([
+            f"{low}–{high - high % 10} s", str(len(chosen)), number(waits["median"], unit=" ms"),
+            number(waits["max"], unit=" ms"),
+            number(max(stop["decodedSeconds"] for stop in chosen), 1, " s"),
+            number(statistics.median(stop["wholeClipMs"] for stop in chosen), unit=" ms"),
+            "OVER" if over else "ok",
+        ])
+    return rows, within
+
+
+def check_stop(run: Run, models: list[str], audio_dir: Path | None, budget_ms: float) -> int:
+    corpus = ["--audio-dir", str(audio_dir)] if audio_dir else []
+    failed = []
+    print(f"The wait after Stop; the median may be {budget_ms:.0f} ms.")
+    for model in models:
+        rows, within = stop_times(run(["stop", "--model", model, *corpus])["stops"], budget_ms)
+        print(f"\n{model}\n| Dictation | Stops | Median | Longest | Most left to decode "
+              "| Whole clip | Budget |\n" + "| --- " * 7 + "|")
+        print("\n".join("| " + " | ".join(row) + " |" for row in rows))
+        if not within:
+            failed.append(model)
+    if failed:
+        print(f"\nOver the budget, or too little speech to tell: {', '.join(failed)}")
+    return 1 if failed else 0
+
+
 def positive(value: str) -> int:
     count = int(value)
     if count < 1:
@@ -511,6 +556,10 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--cold-trials", type=positive, default=5)
     parser.add_argument("--iterations", type=positive, default=5)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--check-stop", action="store_true",
+                        help="only check the wait after Stop, and fail when over the budget")
+    parser.add_argument("--stop-budget-ms", type=positive, default=STOP_BUDGET_MS,
+                        help="for a slower Mac; default: %(default)s")
     parser.add_argument("--worker", type=Path, help="an already built pipeline_compare")
     options = parser.parse_args(arguments)
 
@@ -522,6 +571,10 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error(f"not installed: {', '.join(missing)}")
     if not models:
         parser.error("no transcription model is installed")
+
+    if options.check_stop:
+        folder = options.audio_dir.resolve() if options.audio_dir else None
+        return check_stop(run, models, folder, options.stop_budget_ms)
 
     started = dt.datetime.now(dt.timezone.utc)
     raw = collect(

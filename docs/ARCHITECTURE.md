@@ -346,7 +346,7 @@ One catalog is the single source of truth for all nine shipped models:
 | `medium.en` | whisper.cpp | Metal GPU | ~1.5 GB |
 | `large-v3-turbo` | whisper.cpp | Metal GPU | ~3 GB |
 
-Each entry declares its backend, accelerator, capabilities (multilingual, translation, timestamps, confidence, punctuation control), install kind, platform requirement, `warm_on_startup`, and `retry_unfiltered_on_empty`. Unknown model identifiers **fail closed** — Murmur never silently falls back to a different model.
+Each entry declares its backend, accelerator, capabilities (multilingual, translation, timestamps, confidence, punctuation control), install kind, platform requirement, stop strategy, `warm_on_startup`, and `retry_unfiltered_on_empty`. Unknown model identifiers **fail closed** — Murmur never silently falls back to a different model.
 
 The manager serializes load/warm/readiness/unload, emits generation-ordered `model-runtime-status-changed` events, and reports a `LoadReport` (`lock_wait_ms`, `load_ms`, `cache_hit`) that feeds the performance record. Idle release is user-configurable (`idleTimeoutMinutes`, including a power-adapter-only keep-loaded policy).
 
@@ -354,7 +354,17 @@ The manager serializes load/warm/readiness/unload, emits generation-ordered `mod
 
 **Speech helper:** Cohere Transcribe 2 runs in `murmur-speech-helper` (`sidecars/speech`), a child process with no network code and no entitlements. `transcriber/cohere.rs` starts it, sends audio over its stdin, and kills it on unload or when a reply is late; one that died is restarted once and the same recording decoded again. It is separate because its ggml cannot be linked beside whisper-rs's.
 
-**Finished sentences:** with this model, `sentence_decode.rs` decodes at pauses while the user speaks and keeps each sentence that a later decode confirms, so Stop decodes only what follows. The final kept audio must start with exactly the samples those sentences came from; otherwise the whole clip is decoded.
+**Stop strategy:** every catalog entry names how the wait at Stop stays short as dictations grow, so a new model cannot compile without one.
+
+| `StopStrategy` | Models | Left to decode at Stop |
+|----------------|--------|------------------------|
+| `Overlap` (use this for a new model) | Cohere Transcribe 2 | at most 17 s, usually 8 to 14 s, nothing after a pause |
+| `CoreMl` | Parakeet Ultra, Parakeet Core ML | the last piece or window with `streamingPipelineEnabled` or `decodeDuringSpeechEnabled`, else everything |
+| `WholeClip(reason)` | Whisper, CPU Parakeet | everything; the exceptions are listed in a test |
+
+`recording_stop_speed_tests.rs` drives the production code of every model with a scripted backend and fails when more is left. `scripts/murmur_pipeline_compare.py --check-stop` measures a real model against a budget.
+
+**Overlap:** `sentence_decode.rs` decodes at every pause while the user speaks, and every 3 s or so without one. Text is trusted once a later decode, which heard at least 4 s more, reads it the same. Later decodes start about 4 to 7 s before the end of the trusted text, because the model writes worse without what was said before, and the words of that stretch show where the new ones begin. At Stop the final kept audio must start with exactly the samples the trusted text came from, and the end must read like what was heard before; otherwise the whole clip is decoded.
 
 ### `transcriber/` — Inference Backends
 

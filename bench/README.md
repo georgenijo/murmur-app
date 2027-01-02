@@ -35,6 +35,19 @@ Reports (`report.html`, `report.md`, `report.json`, `raw.json`) go to
 They hold no transcript text. Run it on an otherwise idle Mac: the GPU and
 Neural Engine counters cover the whole machine.
 
+### Before adding a model or changing the default one
+
+```bash
+python3 scripts/murmur_pipeline_compare.py --check-stop --models cohere-transcribe-2
+```
+
+It dictates the corpus as one long recording through the app's own code, stops
+every 5 seconds from 10 to 120, and prints the wait by length of dictation. It
+exits with 1 when the median of any length is over 250 ms, measured on an M5 Pro;
+set `--stop-budget-ms` on a slower Mac. A model that fails needs another
+`StopStrategy` in `model_runtime.rs`. CI checks the same without a model, as
+speech left to decode (`recording_stop_speed_tests.rs`).
+
 `<clip>.intended.txt` holds what the speaker wants written, where that differs
 from what is said (`8080` for "eight zero eight zero").
 

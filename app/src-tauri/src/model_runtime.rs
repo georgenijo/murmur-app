@@ -57,6 +57,25 @@ enum PlatformRequirement {
     AppleSiliconMac,
 }
 
+/// How a model keeps the wait at Stop from growing with the dictation. Every
+/// model has to name one, and `recording_stop_speed_tests.rs` holds it to a limit
+/// on the audio that is left to decode at Stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopStrategy {
+    /// `sentence_decode`: needs nothing but `transcribe`. Use this for a new model.
+    Overlap,
+    /// `stream_reuse` and `window_decode`: built on how FluidAudio cuts audio, and
+    /// each behind its setting.
+    CoreMl,
+    /// Everything is decoded at Stop, for this reason. Only for the models that
+    /// test lists.
+    WholeClip(&'static str),
+}
+
+const WHISPER_STOP: StopStrategy = StopStrategy::WholeClip(
+    "Overlap is not measured with Whisper, which also takes a prompt and pads to 30 seconds",
+);
+
 #[derive(Clone, Copy, Debug)]
 pub struct ModelDefinition {
     pub model_name: &'static str,
@@ -66,6 +85,7 @@ pub struct ModelDefinition {
     pub accelerator: &'static str,
     pub capabilities: ModelCapabilities,
     pub install_kind: InstallKind,
+    pub stop: StopStrategy,
     pub warm_on_startup: bool,
     pub retry_unfiltered_on_empty: bool,
     platform: PlatformRequirement,
@@ -127,6 +147,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Apple Neural Engine",
         capabilities: COREML_CAPABILITIES,
         install_kind: InstallKind::Coreml,
+        stop: StopStrategy::CoreMl,
         warm_on_startup: true,
         retry_unfiltered_on_empty: true,
         platform: PlatformRequirement::AppleSiliconMac,
@@ -139,6 +160,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Apple Neural Engine",
         capabilities: COREML_CAPABILITIES,
         install_kind: InstallKind::Coreml,
+        stop: StopStrategy::CoreMl,
         warm_on_startup: true,
         retry_unfiltered_on_empty: true,
         platform: PlatformRequirement::AppleSiliconMac,
@@ -151,6 +173,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Metal GPU",
         capabilities: COHERE_CAPABILITIES,
         install_kind: InstallKind::Cohere,
+        stop: StopStrategy::Overlap,
         warm_on_startup: true,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::AppleSiliconMac,
@@ -163,6 +186,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "CPU",
         capabilities: PARAKEET_CPU_CAPABILITIES,
         install_kind: InstallKind::Parakeet,
+        stop: StopStrategy::WholeClip("Overlap is not measured with the CPU Parakeet"),
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -175,6 +199,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Metal GPU",
         capabilities: WHISPER_EN_CAPABILITIES,
         install_kind: InstallKind::Whisper,
+        stop: WHISPER_STOP,
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -187,6 +212,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Metal GPU",
         capabilities: WHISPER_EN_CAPABILITIES,
         install_kind: InstallKind::Whisper,
+        stop: WHISPER_STOP,
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -202,6 +228,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
             ..WHISPER_EN_CAPABILITIES
         },
         install_kind: InstallKind::Whisper,
+        stop: WHISPER_STOP,
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -217,6 +244,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
             ..WHISPER_EN_CAPABILITIES
         },
         install_kind: InstallKind::Whisper,
+        stop: WHISPER_STOP,
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -229,6 +257,7 @@ pub const MODEL_DEFINITIONS: &[ModelDefinition] = &[
         accelerator: "Metal GPU",
         capabilities: WHISPER_MULTILINGUAL_CAPABILITIES,
         install_kind: InstallKind::Whisper,
+        stop: WHISPER_STOP,
         warm_on_startup: false,
         retry_unfiltered_on_empty: false,
         platform: PlatformRequirement::Mac,
@@ -251,6 +280,11 @@ pub fn model_definition(model_name: &str) -> Result<&'static ModelDefinition, St
         .iter()
         .find(|definition| definition.model_name == model_name)
         .ok_or_else(|| format!("Unknown transcription model '{model_name}'"))
+}
+
+/// `None` for a model that is not in the catalog.
+pub(crate) fn stop_strategy(model_name: &str) -> Option<StopStrategy> {
+    model_definition(model_name).ok().map(|model| model.stop)
 }
 
 /// Content-free classification of a model preparation failure for logs. The
@@ -1460,6 +1494,7 @@ mod tests {
             accelerator: "Test",
             capabilities: FAKE_CAPABILITIES,
             install_kind: InstallKind::Whisper,
+            stop: WHISPER_STOP,
             warm_on_startup: false,
             retry_unfiltered_on_empty: false,
             platform: PlatformRequirement::Mac,
@@ -1472,6 +1507,7 @@ mod tests {
             accelerator: "Test",
             capabilities: FAKE_CAPABILITIES,
             install_kind: InstallKind::Whisper,
+            stop: WHISPER_STOP,
             warm_on_startup: false,
             retry_unfiltered_on_empty: false,
             platform: PlatformRequirement::Mac,

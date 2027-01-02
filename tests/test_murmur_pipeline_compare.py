@@ -135,3 +135,29 @@ def test_the_built_worker_gets_the_speech_helper_beside_it(tmp_path, monkeypatch
     assert compare.build_worker() == worker
     helper = tmp_path / "murmur-speech-helper-aarch64-apple-darwin"
     assert helper.stat().st_mode & 0o111
+
+
+def stops(wait_ms: float, until: int = 120) -> dict:
+    return {"stops": [
+        {"dictationSeconds": float(end), "stopMs": wait_ms if end > 60 else 90.0,
+         "decodedSeconds": 9.5, "speechSeconds": end * 0.9, "wholeClipMs": end * 8.0}
+        for end in range(10, until + 1, 5)
+    ]}
+
+
+@pytest.mark.parametrize(("answer", "code"), [
+    (stops(240.0), 0),
+    (stops(260.0), 1),
+    # Without long dictations the check proves nothing.
+    (stops(90.0, until=40), 1),
+])
+def test_the_stop_check_fails_when_any_length_is_over_the_budget(answer, code, capsys) -> None:
+    asked = []
+
+    def run(arguments: list[str]) -> dict:
+        asked.append(arguments)
+        return answer
+
+    assert compare.check_stop(run, ["cohere"], None, 250) == code
+    assert asked == [["stop", "--model", "cohere"]]
+    assert ("Over the budget" in capsys.readouterr().out) == bool(code)
