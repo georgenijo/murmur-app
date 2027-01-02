@@ -109,6 +109,14 @@ describe('PaceTrendCard', () => {
 });
 
 describe('PaceTrendCard week readout', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('lets a keyboard user reach every week and read its exact pace', async () => {
     await render(<PaceTrendCard stats={populated} enabled now={NOW} />);
     const card = container.querySelector('.insights-pace')!;
