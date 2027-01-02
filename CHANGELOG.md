@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.81.5] - 2027-01-02
+
+<!-- Release notes generated using configuration in .github/release.yml at 7f3bc018d6fda5fc29f14c87fc29c091cc411805 -->
+
+## What's Changed
+### Other Changes
+* Analyze recurring transcription errors offline by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1422
+* Add an opt-in benchmark over kept dictations by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1423
+* Add an opt-in personal alias experiment with a held-out comparison by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1424
+* Compare installed transcription models and text paths by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1425
+* Add a developer vocabulary benchmark by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1426
+* Fix cold starts and Cohere in the pipeline comparison by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1427
+* Add a held-out vocabulary benchmark; the first safer-correction rule missed its mark by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1428
+* Tell agents to test on the Mac mini, not the MacBook by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1429
+* Benchmark large open speech models on Murmur's clips by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1430
+* Keep Stop fast for every speech model by @georgenijo in https://github.com/georgenijo/murmur-app/pull/1431
+
+
+**Full Changelog**: https://github.com/georgenijo/murmur-app/compare/v0.81.4...v0.81.5
+
 ## [0.81.4] - 2026-12-28
 
 <!-- Release notes generated using configuration in .github/release.yml at e466daaf80b8378d435c385fb65a02a0e6105fd3 -->
